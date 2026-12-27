@@ -15,10 +15,10 @@ import {
   type RecordCommandContext,
   type RecordCommandOutcome,
 } from '../../runtime/types.js';
-import { DOWNLOAD_OPTIONS, DOWNLOAD_SPEC, parseFamilySearchArgsOrHelp } from './commandArgs.js';
+import { DOWNLOAD_SPEC, parseFamilySearchArgsOrHelp } from './commandArgs.js';
 import {
   isFatalDownloadBatchError,
-  resolveAuthenticatedTransport,
+  resolveAuthenticatedTransportFromArgs,
   withTransportSession,
 } from './commandRuntime.js';
 import {
@@ -38,7 +38,6 @@ import {
   FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE,
   FamilySearchError,
   type FamilySearchOverrides,
-  type FamilySearchResolveMode,
   type FamilySearchTransport,
   type FsDownloadBatchItem,
   type FsDownloadBatchResult,
@@ -423,7 +422,7 @@ export async function runDownloadSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     DOWNLOAD_SPEC,
     {
@@ -431,7 +430,6 @@ export async function runDownloadSubcommand(
         'kinloom familysearch download [<TARGET...> | --ark <ARK_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] (--out <PATH> | --out-dir <DIR>) [--image N | --images SPEC] [--offset N] [--concurrency 1-4] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary:
         'Download one or up to 25 memory artifacts, viewable historical record scans (ark:/61903/3:1:*), or DAS film frames from allowlisted FamilySearch hosts atomically.',
-      options: DOWNLOAD_OPTIONS,
       notes: [
         'Supported targets:',
         '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:*, bare 3:2:*, or --ark <ARK_OR_URL>), and allowlisted artifact URLs.',
@@ -447,21 +445,17 @@ export async function runDownloadSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const { targets, offset } = resolveDownloadRequestTargets(parsed);
   const destination = resolveDownloadDestination(parsed, targets.length, ctx);
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const concurrency = getNumberOption(parsed, 'concurrency') as number;
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,

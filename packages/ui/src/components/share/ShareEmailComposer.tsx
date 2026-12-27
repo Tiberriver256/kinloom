@@ -10,6 +10,7 @@ export interface ShareEmailNotice {
 
 export interface ShareEmailComposerProps {
   readonly open: boolean;
+  readonly includeInvite: boolean;
   readonly recipientEmail: string;
   readonly personalNote: string;
   readonly isSending: boolean;
@@ -40,6 +41,7 @@ const MailIcon: React.FC = () => (
 
 export const ShareEmailComposer: React.FC<ShareEmailComposerProps> = ({
   open,
+  includeInvite,
   recipientEmail,
   personalNote,
   isSending,
@@ -121,7 +123,13 @@ export const ShareEmailComposer: React.FC<ShareEmailComposerProps> = ({
             aria-busy={isSending}
             data-testid="share-send-email-submit"
           >
-            {isSending ? 'Sending Invite Email…' : 'Send Invite Email'}
+            {isSending
+              ? includeInvite
+                ? 'Sending Invite Email…'
+                : 'Sending Email…'
+              : includeInvite
+                ? 'Send Invite Email'
+                : 'Send Email'}
           </button>
         </form>
       )}

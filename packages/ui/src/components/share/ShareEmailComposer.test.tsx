@@ -338,4 +338,211 @@ describe('ShareInviteModal direct email delivery', () => {
     });
     expect(document.body.querySelector('[data-testid="share-send-email-toggle"]')).toBeNull();
   });
+
+  it('uses plain email labels and success notice when includeInvite is false', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+
+    let resolveSend:
+      | ((value: { readonly email_sent: boolean; readonly recipient_email: string }) => void)
+      | null = null;
+    const sendPersonalShareInviteEmail = vi.fn(
+      () =>
+        new Promise<{ readonly email_sent: boolean; readonly recipient_email: string }>((resolve) => {
+          resolveSend = resolve;
+        })
+    );
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOrCreatePersonalShareInvite: vi.fn(async () => makePersonalInviteResponse()),
+      sendPersonalShareInviteEmail,
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={dataSource}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'micah@alder.example.com',
+              displayName: 'Micah Alder',
+              role: 'editor',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canSendEmail: true,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const plainOnlyBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
+      (btn) => btn.textContent?.includes('Has an Account')
+    );
+    expect(plainOnlyBtn).toBeDefined();
+    act(() => {
+      plainOnlyBtn?.click();
+    });
+
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-send-email-toggle"]')?.click();
+    });
+
+    const submitBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-send-email-submit"]'
+    );
+    expect(submitBtn?.textContent).toBe('Send Email');
+    expect(submitBtn?.disabled).toBe(true);
+    expect(submitBtn?.getAttribute('aria-busy')).toBe('false');
+
+    const recipientInput = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="share-email-recipient-input"]'
+    );
+    const form = document.body.querySelector<HTMLFormElement>('[data-testid="share-email-composer"]');
+    act(() => {
+      if (recipientInput) setFieldValue(recipientInput, 'cousin@alder.example.com');
+    });
+
+    expect(submitBtn?.disabled).toBe(false);
+
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(submitBtn?.textContent).toBe('Sending Email…');
+    expect(submitBtn?.getAttribute('aria-busy')).toBe('true');
+
+    await act(async () => {
+      resolveSend?.({ email_sent: true, recipient_email: 'cousin@alder.example.com' });
+      await Promise.resolve();
+    });
+
+    expect(sendPersonalShareInviteEmail).toHaveBeenCalledWith({
+      recipient_email: 'cousin@alder.example.com',
+      next: '/person/arthur-alder',
+      page_title: 'Arthur Alder',
+      include_invite: false,
+    });
+    const notice = document.body.querySelector('[data-testid="share-email-notice"]');
+    expect(notice?.textContent).toBe('Email sent to cousin@alder.example.com.');
+  });
+
+  it('references Copy Link or Send by Text or Email in mobile failure notices when navigator.share is defined', async () => {
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: vi.fn(async () => undefined),
+    });
+
+    const sendPersonalShareInviteEmail = vi
+      .fn()
+      .mockResolvedValueOnce({
+        email_sent: false,
+        recipient_email: 'relative@alder.example.com',
+      })
+      .mockRejectedValueOnce(new Error('Email delivery failed.'));
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      getOrCreatePersonalShareInvite: vi.fn(async () => makePersonalInviteResponse()),
+      sendPersonalShareInviteEmail,
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={dataSource}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'micah@alder.example.com',
+              displayName: 'Micah Alder',
+              role: 'admin',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: true,
+              canSendEmail: true,
+            }}
+          >
+            <ShareInviteModal open={true} onClose={() => {}} mode="archive" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-send-email-toggle"]')?.click();
+    });
+    const recipientInput = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="share-email-recipient-input"]'
+    );
+    const form = document.body.querySelector<HTMLFormElement>('[data-testid="share-email-composer"]');
+    act(() => {
+      if (recipientInput) setFieldValue(recipientInput, 'relative@alder.example.com');
+    });
+
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    const firstNotice = document.body.querySelector('[data-testid="share-email-notice"]');
+    expect(firstNotice?.getAttribute('role')).toBe('alert');
+    expect(firstNotice?.textContent).toContain('Copy Link or Send by Text or Email');
+    expect(firstNotice?.textContent).not.toContain('Open Email App');
+
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    const secondNotice = document.body.querySelector('[data-testid="share-email-notice"]');
+    expect(secondNotice?.getAttribute('role')).toBe('alert');
+    expect(secondNotice?.textContent).toContain('Email delivery failed.');
+    expect(secondNotice?.textContent).toContain('Copy Link or Send by Text or Email');
+    expect(secondNotice?.textContent).not.toContain('Open Email App');
+  });
 });

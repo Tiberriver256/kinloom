@@ -6,21 +6,16 @@ import {
   type RecordCommandOutcome,
 } from '../../runtime/types.js';
 import {
-  ANCESTRY_OPTIONS,
   ANCESTRY_SPEC,
-  DOSSIER_OPTIONS,
   DOSSIER_SPEC,
-  MEMORIES_OPTIONS,
   MEMORIES_SPEC,
-  PERSON_OPTIONS,
   PERSON_SPEC,
   parseFamilySearchArgsOrHelp,
-  SOURCES_OPTIONS,
   SOURCES_SPEC,
 } from './commandArgs.js';
 import {
   isFatalDossierError,
-  resolveAuthenticatedTransport,
+  resolveAuthenticatedTransportFromArgs,
   resolvePidTargets,
   runFamilySearchBatch,
   withTransportSession,
@@ -34,7 +29,6 @@ import {
   FamilySearchError,
   type FamilySearchMemoryFilter,
   type FamilySearchOverrides,
-  type FamilySearchResolveMode,
   type FsAncestryResult,
   type FsDossierResult,
   type FsDossierSection,
@@ -51,14 +45,13 @@ export async function runDossierSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     DOSSIER_SPEC,
     {
       usage:
         'kinloom familysearch dossier <PID> | --pid <PID> [--generations 1-8] [--source-limit|--sources-limit N] [--memory-limit N] [--cdp-url URL|auto] [--mode auto|oauth|browser] [--json]',
       summary: 'Fetch person, sources, ancestry, and memories for a FamilySearch PID in one command.',
-      options: DOSSIER_OPTIONS,
       notes: [
         'JSON output shape (--json):',
         '  { ok: true, pid, living, living_warning, privacy_warning, person: { ..., parents[], spouses[], children[] }, sources: { total, truncated, sources[] }, ancestry: { generations, ancestors[] }, memories: { total, truncated, memories[] }, source_memory_ids[], warnings[], transport } (sources and memories nest under sources.sources[] and memories.memories[], unlike search hits[] or catalog items[]).',
@@ -66,22 +59,17 @@ export async function runDossierSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const [pid] = resolvePidTargets(parsed, 1);
   const generations = getNumberOption(parsed, 'generations') as number;
   const sourceLimit = getNumberOption(parsed, 'sourceLimit') as number;
   const memoryLimit = getNumberOption(parsed, 'memoryLimit') as number;
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -261,14 +249,13 @@ export async function runPersonSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     PERSON_SPEC,
     {
       usage:
         'kinloom familysearch person <PID> [PID2 ...] [--pid <PID> ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary: 'Read one FamilySearch Tree person profile and relatives, or a batch of up to 50 PIDs.',
-      options: PERSON_OPTIONS,
       notes: [
         'JSON output shapes (--json):',
         '  Single PID (1 arg): top-level person fields: { ok: true, id, pid, name, gender, living, living_warning, lifespan, birth, death, facts, parents, spouses, children, url, transport }',
@@ -277,19 +264,15 @@ export async function runPersonSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const pids = resolvePidTargets(parsed, FAMILYSEARCH_MAX_BATCH_SIZE);
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -344,14 +327,13 @@ export async function runSourcesSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     SOURCES_SPEC,
     {
       usage:
         'kinloom familysearch sources <PID> [PID2 ...] [--pid <PID> ...] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary: 'List attached source citations for one FamilySearch Tree PID or a batch of up to 50 PIDs.',
-      options: SOURCES_OPTIONS,
       notes: [
         'JSON output shapes (--json):',
         '  Single PID (1 arg): { ok: true, pid, total, truncated, sources: [{ id, title, citation, url, ark, memory_id, notes, modified }], url, transport }',
@@ -360,20 +342,16 @@ export async function runSourcesSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const pids = resolvePidTargets(parsed, FAMILYSEARCH_MAX_BATCH_SIZE);
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
   const limit = getNumberOption(parsed, 'limit') as number;
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -414,30 +392,25 @@ export async function runAncestrySubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     ANCESTRY_SPEC,
     {
       usage:
         'kinloom familysearch ancestry <PID> [--generations 1-8] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary: 'Read 1-8 generations of ancestors for a FamilySearch Tree person.',
-      options: ANCESTRY_OPTIONS,
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const pid = validatePid(parsed.positionals[0] as string);
   const generations = getNumberOption(parsed, 'generations') as number;
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -479,7 +452,7 @@ export async function runMemoriesSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     MEMORIES_SPEC,
     {
@@ -487,7 +460,6 @@ export async function runMemoriesSubcommand(
         'kinloom familysearch memories <PID> [PID2 ...] [--pid <PID> ...] [--type photo|document|story|audio|all] [--limit N] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary:
         'List attached memories (photos, documents, stories, audio) for one PID or a batch of up to 50 PIDs.',
-      options: MEMORIES_OPTIONS,
       notes: [
         'JSON output shapes (--json):',
         '  Single PID (1 arg): { ok: true, pid, filter_type, total, truncated, memories, url, transport }',
@@ -496,21 +468,17 @@ export async function runMemoriesSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const pids = resolvePidTargets(parsed, FAMILYSEARCH_MAX_BATCH_SIZE);
   const filterType = getStringOption(parsed, 'type') as FamilySearchMemoryFilter;
   const limit = getNumberOption(parsed, 'limit') as number;
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,

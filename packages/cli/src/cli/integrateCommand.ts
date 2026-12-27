@@ -57,7 +57,7 @@ export async function runIntegrate(rest: readonly string[], ctx: CliDispatchCont
       );
     }
     const personId = resolved.personId;
-    const { runIntegrateCommand } = await import('../commands/ops/integrate.js');
+    const { runIntegrateCommand } = await import('../commands/ops/shared/integrateEngine/execute.js');
     return runMeasuredRenderedCommand(ctx.io, { subcmd, personId }, () =>
       runIntegrateCommand({
         repoDir: values.repo ?? ctx.cwd,

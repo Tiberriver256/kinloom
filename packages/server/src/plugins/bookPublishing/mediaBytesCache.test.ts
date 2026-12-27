@@ -11,11 +11,6 @@ import type { FixedClock } from '../../adapters/systemClock.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import {
-  BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
-  BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
-  createBookPublishingServerPlugin,
-} from '../bookPublishing.js';
-import {
   artifactMediaKey,
   BOOK_MEDIA_BYTES_CACHE_LATEST_KEY,
   BOOK_RENDER_CACHE_PREFIX,
@@ -28,6 +23,8 @@ import {
   probeArchiveMediaBytes,
   readCachedArchiveMediaBytes,
 } from './mediaHydration.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
+import { BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE, BOOK_PUBLISHING_MEMBER_STATUS_ROUTE } from './types.js';
 
 const SESSION_SECRET = 'test-media-bytes-cache-secret-32-chars!!';
 const ORIGIN = 'https://archive.example';

@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRecordContext } from '../../runtime/types.js';
-import { type FamilySearchBatchFailure, runFamilySearchBatch } from './commandRuntime.js';
+import { parseFamilySearchArgs, parseFamilySearchArgsOrHelp, STATUS_SPEC } from './commandArgs.js';
+import {
+  type FamilySearchBatchFailure,
+  readFamilySearchRuntimeOptions,
+  resolveAuthenticatedTransportFromArgs,
+  runFamilySearchBatch,
+} from './commandRuntime.js';
 import { FamilySearchError, type FamilySearchTransport } from './types.js';
 
-function createCaptureCtx() {
+function createCaptureCtx(env: Record<string, string | undefined> = {}) {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const ctx = createRecordContext({
@@ -11,7 +17,7 @@ function createCaptureCtx() {
       stdout: (line) => stdout.push(line),
       stderr: (line) => stderr.push(line),
     },
-    env: {},
+    env,
     cwd: process.cwd(),
     fetchImpl: globalThis.fetch,
     sleepFn: async () => undefined,
@@ -294,5 +300,159 @@ describe('runFamilySearchBatch', () => {
     expect(payload.requested).toBe(2);
     expect(payload.succeeded).toBe(0);
     expect(payload.failed).toBe(2);
+  });
+});
+
+describe('parseFamilySearchArgsOrHelp', () => {
+  it('emits formatted usage defaulting options to spec.options when --help is requested', () => {
+    const { ctx, stdout } = createCaptureCtx();
+
+    const result = parseFamilySearchArgsOrHelp(
+      ['--help'],
+      STATUS_SPEC,
+      {
+        usage:
+          'kinloom familysearch status [--mode auto|oauth|browser] [--cdp-url URL|auto] [--verify] [--json]',
+        summary: 'Inspect saved FamilySearch session metadata.',
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.outcome.exitCode).toBe(0);
+      expect(result.outcome.bytesOut).toBeGreaterThan(0);
+    }
+    const output = stdout.join('\n');
+    expect(output).toContain('Usage: kinloom familysearch status');
+    expect(output).toContain('Inspect saved FamilySearch session metadata.');
+    expect(output).toContain('--verify');
+    expect(output).toContain('--cdp-url');
+  });
+
+  it('uses explicit usage.options when provided', () => {
+    const { ctx, stdout } = createCaptureCtx();
+
+    const result = parseFamilySearchArgsOrHelp(
+      ['--help'],
+      STATUS_SPEC,
+      {
+        usage: 'kinloom familysearch status',
+        summary: 'Custom options summary.',
+        options: [
+          {
+            key: 'custom',
+            kind: 'boolean',
+            flags: ['--custom-flag'],
+            help: 'Custom help line.',
+          },
+        ],
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    const output = stdout.join('\n');
+    expect(output).toContain('--custom-flag');
+    expect(output).not.toContain('--verify');
+  });
+
+  it('returns parsed args when help is not requested and preserves typo hints on unknown flags', () => {
+    const { ctx } = createCaptureCtx();
+
+    const okResult = parseFamilySearchArgsOrHelp(
+      ['--mode', 'browser', '--json'],
+      STATUS_SPEC,
+      {
+        usage: 'kinloom familysearch status',
+        summary: 'Inspect session.',
+      },
+      ctx
+    );
+
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.parsed.values['mode']).toBe('browser');
+      expect(okResult.parsed.values['asJson']).toBe(true);
+    }
+
+    expect(() =>
+      parseFamilySearchArgsOrHelp(
+        ['--verfiy'],
+        STATUS_SPEC,
+        {
+          usage: 'kinloom familysearch status',
+          summary: 'Inspect session.',
+        },
+        ctx
+      )
+    ).toThrowError(FamilySearchError);
+  });
+});
+
+describe('readFamilySearchRuntimeOptions', () => {
+  it('defaults mode to auto, cdpUrl to undefined, and asJson to false', () => {
+    const parsed = parseFamilySearchArgs([], { options: [], allowPositionals: false });
+    expect(readFamilySearchRuntimeOptions(parsed)).toEqual({
+      mode: 'auto',
+      cdpUrl: undefined,
+      asJson: false,
+    });
+  });
+
+  it('reads explicit mode, cdpUrl, and asJson flags', () => {
+    const parsed = parseFamilySearchArgs(
+      ['--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
+      STATUS_SPEC
+    );
+    expect(readFamilySearchRuntimeOptions(parsed)).toEqual({
+      mode: 'browser',
+      cdpUrl: 'http://127.0.0.1:9222',
+      asJson: true,
+    });
+  });
+});
+
+describe('resolveAuthenticatedTransportFromArgs', () => {
+  it('resolves OAuth transport from environment token, tracks secrets, and returns runtime options', () => {
+    const { ctx } = createCaptureCtx({
+      KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'env-test-token-123',
+      KINLOOM_FAMILYSEARCH_SESSION_FILE: '/tmp/nonexistent-kinloom-fs-session.json',
+    });
+    const parsed = parseFamilySearchArgs(['--mode', 'oauth', '--json'], STATUS_SPEC);
+    const tracked: (string | undefined)[] = [];
+
+    const resolved = resolveAuthenticatedTransportFromArgs({
+      parsed,
+      ctx,
+      overrides: undefined,
+      trackSecret: (secret) => tracked.push(secret),
+    });
+
+    expect(resolved.mode).toBe('oauth');
+    expect(resolved.cdpUrl).toBeUndefined();
+    expect(resolved.asJson).toBe(true);
+    expect(resolved.transport.mode).toBe('oauth');
+    expect(tracked).toContain('env-test-token-123');
+  });
+
+  it('prefers cdpUrlOverride over parsed --cdp-url when resolving browser transport', () => {
+    const { ctx } = createCaptureCtx({
+      KINLOOM_FAMILYSEARCH_SESSION_FILE: '/tmp/nonexistent-kinloom-fs-session.json',
+    });
+    const parsed = parseFamilySearchArgs(['--mode', 'browser'], STATUS_SPEC);
+
+    const resolved = resolveAuthenticatedTransportFromArgs({
+      parsed,
+      cdpUrlOverride: 'http://127.0.0.1:9222',
+      ctx,
+      overrides: undefined,
+      trackSecret: () => undefined,
+    });
+
+    expect(resolved.mode).toBe('browser');
+    expect(resolved.cdpUrl).toBeUndefined();
+    expect(resolved.asJson).toBe(false);
+    expect(resolved.transport.mode).toBe('browser');
   });
 });

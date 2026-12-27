@@ -8,17 +8,18 @@ import {
 } from '../../runtime/types.js';
 import {
   buildUnknownOptionError,
-  CATALOG_OPTIONS,
   CATALOG_SPEC,
-  FILM_OPTIONS,
   FILM_SPEC,
   parseFamilySearchArgsOrHelp,
-  RECORD_OPTIONS,
   RECORD_SPEC,
-  SEARCH_OPTIONS,
   SEARCH_SPEC,
 } from './commandArgs.js';
-import { parseOptionalYear, resolveAuthenticatedTransport, runFamilySearchBatch } from './commandRuntime.js';
+import {
+  parseOptionalYear,
+  readFamilySearchRuntimeOptions,
+  resolveAuthenticatedTransportFromArgs,
+  runFamilySearchBatch,
+} from './commandRuntime.js';
 import { parseFilmTarget } from './dasFilm.js';
 import { parseArkOrUrl, parseRecordTarget } from './identifiers.js';
 import { parseCatalogIdTarget } from './marcCatalog.js';
@@ -36,7 +37,6 @@ import {
   FamilySearchError,
   type FamilySearchErrorCode,
   type FamilySearchOverrides,
-  type FamilySearchResolveMode,
   type FamilySearchSearchScope,
   type FamilySearchTransport,
   type FsCatalogDetailResult,
@@ -88,7 +88,7 @@ export async function runFilmSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     FILM_SPEC,
     {
@@ -96,7 +96,6 @@ export async function runFilmSubcommand(
         'kinloom familysearch film [<DGS_OR_3_1_ARK_OR_TH_APID> | --dgs <DGS> | --ark <ARK_OR_URL>] [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary:
         'List digitized frames on a FamilySearch DGS film, resolve a DAS APID (TH-... or rmsId=TH-... URL), or inspect adjacent prev/next frames around a 3:1 image ARK.',
-      options: FILM_OPTIONS,
       notes: [
         'Supported targets:',
         '  DGS film numbers (for example, 007621645, dgs:007621645, --dgs 007621645, compound waypoint-qualified 005165796_002_M9SC-D2K or --dgs 005165796_002_M9SC-D2K, or /en/records/images/search-results?imageGroupNumbers=007621645).',
@@ -117,10 +116,10 @@ export async function runFilmSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const arkRaw = getStringOption(parsed, 'ark');
   const arkFlag = arkRaw?.trim() || undefined;
@@ -185,12 +184,8 @@ export async function runFilmSubcommand(
   }
   const start = getNumberOption(parsed, 'start');
   const limit = getNumberOption(parsed, 'limit') as number;
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -209,14 +204,13 @@ export async function runSearchSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     SEARCH_SPEC,
     {
       usage:
         'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-type|--record-type TYPE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--exact-relatives] [--collection ID] [--film-number FILM] [--dgs DGS] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary: 'Search FamilySearch historical records or Tree profiles.',
-      options: SEARCH_OPTIONS,
       notes: [
         'Records scope (--scope records) filter behavior:',
         '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, --exact-place, and/or --exact-relatives instead to enforce exact surname, date, place, or parent/spouse matching while keeping middle-name variations.',
@@ -236,10 +230,10 @@ export async function runSearchSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   for (const positional of parsed.positionals) {
     const trimmed = positional.trim();
@@ -319,12 +313,8 @@ export async function runSearchSubcommand(
 
   assertValidRecordsSearchParams(params);
 
-  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -430,7 +420,7 @@ export async function runRecordSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     RECORD_SPEC,
     {
@@ -438,7 +428,6 @@ export async function runRecordSubcommand(
         'kinloom familysearch record <ID_OR_ARK_OR_URL> [ID_OR_ARK_OR_URL2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary:
         'Inspect one FamilySearch historical record or a batch of up to 50 records by bare record ID (for example, ABCD-1234), ARK, or URL.',
-      options: RECORD_OPTIONS,
       notes: [
         'Supported targets:',
         '  Bare short record IDs returned by search --scope records (for example, ABCD-123 or ABCD-1234; normalized to ark:/61903/1:1:<ID>), full persona/record ARKs (ark:/61903/1:1:... or ark:/61903/1:2:...), or FamilySearch ARK URLs.',
@@ -449,10 +438,10 @@ export async function runRecordSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
     throw new FamilySearchError(
@@ -463,15 +452,11 @@ export async function runRecordSubcommand(
   }
 
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
 
   if (parsed.positionals.length === 1) {
     const singleTarget = parseRecordTarget(parsed.positionals[0] as string);
-    const transport = resolveAuthenticatedTransport({
-      requestedMode: mode,
-      cdpUrl,
+    const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+      parsed,
       ctx,
       overrides,
       trackSecret,
@@ -515,9 +500,8 @@ export async function runRecordSubcommand(
     }
   }
 
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -580,7 +564,7 @@ export async function runCatalogSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const argResult = parseFamilySearchArgsOrHelp(
+  const parsedResult = parseFamilySearchArgsOrHelp(
     argv,
     CATALOG_SPEC,
     {
@@ -588,7 +572,6 @@ export async function runCatalogSubcommand(
         'kinloom familysearch catalog [<ID>] [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--film-number FILM] [--dgs DGS] [--wiki] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
       summary:
         'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id (or a bare numeric catalog ID).',
-      options: CATALOG_OPTIONS,
       notes: [
         'Query, title, subject, film/DGS reverse lookup, pagination, and online-availability notes:',
         '  --title filters Catalog v2 by title (+title:"...", for example, --place "Sangamon, Illinois" --title "History") and handles leading English articles such as "The ..." without zero-hit keyword tokenization.',
@@ -607,10 +590,10 @@ export async function runCatalogSubcommand(
     },
     ctx
   );
-  if (!argResult.ok) {
-    return argResult.outcome;
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
-  const { parsed } = argResult;
+  const { parsed } = parsedResult;
 
   const queryFlag = getStringOption(parsed, 'query')?.trim();
   const keywordAlias = getStringOption(parsed, 'keyword')?.trim();
@@ -651,9 +634,7 @@ export async function runCatalogSubcommand(
   const catalogIdRaw =
     getStringOption(parsed, 'id')?.trim() ||
     (!hasCatalogSearchFilters ? singleBareNumericPositional : undefined);
-  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
+  const { mode, cdpUrl, asJson } = readFamilySearchRuntimeOptions(parsed);
   const hasExplicitCdp = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
   const hasSessionOrToken =
     Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) ||
@@ -676,9 +657,8 @@ export async function runCatalogSubcommand(
       const env = resolveFamilySearchEnv(undefined, ctx.env);
       detail = await runPublicCatalogItemFetch(safeId, env, ctx, overrides?.random);
     } else {
-      const transport = resolveAuthenticatedTransport({
-        requestedMode: mode,
-        cdpUrl,
+      const { transport } = resolveAuthenticatedTransportFromArgs({
+        parsed,
         ctx,
         overrides,
         trackSecret,
@@ -735,9 +715,8 @@ export async function runCatalogSubcommand(
     const env = resolveFamilySearchEnv(undefined, ctx.env);
     result = await runPublicCatalogFetch(params, env, ctx, overrides?.random);
   } else {
-    const transport = resolveAuthenticatedTransport({
-      requestedMode: mode,
-      cdpUrl,
+    const { transport } = resolveAuthenticatedTransportFromArgs({
+      parsed,
       ctx,
       overrides,
       trackSecret,

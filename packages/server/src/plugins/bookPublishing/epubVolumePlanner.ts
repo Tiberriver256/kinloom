@@ -16,14 +16,17 @@ import {
   type EpubVolumeCrossRefTarget,
   type EpubVolumePlanEntry,
 } from '@kinloom/core';
+import { mapWithConcurrency } from '../../lib/concurrency.js';
 import {
   buildEpubBundleZip,
   type CompiledEpubBundleZip,
   type CompiledIrEpub,
+  DEFAULT_SVG_RASTERIZE_CONCURRENCY,
+  DEFAULT_ZIP_DEFLATE_CONCURRENCY,
   type EpubEmitOptions,
   type EpubResolvedMediaAsset,
   emitEpubFromBookIr,
-  emitEpubFromBookIrAsync,
+  emitEpubFromBookIrAsyncWithConcurrency,
   sha256HexSync,
 } from './epubFromIr.js';
 
@@ -1282,6 +1285,8 @@ export function emitMultiVolumeEpubSet(
   };
 }
 
+const DEFAULT_MULTI_VOLUME_EMIT_CONCURRENCY = 2;
+
 /**
  * Async variant of `emitMultiVolumeEpubSet` supporting Web `CompressionStream('deflate-raw')`
  * and async `rasterizeSvgPlate` hooks.
@@ -1291,32 +1296,42 @@ export async function emitMultiVolumeEpubSetAsync(
   options?: EmitMultiVolumeEpubSetAsyncOptions
 ): Promise<CompiledMultiVolumeEpubSet> {
   const plan = planEpubVolumes(ir, options);
-  const volumes: CompiledIrEpub[] = [];
   const warnings = [...plan.warnings];
+  const volumeConcurrency = plan.volumes.length > 1 ? DEFAULT_MULTI_VOLUME_EMIT_CONCURRENCY : 1;
+  const innerConcurrency = {
+    zipDeflateConcurrency: Math.max(1, Math.floor(DEFAULT_ZIP_DEFLATE_CONCURRENCY / volumeConcurrency)),
+    svgRasterizeConcurrency: Math.max(1, Math.floor(DEFAULT_SVG_RASTERIZE_CONCURRENCY / volumeConcurrency)),
+  };
 
-  for (const volEntry of plan.volumes) {
+  const volumes = await mapWithConcurrency(plan.volumes, volumeConcurrency, async (volEntry) => {
     const volIr = sliceBookIrForEpubVolume(ir, plan, volEntry.volumeNumber);
     const crossVolumeTargetByPersonId = buildCrossVolumeTargetMap(ir, plan, volEntry.volumeNumber);
     const coverImage = options?.coverImageForVolume
       ? await options.coverImageForVolume(volEntry.volumeNumber, plan.totalVolumes, volIr, volEntry)
       : options?.coverImage;
 
-    const compiled = await emitEpubFromBookIrAsync(volIr, {
-      ...options,
-      coverImage,
-      volumeContext:
-        plan.totalVolumes > 1
-          ? {
-              volumeNumber: volEntry.volumeNumber,
-              totalVolumes: plan.totalVolumes,
-              collectionTitle: ir.title,
-              yearSpanLabel: volEntry.yearSpan,
-              crossVolumeTargetByPersonId,
-            }
-          : options?.volumeContext,
-    });
+    return emitEpubFromBookIrAsyncWithConcurrency(
+      volIr,
+      {
+        ...options,
+        coverImage,
+        volumeContext:
+          plan.totalVolumes > 1
+            ? {
+                volumeNumber: volEntry.volumeNumber,
+                totalVolumes: plan.totalVolumes,
+                collectionTitle: ir.title,
+                yearSpanLabel: volEntry.yearSpan,
+                crossVolumeTargetByPersonId,
+              }
+            : options?.volumeContext,
+      },
+      innerConcurrency
+    );
+  });
+
+  for (const compiled of volumes) {
     if (compiled.warnings) warnings.push(...compiled.warnings);
-    volumes.push(compiled);
   }
 
   const shouldBuildZip = plan.totalVolumes >= 2 && (options?.includeBundleZip ?? true);

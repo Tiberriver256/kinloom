@@ -9,15 +9,14 @@ import {
 } from '../../plugins.js';
 import { createPronunciationVerifyCheck } from './pronunciation-checks.js';
 import { analyzePortraitMediaHygiene } from './shared/portraitMediaAudit.js';
+import { analyzeTreeHygiene } from './treeHygiene/checks.js';
+import { diffTreeHygieneWarnings, formatAuditHygieneWarningMessage } from './treeHygiene/diff.js';
 import {
-  analyzeTreeHygiene,
-  diffTreeHygieneWarnings,
-  formatAuditHygieneWarningMessage,
   TREE_HYGIENE_CATEGORIES,
   type TreeHygieneCategory,
   type TreeHygieneSummary,
   type TreeHygieneWarning,
-} from './tree-hygiene.js';
+} from './treeHygiene/types.js';
 import {
   checkBrandkitManifest,
   extractExternalAssetHost,

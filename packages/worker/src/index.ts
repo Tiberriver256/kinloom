@@ -80,7 +80,7 @@ import type {
   ScheduledController,
 } from './types.js';
 
-export const KINLOOM_WORKER_VERSION = '1.2.3';
+export const KINLOOM_WORKER_VERSION = '1.3.0';
 
 export const BUILTIN_SERVER_PLUGIN_IDS: readonly string[] = [
   BOOK_PUBLISHING_PLUGIN_ID,
@@ -161,6 +161,10 @@ export {
   type BookTrimPresetSpec,
   buildDonationPlatformUrl,
   buildOpenFinancePublicSummary,
+  buildPronunciationPrompt,
+  Chirp3HdPronunciationAudioGenerator,
+  type Chirp3HdPronunciationAudioGeneratorOptions,
+  CLOUD_TTS_SYNTHESIZE_ENDPOINT,
   CLOUDFLARE_BROWSER_QUICK_ACTION_MIN_COMPATIBILITY_DATE,
   CLOUDFLARE_WEB_ANALYTICS_BEACON_URL,
   CLOUDFLARE_WEB_ANALYTICS_CONNECT_ORIGIN,
@@ -188,6 +192,12 @@ export {
   createRecipesServerPlugin,
   createWorkersObservabilityPlugin,
   type DailyVisitPoint,
+  DEFAULT_CHIRP3_HD_LANGUAGE,
+  DEFAULT_CHIRP3_HD_VOICE,
+  DEFAULT_GEMINI_TTS_MODEL,
+  DEFAULT_GEMINI_TTS_VOICE,
+  DEFAULT_OPENAI_TTS_MODEL,
+  DEFAULT_OPENAI_TTS_VOICE,
   DEFAULT_RECIPES_RUNTIME_SETTINGS,
   DONATION_PLATFORM_IDS,
   DONATION_PLATFORM_REGISTRY,
@@ -196,6 +206,8 @@ export {
   type DonationUrlValidationResult,
   type DynamicOgRequestOptions,
   formatCurrencyCents,
+  GeminiPronunciationAudioGenerator,
+  type GeminiPronunciationAudioGeneratorOptions,
   handleDynamicOgRequest,
   InMemoryPageVisitStatsStore,
   isCloudflareBrowserQuickActionBinding,
@@ -216,6 +228,8 @@ export {
   OPEN_FINANCE_CURRENCIES,
   OPEN_FINANCE_PLUGIN_ID,
   OPEN_FINANCE_PUBLIC_ROUTE,
+  OpenAiSpeechPronunciationGenerator,
+  type OpenAiSpeechPronunciationGeneratorOptions,
   type OpenFinanceAdminConfigResponse,
   type OpenFinanceConfig,
   type OpenFinanceConfigInput,
@@ -272,6 +286,7 @@ export {
   type RenderPrivacyPolicyOptions,
   renderCloudflareWebAnalyticsBeaconHtml,
   renderPrivacyPolicyHtml,
+  resolveChirp3HdVoiceName,
   SERVER_SECURITY_EVENT_TYPES,
   type SecurityTelemetryAlertSink,
   type SecurityTelemetryLogLevel,
@@ -296,6 +311,7 @@ export {
   type WorkersObservabilityPluginOptions,
   type WorkersObservabilitySink,
   type WorkersSecurityTelemetryOption,
+  wrapPcmAsWav,
 } from '@kinloom/server';
 export {
   type CloudflareAssetHandlerOptions,
@@ -387,24 +403,6 @@ export {
   type D1SiteUpdateApplyHook,
 } from './adapters/d1SiteUpdateStore.js';
 export { D1UserOnboardingStore } from './adapters/d1UserOnboardingStore.js';
-export {
-  buildPronunciationPrompt,
-  Chirp3HdPronunciationAudioGenerator,
-  type Chirp3HdPronunciationAudioGeneratorOptions,
-  CLOUD_TTS_SYNTHESIZE_ENDPOINT,
-  DEFAULT_CHIRP3_HD_LANGUAGE,
-  DEFAULT_CHIRP3_HD_VOICE,
-  DEFAULT_GEMINI_TTS_MODEL,
-  DEFAULT_GEMINI_TTS_VOICE,
-  DEFAULT_OPENAI_TTS_MODEL,
-  DEFAULT_OPENAI_TTS_VOICE,
-  GeminiPronunciationAudioGenerator,
-  type GeminiPronunciationAudioGeneratorOptions,
-  OpenAiSpeechPronunciationGenerator,
-  type OpenAiSpeechPronunciationGeneratorOptions,
-  resolveChirp3HdVoiceName,
-  wrapPcmAsWav,
-} from './adapters/geminiPronunciationGenerator.js';
 export {
   DEFAULT_COMPILED_BUNDLE_KEY,
   R2IncrementalPatchBundleCache,

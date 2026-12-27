@@ -1,5 +1,10 @@
 import { CliValidationError } from '../../../../errors.js';
-import { getStringListOption, type ParsedCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getStringListOption,
+  getStringOption,
+  type ParsedCommandArgs,
+} from '../../runtime/args.js';
 import {
   emitJsonStdout,
   emitStdout,
@@ -37,6 +42,49 @@ export function parseOptionalYear(raw: string | undefined, flag: string): string
     );
   }
   return parsed.from === parsed.to ? parsed.from : `${parsed.from}-${parsed.to}`;
+}
+
+export interface FamilySearchRuntimeOptions {
+  readonly mode: FamilySearchResolveMode;
+  readonly cdpUrl: string | undefined;
+  readonly asJson: boolean;
+}
+
+export function readFamilySearchRuntimeOptions(parsed: ParsedCommandArgs): FamilySearchRuntimeOptions {
+  return {
+    mode: (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode,
+    cdpUrl: getStringOption(parsed, 'cdpUrl'),
+    asJson: getBooleanOption(parsed, 'asJson'),
+  };
+}
+
+export interface ResolveAuthenticatedTransportFromArgsOptions {
+  readonly parsed: ParsedCommandArgs;
+  readonly ctx: RecordCommandContext;
+  readonly overrides?: FamilySearchOverrides | undefined;
+  readonly trackSecret: (secret: string | undefined) => void;
+  readonly cdpUrlOverride?: string | undefined;
+}
+
+export interface ResolvedFamilySearchTransport extends FamilySearchRuntimeOptions {
+  readonly transport: FamilySearchTransport;
+}
+
+export function resolveAuthenticatedTransportFromArgs(
+  options: ResolveAuthenticatedTransportFromArgsOptions
+): ResolvedFamilySearchTransport {
+  const runtimeOptions = readFamilySearchRuntimeOptions(options.parsed);
+  const transport = resolveAuthenticatedTransport({
+    requestedMode: runtimeOptions.mode,
+    cdpUrl: options.cdpUrlOverride ?? runtimeOptions.cdpUrl,
+    ctx: options.ctx,
+    overrides: options.overrides,
+    trackSecret: options.trackSecret,
+  });
+  return {
+    ...runtimeOptions,
+    transport,
+  };
 }
 
 export function resolveAuthenticatedTransport(options: {

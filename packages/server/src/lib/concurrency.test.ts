@@ -59,6 +59,7 @@ describe('mapWithConcurrency', () => {
       expect(maxInFlight).toBe(1);
     }
 
+    // Fractional limit floors to 2
     const deferreds: Array<() => void> = [];
     let inFlight = 0;
     let maxInFlight = 0;

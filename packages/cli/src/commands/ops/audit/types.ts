@@ -2,7 +2,7 @@ import type { ParsedEdtfInterval } from '@kinloom/core';
 import type { ExecutedPluginCheckResult, KinloomCliPlugin } from '../../../plugins.js';
 import type { LoadedLocalArchiveRepo } from '../../dataFiles.js';
 import type { IntegrateCommandResult } from '../shared/integrateEngine/types.js';
-import type { TreeHygieneWarning } from '../tree-hygiene.js';
+import type { TreeHygieneWarning } from '../treeHygiene/types.js';
 
 export interface AuditCommandOptions {
   repoDir?: string | undefined;

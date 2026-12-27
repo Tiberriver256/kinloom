@@ -148,7 +148,7 @@ export function resolveAuthFeedback(params: {
         tone: 'warning',
         title: 'Your sign-in session expired',
         detail:
-          'Your sign-in check timed out or cookies were blocked. Tap Continue with Google to try again, or use an email sign-in link below.',
+          'Your sign-in check timed out or cookies were blocked. Select Continue with Google to try again, or use an email sign-in link below.',
         hint: 'Stay in the same browser window and make sure cookies are allowed while signing in.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,

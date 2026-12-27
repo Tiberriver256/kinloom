@@ -175,7 +175,7 @@ const ReleaseApplyControls: React.FC<{
         }}
         disabled={busyAction !== null}
       />
-      <span>Save a backup checkpoint before updating (recommended — lets you roll back in one click)</span>
+      <span>Save a backup checkpoint before updating (recommended — lets you restore in one step)</span>
     </label>
 
     {release.bump_kind === 'major' && (
@@ -217,8 +217,8 @@ const ReleaseManualUpgradeNote: React.FC<{
 }> = ({ version, deploymentMode }) =>
   deploymentMode === 'live_server' ? (
     <p className={cx(styles, 'updates-summary')}>
-      This live Cloudflare Worker detects verified releases and runs preflight checks, but in-panel one-click
-      apply requires configuring a deploy hook or self-update adapter. To upgrade to{' '}
+      This live Cloudflare Worker detects verified releases and runs preflight checks, but in-panel
+      single-step apply requires configuring a deploy hook or self-update adapter. To upgrade to{' '}
       {/* check-prose-disable-next-line */}
       <span translate="no">v{version}</span> via CLI, bump <code translate="no">@kinloom/*</code>, run{' '}
       {/* check-prose-disable-next-line */}

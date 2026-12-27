@@ -12,7 +12,6 @@ import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
-import { createBookPublishingServerPlugin } from '../bookPublishing.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE,
@@ -31,6 +30,7 @@ import {
   createBookBackendControlPlaneRoutes,
   resolveCachedBookContentHash,
 } from './backendControlPlane.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
 import { InMemoryBookPublishingStateStore } from './stateStore.js';
 
 const SESSION_SECRET = 'test-book-control-plane-branches-secret-32!!';

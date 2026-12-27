@@ -460,6 +460,7 @@ describe('scripts/check-prose.mjs', () => {
       '      <p>Invite links do not issue personal calendar feed tokens or a feed token.</p>',
       '      <button>Rotate Feed Link</button>',
       '      <p>Unable to rotate your calendar link. Previous links have been revoked.</p>',
+      '      <p>Site administrators can revoke it anytime and links can be revoked.</p>',
       '      <p>Available on server-hosted archives, not static sites or static archive export, with no server request.</p>',
       '    </section>',
       '  );',
@@ -478,6 +479,8 @@ describe('scripts/check-prose.mjs', () => {
         { rule: 'kinloom/ui-ubiquitous-language', match: 'rotate feed link' },
         { rule: 'kinloom/ui-ubiquitous-language', match: 'rotate your' },
         { rule: 'kinloom/ui-ubiquitous-language', match: 'have been revoked' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'can revoke' },
+        { rule: 'kinloom/ui-ubiquitous-language', match: 'can be revoked' },
         { rule: 'kinloom/ui-ubiquitous-language', match: 'server-hosted' },
         { rule: 'kinloom/ui-ubiquitous-language', match: 'static sites' },
         { rule: 'kinloom/ui-ubiquitous-language', match: 'static archive export' },
@@ -704,6 +707,44 @@ describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
     );
     const uiViolations = violations.filter((v) => v.rule === 'kinloom/ui-ubiquitous-language');
     expect(uiViolations.map((v) => v.match.toLowerCase())).toEqual(['static archive', 'static archives']);
+  });
+
+  it('flags standalone click, one-click, single click, and tap in UI copy while allowing double-tap and Markdown developer docs', () => {
+    const uiSource = [
+      'export const FEEDBACK = {',
+      "  detail: 'Tap',",
+      "  steps: ['Click', 'Copy with a single click.', 'Use one-click apply or restore in one click.'],",
+      '};',
+      'export function SampleControls({ onClick }: { onClick: () => void }) {',
+      '  return (',
+      '    <section className="click-target tap-zone">',
+      '      <button type="button" onClick={onClick} aria-label="Click or drag to pan">',
+      '        Tap any name token or double-tap to zoom.',
+      '      </button>',
+      '      {/* check-prose-disable-next-line */}',
+      '      <span>Click allowed when explicitly disabled.</span>',
+      '    </section>',
+      '  );',
+      '}',
+    ].join('\n');
+
+    const uiViolations = lintUiSourceProse(uiSource, 'packages/ui/src/SampleControls.tsx');
+    expect(uiViolations.map((v) => ({ rule: v.rule, line: v.line, match: v.match.toLowerCase() }))).toEqual([
+      { rule: 'kinloom/ui-input-neutral-ui', line: 2, match: 'tap' },
+      { rule: 'kinloom/ui-input-neutral-ui', line: 3, match: 'click' },
+      { rule: 'kinloom/ui-input-neutral-ui', line: 3, match: 'single click' },
+      { rule: 'kinloom/ui-input-neutral-ui', line: 3, match: 'one-click' },
+      { rule: 'kinloom/ui-input-neutral-ui', line: 3, match: 'one click' },
+      { rule: 'kinloom/ui-input-neutral-ui', line: 8, match: 'click' },
+      { rule: 'kinloom/ui-input-neutral-ui', line: 9, match: 'tap' },
+    ]);
+
+    // Existing Markdown developer docs may still reference standalone click/tap outside banned multi-word phrases
+    const developerDoc = [
+      '# Pointer Handling',
+      'Handlers respond to a single click, one-click shortcut, or tap event, plus double-tap zoom.',
+    ].join('\n');
+    expect(lintMarkdownProse(developerDoc, 'docs/developers/pointer.md')).toEqual([]);
   });
 
   it('honors MDX {/* vale off */} and {/* check-prose-disable */} comment regions', () => {
