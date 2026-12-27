@@ -1,11 +1,14 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
   type CommandParseSpec,
+  type CommandUsageSpec,
   formatCommandUsage,
   type OptionSpec,
   type ParsedCommandArgs,
+  type ParseOrHelpResult,
   parseCommandArgs,
 } from '../../runtime/args.js';
+import { emitStdout, type RecordCommandContext } from '../../runtime/types.js';
 import { MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS, MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS } from './bridge.js';
 import {
   FAMILYSEARCH_DEFAULT_DOWNLOAD_CONCURRENCY,
@@ -1085,6 +1088,31 @@ export function parseFamilySearchArgs(argv: readonly string[], spec: CommandPars
     }
     throw err;
   }
+}
+
+export function parseFamilySearchArgsOrHelp(
+  argv: readonly string[],
+  spec: CommandParseSpec,
+  usage: Omit<CommandUsageSpec, 'options'> & { readonly options?: readonly OptionSpec[] },
+  ctx: Pick<RecordCommandContext, 'io'>
+): ParseOrHelpResult {
+  const parsed = parseFamilySearchArgs(argv, spec);
+  if (parsed.helpRequested) {
+    return {
+      ok: false,
+      outcome: {
+        exitCode: 0,
+        bytesOut: emitStdout(
+          ctx.io,
+          formatCommandUsage({
+            ...usage,
+            options: usage.options ?? spec.options,
+          })
+        ),
+      },
+    };
+  }
+  return { ok: true, parsed };
 }
 
 export function renderFamilySearchRootHelp(): string {
