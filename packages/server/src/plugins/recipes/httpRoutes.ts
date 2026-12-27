@@ -274,8 +274,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
 
     const collectedIds = collected.map((r) => r.id);
     const willEmbedPhotoBytes =
-      requestInput.include_photos &&
-      (requestInput.format === 'epub' || (requestInput.format === 'pdf' && Boolean(runtime.compileTypstPdf)));
+      requestInput.include_photos && (requestInput.format === 'epub' || requestInput.format === 'pdf');
     const willIncludePhotoMetadata =
       requestInput.include_photos && (willEmbedPhotoBytes || requestInput.format === 'json');
 
@@ -289,6 +288,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
     ]);
 
     let totalPhotoBytes = 0;
+    let embeddedPhotosCount = 0;
     let skippedPhotosCount = 0;
     const embeddedPhotosByRecipeIndex: Array<CookbookExportPhotoAsset | undefined> = willEmbedPhotoBytes
       ? new Array(collected.length)
@@ -367,7 +367,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
                 height: photo.height,
                 caption: photo.caption,
               };
-              // EPUB and Typst cookbook emitters only embed the primary (first eligible) photo per recipe.
+              // EPUB and PDF cookbook emitters only embed the primary (first eligible) photo per recipe.
               return { asset, photo, skippedCount: localSkipped };
             }
             return { asset: null, photo: null, skippedCount: localSkipped };
@@ -394,6 +394,7 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
             continue;
           }
           totalPhotoBytes += result.asset.bytes.byteLength;
+          embeddedPhotosCount += 1;
           embeddedPhotosByRecipeIndex[entry.index] = result.asset;
         }
       }
@@ -478,6 +479,9 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
         status: 200,
         headers: {
           ...baseHeaders,
+          'x-kinloom-cookbook-engine': 'json',
+          'x-kinloom-cookbook-embedded-photos': '0',
+          'x-kinloom-cookbook-skipped-photos': String(doc.skippedPhotosCount),
           'content-type': 'application/json; charset=utf-8',
           'content-disposition': `attachment; filename="${filename}"`,
         },
@@ -491,6 +495,9 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
         status: 200,
         headers: {
           ...baseHeaders,
+          'x-kinloom-cookbook-engine': 'epub',
+          'x-kinloom-cookbook-embedded-photos': String(embeddedPhotosCount),
+          'x-kinloom-cookbook-skipped-photos': String(doc.skippedPhotosCount),
           'content-type': 'application/epub+zip',
           'content-disposition': `attachment; filename="${filename}"`,
         },
@@ -506,6 +513,9 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
       status: 200,
       headers: {
         ...baseHeaders,
+        'x-kinloom-cookbook-engine': pdfResult.engine,
+        'x-kinloom-cookbook-embedded-photos': String(pdfResult.embeddedPhotosCount),
+        'x-kinloom-cookbook-skipped-photos': String(pdfResult.skippedPhotosCount),
         'content-type': 'application/pdf',
         'content-disposition': `attachment; filename="${filename}"`,
       },

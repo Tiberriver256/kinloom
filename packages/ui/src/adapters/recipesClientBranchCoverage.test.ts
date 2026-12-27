@@ -248,6 +248,9 @@ describe('recipesClient behavioral branch coverage', () => {
             'content-disposition': 'attachment; filename="alder-table.pdf"',
             'x-kinloom-cookbook-recipe-count': '4',
             'x-kinloom-cookbook-truncated': 'true',
+            'x-kinloom-cookbook-engine': 'pure-ts-folio',
+            'x-kinloom-cookbook-embedded-photos': '3',
+            'x-kinloom-cookbook-skipped-photos': '1',
           },
         })
       )
@@ -285,6 +288,9 @@ describe('recipesClient behavioral branch coverage', () => {
     expect(pdfRes?.filename).toBe('alder-table.pdf');
     expect(pdfRes?.recipeCount).toBe(4);
     expect(pdfRes?.truncated).toBe(true);
+    expect(pdfRes?.engine).toBe('pure-ts-folio');
+    expect(pdfRes?.embeddedPhotosCount).toBe(3);
+    expect(pdfRes?.skippedPhotosCount).toBe(1);
 
     // Fallback filename and null recipeCount when headers omitted
     const jsonRes = await httpClient.exportCookbook?.({
