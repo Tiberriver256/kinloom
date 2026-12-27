@@ -5,8 +5,12 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
@@ -70,7 +74,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const EVOLS_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'scope',
     kind: 'string',
@@ -85,50 +89,16 @@ const EVOLS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SORT',
     help: 'Optional DSpace sort specification (e.g. dc.date.issued,DESC).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum items to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  pageOptionSpec(),
+  limitOptionSpec({ max: 50, help: 'Maximum items to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const DIGITAL_ARCHIVES_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum cards to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  queryOptionSpec(),
+  pageOptionSpec(),
+  limitOptionSpec({ max: 50, help: 'Maximum cards to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const EVOLS_SPEC: CommandParseSpec = { options: EVOLS_OPTIONS, allowPositionals: true };
@@ -394,21 +364,21 @@ export function parseHiDigitalArchivesHtml(
 }
 
 async function runHiEvols(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, EVOLS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom hi-archives evols [QUERY...] [--query Q] [--scope UUID] [--sort SPEC] [--page N] [--limit N] [--json]',
-          summary: 'Search UH Manoa eVols via its open DSpace 7 REST HAL+JSON API.',
-          options: EVOLS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    EVOLS_SPEC,
+    {
+      usage:
+        'kinloom hi-archives evols [QUERY...] [--query Q] [--scope UUID] [--sort SPEC] [--page N] [--limit N] [--json]',
+      summary: 'Search UH Manoa eVols via its open DSpace 7 REST HAL+JSON API.',
+      options: EVOLS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(
     parsed.positionals,
@@ -480,21 +450,20 @@ async function runHiDigitalArchives(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DIGITAL_ARCHIVES_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom hi-archives digital-archives [QUERY...] [--query Q] [--page N] [--limit N] [--json]',
-          summary: 'Search Digital Archives of Hawaii open HTML search catalog.',
-          options: DIGITAL_ARCHIVES_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    DIGITAL_ARCHIVES_SPEC,
+    {
+      usage: 'kinloom hi-archives digital-archives [QUERY...] [--query Q] [--page N] [--limit N] [--json]',
+      summary: 'Search Digital Archives of Hawaii open HTML search catalog.',
+      options: DIGITAL_ARCHIVES_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(
     parsed.positionals,

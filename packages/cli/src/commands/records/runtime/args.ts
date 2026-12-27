@@ -494,13 +494,13 @@ export function formatCommandUsage(spec: CommandUsageSpec): string {
 export interface OptionSpecOverrides {
   readonly key?: string;
   readonly flags?: readonly [string, ...string[]];
-  readonly choices?: readonly string[];
-  readonly min?: number;
-  readonly max?: number;
-  readonly default?: string | boolean | number | readonly string[];
-  readonly required?: boolean;
-  readonly metavar?: string;
-  readonly help?: string;
+  readonly choices?: readonly string[] | undefined;
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+  readonly default?: string | boolean | number | readonly string[] | undefined;
+  readonly required?: boolean | undefined;
+  readonly metavar?: string | undefined;
+  readonly help?: string | undefined;
 }
 
 export interface YearOptionSpecOverrides extends OptionSpecOverrides {
@@ -514,9 +514,33 @@ function mergeOptionSpec(
   if (!overrides) {
     return base;
   }
+  const pick = <T>(
+    prop: keyof OptionSpecOverrides,
+    baseVal: T | undefined,
+    overrideVal: T | undefined
+  ): T | undefined => (prop in overrides ? overrideVal : baseVal);
+
+  const choices = pick('choices', base.choices, overrides.choices);
+  const min = pick('min', base.min, overrides.min);
+  const max = pick('max', base.max, overrides.max);
+  const defaultValue = pick('default', base.default, overrides.default);
+  const required = pick('required', base.required, overrides.required);
+  const metavar = pick('metavar', base.metavar, overrides.metavar);
+  const help = pick('help', base.help, overrides.help);
+
   return {
-    ...base,
-    ...overrides,
+    key: overrides.key ?? base.key,
+    kind: overrides.kind ?? base.kind,
+    flags: overrides.flags ?? base.flags,
+    ...(base.negatable !== undefined ? { negatable: base.negatable } : {}),
+    ...(base.multiple !== undefined ? { multiple: base.multiple } : {}),
+    ...(choices !== undefined ? { choices } : {}),
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...(defaultValue !== undefined ? { default: defaultValue } : {}),
+    ...(required !== undefined ? { required } : {}),
+    ...(metavar !== undefined ? { metavar } : {}),
+    ...(help !== undefined ? { help } : {}),
   };
 }
 
@@ -623,25 +647,29 @@ export type ParseOrHelpResult =
   | { readonly ok: true; readonly parsed: ParsedCommandArgs }
   | { readonly ok: false; readonly outcome: RecordCommandOutcome };
 
+export type CommandHelpInput =
+  (Omit<CommandUsageSpec, 'options'> & { readonly options?: readonly OptionSpec[] }) | (() => string);
+
 export function parseCommandArgsOrHelp(
   argv: readonly string[],
   spec: CommandParseSpec,
-  usage: Omit<CommandUsageSpec, 'options'> & { readonly options?: readonly OptionSpec[] },
+  usage: CommandHelpInput,
   ctx: Pick<RecordCommandContext, 'io'>
 ): ParseOrHelpResult {
   const parsed = parseCommandArgs(argv, spec);
   if (parsed.helpRequested) {
+    const helpText =
+      typeof usage === 'function'
+        ? usage()
+        : formatCommandUsage({
+            ...usage,
+            options: usage.options ?? spec.options,
+          });
     return {
       ok: false,
       outcome: {
         exitCode: 0,
-        bytesOut: emitStdout(
-          ctx.io,
-          formatCommandUsage({
-            ...usage,
-            options: usage.options ?? spec.options,
-          })
-        ),
+        bytesOut: emitStdout(ctx.io, helpText),
       },
     };
   }
