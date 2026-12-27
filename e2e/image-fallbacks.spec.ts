@@ -57,6 +57,55 @@ async function stubExternalAssets(page: Page): Promise<void> {
   );
 }
 
+async function expandAllDirectoryGroups(page: Page): Promise<void> {
+  const expandAllBtn = page.locator('.index-directory-toggle-all');
+  await expect(expandAllBtn).toBeVisible();
+  await expandAllBtn.click();
+
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const groups = [...document.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
+        return groups.length > 0 && groups.every((group) => group.open);
+      })
+    )
+    .toBe(true);
+
+  // Wait for the 220ms ::details-content block-size transitions to finish before measuring image geometry.
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => {
+        resolve();
+      });
+    });
+    const finiteAnimations = document
+      .getAnimations()
+      .filter((animation) => Number.isFinite(animation.effect?.getTiming().iterations ?? 1));
+    await Promise.allSettled(finiteAnimations.map((animation) => animation.finished));
+  });
+
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const groups = [
+          ...document.querySelectorAll<HTMLDetailsElement>('details[data-directory-group][open]'),
+        ];
+        return (
+          groups.length > 0 &&
+          groups.every((group) => {
+            const summary = group.querySelector<HTMLElement>('summary');
+            const body = group.querySelector<HTMLElement>('.index-group-body');
+            if (!summary || !body) {
+              return true;
+            }
+            return group.clientHeight >= summary.offsetHeight + body.offsetHeight - 1;
+          })
+        );
+      })
+    )
+    .toBe(true);
+}
+
 async function scrollAndWaitForImages(page: Page): Promise<{ total: number; broken: string[] }> {
   return page.evaluate(async (deadlineMs: number) => {
     const waitFrame = (): Promise<void> =>
@@ -67,68 +116,77 @@ async function scrollAndWaitForImages(page: Page): Promise<{ total: number; brok
       });
 
     const isInViewport = (rect: DOMRect): boolean =>
-      rect.bottom >= 0 && rect.top <= window.innerHeight && rect.right >= 0 && rect.left <= window.innerWidth;
+      rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth;
+
+    const deadline = performance.now() + deadlineMs;
+
+    const waitForSettle = (img: HTMLImageElement): Promise<void> => {
+      if (!img.isConnected || img.complete) {
+        return Promise.resolve();
+      }
+      const remaining = Math.max(0, deadline - performance.now());
+      if (remaining === 0) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = (): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          window.clearTimeout(timer);
+          img.removeEventListener('load', finish);
+          img.removeEventListener('error', finish);
+          resolve();
+        };
+        const timer = window.setTimeout(finish, remaining);
+        img.addEventListener('load', finish, { once: true });
+        img.addEventListener('error', finish, { once: true });
+        if (img.complete) {
+          finish();
+        }
+      });
+    };
 
     const initialImgs = [...document.querySelectorAll<HTMLImageElement>('img')];
 
-    // Bring unloaded lazy images into view with a frame yield so Chromium's lazy-load observer starts all fetches before we await them in parallel.
+    // Keep each viewport band in view until its lazy images settle so Chromium's IntersectionObserver starts every fetch.
     for (const img of initialImgs) {
       if (!img.isConnected || img.complete) {
         continue;
       }
       if (!isInViewport(img.getBoundingClientRect())) {
         img.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
-        await waitFrame();
       }
+      const inViewBatch = initialImgs.filter(
+        (candidate) =>
+          candidate.isConnected &&
+          !candidate.complete &&
+          (candidate === img || isInViewport(candidate.getBoundingClientRect()))
+      );
+      await Promise.all(inViewBatch.map((candidate) => waitForSettle(candidate)));
     }
 
-    const deadline = performance.now() + deadlineMs;
     await Promise.all(
       initialImgs.map(async (img) => {
-        if (!img.isConnected) {
+        if (!img.isConnected || !img.complete || img.naturalWidth === 0 || typeof img.decode !== 'function') {
           return;
         }
-        if (!img.complete) {
-          await new Promise<void>((resolve) => {
-            const remaining = Math.max(0, deadline - performance.now());
-            if (remaining === 0) {
-              resolve();
-              return;
-            }
-            let settled = false;
-            const finish = (): void => {
-              if (settled) {
-                return;
-              }
-              settled = true;
-              window.clearTimeout(timer);
-              img.removeEventListener('load', finish);
-              img.removeEventListener('error', finish);
-              resolve();
-            };
-            const timer = window.setTimeout(finish, remaining);
-            img.addEventListener('load', finish, { once: true });
-            img.addEventListener('error', finish, { once: true });
-            if (img.complete) {
-              finish();
-            }
-          });
+        const remaining = Math.max(0, deadline - performance.now());
+        if (remaining === 0) {
+          return;
         }
-        if (img.isConnected && img.complete && img.naturalWidth > 0 && typeof img.decode === 'function') {
-          const remaining = Math.max(0, deadline - performance.now());
-          if (remaining > 0) {
-            let decodeTimer = 0;
-            try {
-              await Promise.race([
-                img.decode().catch(() => undefined),
-                new Promise<void>((resolve) => {
-                  decodeTimer = window.setTimeout(resolve, remaining);
-                }),
-              ]);
-            } finally {
-              window.clearTimeout(decodeTimer);
-            }
-          }
+        let decodeTimer = 0;
+        try {
+          await Promise.race([
+            img.decode().catch(() => undefined),
+            new Promise<void>((resolve) => {
+              decodeTimer = window.setTimeout(resolve, remaining);
+            }),
+          ]);
+        } finally {
+          window.clearTimeout(decodeTimer);
         }
       })
     );
@@ -148,9 +206,7 @@ async function scrollAndWaitForImages(page: Page): Promise<{ total: number; brok
 async function auditRouteImages(page: Page, routePath: string): Promise<void> {
   await page.goto(routePath, { waitUntil: 'domcontentloaded' });
   if (routePath === '/') {
-    const expandAllBtn = page.locator('.index-directory-toggle-all');
-    await expect(expandAllBtn).toBeVisible();
-    await expandAllBtn.click();
+    await expandAllDirectoryGroups(page);
   }
   await expect(page.locator('main img').first()).toBeAttached();
   const imgAudit = await scrollAndWaitForImages(page);
@@ -221,7 +277,7 @@ test('404 portrait and place photo responses degrade gracefully to archival mono
   );
 
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.locator('.index-directory-toggle-all').click();
+  await expandAllDirectoryGroups(page);
   await expect(page.locator('[data-portrait-status="error"]').first()).toBeVisible();
   const indexAudit = await scrollAndWaitForImages(page);
   expect(indexAudit.broken).toEqual([]);
