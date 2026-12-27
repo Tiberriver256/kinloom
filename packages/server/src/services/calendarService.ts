@@ -25,14 +25,14 @@ import {
   extractCollectionsFromEntityRows,
   type KinloomSiteConfig,
   type NonKinshipEntityType,
-  type RevisionId,
   type RevisionLogStore,
   serializeMilestonesToIcs,
 } from '@kinloom/core';
-import { matchesIfNoneMatch } from '../crypto.js';
-import { KinloomHttpError } from '../errors.js';
 import { signCalendarToken, verifyCalendarToken } from './calendarToken.js';
 import {
+  assertFeedReadAccess,
+  type ConditionalFeedResult,
+  checkFeedNotModified,
   createFeedRevisionCache,
   createFeedTokenErrors,
   createFeedTokenLifecycle,
@@ -52,20 +52,7 @@ export interface CalendarServiceDeps {
   readonly mode: 'public' | 'private';
 }
 
-export type CalendarFeedResult =
-  | {
-      readonly status: 'not_modified';
-      readonly etag: string;
-      readonly headRevisionId: RevisionId;
-      readonly isPrivateCache: boolean;
-    }
-  | {
-      readonly status: 'ok';
-      readonly etag: string;
-      readonly headRevisionId: RevisionId;
-      readonly body: string;
-      readonly isPrivateCache: boolean;
-    };
+export type CalendarFeedResult = ConditionalFeedResult;
 
 const VALID_CATEGORY_SET = new Set<string>(CALENDAR_MILESTONE_CATEGORIES);
 const CALENDAR_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'event'];
@@ -172,21 +159,15 @@ export class CalendarService {
     readonly categoriesParam: string | null;
     readonly ifNoneMatch: string | null;
   }): Promise<CalendarFeedResult> {
-    let isAuthenticatedUser = params.authenticatedUserEmail !== null;
-
-    if (params.token !== null && params.token.trim().length > 0) {
-      await this.verifyFeedToken({
-        token: params.token,
-        expectedOrigin: params.origin,
-      });
-      isAuthenticatedUser = true;
-    } else if (this.mode === 'private' && !isAuthenticatedUser) {
-      throw new KinloomHttpError(
-        401,
-        'UNAUTHORIZED',
-        'Authentication or a valid calendar feed token is required for private archive calendars.'
-      );
-    }
+    const { isPrivateCache } = await assertFeedReadAccess({
+      mode: this.mode,
+      origin: params.origin,
+      token: params.token,
+      authenticatedUserEmail: params.authenticatedUserEmail,
+      feedLabel: 'calendar',
+      resourceLabel: 'calendars',
+      verifyToken: (input) => this.verifyFeedToken(input),
+    });
 
     const categories = parseRequestedCalendarCategories(params.categoriesParam);
     const referenceYear = resolveFeedReferenceYear(this.siteConfig, this.clock);
@@ -194,15 +175,15 @@ export class CalendarService {
     const headRevisionId = await this.repository.getHeadRevisionId();
     const catsKey = [...categories].toSorted().join('.');
     const etag = `W/"cal-v2-r${headRevisionId}-${this.mode}-${catsKey}-${referenceYear}"`;
-    const isPrivateCache = this.mode === 'private' || isAuthenticatedUser;
 
-    if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
-      return {
-        status: 'not_modified',
-        etag,
-        headRevisionId,
-        isPrivateCache,
-      };
+    const notModified = checkFeedNotModified({
+      ifNoneMatch: params.ifNoneMatch,
+      etag,
+      headRevisionId,
+      isPrivateCache,
+    });
+    if (notModified) {
+      return notModified;
     }
 
     const cached = await this.milestoneCache.load(headRevisionId, referenceYear);
