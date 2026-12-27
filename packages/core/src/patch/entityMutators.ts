@@ -336,7 +336,7 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
 
 function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutation): void {
   const { entity_id, after_json } = mutation;
-  const { living } = state.ensurePeopleIndex();
+  const { idxById: peopleIdxById, living } = state.ensurePeopleIndex();
   const evIdxMap = state.ensureEventsIndex();
   const existingIdx = evIdxMap.get(entity_id);
   const prevEvent = existingIdx !== undefined ? (state.events[existingIdx] ?? null) : null;
@@ -349,6 +349,10 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
           state.affectedSpanPersonIds.add(pt.person_id);
         }
       }
+      if (prevEvent.participants.length > 0 && state.canWarmBaseEventsByPersonId()) {
+        state.ensureEventsByPersonId();
+      }
+      state.syncEventInPersonIndex(prevEvent, null, false);
     }
     if (existingIdx !== undefined) {
       state.ensureEventsIndex(true).delete(entity_id);
@@ -380,6 +384,10 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
           state.affectedSpanPersonIds.add(pt.person_id);
         }
       }
+      if (prevEvent.participants.length > 0 && state.canWarmBaseEventsByPersonId()) {
+        state.ensureEventsByPersonId();
+      }
+      state.syncEventInPersonIndex(prevEvent, null, false);
     }
     if (existingIdx !== undefined) {
       state.ensureEventsIndex(true).delete(entity_id);
@@ -395,14 +403,27 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
     ? participantsHaveSamePersonIds(prevEvent.participants, redacted.participants)
     : false;
   const sortOrderChanged = prevEvent ? compareArchiveEvents(prevEvent, redacted) !== 0 : true;
-  if (!prevEvent || !sameParticipants || prevEvent.place_id !== redacted.place_id || sortOrderChanged) {
+  let needsPersonEventsIndex = false;
+  if (!prevEvent || !sameParticipants || prevEvent.place_id !== redacted.place_id) {
     if (prevEvent) {
       for (const pt of prevEvent.participants) {
         state.affectedEventCountPersonIds.add(pt.person_id);
+        needsPersonEventsIndex = true;
       }
     }
     for (const pt of redacted.participants) {
       state.affectedEventCountPersonIds.add(pt.person_id);
+      needsPersonEventsIndex = true;
+    }
+  } else if (sortOrderChanged && redacted.place_id) {
+    for (const pt of redacted.participants) {
+      const pIdx = peopleIdxById.get(pt.person_id);
+      const person = pIdx !== undefined ? state.people[pIdx] : undefined;
+      if (person && person.event_count <= 1) {
+        continue;
+      }
+      state.affectedEventCountPersonIds.add(pt.person_id);
+      needsPersonEventsIndex = true;
     }
   }
 
@@ -422,14 +443,21 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
     if (prevEvent && prevEvent.event_kind === 'residence_anchor') {
       for (const pt of prevEvent.participants) {
         state.affectedSpanPersonIds.add(pt.person_id);
+        needsPersonEventsIndex = true;
       }
     }
     if (redacted.event_kind === 'residence_anchor') {
       for (const pt of redacted.participants) {
         state.affectedSpanPersonIds.add(pt.person_id);
+        needsPersonEventsIndex = true;
       }
     }
   }
+
+  if (needsPersonEventsIndex && state.canWarmBaseEventsByPersonId()) {
+    state.ensureEventsByPersonId();
+  }
+  state.syncEventInPersonIndex(prevEvent, redacted, sortOrderChanged);
 
   if (!redacted.photo_url) {
     if (!prevEvent || state.mediaMutated || prevEvent.photo_url) {
