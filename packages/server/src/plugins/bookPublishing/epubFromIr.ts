@@ -763,36 +763,79 @@ function buildEpubZip(
   return assembleZipFromPreparedEntries(prepared);
 }
 
+const DEFAULT_ZIP_DEFLATE_CONCURRENCY = 8;
+const DEFAULT_SVG_RASTERIZE_CONCURRENCY = 4;
+
+/**
+ * Maps `items` through an async `worker` using a per-invocation bounded worker pool,
+ * preserving input order and stopping new item claims if any worker rejects.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  if (items.length === 1) {
+    return [await worker(items[0] as T, 0)];
+  }
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  const out = new Array<R>(items.length);
+  let nextIndex = 0;
+  let failed = false;
+
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (!failed && nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      try {
+        out[current] = await worker(items[current] as T, current);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+    }
+  });
+  await Promise.all(runners);
+  return out;
+}
+
 async function buildEpubZipAsync(
   entries: readonly ZipEntry[],
   deflateRawAsync?: ((uncompressed: Uint8Array) => Promise<Uint8Array | null>) | undefined,
-  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined
+  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined,
+  concurrency = DEFAULT_ZIP_DEFLATE_CONCURRENCY
 ): Promise<Uint8Array> {
-  const prepared: PreparedZipEntry[] = [];
-  for (const entry of entries) {
-    const nameBytes = UTF8_ENCODER.encode(entry.name);
-    const uncompressed = entry.data;
-    const crc = crc32(uncompressed);
+  const prepared = await mapWithConcurrency(
+    entries,
+    concurrency,
+    async (entry): Promise<PreparedZipEntry> => {
+      const nameBytes = UTF8_ENCODER.encode(entry.name);
+      const uncompressed = entry.data;
+      const crc = crc32(uncompressed);
 
-    let method = 0;
-    let payload = uncompressed;
-    if (!entry.storeOnly && uncompressed.byteLength > 64) {
-      let compressed: Uint8Array | null = null;
-      if (deflateRawAsync) {
-        compressed = await deflateRawAsync(uncompressed);
-      } else {
-        compressed = await compressWithWebStream(uncompressed, 'deflate-raw');
-        if (!compressed && deflateRaw) {
-          compressed = deflateRaw(uncompressed);
+      let method = 0;
+      let payload = uncompressed;
+      if (!entry.storeOnly && uncompressed.byteLength > 64) {
+        let compressed: Uint8Array | null = null;
+        if (deflateRawAsync) {
+          compressed = await deflateRawAsync(uncompressed);
+        } else {
+          compressed = await compressWithWebStream(uncompressed, 'deflate-raw');
+          if (!compressed && deflateRaw) {
+            compressed = deflateRaw(uncompressed);
+          }
+        }
+        if (compressed && compressed.byteLength < uncompressed.byteLength) {
+          method = 8;
+          payload = compressed;
         }
       }
-      if (compressed && compressed.byteLength < uncompressed.byteLength) {
-        method = 8;
-        payload = compressed;
-      }
+      return { nameBytes, uncompressed, payload, method, crc };
     }
-    prepared.push({ nameBytes, uncompressed, payload, method, crc });
-  }
+  );
   return assembleZipFromPreparedEntries(prepared);
 }
 
@@ -1454,9 +1497,9 @@ function buildCrestSvg(): string {
 
 async function preRasterizeSvgPlatesAsync(
   ir: BookIntermediateRepresentation,
-  rasterize: EpubSvgPlateRasterizer
+  rasterize: EpubSvgPlateRasterizer,
+  concurrency = DEFAULT_SVG_RASTERIZE_CONCURRENCY
 ): Promise<Map<string, EpubResolvedMediaAsset>> {
-  const rasterized = new Map<string, EpubResolvedMediaAsset>();
   const plates: Array<{ readonly slug: string; readonly svg: string }> = [
     { slug: 'kinloom-crest', svg: normalizeSvgForEpub(buildCrestSvg(), 'Kinloom Archival Press Crest') },
   ];
@@ -1482,12 +1525,18 @@ async function preRasterizeSvgPlatesAsync(
     });
   }
 
-  for (const item of plates) {
+  const results = await mapWithConcurrency(plates, concurrency, async (item) => {
     const { widthPx, heightPx } = resolveRasterPlateTargetSize(item.svg);
     const out = await rasterize(item.svg, widthPx, heightPx);
-    const normalized = normalizeRasterizedPlateResult(out);
-    if (normalized) {
-      rasterized.set(item.slug, normalized);
+    return normalizeRasterizedPlateResult(out);
+  });
+
+  const rasterized = new Map<string, EpubResolvedMediaAsset>();
+  for (let i = 0; i < plates.length; i += 1) {
+    const plate = plates[i];
+    const normalized = results[i];
+    if (plate && normalized) {
+      rasterized.set(plate.slug, normalized);
     }
   }
   return rasterized;

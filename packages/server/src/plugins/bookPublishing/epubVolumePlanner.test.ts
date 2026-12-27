@@ -1630,4 +1630,133 @@ describe('epubVolumePlanner: byte-budgeted multi-volume EPUB planning & emission
     expect(ratio).toBeLessThan(10);
     expect(largeRun.medianMs).toBeLessThan(500);
   });
+
+  it('emitMultiVolumeEpubSetAsync bounds volume concurrency at 2, keeps deterministic volume/warning/zip order, and propagates errors', async () => {
+    const webpBytes = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+    ]);
+    const mediaMap: Record<string, { readonly bytes: Uint8Array; readonly mediaType: string }> = {};
+    const syntheticSizes: Record<string, number> = {};
+
+    // Build 3 chapters with distinct portraits + one WebP exhibit each so every volume emits a distinct warning
+    const chapters: BookIrChapter[] = [0, 1, 2].map((chapIdx) => {
+      const people: BookIrPersonDossier[] = [0, 1].map((pIdx) => {
+        const id = `p-v${chapIdx + 1}-${pIdx + 1}`;
+        const portraitFile = `/media/v${chapIdx + 1}-p${pIdx + 1}.jpg`;
+        const webpFile = `/media/v${chapIdx + 1}-p${pIdx + 1}-skip.webp`;
+        mediaMap[portraitFile] = {
+          bytes: makeFakeJpeg(chapIdx * 10 + pIdx + 1, 512),
+          mediaType: 'image/jpeg',
+        };
+        mediaMap[webpFile] = { bytes: webpBytes, mediaType: 'image/webp' };
+        syntheticSizes[portraitFile] = 16 * 1024 * 1024;
+        syntheticSizes[webpFile] = 1024;
+        return makeDossier({
+          id,
+          name: `Sidney Alder V${chapIdx + 1}P${pIdx + 1}`,
+          birthYear: 1840 + chapIdx * 20 + pIdx * 5,
+          deathYear: 1910 + chapIdx * 20 + pIdx * 5,
+          registerNumber: `${chapIdx * 2 + pIdx + 1}`,
+          portraitFile,
+          exhibitFiles: [webpFile],
+        });
+      });
+      return {
+        id: `ch-mv-${chapIdx + 1}`,
+        number: chapIdx + 1,
+        title: `Generation ${chapIdx + 1}`,
+        people,
+      };
+    });
+
+    const ir = makeBookIr([{ volumeNumber: 1, chapters }]);
+    const syncDeflate = (raw: Uint8Array): Uint8Array => new Uint8Array(zlib.deflateRawSync(raw));
+    const resolveMediaAsset = (file: string) => mediaMap[file] ?? null;
+
+    const baselineSync = emitMultiVolumeEpubSet(ir, {
+      mediaBytesByFile: syntheticSizes,
+      maxBytes: EPUB_DEFAULT_MAX_BYTES,
+      resolveMediaAsset,
+      deflateRaw: syncDeflate,
+    });
+    expect(baselineSync.plan.totalVolumes).toBe(3);
+    expect(baselineSync.warnings.length).toBeGreaterThanOrEqual(3);
+
+    // Control volume resolution order via coverImageForVolume (vol 2 completes before vol 1, then vol 3)
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const claimedVolumes: number[] = [];
+    const deferredByVol = new Map<number, () => void>();
+
+    const asyncPromise = emitMultiVolumeEpubSetAsync(ir, {
+      mediaBytesByFile: syntheticSizes,
+      maxBytes: EPUB_DEFAULT_MAX_BYTES,
+      resolveMediaAsset,
+      deflateRawAsync: async (raw) => syncDeflate(raw),
+      coverImageForVolume: (volumeNumber) => {
+        claimedVolumes.push(volumeNumber);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        return new Promise<undefined>((resolve) => {
+          deferredByVol.set(volumeNumber, () => {
+            inFlight -= 1;
+            resolve(undefined);
+          });
+        });
+      },
+    });
+
+    // First wave must claim exactly 2 volumes (concurrency limit = 2)
+    await Promise.resolve();
+    expect(claimedVolumes).toEqual([1, 2]);
+    expect(maxInFlight).toBe(2);
+
+    // Release volume 2 FIRST so it finishes ahead of volume 1 and triggers volume 3
+    deferredByVol.get(2)?.();
+    for (let spin = 0; spin < 50 && !deferredByVol.has(3); spin += 1) {
+      await Promise.resolve();
+    }
+    expect(claimedVolumes).toEqual([1, 2, 3]);
+    expect(maxInFlight).toBe(2);
+
+    // Release volume 3 before volume 1
+    deferredByVol.get(3)?.();
+    await Promise.resolve();
+    deferredByVol.get(1)?.();
+
+    const asyncResult = await asyncPromise;
+    expect(maxInFlight).toBe(2);
+    expect(asyncResult.volumes).toHaveLength(3);
+    expect(asyncResult.warnings).toEqual(baselineSync.warnings);
+    expect(asyncResult.volumes.map((v) => v.volumeNumber)).toEqual([1, 2, 3]);
+    for (let i = 0; i < 3; i += 1) {
+      expect(asyncResult.volumes[i]?.bytes).toEqual(baselineSync.volumes[i]?.bytes);
+    }
+    expect(asyncResult.bundleZip?.entryNames).toEqual(baselineSync.bundleZip?.entryNames);
+    expect(asyncResult.bundleZip?.bytes).toEqual(baselineSync.bundleZip?.bytes);
+
+    // Error propagation: failing volume 1 stops volume 3 from being claimed
+    const errClaimed: number[] = [];
+    const errDeferreds: Array<{ readonly resolve: () => void; readonly reject: (e: Error) => void }> = [];
+    const failingPromise = emitMultiVolumeEpubSetAsync(ir, {
+      mediaBytesByFile: syntheticSizes,
+      maxBytes: EPUB_DEFAULT_MAX_BYTES,
+      resolveMediaAsset,
+      deflateRawAsync: async (raw) => syncDeflate(raw),
+      coverImageForVolume: (volumeNumber) => {
+        errClaimed.push(volumeNumber);
+        return new Promise<undefined>((resolve, reject) => {
+          errDeferreds.push({ resolve: () => resolve(undefined), reject });
+        });
+      },
+    });
+
+    await Promise.resolve();
+    expect(errClaimed).toEqual([1, 2]);
+    errDeferreds[0]?.reject(new Error('volume cover failed'));
+    errDeferreds[1]?.resolve();
+
+    await expect(failingPromise).rejects.toThrow('volume cover failed');
+    expect(errClaimed).toEqual([1, 2]);
+  });
 });
