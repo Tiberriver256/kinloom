@@ -7,6 +7,7 @@ import {
   type RecipesClient,
   type UiCookbookExportRequest,
 } from '../../adapters/recipesClient.js';
+import { PENDING_OBJECT_URL_REVOCATIONS_KEY } from '../../browser/download.js';
 import type { UiRecipeDetail } from '../../lib/recipes/schemas.js';
 import { CookbookBuilderModal } from './CookbookBuilderModal.js';
 import { RecipesPluginProvider } from './RecipesContext.js';
@@ -176,10 +177,15 @@ describe('CookbookBuilderModal', () => {
         })
       );
       expect(activeContainer.textContent).not.toContain('Include as “Family Kitchen” chapter in Family Book');
-      // Safari/WebKit requires deferred revocation instead of synchronous URL.revokeObjectURL
+      // Safari/WebKit requires deferred revocation tracked in PENDING_OBJECT_URL_REVOCATIONS_KEY
+      const pendingRevocations = (
+        globalThis as typeof globalThis & { [PENDING_OBJECT_URL_REVOCATIONS_KEY]?: Set<number> }
+      )[PENDING_OBJECT_URL_REVOCATIONS_KEY];
+      expect(pendingRevocations?.size).toBeGreaterThanOrEqual(1);
       expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
       vi.advanceTimersByTime(1000);
       expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-cookbook');
+      expect(pendingRevocations?.size).toBe(0);
     } finally {
       vi.useRealTimers();
     }

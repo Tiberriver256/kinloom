@@ -218,11 +218,11 @@ export function buildBookPublishingSettingsSchema(
           },
           {
             key: 'include_heirloom_recipes',
-            label: 'Include Family Kitchen Recipe Chapter',
+            label: 'Include Family Kitchen Recipe Chapter (EPUB)',
             type: 'boolean',
             defaultValue: initial.includeHeirloomRecipes,
             helpText:
-              'When enabled and Family Recipe Sharing is active, appends a privacy-checked "Family Kitchen" heirloom recipe chapter to compiled Family Books.',
+              'When enabled and Family Recipe Sharing is active, appends a privacy-checked "Family Kitchen" heirloom recipe chapter to compiled EPUB Family Books.',
           },
         ],
       },
