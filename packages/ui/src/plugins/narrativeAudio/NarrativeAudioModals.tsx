@@ -39,6 +39,7 @@ export const NarrativeAudioModals: React.FC<{
         open={true}
         onClose={onCloseShareModal}
         mode="page"
+        shareKind="episode"
         targetPath={shareRequest.targetPath}
         pageTitle={shareRequest.pageTitle}
         isLiving={shareRequest.isLiving}

@@ -1101,6 +1101,7 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       });
       await waitForCondition(() => document.querySelector('[data-testid="share-invite-modal"]') !== null);
       const marginModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(marginModal?.querySelector('h2')?.textContent).toBe('Share episode');
       expect(marginModal?.querySelector('[data-testid="share-audio-preview"]')).not.toBeNull();
       expect(
         marginModal?.querySelector<HTMLInputElement>('[data-testid="share-audio-timestamp-toggle"]')?.checked

@@ -130,6 +130,9 @@ export function resolveSharePageContext(
   if (/^\/books\/?$/.test(pathname)) {
     return { targetPath, pageTitle: 'Family Book', shareKind: 'book', isLiving: false };
   }
+  if (/^\/podcast\/?$/.test(pathname)) {
+    return { targetPath, pageTitle: 'Family Podcast', shareKind: 'podcast', isLiving: false };
+  }
   return { targetPath, isLiving: false };
 }
 

@@ -292,6 +292,7 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
       const copy = buildShareCopy({
         archiveTitle: siteConfig.site.title,
         mode: 'page',
+        kind: 'podcast',
         pageTitle: 'Family Podcast',
         isLiving: false,
         isPrivate: false,
@@ -343,6 +344,7 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
           onClose();
         }}
         mode="page"
+        shareKind="podcast"
         targetPath="/podcast"
         pageTitle="Family Podcast"
         isLiving={false}
