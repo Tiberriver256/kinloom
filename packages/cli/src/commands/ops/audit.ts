@@ -36,7 +36,7 @@ import { runIntegrateCommand } from './shared/integrateEngine/execute.js';
 import { collectLiveMediaCollisions, loadLiveMedia, readStagedMediaRefs } from './shared/mediaFiles.js';
 import { parseValidDeathEdtf } from './shared/stagedPackages.js';
 import { parseLooseYamlList } from './shared/yamlScanner.js';
-import { formatAuditHygieneWarningMessage } from './tree-hygiene.js';
+import { formatAuditHygieneWarningMessage } from './treeHygiene/diff.js';
 
 const SAFE_PERSON_ID_RE = /^[a-zA-Z0-9_-]+$/;
 

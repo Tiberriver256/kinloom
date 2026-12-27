@@ -19,7 +19,6 @@ import {
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
 import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
-import { BOOK_PUBLISHING_PLUGIN_ID, createBookPublishingServerPlugin } from '../bookPublishing.js';
 import { loadArchiveBundleForBook } from './archiveReadiness.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
@@ -43,7 +42,9 @@ import {
 } from './backendControlPlane.js';
 import { BOOK_PUBLISHING_DATABASE_NAMESPACE, BOOK_PUBLISHING_PLUGIN_MIGRATIONS } from './jobsStore.js';
 import { validateContainerEndpointUrlSetting } from './pluginSettings.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
 import { InMemoryBookPublishingStateStore, SqlBookPublishingStateStore } from './stateStore.js';
+import { BOOK_PUBLISHING_PLUGIN_ID } from './types.js';
 
 const SESSION_SECRET = 'test-book-control-plane-secret-at-least-32-chars!!';
 const CI_TOKEN = 'ci-secret-token-for-book-builds-12345';

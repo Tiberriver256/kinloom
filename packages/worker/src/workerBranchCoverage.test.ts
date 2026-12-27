@@ -5,7 +5,13 @@ import {
   compileArchive,
   type RevisionRecord,
 } from '@kinloom/core';
-import { FixedClock, KinloomHttpError } from '@kinloom/server';
+import {
+  buildPronunciationPrompt,
+  FixedClock,
+  GeminiPronunciationAudioGenerator,
+  KinloomHttpError,
+  wrapPcmAsWav,
+} from '@kinloom/server';
 import { createSyntheticSiteConfig } from '@kinloom/server/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { createCloudflareAssetHandler } from './adapters/cloudflareAssets.js';
@@ -18,11 +24,6 @@ import { D1AccessAndTalkStore } from './adapters/d1/accessAndTalkStore.js';
 import { D1EntityReadStore } from './adapters/d1/entityReadStore.js';
 import { isSqliteConstraintError, prepareD1Statement } from './adapters/d1/sqlHelpers.js';
 import { D1PronunciationLexiconStore } from './adapters/d1PronunciationLexiconStore.js';
-import {
-  buildPronunciationPrompt,
-  GeminiPronunciationAudioGenerator,
-  wrapPcmAsWav,
-} from './adapters/geminiPronunciationGenerator.js';
 import { computeSiteConfigHash, R2IncrementalPatchBundleCache } from './adapters/r2BundleCache.js';
 import { R2MediaStore } from './adapters/r2MediaStore.js';
 import type {

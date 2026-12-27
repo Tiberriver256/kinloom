@@ -57,19 +57,23 @@ import {
   signLuluWebhookHmacHex,
   verifyLuluWebhookHmac,
 } from './bookPublishing/publishers.js';
-import type { BookPhysicalSpec, BookShippingAddress, PdfRendererPort } from './bookPublishing/types.js';
+import {
+  BOOK_PUBLISHING_MEDIA_ROUTE,
+  createBookPublishingServerPlugin,
+} from './bookPublishing/serverPlugin.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
   BOOK_PUBLISHING_COMPILE_ROUTE,
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
-  BOOK_PUBLISHING_MEDIA_ROUTE,
   BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
-  createBookPublishingServerPlugin,
-} from './bookPublishing.js';
+  type BookPhysicalSpec,
+  type BookShippingAddress,
+  type PdfRendererPort,
+} from './bookPublishing/types.js';
 
 const SESSION_SECRET = 'test-book-publishing-secret-at-least-32-chars!!';
 

@@ -9,7 +9,7 @@ import {
   GeminiPronunciationAudioGenerator,
   resolveChirp3HdVoiceName,
   wrapPcmAsWav,
-} from './geminiPronunciationGenerator.js';
+} from '../index.js';
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';

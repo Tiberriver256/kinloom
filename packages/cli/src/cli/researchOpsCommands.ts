@@ -135,7 +135,7 @@ export async function runIntegrate(rest: readonly string[], ctx: CliDispatchCont
     }
     const personId = resolved.personId;
     const [{ runIntegrateCommand }, { measureCommand }] = await Promise.all([
-      import('../commands/ops/integrate.js'),
+      import('../commands/ops/shared/integrateEngine/execute.js'),
       import('../commands/ops/telemetry.js'),
     ]);
     const result = await measureCommand(
