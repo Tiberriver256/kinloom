@@ -63,6 +63,44 @@ const SHORT_HEX_HASH_PATTERN = /^[0-9a-f]{16}$/;
 const SHA256_HEX_64_PATTERN = /^[0-9a-f]{64}$/i;
 const MAX_SINGLE_ARTIFACT_UPLOAD_BYTES = 45 * 1024 * 1024;
 const MAX_MULTIPART_PART_BYTES = 30 * 1024 * 1024;
+const BOOK_PUBLISH_R2_CONCURRENCY = 6;
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+  let nextIndex = 0;
+  let hasError = false;
+  let firstError: unknown = null;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (!hasError && nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      const item = items[current];
+      if (item === undefined) {
+        continue;
+      }
+      try {
+        await worker(item, current);
+      } catch (err) {
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+        break;
+      }
+    }
+  });
+  await Promise.all(runners);
+  if (hasError) {
+    throw firstError;
+  }
+}
 
 const CI_MEDIA_EXT_TO_MIME: Readonly<Record<string, string>> = {
   jpg: 'image/jpeg',
@@ -991,8 +1029,10 @@ export function createBookBackendControlPlaneRoutes(
 
         const nowIso = serverPorts.clock.nowIso();
 
-        const storedEntries: BookPublishedArtifactEntry[] = [];
-        for (const item of payload.artifacts) {
+        const storedEntrySlots: Array<BookPublishedArtifactEntry | undefined> = new Array(
+          payload.artifacts.length
+        );
+        await runWithConcurrency(payload.artifacts, BOOK_PUBLISH_R2_CONCURRENCY, async (item, index) => {
           const r2Key = buildSafeBookArtifactKey(payload.contentHash, item.filename);
           let byteLength: number;
           let sha256Label: string;
@@ -1029,7 +1069,7 @@ export function createBookBackendControlPlaneRoutes(
             sha256Label = `sha256:${digestHex}`;
           }
 
-          storedEntries.push({
+          storedEntrySlots[index] = {
             artifactId: item.artifactId,
             format: item.format,
             kind: item.kind,
@@ -1048,7 +1088,14 @@ export function createBookBackendControlPlaneRoutes(
             byteLength,
             sha256: sha256Label,
             r2Key,
-          });
+          };
+        });
+
+        const storedEntries: BookPublishedArtifactEntry[] = [];
+        for (const entry of storedEntrySlots) {
+          if (entry !== undefined) {
+            storedEntries.push(entry);
+          }
         }
 
         const epubEntries = storedEntries.filter((e) => e.format === 'epub');
