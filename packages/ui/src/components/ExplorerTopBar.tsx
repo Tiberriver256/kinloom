@@ -73,6 +73,7 @@ export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar(
         onOpenPodcastModal={
           sessionState.supportsPodcastFeeds ? () => menus.setPodcastModalOpen(true) : undefined
         }
+        onOpenIosInstallGuide={() => menus.setIosInstallGuideOpen(true)}
         onTopBarShare={actions.handleTopBarShare}
         onOpenSignIn={() => {
           menus.setAccountOpen(false);
@@ -196,12 +197,15 @@ export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar(
         shareSearch={state.search}
         calendarModalOpen={menus.calendarModalOpen}
         podcastModalOpen={menus.podcastModalOpen}
+        iosInstallGuideOpen={menus.iosInstallGuideOpen}
+        siteTitle={state.siteTitle}
         onRevealNav={() => chrome.setTopbarHidden(false)}
         onDismissScrim={menus.dismissAccountOutside}
         onCloseSignIn={() => menus.setSignInOpen(false)}
         onCloseShare={() => menus.setShareModalMode(null)}
         onCloseCalendar={() => menus.setCalendarModalOpen(false)}
         onClosePodcast={() => menus.setPodcastModalOpen(false)}
+        onCloseIosInstallGuide={() => menus.setIosInstallGuideOpen(false)}
         onRequestCalendarSignIn={() => {
           menus.setCalendarModalOpen(false);
           menus.setSignInOpen(true);

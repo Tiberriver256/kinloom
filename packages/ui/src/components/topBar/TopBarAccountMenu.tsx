@@ -1,11 +1,13 @@
 import type React from 'react';
 import { useEffect } from 'react';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
+import { type PwaInstallMode, usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
 import {
+  AccountInstallAppItem,
   AccountMenuHeader,
   AccountShareAndSignInItems,
   AccountSignOutItem,
@@ -63,6 +65,9 @@ export interface TopBarAccountMenuProps {
   readonly onOpenCalendarModal?: (() => void) | undefined;
   readonly calendarMenuLabel?: string | undefined;
   readonly onOpenPodcastModal?: (() => void) | undefined;
+  readonly pwaInstallMode?: PwaInstallMode | undefined;
+  readonly onInstallApp?: (() => void) | undefined;
+  readonly onOpenIosInstallGuide?: (() => void) | undefined;
   readonly onTopBarShare: () => void;
   readonly onOpenSignIn: () => void;
   readonly onOpenSources: () => void;
@@ -86,6 +91,18 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
     researchPreferencesLoading = false,
     calendarMenuLabel = 'Subscribe to Calendar',
   } = props;
+
+  const pwaInstall = usePwaInstallPrompt();
+  const effectiveInstallMode = props.pwaInstallMode ?? pwaInstall.installMode;
+  const effectiveOnInstallApp =
+    props.onInstallApp ??
+    (effectiveInstallMode === 'native'
+      ? () => {
+          void pwaInstall.promptInstall();
+        }
+      : effectiveInstallMode === 'ios'
+        ? props.onOpenIosInstallGuide
+        : undefined);
 
   useEffect(() => {
     const panel = accountDropdownRef.current;
@@ -127,6 +144,12 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
           onCloseAccount={props.onCloseAccount}
           onOpenCalendarModal={props.onOpenCalendarModal}
           onOpenPodcastModal={props.onOpenPodcastModal}
+        />
+
+        <AccountInstallAppItem
+          installMode={effectiveInstallMode}
+          onCloseAccount={props.onCloseAccount}
+          onInstallApp={effectiveOnInstallApp}
         />
 
         <AccountMobileNavItems

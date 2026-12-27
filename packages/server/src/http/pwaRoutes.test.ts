@@ -200,6 +200,17 @@ describe('unauthenticated private-mode PWA asset serving on createKinloomServer'
     // Non-GET/HEAD method on /sw.js falls through to 404.
     const postSw = await server.fetch(new Request(`${origin}/sw.js`, { method: 'POST' }));
     expect(postSw.status).toBe(404);
+
+    // POST /share-target without an active SW returns a safe 303 See Other redirect with Cache-Control: no-store.
+    const postShareTarget = await server.fetch(
+      new Request(`${origin}/share-target`, {
+        method: 'POST',
+        body: new FormData(),
+      })
+    );
+    expect(postShareTarget.status).toBe(303);
+    expect(postShareTarget.headers.get('location')).toBe('/share-target?handoff=server-fallback');
+    expect(postShareTarget.headers.get('cache-control')).toBe('no-store');
   });
 
   it('wires explicit siteConfig theme.accent and theme.accentDark into fallback /sw.js offline notice', async () => {

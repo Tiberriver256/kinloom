@@ -296,6 +296,16 @@ export function createPublicPwaRouteHandler(
   const { siteConfig, assetHandler, ogImageRasterizer, ogImageCache, rasterizeTimeoutMs } = deps;
 
   return async ({ request, pathname, method, waitUntil }) => {
+    if (method === 'POST' && (pathname === '/share-target' || pathname === '/share-target/')) {
+      return new Response(null, {
+        status: 303,
+        headers: {
+          location: '/share-target?handoff=server-fallback',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
     if (method !== 'GET' && method !== 'HEAD') {
       return null;
     }

@@ -132,6 +132,7 @@ export const MediaUploadStatusBanners: React.FC<MediaUploadStatusBannersProps> =
 export interface MediaUploadFormFieldsProps {
   readonly allowAudioVideo: boolean;
   readonly isBusy: boolean;
+  readonly selectedFile?: File | null | undefined;
   readonly kind: ArchivalMediaKind;
   readonly personId: string;
   readonly people: readonly Person[];
@@ -154,6 +155,7 @@ export interface MediaUploadFormFieldsProps {
 export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
   allowAudioVideo,
   isBusy,
+  selectedFile = null,
   kind,
   personId,
   people,
@@ -186,6 +188,12 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
           onFileSelect(e.target.files?.[0] ?? null);
         }}
       />
+      {selectedFile && (
+        <span className={cx(wikiFormStyles, 'wiki-relative-hint')} data-testid="media-uploader-selected-file">
+          Attached file: <strong>{selectedFile.name}</strong> (
+          {Math.max(1, Math.round(selectedFile.size / 1024))} KB)
+        </span>
+      )}
     </label>
 
     <div className={cx(wikiFormStyles, 'wiki-field-grid')}>

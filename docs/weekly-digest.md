@@ -18,6 +18,12 @@ When editing in the web drawer, Kinloom infers the category automatically from t
 
 Each compiled digest also includes a 14-day **Upcoming Family Milestones** block (historical birthdays, anniversaries, and memorials computed with `extractUpcomingMilestones`) and substitutes each subscriber's stored `display_name` into the salutation at delivery time (omitting the salutation cleanly when `display_name` is blank).
 
+### Recipe Box compilation and overflow cap
+
+When recent heirloom recipes exist within the weekly window, `compileWeeklyDigest` compiles them into `recipeBox` entries sorted newest-first and adds cleared entries to `totalSubstantiveItems`. Compilation withholds any recipe whose title or slug matches a living person, strips living-person ancestor attributions (keeping deceased ancestor names only), and scrubs living relatives' names from `summary` and `source_era` fields (omitting a field if a living-name check still triggers).
+
+In rendered emails (`emailTemplate.ts`), the **Recipe Box** section displays up to `MAX_VISIBLE_RECIPE_BOX_ITEMS = 6` recipes—each showing title, course, deceased ancestor attribution, era, and summary—and folds any remaining recipes into an overflow link to `/recipes`.
+
 ## Privacy & Consent Guarantees
 
 - **Fail-closed living-person privacy wall:** Weekly digests always compile against a `'public'`-mode archive bundle, even on private archives. Any living person, event with a living participant, narrative referencing a living person, or text surface matching a living relative's name is withheld automatically.

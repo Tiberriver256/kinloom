@@ -70,7 +70,7 @@ Core services under `packages/server/src/services/` depend exclusively on interf
 | `ArchiveRepository` | `createInMemoryArchiveRepository` | `createD1ArchiveRepository` | Composes `EntityReadStore`, `AtomicMutationStore`, `RevisionLogStore`, `TalkCommentStore`, and `AccessControlStore`. |
 | `BundleCache` | `InMemoryIncrementalBundleCache` | `R2IncrementalPatchBundleCache` | Serves conditional `ETag` archive bundles and applies incremental mutation patches. |
 | `MediaStore` | `InMemoryMediaStore` | `R2MediaStore` | Stores and streams content-addressed SHA-256 media with HTTP `206` byte ranges. |
-| `EmailSender` | `InMemoryEmailSender` | `CloudflareEmailSender` | Sends magic-link sign-in emails via `sendMagicLink()`. |
+| `EmailSender` | `InMemoryEmailSender` | `ResendEmailSender` / `CloudflareEmailSender` | Sends magic-link sign-in emails via `sendMagicLink()` and transactional welcome, invite, and digest emails via `sendEmail()`. |
 | `AuthProvider` | `FakeAuthProvider` | `GoogleOAuthProvider` (in `@kinloom/server`) | Builds PKCE OAuth authorization URLs and exchanges callback codes. |
 | `Clock` | `FixedClock` | `SystemClock` (in `@kinloom/server`) | Provides deterministic timestamps via `nowIso()` and `nowMs()`. |
 | `AssetHandler` | Optional custom stub | `createCloudflareAssetHandler` | Serves static SPA assets and `/data/*` fallback responses. |

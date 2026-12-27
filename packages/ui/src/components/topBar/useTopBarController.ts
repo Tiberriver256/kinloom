@@ -118,6 +118,7 @@ export function useTopBarMenuState(
   const [shareModalMode, setShareModalMode] = useState<'archive' | 'page' | null>(null);
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
   const [podcastModalOpen, setPodcastModalOpen] = useState(false);
+  const [iosInstallGuideOpen, setIosInstallGuideOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth <= MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH : false
   );
@@ -254,6 +255,8 @@ export function useTopBarMenuState(
     setCalendarModalOpen,
     podcastModalOpen,
     setPodcastModalOpen,
+    iosInstallGuideOpen,
+    setIosInstallGuideOpen,
     isMobileViewport,
     setIsMobileViewport,
     accountMenuRef,

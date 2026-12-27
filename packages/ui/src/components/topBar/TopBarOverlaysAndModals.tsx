@@ -5,21 +5,9 @@ import topBarStyles from '../ExplorerTopBar.module.css';
 import { lazyImport } from '../lazyImport.js';
 import { CanvasRevealIcon } from './TopBarIcons.js';
 
-const LazyTopBarShareModal = lazyImport(async () => {
-  const module = await import('../share/TopBarShareModal.js');
-  return { default: module.TopBarShareModal };
-});
-const LazySubscribeCalendarModal = lazyImport(async () => {
-  const module = await import('../SubscribeCalendarModal.js');
-  return { default: module.SubscribeCalendarModal };
-});
-const LazySubscribePodcastModal = lazyImport(async () => {
-  const module = await import('../SubscribePodcastModal.js');
-  return { default: module.SubscribePodcastModal };
-});
-const LazySignInModal = lazyImport(async () => {
-  const module = await import('../wiki/SignInModal.js');
-  return { default: module.SignInModal };
+const LazyTopBarModals = lazyImport(async () => {
+  const module = await import('./TopBarModals.js');
+  return { default: module.TopBarModals };
 });
 
 export interface TopBarOverlaysAndModalsProps {
@@ -36,12 +24,15 @@ export interface TopBarOverlaysAndModalsProps {
   readonly shareSearch: string;
   readonly calendarModalOpen: boolean;
   readonly podcastModalOpen: boolean;
+  readonly iosInstallGuideOpen: boolean;
+  readonly siteTitle: string;
   readonly onRevealNav: () => void;
   readonly onDismissScrim: () => void;
   readonly onCloseSignIn: () => void;
   readonly onCloseShare: () => void;
   readonly onCloseCalendar: () => void;
   readonly onClosePodcast: () => void;
+  readonly onCloseIosInstallGuide: () => void;
   readonly onRequestCalendarSignIn?: (() => void) | undefined;
   readonly onRequestPodcastSignIn?: (() => void) | undefined;
 }
@@ -60,67 +51,75 @@ export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = (
   shareSearch,
   calendarModalOpen,
   podcastModalOpen,
+  iosInstallGuideOpen,
+  siteTitle,
   onRevealNav,
   onDismissScrim,
   onCloseSignIn,
   onCloseShare,
   onCloseCalendar,
   onClosePodcast,
+  onCloseIosInstallGuide,
   onRequestCalendarSignIn,
   onRequestPodcastSignIn,
-}) => (
-  <>
-    {canvasChromeCollapsible && isMobileViewport && effectiveHidden && (
-      <button
-        type="button"
-        className={cx(topBarStyles, 'topbar-canvas-reveal-btn')}
-        data-testid="canvas-reveal-nav-btn"
-        aria-label="Show navigation"
-        title="Show navigation"
-        onClick={onRevealNav}
-      >
-        <CanvasRevealIcon />
-      </button>
-    )}
-    {accountOpen && (
-      <div
-        className={cx(topBarStyles, 'topbar-mobile-scrim')}
-        aria-hidden="true"
-        data-testid="mobile-menu-scrim"
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          onDismissScrim();
-        }}
-      />
-    )}
-    {isMobileViewport && accountMenuNode}
-    <Suspense fallback={null}>
-      {isInviteViewer && signInOpen && (
-        <LazySignInModal open={signInOpen} inviteLabel={inviteLabel ?? undefined} onClose={onCloseSignIn} />
+}) => {
+  const hasOpenModal =
+    (isInviteViewer && signInOpen) ||
+    shareModalMode !== null ||
+    calendarModalOpen ||
+    podcastModalOpen ||
+    iosInstallGuideOpen;
+
+  return (
+    <>
+      {canvasChromeCollapsible && isMobileViewport && effectiveHidden && (
+        <button
+          type="button"
+          className={cx(topBarStyles, 'topbar-canvas-reveal-btn')}
+          data-testid="canvas-reveal-nav-btn"
+          aria-label="Show navigation"
+          title="Show navigation"
+          onClick={onRevealNav}
+        >
+          <CanvasRevealIcon />
+        </button>
       )}
-      {shareModalMode !== null && (
-        <LazyTopBarShareModal
-          mode={shareModalMode}
-          pathname={sharePathname}
-          search={shareSearch}
-          onClose={onCloseShare}
+      {accountOpen && (
+        <div
+          className={cx(topBarStyles, 'topbar-mobile-scrim')}
+          aria-hidden="true"
+          data-testid="mobile-menu-scrim"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onDismissScrim();
+          }}
         />
       )}
-      {calendarModalOpen && (
-        <LazySubscribeCalendarModal
-          open={true}
-          onClose={onCloseCalendar}
-          onRequestSignIn={isInviteViewer ? onRequestCalendarSignIn : undefined}
-        />
+      {isMobileViewport && accountMenuNode}
+      {hasOpenModal && (
+        <Suspense fallback={null}>
+          <LazyTopBarModals
+            isInviteViewer={isInviteViewer}
+            signInOpen={signInOpen}
+            inviteLabel={inviteLabel}
+            shareModalMode={shareModalMode}
+            sharePathname={sharePathname}
+            shareSearch={shareSearch}
+            calendarModalOpen={calendarModalOpen}
+            podcastModalOpen={podcastModalOpen}
+            iosInstallGuideOpen={iosInstallGuideOpen}
+            siteTitle={siteTitle}
+            onCloseSignIn={onCloseSignIn}
+            onCloseShare={onCloseShare}
+            onCloseCalendar={onCloseCalendar}
+            onClosePodcast={onClosePodcast}
+            onCloseIosInstallGuide={onCloseIosInstallGuide}
+            onRequestCalendarSignIn={onRequestCalendarSignIn}
+            onRequestPodcastSignIn={onRequestPodcastSignIn}
+          />
+        </Suspense>
       )}
-      {podcastModalOpen && (
-        <LazySubscribePodcastModal
-          open={true}
-          onClose={onClosePodcast}
-          onRequestSignIn={isInviteViewer ? onRequestPodcastSignIn : undefined}
-        />
-      )}
-    </Suspense>
-  </>
-);
+    </>
+  );
+};
