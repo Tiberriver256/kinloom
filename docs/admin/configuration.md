@@ -167,7 +167,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `MEDIA_BUCKET` | R2 Bucket | Yes | Stores content-addressed media (`media/<sha256>.<ext>`), source scans, and the `compiled/archive.json` bundle cache. |
 | `ASSETS` | Static Assets (`Fetcher`) | Recommended | Serves the built Vite SPA (`dist/`) with `run_worker_first: true` so the Worker enforces authentication and headers. |
 | `BROWSER` | Cloudflare Browser Run | Optional | Renders book PDFs via `env.BROWSER.quickAction('pdf', ...)` when `compatibility_date >= "2026-03-24"`. |
-| `SEND_EMAIL` | Cloudflare Email Service | Optional | Sends one-time magic-link sign-in emails through the built-in `CloudflareEmailSender`. |
+| `SEND_EMAIL` | Cloudflare Email Service | Optional | Sends one-time magic-link sign-in, welcome, and invite emails through the built-in `CloudflareEmailSender`. |
 
 ### Core authentication and archive variables
 
@@ -180,7 +180,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `GOOGLE_CLIENT_ID` | Secret or var | Optional | Google OAuth 2.0 Web Client ID paired with `GOOGLE_CLIENT_SECRET`. |
 | `GOOGLE_CLIENT_SECRET` | Secret | Optional | Google OAuth 2.0 Web Client Secret. |
 | `EMAIL_FROM` | Var | Optional (`DEFAULT_EMAIL_FROM` fallback) | Verified sender email address used by `ResendEmailSender` and `CloudflareEmailSender` (for example, `noreply@example.com`). |
-| `RESEND_API_KEY` | Secret | Optional | Resend API key enabling built-in `ResendEmailSender` for magic links and the Weekly Family Updates Email plugin (takes precedence over `SEND_EMAIL`). |
+| `RESEND_API_KEY` | Secret | Optional | Resend API key enabling built-in `ResendEmailSender` for magic links, welcome and invite emails, and the Weekly Family Updates Email plugin (takes precedence over `SEND_EMAIL`). |
 | `RESEND_WEBHOOK_SECRET` | Secret | Optional | Resend webhook signing secret used by the Weekly Family Updates Email plugin for bounce and complaint suppression. |
 | `SITE_ORIGIN` | Var | Optional | Canonical HTTPS origin (for example, `https://archive.example.com`) used as fallback origin metadata. |
 
@@ -241,10 +241,10 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 
 Only Google accounts with `email_verified: true` can sign in. Accounts that are neither `BOOTSTRAP_ADMIN_EMAIL`, already enrolled in `users`, nor holding an active family invite cookie receive HTTP `403 INVITE_REQUIRED`.
 
-<!-- kinloom-section id=magic-link-email kind=configuration keywords=email,magic-link,send_email,cloudflare-email,resend -->
-## Configure magic-link email delivery
+<!-- kinloom-section id=magic-link-email kind=configuration keywords=email,magic-link,welcome-email,invite-email,send_email,cloudflare-email,resend -->
+## Configure email delivery (magic links, welcome, and invite emails)
 
-Magic links expire after 15 minutes, are single-use, and are rate-limited to 10 requests per hour per email address. Kinloom returns HTTP `202` for unenrolled email addresses to prevent email enumeration.
+A configured `EmailSender` delivers one-time magic-link sign-in emails, new-member welcome emails from Site Administration, and direct family invite emails from Site Administration and the Share dialog (and, with `RESEND_API_KEY`, the Weekly Family Updates Email plugin). Magic links expire after 15 minutes, are single-use, and are rate-limited to 10 requests per hour per email address. Kinloom returns HTTP `202` for unenrolled email addresses to prevent email enumeration.
 
 ### Option 1: Built-in Resend (`RESEND_API_KEY`)
 
@@ -303,7 +303,7 @@ Replace `FROM_EMAIL` with a verified sender address on your domain (for example,
 
 To integrate another email provider, implement the `EmailSender` interface from `@kinloom/core` and pass it into `createCloudflareWorker({ siteConfig, emailSender })`. An explicit `emailSender` option takes precedence over both `RESEND_API_KEY` and `SEND_EMAIL`.
 
-When neither `options.emailSender`, `RESEND_API_KEY`, nor `SEND_EMAIL` is configured, `GET /api/auth/me` returns `authProviders.magicLink: false`, `GET /api/admin/system` reports `auth_methods.magic_link: false`, and the sign-in gate hides the email form.
+When neither `options.emailSender`, `RESEND_API_KEY`, nor `SEND_EMAIL` is configured, `GET /api/auth/me` returns `authProviders.magicLink: false`, `GET /api/admin/system` reports `auth_methods.magic_link: false`, the sign-in gate hides the email form, and Site Administration and the Share dialog hide direct welcome and invite email controls.
 
 <!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers,self-update,variants,pwa,icons,favicon -->
 ## Enable dynamic Open Graph PNG cards on Cloudflare Workers
