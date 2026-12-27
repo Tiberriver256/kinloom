@@ -130,7 +130,7 @@ function resolveReadinessHint(params: {
   summaryValid: boolean;
 }): string {
   if (params.submitting) return 'Saving to archive…';
-  if (params.pendingRetryLink) return 'Person saved — click Retry Link to finish connecting.';
+  if (params.pendingRetryLink) return 'Person saved — select Retry Link to finish connecting.';
   if (params.isCreatingPerson && !params.personFullName) {
     return 'Enter a given name or surname to continue.';
   }

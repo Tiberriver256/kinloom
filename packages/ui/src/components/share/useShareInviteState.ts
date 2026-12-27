@@ -346,7 +346,7 @@ export function useShareInviteState({
             setStatusMessage('Link copied — ready to paste into a text or email.');
           } else {
             setManualCopyUrl(effectiveUrl);
-            setStatusMessage('Tap and hold the link below to copy it.');
+            setStatusMessage('Select and copy the link below.');
           }
         }
       } finally {
