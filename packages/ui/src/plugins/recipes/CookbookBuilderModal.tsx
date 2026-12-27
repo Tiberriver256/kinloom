@@ -41,8 +41,8 @@ const FORMAT_CARDS: readonly {
 }[] = [
   {
     id: 'pdf',
-    title: 'Print-Ready PDF (Typst)',
-    detail: '6 × 9 in archival folio with TOC & colophon',
+    title: 'Print-Ready PDF',
+    detail: '6 × 9 in print layout with table of contents',
     ctaLabel: 'Generate Cookbook PDF',
   },
   {
@@ -332,7 +332,7 @@ const CookbookBuilderFooter: React.FC<CookbookBuilderFooterProps> = ({
         <span>No recipes match this scope yet.</span>
       ) : (
         <span>
-          Ready to compile {activeRecipeCount} {activeRecipeCount === 1 ? 'recipe' : 'recipes'}.
+          Ready to build {activeRecipeCount} {activeRecipeCount === 1 ? 'recipe' : 'recipes'}.
         </span>
       )}
     </output>
@@ -488,7 +488,7 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
               Build Family Cookbook
             </h2>
             <p className={cx(recipeStyles, 'cookbook-modal-subtitle')}>
-              Compile heirloom recipes into a print-ready 6 × 9 in folio, e-book, or portable archive.
+              Gather heirloom recipes into a print-ready PDF, e-book, or portable backup.
             </p>
           </div>
           <button
