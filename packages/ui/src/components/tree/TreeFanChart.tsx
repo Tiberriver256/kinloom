@@ -308,7 +308,7 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
       )}
 
       <p className={cx(fanStyles, 'fan-chart-hint')}>
-        Select any ancestor to inspect details, or select a wedge twice to center the fan on them.
+        Select any ancestor to inspect details, then choose Center fan here in the details drawer.
       </p>
     </section>
   );

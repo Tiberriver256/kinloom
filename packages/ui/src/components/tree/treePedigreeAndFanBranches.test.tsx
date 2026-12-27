@@ -857,8 +857,10 @@ describe('TreeFanChart uncovered branches', () => {
     expect(container.textContent).toContain('Spouses');
     expect(container.textContent).toContain('Children (1)');
     const hintText = container.querySelector('.fan-chart-hint')?.textContent?.trim() ?? '';
-    expect(hintText.startsWith('Select any ancestor to inspect details')).toBe(true);
-    expect(hintText).not.toMatch(/click|double-click/i);
+    expect(hintText).toBe(
+      'Select any ancestor to inspect details, then choose Center fan here in the details drawer.'
+    );
+    expect(hintText).not.toMatch(/click|double-click|twice/i);
 
     // Ring toggle switches depth buttons
     const depthButtons = [...container.querySelectorAll<HTMLButtonElement>('button.fan-chart-depth-btn')];
