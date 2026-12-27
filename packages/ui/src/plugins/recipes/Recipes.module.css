@@ -2300,7 +2300,7 @@
   width: 100%;
   height: 86px;
   object-fit: cover;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .cookbook-folio-toc {
