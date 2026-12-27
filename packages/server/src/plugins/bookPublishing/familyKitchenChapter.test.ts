@@ -1,5 +1,14 @@
+import { DatabaseSync } from 'node:sqlite';
 import { inflateRawSync } from 'node:zlib';
-import { type ArchiveBundle, compileArchive, parseKinloomConfig, type RawPerson } from '@kinloom/core';
+import {
+  type ArchiveBundle,
+  compileArchive,
+  type PluginDatabaseFactory,
+  type PluginDatabasePort,
+  type PluginSqlValue,
+  parseKinloomConfig,
+  type RawPerson,
+} from '@kinloom/core';
 
 function extractZipEntryText(zipBytes: Uint8Array, entryName: string): string | null {
   const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
@@ -25,10 +34,14 @@ function extractZipEntryText(zipBytes: Uint8Array, entryName: string): string | 
 }
 
 import { describe, expect, it } from 'vitest';
+import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { RECIPES_INITIAL_MIGRATION_SQL } from '../recipes/migrations.js';
+import { SqlRecipesRepository } from '../recipes/sqlRecipesRepository.js';
 import { computeBookContentHash, EPUB_IR_RENDERER_KIND } from './artifactCache.js';
 import type { BookRecipeChapterItemInput } from './bookDataModel.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { emitEpubFromBookIrAsync } from './epubFromIr.js';
+import { loadHeirloomRecipesForBook } from './memberCompileEpub.js';
 import { emitTypstVolumeFromIr } from './typstEmitter.js';
 import { filterBundleForBookVolume } from './volumePlanner.js';
 
@@ -279,5 +292,97 @@ describe('Family Book Family Kitchen recipe chapter integration', () => {
 
     expect(hashEnabledV1).not.toBe(hashDisabled);
     expect(hashEnabledV2).not.toBe(hashEnabledV1);
+  });
+
+  it('loads heirloom recipes and computes recipesDigest across disabled, missing-table, error, and populated SQLite states', async () => {
+    const { siteConfig } = buildSyntheticBundle();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+
+    // 1. Disabled returns undefined
+    const disabled = await loadHeirloomRecipesForBook(basePorts, false);
+    expect(disabled).toEqual({ recipes: undefined, recipesDigest: undefined });
+
+    // 2. Enabled without pluginDatabaseFactory returns deterministic empty digest
+    const noDb = await loadHeirloomRecipesForBook(basePorts, true);
+    expect(noDb.recipes).toBeUndefined();
+    expect(noDb.recipesDigest).toMatch(/^[a-f0-9]{64}$/);
+
+    // 3. Enabled with SQLite factory before migrations (missing table -> graceful empty fallback)
+    const db = new DatabaseSync(':memory:');
+    const makePort = (_pluginId: string, namespace: string): PluginDatabasePort => ({
+      adapterKind: 'sqlite',
+      namespace,
+      async query<T>(
+        sql: string,
+        params: readonly PluginSqlValue[],
+        parseRow: (raw: Record<string, unknown>) => T
+      ) {
+        return db
+          .prepare(sql)
+          .all(...params)
+          .map((row) => parseRow(row as Record<string, unknown>));
+      },
+      async first<T>(
+        sql: string,
+        params: readonly PluginSqlValue[],
+        parseRow: (raw: Record<string, unknown>) => T
+      ) {
+        const row = db.prepare(sql).get(...params);
+        return row === undefined ? null : parseRow(row as Record<string, unknown>);
+      },
+      async run(sql: string, params: readonly PluginSqlValue[] = []) {
+        const res = db.prepare(sql).run(...params);
+        return { changes: Number(res.changes ?? 0) };
+      },
+      async batch(statements) {
+        return statements.map((s) => {
+          const res = db.prepare(s.sql).run(...(s.params ?? []));
+          return { changes: Number(res.changes ?? 0) };
+        });
+      },
+    });
+    const factory: PluginDatabaseFactory = {
+      adapterKind: 'sqlite',
+      forPlugin: (pluginId, namespace) => makePort(pluginId, namespace),
+    };
+    try {
+      const portsWithDb = { ...basePorts, pluginDatabaseFactory: factory };
+      const missingTable = await loadHeirloomRecipesForBook(portsWithDb, true);
+      expect(missingTable.recipes).toBeUndefined();
+      expect(missingTable.recipesDigest).toBe(noDb.recipesDigest);
+
+      // 4. Apply migrations, insert recipe, and verify loaded recipes + changed digest
+      db.exec(RECIPES_INITIAL_MIGRATION_SQL);
+      const pluginDb = factory.forPlugin('recipes', 'recipes');
+      const sqlRepo = new SqlRecipesRepository(pluginDb);
+      await sqlRepo.createRecipe({
+        id: 'rec_sql_1',
+        data: {
+          slug: 'sql-hearth-bread',
+          title: 'SQL Hearth Bread',
+          summary: 'Baked fresh',
+          story_md: '',
+          prep_minutes: 15,
+          cook_minutes: 30,
+          servings: '1 loaf',
+          course: 'bread',
+          source_era: '1930s',
+          provenance_note: '',
+          attributed_person_id: null,
+          tags: [],
+          ingredients: [{ id: 'ing_1', quantity: '2', unit: 'cups', item: 'flour', note: '', group: '' }],
+          steps: [{ id: 'stp_1', instruction: 'Bake.', note: '' }],
+        },
+        actor: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+
+      const populated = await loadHeirloomRecipesForBook(portsWithDb, true);
+      expect(populated.recipes).toHaveLength(1);
+      expect(populated.recipes?.[0]?.title).toBe('SQL Hearth Bread');
+      expect(populated.recipesDigest).not.toBe(noDb.recipesDigest);
+    } finally {
+      db.close();
+    }
   });
 });

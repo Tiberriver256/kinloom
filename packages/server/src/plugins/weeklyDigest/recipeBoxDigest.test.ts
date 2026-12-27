@@ -133,4 +133,96 @@ describe('Weekly Digest Recipe Box integration', () => {
     expect(rendered.text).toContain('Honey Oat Bread');
     expect(rendered.text).not.toContain('Riley Alder');
   });
+
+  it('covers empty title, living slug withholding, redacted summary/era, and tie-break sorting in Recipe Box', () => {
+    const { bundle: publicBundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      referenceYear: 2026,
+      people: [deceased, living],
+      events: [],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [],
+    });
+    const livingGuard = buildLivingTextGuard({
+      rawPeople: [deceased, living],
+      privacy: siteConfig.privacy,
+      referenceYear: 2026,
+    });
+
+    const digest = compileWeeklyDigest({
+      publicBundle,
+      rawPeople: [deceased, living],
+      rawEvents: [],
+      rawNarratives: [],
+      rawMedia: [],
+      livingGuard,
+      siteConfig,
+      referenceYear: 2026,
+      revisions: [],
+      batchesById: {},
+      windowStart: '2026-04-01T00:00:00Z',
+      windowEnd: '2026-04-08T00:00:00Z',
+      recentRecipes: [
+        {
+          id: 'rec_empty_title',
+          slug: 'empty-title',
+          title: '   ',
+          summary: '',
+          course: 'other',
+          source_era: '',
+          attributed_person_id: null,
+          created_at: '2026-04-04T12:00:00Z',
+        },
+        {
+          id: 'rec_living_slug',
+          slug: 'riley-alder-biscuits',
+          title: 'Sunday Biscuits',
+          summary: 'Warm biscuits',
+          course: 'bread',
+          source_era: '1950s',
+          attributed_person_id: null,
+          created_at: '2026-04-04T12:00:00Z',
+        },
+        {
+          id: 'rec_b',
+          slug: 'plain-stew',
+          title: 'Plain Stew',
+          summary: '',
+          course: 'main',
+          source_era: '',
+          attributed_person_id: 'per_riley',
+          created_at: '2026-04-04T12:00:00Z',
+        },
+        {
+          id: 'rec_a',
+          slug: 'berry-jam',
+          title: 'Berry Jam',
+          summary: 'Summer preserves',
+          course: 'preserve',
+          source_era: '1960s',
+          attributed_person_id: 'per_missing',
+          created_at: '2026-04-04T12:00:00Z',
+        },
+      ],
+    });
+
+    expect(digest.recipeBox?.map((r) => r.id)).toEqual(['rec_a', 'rec_b']);
+    expect(digest.recipeBox?.[0]?.attributedAncestorName).toBeNull();
+    expect(digest.recipeBox?.[1]?.summary).toBeNull();
+    expect(digest.recipeBox?.[1]?.sourceEra).toBeNull();
+
+    const rendered = renderWeeklyDigestEmail(digest, {
+      siteOrigin: 'https://archive.example.org',
+      siteTitle: 'Alder Family Archive',
+      archiveMode: 'public',
+    });
+    expect(rendered.html).toContain('Berry Jam');
+    expect(rendered.html).toContain('Plain Stew');
+    expect(rendered.text).toContain('Berry Jam');
+    expect(rendered.text).toContain('Plain Stew');
+  });
 });

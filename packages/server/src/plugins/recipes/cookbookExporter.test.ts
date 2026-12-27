@@ -619,4 +619,335 @@ describe('cookbookExporter', () => {
     expect(batchPhotosSpy).toHaveBeenCalledTimes(1);
     expect(mediaGetSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('covers cookbookExporter branches: ancestor grouping, empty/minimal fields, PDF special chars & pagination, EPUB edge cases, and compileTypstPdf hook', async () => {
+    const deceasedAncestor = {
+      id: 'per_clara',
+      slug: 'clara-alder',
+      full_name: 'Clara Alder',
+    };
+
+    const richRecipe = redactRecipeForCookbookExport({
+      recipe: makeSyntheticRecipe({
+        id: 'rec_rich',
+        slug: 'rich-loaf',
+        title: 'Clara’s Hearth Loaf (1932) — Café \\ Special 🍞',
+        summary: 'Summary with\ttabs\nand “quotes” — 350°F…',
+        story_md: 'First paragraph.\n\nSecond paragraph with élan.',
+        provenance_note: 'Tin box card #1.',
+        attributed_person_id: 'per_clara',
+        ingredients: [
+          { id: 'ing_a', quantity: '', unit: '', item: 'pinch of salt', note: 'sea salt', group: '' },
+        ],
+        steps: [
+          { id: 'stp_a', instruction: 'Mix well', note: 'do not overwork' },
+          { id: 'stp_b', instruction: 'Bake until golden', note: '' },
+        ],
+      }),
+      livingIds: new Set<string>(),
+      livingPattern: null,
+      ancestorRef: deceasedAncestor,
+      includeStories: true,
+      photos: [
+        {
+          id: 'pho_nocap',
+          filename: 'pho_nocap.png',
+          mimeType: 'image/png',
+          bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+          width: 300,
+          height: 200,
+          caption: '',
+        },
+      ],
+      comments: [
+        {
+          id: 'cmt_1',
+          recipe_id: 'rec_rich',
+          parent_comment_id: null,
+          depth: 0,
+          author_id: 'usr_1',
+          author_key: 'user:usr_1',
+          author_name: 'Member',
+          body_md: 'Great with butter.',
+          created_at: '2026-04-02T00:00:00Z',
+          edited_at: null,
+          deleted_at: null,
+          deleted_by_role: null,
+        },
+      ],
+    });
+
+    const minimalRecipe = redactRecipeForCookbookExport({
+      recipe: makeSyntheticRecipe({
+        id: 'rec_min',
+        slug: 'min-dish',
+        title: 'Second Clara Dish',
+        summary: '',
+        story_md: '   ',
+        provenance_note: 'Handwritten note only.',
+        prep_minutes: null,
+        cook_minutes: null,
+        servings: '',
+        source_era: '',
+        attributed_person_id: 'per_clara',
+        ingredients: [],
+        steps: [],
+      }),
+      livingIds: new Set<string>(),
+      livingPattern: null,
+      ancestorRef: deceasedAncestor,
+      includeStories: true,
+    });
+
+    const sharedRecipe = redactRecipeForCookbookExport({
+      recipe: makeSyntheticRecipe({
+        id: 'rec_shared',
+        slug: 'shared-dish',
+        title: 'Shared Tradition',
+        summary: '',
+        story_md: '',
+        provenance_note: '',
+        course: 'other',
+        attributed_person_id: null,
+        ingredients: [],
+        steps: [],
+      }),
+      livingIds: new Set<string>(),
+      livingPattern: null,
+      ancestorRef: null,
+      includeStories: false,
+    });
+
+    // Ancestor grouping with multiple recipes per ancestor + shared kitchen + fallback title/familyName
+    const ancestorDoc = buildCookbookDocument({
+      title: '   ',
+      dedication: 'To our shared table.',
+      familyName: '   ',
+      groupBy: 'ancestor',
+      includePhotos: true,
+      includeStories: true,
+      generatedAt: '2026-04-05T00:00:00Z',
+      livingPattern: null,
+      recipes: [richRecipe, minimalRecipe, sharedRecipe],
+    });
+    expect(ancestorDoc.title).toBe('    Cookbook');
+    expect(ancestorDoc.familyName).toBe('Family Archive');
+    expect(ancestorDoc.groups.length).toBe(2);
+
+    const typst = emitCookbookTypstSource(ancestorDoc);
+    expect(typst).toContain('From Clara Alder');
+    expect(typst).toContain('pho_nocap.png');
+    expect(typst).toContain('KITCHEN NOTES');
+
+    // Pure-TS PDF with rich characters, comments, dedication, and custom compileTypstPdf hook
+    const purePdf = await renderCookbookPdfBytes(ancestorDoc);
+    expect(purePdf.engine).toBe('pure-ts-folio');
+    expect(new TextDecoder().decode(purePdf.bytes.slice(0, 8))).toBe('%PDF-1.4');
+
+    const typstPdf = await renderCookbookPdfBytes(ancestorDoc, {
+      compileTypstPdf: async (src, assets) => {
+        expect(src).toContain('CHAPTER I');
+        expect(assets.size).toBeGreaterThanOrEqual(1);
+        return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+      },
+    });
+    expect(typstPdf.engine).toBe('typst');
+
+    // EPUB with ancestor grouping, photo without caption, minimal recipes, and single-recipe cover
+    const epubBytes = emitCookbookEpubBytes(ancestorDoc);
+    expect(epubBytes[0]).toBe(0x50);
+    expect(epubBytes[1]).toBe(0x4b);
+
+    const singleDoc = buildCookbookDocument({
+      title: 'Solo Book',
+      familyName: 'Alder',
+      groupBy: 'course',
+      includePhotos: false,
+      includeStories: false,
+      generatedAt: '2026-04-05T00:00:00Z',
+      livingPattern: null,
+      recipes: [sharedRecipe],
+    });
+    const singleEpub = emitCookbookEpubBytes(singleDoc);
+    expect(singleEpub.byteLength).toBeGreaterThan(200);
+
+    // Multi-page pagination in pure-TS PDF (TOC + chapter ensureSpace overflow)
+    const manyRecipes = Array.from({ length: 45 }, (_, i) =>
+      redactRecipeForCookbookExport({
+        recipe: makeSyntheticRecipe({
+          id: `rec_page_${i}`,
+          slug: `page-recipe-${i}`,
+          title: `Long Archival Heirloom Recipe Number ${i + 1}`,
+          summary: 'A long summary line that wraps across multiple lines in the 6x9 folio page layout.',
+          story_md:
+            'Paragraph one with enough words to trigger line wrapping.\n\nParagraph two for pagination.',
+          attributed_person_id: 'per_clara',
+        }),
+        livingIds: new Set<string>(),
+        livingPattern: null,
+        ancestorRef: deceasedAncestor,
+        includeStories: true,
+      })
+    );
+    const pagedDoc = buildCookbookDocument({
+      title: 'Paged Folio',
+      familyName: 'Alder',
+      groupBy: 'course',
+      includePhotos: false,
+      includeStories: true,
+      generatedAt: '2026-04-05T00:00:00Z',
+      livingPattern: null,
+      recipes: manyRecipes,
+    });
+    const pagedPdf = await renderCookbookPdfBytes(pagedDoc);
+    expect(pagedPdf.bytes.byteLength).toBeGreaterThan(5000);
+  });
+
+  it('covers httpRoutes GET query parsing, validation errors, favorites scope, photo edge cases, and compileTypstPdf', async () => {
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    await repo.createRecipe({
+      id: 'rec_q1',
+      data: {
+        slug: 'autumn-tart',
+        title: 'Autumn Tart',
+        summary: 'Spiced tart',
+        story_md: 'Made every October.',
+        prep_minutes: 15,
+        cook_minutes: 30,
+        servings: '8',
+        course: 'dessert',
+        source_era: '1940s',
+        provenance_note: 'Notebook',
+        attributed_person_id: null,
+        tags: ['autumn'],
+        ingredients: [{ id: 'ing_1', quantity: '2', unit: 'cups', item: 'apples', note: '', group: '' }],
+        steps: [{ id: 'stp_1', instruction: 'Bake.', note: '' }],
+      },
+      actor: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:00:00Z',
+    });
+
+    // Add 3 photos: (1) ineligible webp -> skipped, (2) missing R2 object -> skipped, (3) valid PNG
+    await repo.addPhoto({
+      id: 'pho_webp',
+      recipe_id: 'rec_q1',
+      r2_key: 'plugins/recipes/photos/webp.webp',
+      mime_type: 'image/webp',
+      size_bytes: 100,
+      sha256: 'a'.repeat(64),
+      width: 200,
+      height: 200,
+      orientation: 1,
+      caption: 'WebP',
+      card_side: 'front',
+      uploaded_by: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:00:00Z',
+    });
+    await repo.addPhoto({
+      id: 'pho_missing',
+      recipe_id: 'rec_q1',
+      r2_key: 'plugins/recipes/photos/does-not-exist.jpg',
+      mime_type: 'image/jpeg',
+      size_bytes: 100,
+      sha256: 'b'.repeat(64),
+      width: 200,
+      height: 200,
+      orientation: 1,
+      caption: 'Missing',
+      card_side: 'front',
+      uploaded_by: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:01:00Z',
+    });
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngSha = await sha256Hex(pngBytes);
+    await ports.mediaStore.put({
+      key: 'plugins/recipes/photos/valid.png',
+      body: pngBytes.buffer,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+    await repo.addPhoto({
+      id: 'pho_png',
+      recipe_id: 'rec_q1',
+      r2_key: 'plugins/recipes/photos/valid.png',
+      mime_type: 'image/png',
+      size_bytes: pngBytes.byteLength,
+      sha256: pngSha,
+      width: 300,
+      height: 200,
+      orientation: 1,
+      caption: 'Valid PNG',
+      card_side: 'front',
+      uploaded_by: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:02:00Z',
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [
+          createRecipesServerPlugin({
+            enabled: true,
+            repository: repo,
+            compileTypstPdf: async () => new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]),
+          }),
+        ],
+      },
+    });
+
+    // Invalid course query -> 400
+    const badCourse = await server.fetch(
+      new Request('https://archive.example.org/api/plugins/recipes/export/cookbook?course=not_a_course')
+    );
+    expect(badCourse.status).toBe(400);
+
+    // Invalid format query -> 400
+    const badFormat = await server.fetch(
+      new Request('https://archive.example.org/api/plugins/recipes/export/cookbook?format=docx')
+    );
+    expect(badFormat.status).toBe(400);
+
+    // GET with all query params + include_photos=no + include_stories=maybe (default fallback)
+    const filteredGet = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?scope=filtered&format=json&group_by=ancestor&q=tart&course=dessert&era=1940s&tag=autumn&attributed_person_id=per_none&include_photos=no&include_stories=maybe&title=Autumn+Edition&dedication=For+fall'
+      )
+    );
+    expect(filteredGet.status).toBe(200);
+    const filteredJson = (await filteredGet.json()) as { title: string; dedication: string };
+    expect(filteredJson.title).toBe('Autumn Edition');
+    expect(filteredJson.dedication).toBe('For fall');
+
+    // GET PDF with compileTypstPdf + include_photos=yes exercises skipped webp, missing R2, and valid PNG
+    const typstGet = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=pdf&include_photos=yes&include_stories=0'
+      )
+    );
+    expect(typstGet.status).toBe(200);
+    expect(typstGet.headers.get('content-type')).toBe('application/pdf');
+
+    // POST favorites scope for anonymous public visitor returns 0 recipes safely
+    const anonFav = await server.fetch(
+      new Request('https://archive.example.org/api/plugins/recipes/export/cookbook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ scope: 'favorites', format: 'json', group_by: 'course' }),
+      })
+    );
+    expect(anonFav.status).toBe(200);
+    expect(anonFav.headers.get('x-kinloom-cookbook-recipe-count')).toBe('0');
+  });
 });
