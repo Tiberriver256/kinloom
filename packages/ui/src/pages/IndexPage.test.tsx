@@ -1372,4 +1372,173 @@ describe('IndexPage People Directory (#65)', () => {
     }
     expect(container.textContent).toContain('Cleared orchard homestead in Hudsonville');
   });
+
+  it('debounces ?q= URL updates during typing, flushes on blur/clear/filter change, and cancels stale timers on external navigation and unmount', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const config = parseKinloomConfig({
+        site: {
+          title: 'Alder & Birch Archive',
+          familyName: 'Alder & Birch',
+          gedcomSourceName: 'ALDER_BIRCH',
+        },
+        branches: [
+          { id: 'alder', label: 'Alder Line' },
+          { id: 'birch', label: 'Birch Line' },
+        ],
+        defaultBranchId: 'alder',
+      });
+      const people: Person[] = [
+        makePerson({ id: 'p_gideon', full_name: 'Gideon Alder', birth_year: 1640, branch: 'alder' }),
+        makePerson({ id: 'p_clara', full_name: 'Clara Birch', birth_year: 1821, branch: 'birch' }),
+        makePerson({ id: 'p_henry', full_name: 'Henry Alder', birth_year: 1855, branch: 'alder' }),
+      ];
+
+      const container = mountElement(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider siteConfig={config} initialBundle={makeBundle(people)}>
+            <IndexPage />
+            <LocationEcho />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+
+      const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+      const locationEcho = () => container.querySelector('[data-testid="location-echo"]')?.textContent;
+      expect(searchInput).not.toBeNull();
+      expect(locationEcho()).toBe('/');
+
+      // Rapid typing updates controlled input immediately without mutating URL on each keystroke.
+      if (searchInput) {
+        for (const next of ['A', 'Al', 'Ald', 'Alder']) {
+          setInputValue(searchInput, next);
+          act(() => {
+            vi.advanceTimersByTime(50);
+          });
+        }
+      }
+      expect(searchInput?.value).toBe('Alder');
+      expect(locationEcho()).toBe('/');
+
+      // Settling past debounce interval writes ?q= once.
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(locationEcho()).toBe('/?q=Alder');
+
+      // Blurring flushes pending query immediately.
+      if (searchInput) {
+        act(() => {
+          searchInput.focus();
+        });
+        setInputValue(searchInput, '  Clara  ');
+        expect(locationEcho()).toBe('/?q=Alder');
+        act(() => {
+          searchInput.blur();
+        });
+      }
+      expect(searchInput?.value).toBe('Clara');
+      expect(locationEcho()).toBe('/?q=Clara');
+
+      // External URL navigation cancels pending debounce timer so stale input never overwrites it.
+      if (searchInput) {
+        setInputValue(searchInput, 'Henry');
+      }
+      expect(locationEcho()).toBe('/?q=Clara');
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[data-testid="push-query-url"]')?.click();
+      });
+      expect(searchInput?.value).toBe('Gideon');
+      expect(locationEcho()).toBe('/?q=Gideon');
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(searchInput?.value).toBe('Gideon');
+      expect(locationEcho()).toBe('/?q=Gideon');
+
+      // Non-search filter change flushes pending query atomically.
+      if (searchInput) {
+        setInputValue(searchInput, 'Birch');
+      }
+      const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'A-Z'
+      );
+      act(() => {
+        azBtn?.click();
+      });
+      expect(locationEcho()).toBe('/?q=Birch&view=az');
+
+      // Single-field clear flushes immediately.
+      const clearQueryBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Clear search query"]'
+      );
+      act(() => {
+        clearQueryBtn?.click();
+      });
+      expect(locationEcho()).toBe('/?view=az');
+
+      // Unmounting clears pending debounce timers.
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      const baselineTimerCount = vi.getTimerCount();
+      if (searchInput) {
+        setInputValue(searchInput, 'Alder');
+      }
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(vi.getTimerCount()).toBe(baselineTimerCount + 1);
+      const mounted = mountedRoots.pop();
+      act(() => {
+        mounted?.root.unmount();
+      });
+      mounted?.container.remove();
+      expect(vi.getTimerCount()).toBe(baselineTimerCount);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-opens matching groups during broad search while bounding initial mounted cards to 18 per section until expanded', () => {
+    const config = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
+    });
+    const historical40: Person[] = Array.from({ length: 40 }, (_, idx) =>
+      makePerson({
+        id: `hist_${idx}`,
+        full_name: `Ancestor ${String(idx + 1).padStart(2, '0')} Alder`,
+        birth_year: 1840 + (idx % 30),
+        death_year: 1910 + (idx % 30),
+      })
+    );
+
+    const container = mountElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={makeBundle(historical40)}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput).not.toBeNull();
+    if (searchInput) {
+      setInputValue(searchInput, 'a');
+    }
+
+    const genSection = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1');
+    expect(genSection?.open).toBe(true);
+    expect(genSection?.querySelectorAll('.person-card').length).toBe(18);
+
+    const showAllBtn = [...(genSection?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+      (b) => b.textContent?.trim() === 'Show all 40'
+    );
+    expect(showAllBtn).toBeTruthy();
+
+    act(() => {
+      showAllBtn?.click();
+    });
+    expect(genSection?.querySelectorAll('.person-card').length).toBe(40);
+  });
 });

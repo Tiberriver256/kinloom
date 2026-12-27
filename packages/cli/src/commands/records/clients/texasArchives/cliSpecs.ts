@@ -1,4 +1,10 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
   {
@@ -46,14 +52,13 @@ const PORTAL_SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TYPE',
     help: 'Keep hits whose dc:type matches, e.g. text_newspaper.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
     min: 0,
-    default: 10,
+    max: undefined,
+    metavar: undefined,
     help: 'Maximum hits to print after filters.',
-  },
+  }),
   {
     key: 'pages',
     kind: 'integer',
@@ -62,25 +67,24 @@ const PORTAL_SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: 3,
     help: 'OpenSearch pages to scan (100 hits each).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output compact structured JSON.' },
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
 const PORTAL_ITEM_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output compact structured JSON.' },
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
 const TDA_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
     min: 0,
-    default: 10,
+    max: undefined,
+    metavar: undefined,
     help: 'Maximum items to return.',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output compact structured JSON.' },
+  }),
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 

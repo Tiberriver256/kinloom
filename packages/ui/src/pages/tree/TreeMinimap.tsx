@@ -204,7 +204,7 @@ export const TreeMinimap = memo(function TreeMinimap({
           type="button"
           id={panelId}
           className={cx(treePageStyles, 'tree-minimap-surface')}
-          aria-label="Interactive tree minimap. Click or drag to pan, or use arrow keys to move viewport and Home to fit."
+          aria-label="Interactive tree minimap. Select or drag to pan, or use arrow keys to move viewport and Home to fit."
           onKeyDown={(e) => {
             const snapshot = getViewportSnapshot();
             const stepX = Math.max(80, Math.round(snapshot.viewportWidth * 0.16));

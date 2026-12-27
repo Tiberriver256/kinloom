@@ -1,10 +1,9 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import {
@@ -417,26 +416,26 @@ export async function runDigi(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DIGI_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives digi [QUERY] [options]',
-          summary:
-            'Search National Library of Finland digitized newspapers (digi.kansalliskirjasto.fi) with bounded timeout and retry.',
-          options: DIGI_OPTIONS,
-          notes: [
-            'Examples:',
-            '  kinloom fi-archives digi "Matti Virtanen" --from-year 1880 --to-year 1910 --json',
-            '  kinloom fi-archives digi --query "Åbo" --format newspaper --timeout-ms 5000',
-          ],
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    DIGI_SPEC,
+    {
+      usage: 'kinloom fi-archives digi [QUERY] [options]',
+      summary:
+        'Search National Library of Finland digitized newspapers (digi.kansalliskirjasto.fi) with bounded timeout and retry.',
+      options: DIGI_OPTIONS,
+      notes: [
+        'Examples:',
+        '  kinloom fi-archives digi "Matti Virtanen" --from-year 1880 --to-year 1910 --json',
+        '  kinloom fi-archives digi --query "Åbo" --format newspaper --timeout-ms 5000',
+      ],
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = (getStringOption(parsed, 'query') ?? parsed.positionals[0] ?? '').trim();
   if (!query) {

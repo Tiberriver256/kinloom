@@ -12,6 +12,10 @@ describe('onboardingEmails', () => {
     });
 
     expect(rendered.subject).toBe('Welcome to Alder & Sons <Archive>');
+    expect(rendered.html).toContain(
+      'You have been enrolled as an archive Editor in Alder &amp; Sons &lt;Archive&gt;.'
+    );
+    expect(rendered.html).not.toContain('as a Editor');
     expect(rendered.html).toContain('<!DOCTYPE html>');
     expect(rendered.html).toContain('kl-cta');
     expect(rendered.html).toContain('kl-note');
@@ -33,6 +37,7 @@ describe('onboardingEmails', () => {
       signInUrl: 'https://alder.example.com/',
     });
     expect(viewer.html).toContain('Viewer');
+    expect(viewer.html).toContain('You have been enrolled as an archive Viewer in Alder Archive.');
     expect(viewer.text).toContain('family discussions');
 
     const admin = renderWelcomeEmail({
@@ -42,6 +47,8 @@ describe('onboardingEmails', () => {
       signInUrl: 'https://alder.example.com/',
     });
     expect(admin.html).toContain('Administrator');
+    expect(admin.html).toContain('You have been enrolled as an archive Administrator in Alder Archive.');
+    expect(admin.html).not.toContain('as a Administrator');
     expect(admin.text).toContain('archive settings');
   });
 
@@ -64,6 +71,8 @@ describe('onboardingEmails', () => {
     expect(rendered.text).toContain('Zhang Wei shared "Arthur Alder <1882>"');
     expect(rendered.text).toContain('Thought you would enjoy <this> note & photo!');
     expect(rendered.text).toContain('December 31, 2026');
+    expect(rendered.text).toContain('an archive administrator can turn it off at any time');
+    expect(rendered.text).not.toContain('revoked');
   });
 
   it('renders invite email without expiry or personal note and supports existing-member-only share links', () => {
@@ -76,7 +85,8 @@ describe('onboardingEmails', () => {
     expect(noExpiry.subject).toBe('You are invited to Alder Family Archive');
     expect(noExpiry.html).toContain('Open Family Archive');
     expect(noExpiry.html).toContain('Spring Reunion');
-    expect(noExpiry.text).toContain('revoked at any time');
+    expect(noExpiry.text).toContain('an archive administrator can turn it off at any time');
+    expect(noExpiry.text).not.toContain('revoked');
 
     const memberOnly = renderInviteEmail({
       siteTitle: 'Alder Family Archive',
@@ -87,6 +97,18 @@ describe('onboardingEmails', () => {
     });
     expect(memberOnly.html).toContain('enrolled family account');
     expect(memberOnly.text).toContain('enrolled family account');
+    expect(memberOnly.text).toContain('view this page');
+
+    const archiveMemberOnly = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/',
+      isGuestInvite: false,
+      archiveMode: 'private',
+    });
+    expect(archiveMemberOnly.html).toContain('Open Family Archive');
+    expect(archiveMemberOnly.html).toContain('explore this archive');
+    expect(archiveMemberOnly.text).toContain('explore this archive');
+    expect(archiveMemberOnly.text).not.toContain('view this page');
 
     const publicShare = renderInviteEmail({
       siteTitle: 'Alder Family Archive',
@@ -97,8 +119,20 @@ describe('onboardingEmails', () => {
     });
     expect(publicShare.html).toContain('publicly accessible');
     expect(publicShare.text).toContain('publicly accessible');
+    expect(publicShare.text).toContain('view this page');
     expect(publicShare.html).not.toContain('private family archive');
     expect(publicShare.html).not.toContain('enrolled family account');
+
+    const archivePublicShare = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/',
+      isGuestInvite: false,
+      archiveMode: 'public',
+    });
+    expect(archivePublicShare.html).toContain('Open Family Archive');
+    expect(archivePublicShare.html).toContain('explore this archive');
+    expect(archivePublicShare.text).toContain('explore this archive');
+    expect(archivePublicShare.text).not.toContain('view this page');
   });
 
   it('strips and collapses ASCII control characters from single-line email headers and subjects', () => {
@@ -135,5 +169,65 @@ describe('onboardingEmails', () => {
     expect(invite.subject).toBe('Arthur Alder Bcc: victim@example.com — Alder Archive X-Injected: 1');
     expect(invite.text).toContain('Line one\nLine two');
     expect(hasControlChar(invite.text, true)).toBe(false);
+  });
+
+  it('renders archival preview card image, destination kind, and summary in HTML and plain text', () => {
+    const rendered = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/person/arthur-alder?og=v1.signedkey',
+      senderName: 'Zhang Wei',
+      pageTitle: 'Arthur Alder (1882–1954)',
+      previewKind: 'person',
+      previewImageUrl: 'https://alder.example.com/og/person/p_arthur_alder.png?og=v1.signedkey',
+      previewDescription: 'Schoolteacher and keeper of the Alder family letters <1882–1954>.',
+      personalNote: 'Thought you would enjoy seeing this portrait.',
+      isGuestInvite: false,
+      archiveMode: 'private',
+    });
+
+    expect(rendered.html).toContain('Shared Archival Page · Family Member');
+    expect(rendered.html).toContain(
+      '<img src="https://alder.example.com/og/person/p_arthur_alder.png?og=v1.signedkey"'
+    );
+    expect(rendered.html).toContain(
+      'alt="Arthur Alder (1882–1954) (Family Member) — Alder Family Archive archival preview"'
+    );
+    expect(rendered.html).toContain('Family Member');
+    expect(rendered.html).toContain(
+      'Schoolteacher and keeper of the Alder family letters &lt;1882–1954&gt;.'
+    );
+    // Preview card appears before personal note and CTA button
+    expect(rendered.html.indexOf('/og/person/p_arthur_alder.png')).toBeLessThan(
+      rendered.html.indexOf('Thought you would enjoy seeing this portrait.')
+    );
+    expect(rendered.html.indexOf('Thought you would enjoy seeing this portrait.')).toBeLessThan(
+      rendered.html.indexOf('Open Shared Page')
+    );
+
+    expect(rendered.text).toContain('Shared Archival Page · Family Member');
+    expect(rendered.text).toContain('Family Member: Arthur Alder (1882–1954)');
+    expect(rendered.text).toContain('Schoolteacher and keeper of the Alder family letters <1882–1954>.');
+  });
+
+  it('omits preview card markup when preview metadata is absent and rejects non-http preview image URLs', () => {
+    const rootInvite = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/invite/inv_root',
+      senderName: 'Zhang Wei',
+    });
+    expect(rootInvite.html).not.toContain('<img');
+    expect(rootInvite.html).not.toContain('archival preview');
+
+    const unsafeImage = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/person/arthur-alder',
+      pageTitle: 'Arthur Alder',
+      previewImageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      previewKind: 'Custom Highlight',
+    });
+    expect(unsafeImage.html).not.toContain('<img');
+    expect(unsafeImage.html).not.toContain('data:image/png');
+    expect(unsafeImage.html).toContain('Custom Highlight');
+    expect(unsafeImage.text).toContain('Custom Highlight: Arthur Alder');
   });
 });

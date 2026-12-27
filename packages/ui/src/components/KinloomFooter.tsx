@@ -1,5 +1,6 @@
 import { joinPwaBasePath } from '@kinloom/core';
 import type React from 'react';
+import { memo } from 'react';
 import { Link, NavLink, useInRouterContext } from 'react-router-dom';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
@@ -62,10 +63,10 @@ function findFeaturedStoryPerson(bundle: ReturnType<typeof useArchiveData>['bund
   return best;
 }
 
-export const KinloomFooter: React.FC<{ hideNav?: boolean; isPrivacyPage?: boolean }> = ({
+export const KinloomFooter = memo<{ hideNav?: boolean; isPrivacyPage?: boolean }>(function KinloomFooter({
   hideNav = false,
   isPrivacyPage = false,
-}) => {
+}) {
   const { siteConfig, baseUrl, capabilities, session, bundle } = useArchiveData();
   const { routes: pluginRoutes } = useKinloomPlugins();
   const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
@@ -128,4 +129,4 @@ export const KinloomFooter: React.FC<{ hideNav?: boolean; isPrivacyPage?: boolea
       </div>
     </footer>
   );
-};
+});

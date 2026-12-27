@@ -726,6 +726,8 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     await expect(batchSection.getByRole('button', { name: 'Revert Entire Batch' })).toBeVisible();
 
     // 2. AdminPage self-demotion guard, Copy Link, and Revoke confirmation
+    // Align browser Date with the test server's FixedClock so newly created 30-day invites are active
+    await page.clock.setFixedTime(new Date(wiki.ports.clock.nowIso()));
     await page.goto(`${wiki.baseUrl}/admin`, { waitUntil: 'networkidle' });
     const selfRow = page.locator('.wiki-admin-row', { hasText: wiki.adminEmail });
     await expect(selfRow).toContainText('You');

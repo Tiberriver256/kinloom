@@ -1,6 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNavigation.js';
 import { TreePersonSearchDesktop, TreePersonSearchMobile } from './TreePersonSearchParts.js';
@@ -13,6 +13,11 @@ export interface TreePersonSearchProps {
   readonly mobileOpen: boolean;
   readonly onMobileOpenChange: (open: boolean) => void;
   readonly onDesktopOpenChange?: ((open: boolean) => void) | undefined;
+}
+
+interface QueryScopedActiveIndex {
+  readonly query: string;
+  readonly index: number;
 }
 
 function handlePersonSearchKeyDown(params: {
@@ -82,16 +87,40 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   const inputId = useId();
   const listboxId = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [prevQuery, setPrevQuery] = useState(query);
+  const [navState, setNavState] = useState<QueryScopedActiveIndex>(() => ({
+    query,
+    index: searchNavReset(),
+  }));
   const desktopInputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
   const mobilePopoverRef = useRef<HTMLDivElement | null>(null);
 
-  if (query !== prevQuery) {
-    setPrevQuery(query);
-    setActiveIdx(searchNavReset());
-  }
+  const activeIdx = navState.query === query ? navState.index : searchNavReset();
+
+  const setActiveIdx = useCallback(
+    (next: React.SetStateAction<number>): void => {
+      setNavState((prev) => {
+        const currentIdx = prev.query === query ? prev.index : searchNavReset();
+        const nextIdx = typeof next === 'function' ? next(currentIdx) : next;
+        if (prev.query === query && prev.index === nextIdx) {
+          return prev;
+        }
+        return { query, index: nextIdx };
+      });
+    },
+    [query]
+  );
+
+  const handleQueryChange = useCallback(
+    (nextQuery: string): void => {
+      const resetIdx = searchNavReset();
+      if (navState.index !== resetIdx) {
+        setNavState({ query: nextQuery, index: resetIdx });
+      }
+      onQueryChange(nextQuery);
+    },
+    [navState.index, onQueryChange]
+  );
 
   const clampedActiveIdx = useMemo(() => {
     if (candidates.length === 0) {
@@ -123,8 +152,10 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
   const showDesktopDropdown = isOpen && !mobileOpen;
 
   const updateDesktopOpen = (nextOpen: boolean): void => {
-    setIsOpen(nextOpen);
-    onDesktopOpenChange?.(nextOpen && !mobileOpen);
+    if (nextOpen !== isOpen) {
+      setIsOpen(nextOpen);
+      onDesktopOpenChange?.(nextOpen && !mobileOpen);
+    }
   };
 
   const activeCandidate = clampedActiveIdx >= 0 ? candidates[clampedActiveIdx] : undefined;
@@ -132,7 +163,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
 
   const commitSelection = (person: Person): void => {
     onSelectCandidate(person);
-    onQueryChange('');
+    handleQueryChange('');
     updateDesktopOpen(false);
     onMobileOpenChange(false);
     desktopInputRef.current?.blur();
@@ -151,7 +182,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
       onMobileOpenChange,
       setActiveIdx,
       commitSelection,
-      onQueryChange,
+      onQueryChange: handleQueryChange,
     });
   };
 
@@ -166,7 +197,7 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
         activeOptionId={activeOptionId}
         candidates={candidates}
         clampedActiveIdx={clampedActiveIdx}
-        onQueryChange={onQueryChange}
+        onQueryChange={handleQueryChange}
         onDesktopOpenChange={updateDesktopOpen}
         onKeyDown={handleKeyDown}
         onSetActiveIdx={setActiveIdx}
@@ -192,9 +223,9 @@ export const TreePersonSearch: React.FC<TreePersonSearchProps> = ({
         }}
         onCloseMobile={() => {
           onMobileOpenChange(false);
-          onQueryChange('');
+          handleQueryChange('');
         }}
-        onQueryChange={onQueryChange}
+        onQueryChange={handleQueryChange}
         onKeyDown={handleKeyDown}
         onSetActiveIdx={setActiveIdx}
         onCommitSelection={commitSelection}

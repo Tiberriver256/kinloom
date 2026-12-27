@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
   {
@@ -39,16 +46,13 @@ const DIRECTORY_OPTIONS: readonly OptionSpec[] = [
     metavar: 'NAME',
     help: 'Filter directory entries by school name (case-insensitive substring).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
+    max: undefined,
     default: 50,
-    metavar: 'N',
     help: 'Maximum number of entries to display (default: 50).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  }),
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -112,16 +116,8 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Maximum results per source (default: 20).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: 'Result page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  pageOptionSpec({ help: 'Result page number (default: 1).' }),
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -185,16 +181,8 @@ const FULLTEXT_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Maximum full-text hits to return (default: 15).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: 'Result page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  pageOptionSpec({ help: 'Result page number (default: 1).' }),
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -278,7 +266,7 @@ const CHECK_OPTIONS: readonly OptionSpec[] = [
     flags: ['--fail-on-conflict'],
     help: 'Exit with code 1 when the verdict is CONFLICT (default exits 0).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
 const URLS_OPTIONS: readonly OptionSpec[] = [
@@ -324,7 +312,7 @@ const URLS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'YYYY',
     help: 'Upper publication year bound for search URLs.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
 export const DIRECTORY_PARSE_SPEC: CommandParseSpec = {

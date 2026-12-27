@@ -395,18 +395,18 @@ describe('coreTutorialChapters and tutorialModel pure logic', () => {
       viewport: 'mobile',
       isCoarsePointer: false,
     });
-    expect(mobileSearch.instructions).toContain('Tap the Search button');
+    expect(mobileSearch.instructions).toContain('Select the Search button');
     expect(mobileSearch.instructions).not.toContain('Cmd/Ctrl+K');
     expect(mobileSearch.instructions).not.toContain(' / ');
-    expect(mobileSearch.highlights?.join(' ')).toContain('Tap Close');
+    expect(mobileSearch.highlights?.join(' ')).toContain('Select Close');
     expect(mobileSearch.highlights?.join(' ')).not.toContain('Escape');
 
-    // Coarse pointer on desktop width still uses tap instructions without keyboard shortcuts
+    // Coarse pointer on desktop width still uses input-neutral instructions without keyboard shortcuts
     const coarseSearch = resolveCoreTutorialStepForViewport(navChapter.id, searchStep, {
       viewport: 'desktop',
       isCoarsePointer: true,
     });
-    expect(coarseSearch.instructions).toContain('Tap the Search button');
+    expect(coarseSearch.instructions).toContain('Select the Search button');
     expect(coarseSearch.instructions).not.toContain('Cmd/Ctrl+K');
 
     // Non-adapted steps (e.g. Chapter 2) are returned unchanged

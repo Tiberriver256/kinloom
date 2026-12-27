@@ -1,4 +1,9 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 import { DEFAULT_TIMEOUT_S } from './geometry.js';
 import {
   CROP_OPTIONS,
@@ -167,15 +172,12 @@ export const PDF_GREP_OPTIONS: readonly OptionSpec[] = [
     metavar: 'CHARS',
     help: 'Characters of page text to show on each side of a match (default: 200).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    max: undefined,
     default: 25,
-    min: 1,
-    metavar: 'N',
     help: 'Maximum matches to print (default: 25); all matches still count.',
-  },
+  }),
   {
     key: 'refresh',
     kind: 'boolean',

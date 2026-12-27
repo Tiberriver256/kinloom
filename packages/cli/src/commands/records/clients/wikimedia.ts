@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { httpGetJson, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -86,17 +89,8 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum files to return (1..50, default: 10).',
-  },
+  queryOptionSpec(),
+  limitOptionSpec({ max: 50, help: 'Maximum files to return (1..50, default: 10).' }),
   {
     key: 'offset',
     kind: 'integer',
@@ -106,12 +100,10 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: '0-based result offset for pagination (default: 0).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
-const FILE_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
-];
+const FILE_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec()];
 
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
 const FILE_SPEC: CommandParseSpec = { options: FILE_OPTIONS, allowPositionals: true };
@@ -448,20 +440,20 @@ async function runWikimediaSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wikimedia search [QUERY...] [--query Q] [--limit N] [--offset N] [--json]',
-          summary: 'Search Wikimedia Commons files in namespace 6 (no API key required).',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage: 'kinloom wikimedia search [QUERY...] [--query Q] [--limit N] [--offset N] [--json]',
+      summary: 'Search Wikimedia Commons files in namespace 6 (no API key required).',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
   const limit = getNumberOption(parsed, 'limit') ?? 10;
@@ -505,20 +497,20 @@ async function runWikimediaFile(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, FILE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wikimedia file <File:Title> [--json]',
-          summary: 'Fetch full imageinfo and extmetadata for a Wikimedia Commons file.',
-          options: FILE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    FILE_SPEC,
+    {
+      usage: 'kinloom wikimedia file <File:Title> [--json]',
+      summary: 'Fetch full imageinfo and extmetadata for a Wikimedia Commons file.',
+      options: FILE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawTitle = parsed.positionals.join(' ').trim();
   const normalizedTitle = normalizeWikimediaFileTitle(rawTitle);

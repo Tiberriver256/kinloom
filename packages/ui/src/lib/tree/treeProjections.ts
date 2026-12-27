@@ -392,6 +392,72 @@ function getPersonSearchEntry(person: Person): CachedPersonSearchEntry {
   return cached;
 }
 
+interface RankedSearchEntry {
+  readonly person: Person;
+  readonly entry: CachedPersonSearchEntry;
+  readonly score: number;
+  readonly personBranch: string;
+  readonly isOutsideCurrentBranch: boolean;
+  readonly isOutsideCurrentMode: boolean;
+  readonly order: number;
+}
+
+function compareRankedEntries(a: RankedSearchEntry, b: RankedSearchEntry): number {
+  if (b.score !== a.score) {
+    return b.score - a.score;
+  }
+  const chrono = sortPeopleChronologically(a.person, b.person);
+  if (chrono !== 0) {
+    return chrono;
+  }
+  return a.order - b.order;
+}
+
+function isWorseRankedEntry(a: RankedSearchEntry, b: RankedSearchEntry): boolean {
+  return compareRankedEntries(a, b) > 0;
+}
+
+function heapSiftUp(heap: RankedSearchEntry[], startIdx: number): void {
+  let idx = startIdx;
+  while (idx > 0) {
+    const parentIdx = (idx - 1) >> 1;
+    const current = heap[idx];
+    const parent = heap[parentIdx];
+    if (!current || !parent || !isWorseRankedEntry(current, parent)) {
+      break;
+    }
+    heap[idx] = parent;
+    heap[parentIdx] = current;
+    idx = parentIdx;
+  }
+}
+
+function heapSiftDown(heap: RankedSearchEntry[], startIdx: number): void {
+  const len = heap.length;
+  let idx = startIdx;
+  while (true) {
+    const leftIdx = idx * 2 + 1;
+    if (leftIdx >= len) {
+      break;
+    }
+    const rightIdx = leftIdx + 1;
+    let worstIdx = leftIdx;
+    const left = heap[leftIdx];
+    const right = rightIdx < len ? heap[rightIdx] : undefined;
+    if (left && right && isWorseRankedEntry(right, left)) {
+      worstIdx = rightIdx;
+    }
+    const current = heap[idx];
+    const worstChild = heap[worstIdx];
+    if (!current || !worstChild || !isWorseRankedEntry(worstChild, current)) {
+      break;
+    }
+    heap[idx] = worstChild;
+    heap[worstIdx] = current;
+    idx = worstIdx;
+  }
+}
+
 export function searchTreePeople(params: {
   readonly query: string;
   readonly people: readonly Person[];
@@ -415,26 +481,37 @@ export function searchTreePeople(params: {
     rankingMode = 'focus',
   } = params;
 
+  if (limit <= 0 || people.length === 0) {
+    return [];
+  }
+
   const normalizedQuery = normalizeSearchFold(query);
   const queryTokens = normalizedQuery.length > 0 ? normalizedQuery.split(/\s+/).filter(Boolean) : [];
+  const tokenCount = queryTokens.length;
+  const singleToken = tokenCount === 1 ? queryTokens[0] : undefined;
   const surfaceIndex = getModelSurfaceIndex(model);
   const isPrivateMode = buildMode === 'private';
+  const hasBranchFilter = branchFilter !== 'all';
 
-  const scored: { candidate: TreeSearchCandidate; score: number }[] = [];
+  const topHeap: RankedSearchEntry[] = [];
 
-  for (const person of people) {
+  for (let order = 0; order < people.length; order += 1) {
+    const person = people[order];
+    if (!person) {
+      continue;
+    }
     const entry = getPersonSearchEntry(person);
     if (!(isPrivateMode ? entry.eligiblePrivate : entry.eligiblePublic)) {
       continue;
     }
 
-    const genIdx = model.genByPersonId.get(person.id);
     let score = 0;
-    if (queryTokens.length === 0) {
+    if (tokenCount === 0) {
       if (rankingMode === 'anchor') {
         if (model.anchorPersonId !== null && person.id === model.anchorPersonId) {
           score += 140;
         }
+        const genIdx = model.genByPersonId.get(person.id);
         if (genIdx !== undefined) {
           score += (genIdx + 1) * 10;
         } else if (person.birth_year !== null) {
@@ -457,15 +534,21 @@ export function searchTreePeople(params: {
         score += Math.min(25, person.event_count);
       }
     } else {
-      let allMatched = true;
-      for (const token of queryTokens) {
-        if (!hasSubstring(entry.haystack, token)) {
-          allMatched = false;
-          break;
+      if (singleToken !== undefined) {
+        if (!hasSubstring(entry.haystack, singleToken)) {
+          continue;
         }
-      }
-      if (!allMatched) {
-        continue;
+      } else {
+        let allMatched = true;
+        for (const token of queryTokens) {
+          if (!hasSubstring(entry.haystack, token)) {
+            allMatched = false;
+            break;
+          }
+        }
+        if (!allMatched) {
+          continue;
+        }
       }
       if (entry.foldedFull === normalizedQuery) {
         score += 200;
@@ -494,11 +577,12 @@ export function searchTreePeople(params: {
     }
 
     const personBranch = person.branch || defaultBranchId;
-    const isOutsideCurrentBranch = branchFilter !== 'all' && personBranch !== branchFilter;
-    const isCollapsed = surfaceIndex.collapsedUnionByPersonId.has(person.id);
-    const inCurrentModel = model.peopleById.has(person.id);
+    const isOutsideCurrentBranch = hasBranchFilter && personBranch !== branchFilter;
     const isOutsideCurrentMode =
-      !isOutsideCurrentBranch && inCurrentModel && !isCollapsed && !surfaceIndex.visibleIds.has(person.id);
+      !isOutsideCurrentBranch &&
+      !surfaceIndex.visibleIds.has(person.id) &&
+      model.peopleById.has(person.id) &&
+      !surfaceIndex.collapsedUnionByPersonId.has(person.id);
 
     if (!isOutsideCurrentBranch) {
       score += 12;
@@ -507,27 +591,54 @@ export function searchTreePeople(params: {
       score += 4;
     }
 
-    scored.push({
-      score,
-      candidate: {
+    if (topHeap.length >= limit) {
+      const worst = topHeap[0];
+      if (
+        worst !== undefined &&
+        (score < worst.score ||
+          (score === worst.score && sortPeopleChronologically(person, worst.person) >= 0))
+      ) {
+        continue;
+      }
+      topHeap[0] = {
         person,
-        lifespanLabel: entry.lifespanLabel,
-        branchId: personBranch,
-        branchLabel: branchLabelsById.get(personBranch) ?? null,
-        genLabel: genIdx !== undefined ? `G${genIdx + 1}` : null,
-        isCollapsed,
-        isOutsideCurrentMode,
+        entry,
+        score,
+        personBranch,
         isOutsideCurrentBranch,
-      },
-    });
+        isOutsideCurrentMode,
+        order,
+      };
+      heapSiftDown(topHeap, 0);
+    } else {
+      topHeap.push({
+        person,
+        entry,
+        score,
+        personBranch,
+        isOutsideCurrentBranch,
+        isOutsideCurrentMode,
+        order,
+      });
+      heapSiftUp(topHeap, topHeap.length - 1);
+    }
   }
 
-  scored.sort((a, b) => {
-    if (b.score !== a.score) {
-      return b.score - a.score;
-    }
-    return sortPeopleChronologically(a.candidate.person, b.candidate.person);
-  });
+  topHeap.sort(compareRankedEntries);
 
-  return scored.slice(0, limit).map((item) => item.candidate);
+  const results: TreeSearchCandidate[] = [];
+  for (const item of topHeap) {
+    const genIdx = model.genByPersonId.get(item.person.id);
+    results.push({
+      person: item.person,
+      lifespanLabel: item.entry.lifespanLabel,
+      branchId: item.personBranch,
+      branchLabel: branchLabelsById.get(item.personBranch) ?? null,
+      genLabel: genIdx !== undefined ? `G${genIdx + 1}` : null,
+      isCollapsed: surfaceIndex.collapsedUnionByPersonId.has(item.person.id),
+      isOutsideCurrentMode: item.isOutsideCurrentMode,
+      isOutsideCurrentBranch: item.isOutsideCurrentBranch,
+    });
+  }
+  return results;
 }

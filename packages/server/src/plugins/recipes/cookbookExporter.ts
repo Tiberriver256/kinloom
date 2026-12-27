@@ -1,6 +1,19 @@
 import { scrubLivingNames } from '@kinloom/core';
 import { z } from 'zod';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
+import { deflateBytes, inflateBytes, type PreparedPdfImage, preparePdfImage } from './pdfImages.js';
+import {
+  buildPdfCidWidthsArray,
+  buildToUnicodeCmapStream,
+  decodeHexToBytes,
+  encodePdfUtf16BeHex,
+  isCjkCodePoint,
+  measureUnicodeTextWidth,
+  type ParsedTrueTypeFont,
+  parseTrueTypeFont,
+  type SubsetFontResult,
+  subsetTrueTypeFont,
+} from './pdfTrueType.js';
 import type { PublicRecipeAncestorRef } from './presenters.js';
 import {
   type RecipeCommentRecord,
@@ -636,73 +649,213 @@ export function emitCookbookTypstSource(doc: CompiledCookbookDocument): string {
 }
 
 // ============================================================================
-// Pure-TS 6x9 in Folio PDF 1.4 Renderer (Worker & Node compatible fallback)
+// Pure-TS 6x9 in Folio PDF 1.4 Renderer (Worker & Node compatible)
+// Supports Unicode Type0 CIDFonts (Identity-H + ToUnicode), JPEG/PNG images,
+// and two-pass Table of Contents with dotted leaders and exact page numbers.
 // ============================================================================
 
-const WINANSI_MAP: Readonly<Record<number, string>> = {
-  8211: '\\226',
-  8212: '\\227',
-  8216: '\\221',
-  8217: '\\222',
-  8220: '\\223',
-  8221: '\\224',
-  8226: '\\225',
-  8230: '\\205',
-  183: '\\267',
-  176: '\\260',
-};
+type PdfSerifKey = 'F1' | 'F2' | 'F3';
 
-function encodePdfLiteral(raw: string): string {
-  let out = '';
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code === 0x5c) {
-      out += '\\\\';
-    } else if (code === 0x28) {
-      out += '\\(';
-    } else if (code === 0x29) {
-      out += '\\)';
-    } else if (code >= 0x20 && code <= 0x7e) {
-      out += raw[i];
-    } else if (code === 0x0a || code === 0x0d || code === 0x09) {
-      out += ' ';
-    } else if (WINANSI_MAP[code]) {
-      out += WINANSI_MAP[code];
-    } else if (code >= 0xa0 && code <= 0xff) {
-      out += `\\${code.toString(8).padStart(3, '0')}`;
-    } else {
-      out += ' ';
-    }
+let cachedBaseFont: ParsedTrueTypeFont | null = null;
+
+async function loadCookbookBaseFont(): Promise<ParsedTrueTypeFont> {
+  if (cachedBaseFont) {
+    return cachedBaseFont;
   }
-  return out;
+  const { COOKBOOK_SERIF_REGULAR_DEFLATED_HEX } = await import('./cookbookFontData.js');
+  const regBytes = await inflateBytes(decodeHexToBytes(COOKBOOK_SERIF_REGULAR_DEFLATED_HEX));
+  const loaded = parseTrueTypeFont(regBytes, { italic: false });
+  cachedBaseFont = loaded;
+  return loaded;
 }
 
-function wrapLine(text: string, maxChars: number): string[] {
-  const cleaned = text.replaceAll(/\s+/g, ' ').trim();
-  if (!cleaned) return [];
-  const words = cleaned.split(' ');
-  const out: string[] = [];
-  let cur = '';
-  for (const word of words) {
-    if (!cur) {
-      cur = word;
-    } else if (cur.length + 1 + word.length <= maxChars) {
-      cur = `${cur} ${word}`;
-    } else {
-      out.push(cur);
-      cur = word;
-    }
-  }
-  if (cur) out.push(cur);
-  return out;
-}
+type PdfPageOp =
+  | { readonly kind: 'raw'; readonly cmd: string }
+  | {
+      readonly kind: 'text';
+      readonly text: string;
+      readonly font: PdfSerifKey;
+      readonly size: number;
+      readonly x: number;
+      readonly y: number;
+      readonly rgb: readonly [number, number, number];
+    };
 
 interface FolioPageBuilder {
-  ops: string[];
+  readonly ops: PdfPageOp[];
+  readonly imageNames: Set<string>;
   y: number;
 }
 
-function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Uint8Array {
+interface EmbeddedPdfImageEntry {
+  readonly name: string;
+  readonly prepared: PreparedPdfImage;
+}
+
+function normalizeTextForPdf(raw: string): string {
+  return raw.replaceAll(/[\r\n\t]+/g, ' ').trim();
+}
+
+function wrapLineByWidth(
+  font: ParsedTrueTypeFont,
+  text: string,
+  fontSize: number,
+  maxWidthPt: number
+): string[] {
+  const cleaned = text.replaceAll(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    return [];
+  }
+  const words = cleaned.split(' ');
+  const out: string[] = [];
+  let cur = '';
+
+  const pushWord = (word: string): void => {
+    if (!cur) {
+      if (measureUnicodeTextWidth(font, word, fontSize) <= maxWidthPt) {
+        cur = word;
+        return;
+      }
+      // Break long unbroken words (e.g. CJK sequences or long tokens) by codepoint
+      let chunk = '';
+      for (const ch of word) {
+        const next = chunk + ch;
+        if (chunk && measureUnicodeTextWidth(font, next, fontSize) > maxWidthPt) {
+          out.push(chunk);
+          chunk = ch;
+        } else {
+          chunk = next;
+        }
+      }
+      cur = chunk;
+      return;
+    }
+    const candidate = `${cur} ${word}`;
+    if (measureUnicodeTextWidth(font, candidate, fontSize) <= maxWidthPt) {
+      cur = candidate;
+    } else {
+      out.push(cur);
+      cur = '';
+      pushWord(word);
+    }
+  };
+
+  for (const word of words) {
+    pushWord(word);
+  }
+  if (cur) {
+    out.push(cur);
+  }
+  return out;
+}
+
+function truncateTextToWidth(
+  font: ParsedTrueTypeFont,
+  text: string,
+  fontSize: number,
+  maxWidthPt: number
+): string {
+  const cleaned = normalizeTextForPdf(text);
+  if (measureUnicodeTextWidth(font, cleaned, fontSize) <= maxWidthPt) {
+    return cleaned;
+  }
+  const ellipsis = '…';
+  const ellipsisW = measureUnicodeTextWidth(font, ellipsis, fontSize);
+  let out = '';
+  for (const ch of cleaned) {
+    const next = out + ch;
+    if (measureUnicodeTextWidth(font, next, fontSize) + ellipsisW > maxWidthPt) {
+      break;
+    }
+    out = next;
+  }
+  return `${out.trimEnd()}${ellipsis}`;
+}
+
+interface TextRun {
+  readonly fontKey: PdfSerifKey | 'F4';
+  readonly codepoints: number[];
+}
+
+function splitTextIntoFontRuns(
+  text: string,
+  serifKey: PdfSerifKey,
+  serifFont: ParsedTrueTypeFont
+): TextRun[] {
+  const runs: TextRun[] = [];
+  const pushCp = (fontKey: PdfSerifKey | 'F4', cp: number): void => {
+    const last = runs[runs.length - 1];
+    if (last && last.fontKey === fontKey) {
+      last.codepoints.push(cp);
+    } else {
+      runs.push({ fontKey, codepoints: [cp] });
+    }
+  };
+
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    if (cp === undefined) {
+      continue;
+    }
+    if (cp === 0x0a || cp === 0x0d || cp === 0x09) {
+      pushCp(serifKey, 0x20);
+      continue;
+    }
+    if (serifFont.cmap.has(cp)) {
+      pushCp(serifKey, cp);
+      continue;
+    }
+    if (isCjkCodePoint(cp)) {
+      pushCp('F4', cp);
+      continue;
+    }
+    // Attempt NFKD decomposition for rare precomposed Latin/symbol glyphs
+    const decomposed = ch.normalize('NFKD');
+    let matchedAny = false;
+    for (const dch of decomposed) {
+      const dcp = dch.codePointAt(0);
+      if (dcp !== undefined && serifFont.cmap.has(dcp)) {
+        pushCp(serifKey, dcp);
+        matchedAny = true;
+      }
+    }
+    if (!matchedAny && cp > 0xffff) {
+      // Non-BMP symbols (e.g. emoji) are omitted cleanly rather than corrupting UTF-16BE streams
+      continue;
+    }
+    if (!matchedAny && serifFont.cmap.has(0x3f)) {
+      pushCp(serifKey, 0x3f);
+    }
+  }
+  return runs;
+}
+
+function concatUint8Arrays(parts: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const part of parts) {
+    total += part.byteLength;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+function encodeAscii(str: string): Uint8Array {
+  return UTF8_ENCODER.encode(str);
+}
+
+async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
+  readonly bytes: Uint8Array;
+  readonly embeddedPhotosCount: number;
+  readonly skippedPhotosCount: number;
+}> {
+  const baseFont = await loadCookbookBaseFont();
+  const baseFonts = { F1: baseFont, F2: baseFont, F3: baseFont } as const;
+
   // 6 x 9 inches in points (72 pt/in)
   const PAGE_W = 432;
   const PAGE_H = 648;
@@ -712,155 +865,330 @@ function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Uint8Array {
   const BOTTOM = 58;
   const CONTENT_W = RIGHT - LEFT;
 
-  const pages: string[] = [];
+  const usedSerifCodepoints = new Set<number>([0x20]);
+  const usedCjkCodepoints = new Set<number>();
+
+  const recordTextCodepoints = (text: string, font: PdfSerifKey): void => {
+    const runs = splitTextIntoFontRuns(text, font, baseFont);
+    for (const run of runs) {
+      if (run.fontKey === 'F4') {
+        for (const cp of run.codepoints) {
+          usedCjkCodepoints.add(cp);
+        }
+      } else {
+        for (const cp of run.codepoints) {
+          usedSerifCodepoints.add(cp);
+        }
+      }
+    }
+  };
 
   const drawText = (
-    ops: string[],
+    page: FolioPageBuilder,
     text: string,
-    font: 'F1' | 'F2' | 'F3',
+    font: PdfSerifKey,
     size: number,
     x: number,
     y: number,
     rgb: readonly [number, number, number] = [0.11, 0.11, 0.09]
   ): void => {
-    ops.push(
-      'BT',
-      `${rgb[0]} ${rgb[1]} ${rgb[2]} rg`,
-      `/${font} ${size} Tf`,
-      `1 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)} Tm`,
-      `(${encodePdfLiteral(text)}) Tj`,
-      'ET'
-    );
+    if (!text) {
+      return;
+    }
+    recordTextCodepoints(text, font);
+    page.ops.push({ kind: 'text', text, font, size, x, y, rgb });
+  };
+
+  const drawDottedLeader = (page: FolioPageBuilder, x1: number, x2: number, y: number): void => {
+    if (x2 - x1 < 8) {
+      return;
+    }
+    page.ops.push({
+      kind: 'raw',
+      cmd: `q 0.68 0.62 0.52 RG 0.6 w [1.1 2.4] 0 d ${x1.toFixed(1)} ${(y + 2.2).toFixed(1)} m ${x2.toFixed(1)} ${(y + 2.2).toFixed(1)} l S Q`,
+    });
   };
 
   const startPage = (pageNum: number, showHeader: boolean): FolioPageBuilder => {
-    const ops: string[] = ['q', '0.992 0.976 0.945 rg', `0 0 ${PAGE_W} ${PAGE_H} re f`, 'Q'];
+    const page: FolioPageBuilder = {
+      ops: [{ kind: 'raw', cmd: `q 0.992 0.976 0.945 rg 0 0 ${PAGE_W} ${PAGE_H} re f Q` }],
+      imageNames: new Set<string>(),
+      y: TOP,
+    };
     if (showHeader) {
-      drawText(ops, doc.title.toUpperCase().slice(0, 56), 'F1', 7.5, LEFT, PAGE_H - 34, [0.35, 0.35, 0.38]);
-      ops.push('0.77 0.78 0.81 RG 0.4 w', `${LEFT} ${PAGE_H - 40} m ${RIGHT} ${PAGE_H - 40} l S`);
+      const headerText = truncateTextToWidth(baseFonts.F1, doc.title.toUpperCase(), 7.5, CONTENT_W);
+      drawText(page, headerText, 'F1', 7.5, LEFT, PAGE_H - 34, [0.35, 0.35, 0.38]);
+      page.ops.push({
+        kind: 'raw',
+        cmd: `0.77 0.78 0.81 RG 0.4 w ${LEFT} ${PAGE_H - 40} m ${RIGHT} ${PAGE_H - 40} l S`,
+      });
     }
     if (pageNum > 1) {
-      drawText(ops, String(pageNum), 'F1', 8.5, PAGE_W / 2 - 6, 32, [0.35, 0.35, 0.38]);
+      const numStr = String(pageNum);
+      const numW = measureUnicodeTextWidth(baseFonts.F1, numStr, 8.5);
+      drawText(page, numStr, 'F1', 8.5, (PAGE_W - numW) / 2, 32, [0.35, 0.35, 0.38]);
     }
-    return { ops, y: TOP };
+    return page;
   };
+
+  // Pre-prepare all primary recipe images once before layout
+  const recipeImages = new Map<string, { readonly entry: EmbeddedPdfImageEntry; readonly caption: string }>();
+  const allImages: EmbeddedPdfImageEntry[] = [];
+  let unparseablePhotosCount = 0;
+
+  if (doc.includePhotos) {
+    for (const group of doc.groups) {
+      for (const recipe of group.recipes) {
+        const firstPhoto = recipe.photos[0];
+        if (!firstPhoto) {
+          continue;
+        }
+        let prepared: PreparedPdfImage | null = null;
+        try {
+          prepared = await preparePdfImage(firstPhoto);
+        } catch {
+          prepared = null;
+        }
+        if (!prepared) {
+          unparseablePhotosCount += 1;
+          continue;
+        }
+        const name = `Im${allImages.length + 1}`;
+        const entry: EmbeddedPdfImageEntry = { name, prepared };
+        allImages.push(entry);
+        recipeImages.set(recipe.id, { entry, caption: firstPhoto.caption });
+      }
+    }
+  }
 
   // Page 1: Cover Page
   const cover = startPage(1, false);
-  cover.ops.push(
-    'q',
-    '0.77 0.78 0.81 RG 0.8 w',
-    `${LEFT - 10} ${BOTTOM - 10} ${CONTENT_W + 20} ${TOP - BOTTOM + 20} re S`,
-    '0.455 0.357 0.141 RG 0.5 w',
-    `${LEFT - 4} ${BOTTOM - 4} ${CONTENT_W + 8} ${TOP - BOTTOM + 8} re S`,
-    'Q'
-  );
-  drawText(cover.ops, 'KINLOOM HEIRLOOM PRESS', 'F1', 9, LEFT + 74, TOP - 70, [0.455, 0.357, 0.141]);
+  cover.ops.push({
+    kind: 'raw',
+    cmd: [
+      'q',
+      '0.77 0.78 0.81 RG 0.8 w',
+      `${LEFT - 10} ${BOTTOM - 10} ${CONTENT_W + 20} ${TOP - BOTTOM + 20} re S`,
+      '0.455 0.357 0.141 RG 0.5 w',
+      `${LEFT - 4} ${BOTTOM - 4} ${CONTENT_W + 8} ${TOP - BOTTOM + 8} re S`,
+      'Q',
+    ].join('\n'),
+  });
+  const pressLabel = 'KINLOOM HEIRLOOM PRESS';
+  const pressW = measureUnicodeTextWidth(baseFonts.F1, pressLabel, 9);
+  drawText(cover, pressLabel, 'F1', 9, (PAGE_W - pressW) / 2, TOP - 70, [0.455, 0.357, 0.141]);
   let cy = TOP - 140;
-  for (const line of wrapLine(doc.title, 26)) {
-    drawText(cover.ops, line, 'F2', 22, LEFT + 24, cy, [0.016, 0.082, 0.204]);
+  for (const line of wrapLineByWidth(baseFonts.F2, doc.title, 22, CONTENT_W - 40)) {
+    const lineW = measureUnicodeTextWidth(baseFonts.F2, line, 22);
+    drawText(cover, line, 'F2', 22, (PAGE_W - lineW) / 2, cy, [0.016, 0.082, 0.204]);
     cy -= 28;
   }
   const sub = `${doc.totalRecipes} HEIRLOOM ${doc.totalRecipes === 1 ? 'RECIPE' : 'RECIPES'} · GROUPED BY ${doc.groupBy === 'course' ? 'COURSE' : 'ANCESTOR'}`;
-  drawText(cover.ops, sub, 'F1', 8.5, LEFT + 24, cy - 8, [0.27, 0.27, 0.31]);
+  const subW = measureUnicodeTextWidth(baseFonts.F1, sub, 8.5);
+  drawText(cover, sub, 'F1', 8.5, Math.max(LEFT + 12, (PAGE_W - subW) / 2), cy - 8, [0.27, 0.27, 0.31]);
   if (doc.dedication) {
     let dy = cy - 52;
-    for (const dLine of wrapLine(`"${doc.dedication}"`, 44)) {
-      drawText(cover.ops, dLine, 'F3', 11, LEFT + 24, dy, [0.27, 0.27, 0.31]);
+    for (const dLine of wrapLineByWidth(baseFonts.F3, `"${doc.dedication}"`, 11, CONTENT_W - 48)) {
+      const dW = measureUnicodeTextWidth(baseFonts.F3, dLine, 11);
+      drawText(cover, dLine, 'F3', 11, Math.max(LEFT + 16, (PAGE_W - dW) / 2), dy, [0.27, 0.27, 0.31]);
       dy -= 16;
     }
   }
+  const coverFooter = `${doc.familyName} · ${doc.generatedAt.slice(0, 4)}`;
+  const cfW = measureUnicodeTextWidth(baseFonts.F1, coverFooter, 8.5);
   drawText(
-    cover.ops,
-    `${doc.familyName} · ${doc.generatedAt.slice(0, 4)}`,
+    cover,
+    coverFooter,
     'F1',
     8.5,
-    LEFT + 24,
+    Math.max(LEFT + 12, (PAGE_W - cfW) / 2),
     BOTTOM + 24,
     [0.35, 0.35, 0.38]
   );
-  pages.push(cover.ops.join('\n'));
 
-  // Page 2+: Table of Contents
-  let cur = startPage(pages.length + 1, false);
-  const ensureSpace = (neededPt: number, showHeader = true): void => {
-    if (cur.y - neededPt < BOTTOM + 12) {
-      pages.push(cur.ops.join('\n'));
-      cur = startPage(pages.length + 1, showHeader);
+  // Helper to render TOC pages given page-number maps (used for both Pass 1 count and Pass 2 final TOC)
+  const buildTocPages = (
+    chapterPagesMap: ReadonlyMap<string, number>,
+    recipePagesMap: ReadonlyMap<string, number>,
+    recordMetrics: boolean
+  ): FolioPageBuilder[] => {
+    const tocPages: FolioPageBuilder[] = [];
+    let cur = startPage(2, false);
+    const ensureTocSpace = (neededPt: number): void => {
+      if (cur.y - neededPt < BOTTOM + 12) {
+        tocPages.push(cur);
+        cur = startPage(2 + tocPages.length, false);
+      }
+    };
+
+    if (recordMetrics) {
+      drawText(cur, 'TABLE OF CONTENTS', 'F2', 16, LEFT, cur.y, [0.016, 0.082, 0.204]);
     }
+    cur.y -= 18;
+    cur.ops.push({
+      kind: 'raw',
+      cmd: `0.77 0.78 0.81 RG 0.5 w ${LEFT} ${cur.y} m ${RIGHT} ${cur.y} l S`,
+    });
+    cur.y -= 18;
+
+    for (const group of doc.groups) {
+      ensureTocSpace(22);
+      if (recordMetrics) {
+        const pageStr = String(chapterPagesMap.get(group.id) ?? 0);
+        const pageW = measureUnicodeTextWidth(baseFonts.F2, pageStr, 10);
+        const maxLabelW = CONTENT_W - pageW - 22;
+        const chapterLabel = truncateTextToWidth(
+          baseFonts.F2,
+          `${group.romanNumeral}. ${group.title}`,
+          11,
+          maxLabelW
+        );
+        const labelW = measureUnicodeTextWidth(baseFonts.F2, chapterLabel, 11);
+        drawText(cur, chapterLabel, 'F2', 11, LEFT, cur.y, [0.016, 0.082, 0.204]);
+        drawDottedLeader(cur, LEFT + labelW + 6, RIGHT - pageW - 6, cur.y);
+        drawText(cur, pageStr, 'F2', 10, RIGHT - pageW, cur.y, [0.455, 0.357, 0.141]);
+      }
+      cur.y -= 15;
+      for (const recipe of group.recipes) {
+        ensureTocSpace(14);
+        if (recordMetrics) {
+          const pageStr = String(recipePagesMap.get(recipe.id) ?? 0);
+          const pageW = measureUnicodeTextWidth(baseFonts.F1, pageStr, 9);
+          const indentX = LEFT + 14;
+          const maxLabelW = RIGHT - indentX - pageW - 18;
+          const attr = recipe.attributedAncestor ? ` — ${recipe.attributedAncestor.full_name}` : '';
+          const recipeLabel = truncateTextToWidth(baseFonts.F1, `${recipe.title}${attr}`, 9.5, maxLabelW);
+          const labelW = measureUnicodeTextWidth(baseFonts.F1, recipeLabel, 9.5);
+          drawText(cur, recipeLabel, 'F1', 9.5, indentX, cur.y);
+          drawDottedLeader(cur, indentX + labelW + 5, RIGHT - pageW - 5, cur.y);
+          drawText(cur, pageStr, 'F1', 9, RIGHT - pageW, cur.y, [0.35, 0.35, 0.38]);
+        }
+        cur.y -= 13;
+      }
+      cur.y -= 6;
+    }
+    tocPages.push(cur);
+    return tocPages;
   };
 
-  drawText(cur.ops, 'TABLE OF CONTENTS', 'F2', 16, LEFT, cur.y, [0.016, 0.082, 0.204]);
-  cur.y -= 18;
-  cur.ops.push('0.77 0.78 0.81 RG 0.5 w', `${LEFT} ${cur.y} m ${RIGHT} ${cur.y} l S`);
-  cur.y -= 18;
+  // Pass 1a: Measure exact TOC page count
+  const tocPageCount = buildTocPages(new Map(), new Map(), false).length;
+
+  // Pass 1b: Layout Recipe Chapters starting at page (2 + tocPageCount) and record exact page numbers
+  const chapterPages: FolioPageBuilder[] = [];
+  const chapterStartPage = new Map<string, number>();
+  const recipeStartPage = new Map<string, number>();
+  const firstChapterPageNum = 2 + tocPageCount;
+
+  const currentChapterPageNum = (): number => firstChapterPageNum + chapterPages.length;
 
   for (const group of doc.groups) {
-    ensureSpace(22, false);
-    drawText(
-      cur.ops,
-      `${group.romanNumeral}. ${group.title} (${group.recipes.length})`,
-      'F2',
-      11,
-      LEFT,
-      cur.y,
-      [0.016, 0.082, 0.204]
-    );
-    cur.y -= 15;
-    for (const recipe of group.recipes) {
-      ensureSpace(14, false);
-      const attr = recipe.attributedAncestor ? ` — ${recipe.attributedAncestor.full_name}` : '';
-      drawText(cur.ops, `${recipe.title}${attr}`.slice(0, 68), 'F1', 9.5, LEFT + 14, cur.y);
-      cur.y -= 13;
-    }
-    cur.y -= 6;
-  }
-  pages.push(cur.ops.join('\n'));
+    let cur = startPage(currentChapterPageNum(), true);
+    chapterStartPage.set(group.id, currentChapterPageNum());
 
-  // Recipe Chapters
-  for (const group of doc.groups) {
-    cur = startPage(pages.length + 1, true);
-    drawText(cur.ops, `CHAPTER ${group.romanNumeral}`, 'F1', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
+    const ensureSpace = (neededPt: number): void => {
+      if (cur.y - neededPt < BOTTOM + 12) {
+        chapterPages.push(cur);
+        cur = startPage(currentChapterPageNum(), true);
+      }
+    };
+
+    drawText(cur, `CHAPTER ${group.romanNumeral}`, 'F1', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
     cur.y -= 20;
-    drawText(cur.ops, group.title, 'F2', 18, LEFT, cur.y, [0.016, 0.082, 0.204]);
-    cur.y -= 14;
-    cur.ops.push('0.455 0.357 0.141 RG 0.6 w', `${LEFT} ${cur.y} m ${RIGHT} ${cur.y} l S`);
+    for (const chLine of wrapLineByWidth(baseFonts.F2, group.title, 18, CONTENT_W)) {
+      drawText(cur, chLine, 'F2', 18, LEFT, cur.y, [0.016, 0.082, 0.204]);
+      cur.y -= 20;
+    }
+    cur.y += 6;
+    cur.ops.push({
+      kind: 'raw',
+      cmd: `0.455 0.357 0.141 RG 0.6 w ${LEFT} ${cur.y} m ${RIGHT} ${cur.y} l S`,
+    });
     cur.y -= 20;
 
     for (const recipe of group.recipes) {
       ensureSpace(64);
-      for (const tLine of wrapLine(recipe.title, 42)) {
-        drawText(cur.ops, tLine, 'F2', 13, LEFT, cur.y, [0.016, 0.082, 0.204]);
+      recipeStartPage.set(recipe.id, currentChapterPageNum());
+
+      for (const tLine of wrapLineByWidth(baseFonts.F2, recipe.title, 13, CONTENT_W)) {
+        drawText(cur, tLine, 'F2', 13, LEFT, cur.y, [0.016, 0.082, 0.204]);
         cur.y -= 16;
       }
       const metaBits: string[] = [recipe.courseLabel];
-      if (recipe.attributedAncestor) metaBits.push(`From ${recipe.attributedAncestor.full_name}`);
+      if (recipe.attributedAncestor) {
+        metaBits.push(`From ${recipe.attributedAncestor.full_name}`);
+      }
       const timing = formatRecipeTimingLine(recipe);
-      if (timing) metaBits.push(timing);
-      for (const mLine of wrapLine(metaBits.join(' · '), 68)) {
+      if (timing) {
+        metaBits.push(timing);
+      }
+      for (const mLine of wrapLineByWidth(baseFonts.F3, metaBits.join(' · '), 8.5, CONTENT_W)) {
         ensureSpace(13);
-        drawText(cur.ops, mLine, 'F3', 8.5, LEFT, cur.y, [0.35, 0.35, 0.38]);
+        drawText(cur, mLine, 'F3', 8.5, LEFT, cur.y, [0.35, 0.35, 0.38]);
         cur.y -= 12;
       }
 
       if (recipe.summary) {
         cur.y -= 3;
-        for (const sLine of wrapLine(recipe.summary, 64)) {
+        for (const sLine of wrapLineByWidth(baseFonts.F3, recipe.summary, 9.5, CONTENT_W)) {
           ensureSpace(13);
-          drawText(cur.ops, sLine, 'F3', 9.5, LEFT, cur.y, [0.22, 0.22, 0.24]);
+          drawText(cur, sLine, 'F3', 9.5, LEFT, cur.y, [0.22, 0.22, 0.24]);
           cur.y -= 13;
         }
+      }
+
+      const photoEntry = recipeImages.get(recipe.id);
+      if (photoEntry) {
+        const { width: imgW, height: imgH } = photoEntry.entry.prepared;
+        const maxImgW = CONTENT_W * 0.74;
+        const maxImgH = 180;
+        const scale = Math.min(maxImgW / imgW, maxImgH / imgH);
+        const drawW = Math.max(24, imgW * scale);
+        const drawH = Math.max(18, imgH * scale);
+        const captionLines = photoEntry.caption
+          ? wrapLineByWidth(baseFonts.F3, photoEntry.caption, 8, CONTENT_W - 24)
+          : [];
+        const captionH = captionLines.length > 0 ? captionLines.length * 11 + 6 : 0;
+        ensureSpace(drawH + captionH + 18);
+
+        cur.y -= 6;
+        const imgX = LEFT + (CONTENT_W - drawW) / 2;
+        const imgY = cur.y - drawH;
+        cur.imageNames.add(photoEntry.entry.name);
+        cur.ops.push({
+          kind: 'raw',
+          cmd: [
+            'q',
+            '0.77 0.78 0.81 RG 0.6 w',
+            `${(imgX - 3).toFixed(1)} ${(imgY - 3).toFixed(1)} ${(drawW + 6).toFixed(1)} ${(drawH + 6).toFixed(1)} re S`,
+            `${drawW.toFixed(1)} 0 0 ${drawH.toFixed(1)} ${imgX.toFixed(1)} ${imgY.toFixed(1)} cm`,
+            `/${photoEntry.entry.name} Do`,
+            'Q',
+          ].join('\n'),
+        });
+        cur.y = imgY - 8;
+        for (const capLine of captionLines) {
+          const capW = measureUnicodeTextWidth(baseFonts.F3, capLine, 8);
+          drawText(cur, capLine, 'F3', 8, Math.max(LEFT, (PAGE_W - capW) / 2), cur.y, [0.35, 0.35, 0.38]);
+          cur.y -= 11;
+        }
+        cur.y -= 4;
       }
 
       if (recipe.ingredients.length > 0) {
         cur.y -= 6;
         ensureSpace(16);
-        drawText(cur.ops, 'INGREDIENTS', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
+        drawText(cur, 'INGREDIENTS', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
         cur.y -= 13;
         for (const ing of recipe.ingredients) {
-          for (const iLine of wrapLine(`• ${formatIngredientLine(ing)}`, 64)) {
+          for (const iLine of wrapLineByWidth(
+            baseFonts.F1,
+            `• ${formatIngredientLine(ing)}`,
+            9.5,
+            CONTENT_W - 10
+          )) {
             ensureSpace(12);
-            drawText(cur.ops, iLine, 'F1', 9.5, LEFT + 8, cur.y);
+            drawText(cur, iLine, 'F1', 9.5, LEFT + 8, cur.y);
             cur.y -= 12;
           }
         }
@@ -869,13 +1197,18 @@ function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Uint8Array {
       if (recipe.steps.length > 0) {
         cur.y -= 6;
         ensureSpace(16);
-        drawText(cur.ops, 'PREPARATION', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
+        drawText(cur, 'PREPARATION', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
         cur.y -= 13;
         recipe.steps.forEach((step, sIdx) => {
           const noteSuffix = step.note ? ` (${step.note})` : '';
-          for (const stLine of wrapLine(`${sIdx + 1}. ${step.instruction}${noteSuffix}`, 64)) {
+          for (const stLine of wrapLineByWidth(
+            baseFonts.F1,
+            `${sIdx + 1}. ${step.instruction}${noteSuffix}`,
+            9.5,
+            CONTENT_W - 10
+          )) {
             ensureSpace(12);
-            drawText(cur.ops, stLine, 'F1', 9.5, LEFT + 8, cur.y);
+            drawText(cur, stLine, 'F1', 9.5, LEFT + 8, cur.y);
             cur.y -= 12;
           }
         });
@@ -884,20 +1217,25 @@ function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Uint8Array {
       if (doc.includeStories && (recipe.storyParagraphs.length > 0 || recipe.provenanceNote)) {
         cur.y -= 6;
         ensureSpace(16);
-        drawText(cur.ops, 'FAMILY STORY & NOTES', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
+        drawText(cur, 'FAMILY STORY & NOTES', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
         cur.y -= 13;
         for (const para of recipe.storyParagraphs) {
-          for (const pLine of wrapLine(para, 64)) {
+          for (const pLine of wrapLineByWidth(baseFonts.F1, para, 9.2, CONTENT_W)) {
             ensureSpace(12);
-            drawText(cur.ops, pLine, 'F1', 9.2, LEFT, cur.y);
+            drawText(cur, pLine, 'F1', 9.2, LEFT, cur.y);
             cur.y -= 12;
           }
           cur.y -= 4;
         }
         if (recipe.provenanceNote) {
-          for (const pLine of wrapLine(`Provenance: ${recipe.provenanceNote}`, 66)) {
+          for (const pLine of wrapLineByWidth(
+            baseFonts.F3,
+            `Provenance: ${recipe.provenanceNote}`,
+            8.5,
+            CONTENT_W
+          )) {
             ensureSpace(12);
-            drawText(cur.ops, pLine, 'F3', 8.5, LEFT, cur.y, [0.35, 0.35, 0.38]);
+            drawText(cur, pLine, 'F3', 8.5, LEFT, cur.y, [0.35, 0.35, 0.38]);
             cur.y -= 12;
           }
         }
@@ -906,12 +1244,17 @@ function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Uint8Array {
       if (doc.includeStories && recipe.comments.length > 0) {
         cur.y -= 4;
         ensureSpace(16);
-        drawText(cur.ops, 'KITCHEN NOTES', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
+        drawText(cur, 'KITCHEN NOTES', 'F2', 8.5, LEFT, cur.y, [0.455, 0.357, 0.141]);
         cur.y -= 13;
         for (const comment of recipe.comments) {
-          for (const cLine of wrapLine(`${comment.authorName}: ${comment.body}`, 64)) {
+          for (const cLine of wrapLineByWidth(
+            baseFonts.F1,
+            `${comment.authorName}: ${comment.body}`,
+            9,
+            CONTENT_W - 10
+          )) {
             ensureSpace(12);
-            drawText(cur.ops, cLine, 'F1', 9, LEFT + 8, cur.y);
+            drawText(cur, cLine, 'F1', 9, LEFT + 8, cur.y);
             cur.y -= 12;
           }
         }
@@ -919,80 +1262,246 @@ function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Uint8Array {
 
       cur.y -= 12;
       if (cur.y > BOTTOM + 24) {
-        cur.ops.push('0.85 0.85 0.87 RG 0.4 w', `${LEFT} ${cur.y + 4} m ${RIGHT} ${cur.y + 4} l S`);
+        cur.ops.push({
+          kind: 'raw',
+          cmd: `0.85 0.85 0.87 RG 0.4 w ${LEFT} ${cur.y + 4} m ${RIGHT} ${cur.y + 4} l S`,
+        });
         cur.y -= 10;
       }
     }
-    pages.push(cur.ops.join('\n'));
+    chapterPages.push(cur);
   }
 
+  // Pass 2: Render final Table of Contents with exact page numbers
+  const tocPages = buildTocPages(chapterStartPage, recipeStartPage, true);
+
   // Final Colophon page
-  const colophon = startPage(pages.length + 1, false);
-  drawText(colophon.ops, 'COLOPHON', 'F2', 10, LEFT + 120, TOP - 180, [0.455, 0.357, 0.141]);
+  const colophonPageNum = 1 + tocPages.length + chapterPages.length + 1;
+  const colophon = startPage(colophonPageNum, false);
+  const colTitle = 'COLOPHON';
+  const colTitleW = measureUnicodeTextWidth(baseFonts.F2, colTitle, 10);
+  drawText(colophon, colTitle, 'F2', 10, (PAGE_W - colTitleW) / 2, TOP - 180, [0.455, 0.357, 0.141]);
   let colY = TOP - 208;
-  for (const line of wrapLine(doc.privacyNotice, 54)) {
-    drawText(colophon.ops, line, 'F3', 9.5, LEFT + 18, colY, [0.35, 0.35, 0.38]);
+  for (const line of wrapLineByWidth(baseFonts.F3, doc.privacyNotice, 9.5, CONTENT_W - 36)) {
+    const lineW = measureUnicodeTextWidth(baseFonts.F3, line, 9.5);
+    drawText(colophon, line, 'F3', 9.5, Math.max(LEFT + 18, (PAGE_W - lineW) / 2), colY, [0.35, 0.35, 0.38]);
     colY -= 14;
   }
+  const colCredit = `Typeset by Kinloom Heirloom Press (${KINLOOM_SERVER_VERSION}) · ${doc.generatedAt.slice(0, 10)}`;
+  const colCreditW = measureUnicodeTextWidth(baseFonts.F1, colCredit, 8.5);
   drawText(
-    colophon.ops,
-    `Typeset by Kinloom Heirloom Press (${KINLOOM_SERVER_VERSION}) · ${doc.generatedAt.slice(0, 10)}`,
+    colophon,
+    colCredit,
     'F1',
     8.5,
-    LEFT + 18,
+    Math.max(LEFT + 12, (PAGE_W - colCreditW) / 2),
     colY - 12,
     [0.35, 0.35, 0.38]
   );
-  pages.push(colophon.ops.join('\n'));
 
-  // Assemble valid PDF 1.4 container
-  const objects: string[] = [];
-  const addObject = (body: string): number => {
-    objects.push(body);
+  const allPages: FolioPageBuilder[] = [cover, ...tocPages, ...chapterPages, colophon];
+
+  // Subset the embedded TrueType serif font to the exact glyphs used in this cookbook
+  const serifSubset = subsetTrueTypeFont(baseFont, usedSerifCodepoints, 'KLRGAA');
+
+  // Serialize structured page ops into PDF content streams with <HEX> CID glyph strings
+  const serializePageOps = (page: FolioPageBuilder): string => {
+    const lines: string[] = [];
+    for (const op of page.ops) {
+      if (op.kind === 'raw') {
+        lines.push(op.cmd);
+        continue;
+      }
+      const runs = splitTextIntoFontRuns(op.text, op.font, baseFont);
+      if (runs.length === 0) {
+        continue;
+      }
+      const isBold = op.font === 'F2';
+      const isItalic = op.font === 'F3';
+      const skew = isItalic ? '0.2125' : '0';
+      if (isBold) {
+        lines.push('q', `${(op.size * 0.032).toFixed(2)} w`, `${op.rgb[0]} ${op.rgb[1]} ${op.rgb[2]} RG`);
+      }
+      lines.push(
+        'BT',
+        `${op.rgb[0]} ${op.rgb[1]} ${op.rgb[2]} rg`,
+        ...(isBold ? ['2 Tr'] : []),
+        `1 0 ${skew} 1 ${op.x.toFixed(1)} ${op.y.toFixed(1)} Tm`
+      );
+      for (const run of runs) {
+        let hex = '';
+        if (run.fontKey === 'F4') {
+          for (const cp of run.codepoints) {
+            hex += cp.toString(16).toUpperCase().padStart(4, '0');
+          }
+          lines.push(`/F4 ${op.size} Tf`, `<${hex}> Tj`);
+        } else {
+          for (const cp of run.codepoints) {
+            const oldGid = baseFont.cmap.get(cp) ?? 0;
+            const newGid = serifSubset.oldToNewGid.get(oldGid) ?? 0;
+            hex += newGid.toString(16).toUpperCase().padStart(4, '0');
+          }
+          lines.push(`/F1 ${op.size} Tf`, `<${hex}> Tj`);
+        }
+      }
+      lines.push('ET');
+      if (isBold) {
+        lines.push('Q');
+      }
+    }
+    return lines.join('\n');
+  };
+
+  // Assemble binary PDF 1.4 container
+  const objects: Uint8Array[] = [];
+  const addObject = (body: Uint8Array | string): number => {
+    objects.push(typeof body === 'string' ? encodeAscii(body) : body);
     return objects.length;
   };
+  const makeStreamObject = (dictEntries: string, streamData: Uint8Array): Uint8Array => {
+    const header = encodeAscii(`<< ${dictEntries} /Length ${streamData.byteLength} >>\nstream\n`);
+    const footer = encodeAscii('\nendstream');
+    return concatUint8Arrays([header, streamData, footer]);
+  };
+
   const catalogId = addObject('');
   const pagesId = addObject('');
   const infoId = addObject(
-    `<< /Title (${encodePdfLiteral(doc.title)}) /Author (${encodePdfLiteral(doc.familyName)}) /Creator (Kinloom Heirloom Press ${encodePdfLiteral(KINLOOM_SERVER_VERSION)}) >>`
+    `<< /Title ${encodePdfUtf16BeHex(doc.title)} /Author ${encodePdfUtf16BeHex(doc.familyName)} /Creator ${encodePdfUtf16BeHex(`Kinloom Heirloom Press ${KINLOOM_SERVER_VERSION}`)} >>`
   );
-  const f1 = addObject('<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>');
-  const f2 = addObject('<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>');
-  const f3 = addObject(
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >>'
-  );
-  const fontDict = `<< /F1 ${f1} 0 R /F2 ${f2} 0 R /F3 ${f3} 0 R >>`;
+
+  // Embed subsetted Type0 CIDFonts (Identity-H + CIDFontType2 + FontFile2 + ToUnicode)
+  const addSubsetType0Font = async (baseName: string, subset: SubsetFontResult): Promise<number> => {
+    const compressedTtf = await deflateBytes(subset.subsetBytes);
+    const fontFileId = addObject(
+      makeStreamObject(`/Length1 ${subset.subsetBytes.byteLength} /Filter /FlateDecode`, compressedTtf)
+    );
+    const scale = 1000 / subset.metrics.unitsPerEm;
+    const bbox = subset.metrics.bbox.map((v) => Math.round(v * scale)).join(' ');
+    const fontName = `${subset.subsetTag}+${baseName}`;
+    const descriptorId = addObject(
+      `<< /Type /FontDescriptor /FontName /${fontName} /Flags ${subset.metrics.flags} /FontBBox [${bbox}] /ItalicAngle ${subset.metrics.italicAngle} /Ascent ${Math.round(subset.metrics.ascent * scale)} /Descent ${Math.round(subset.metrics.descent * scale)} /CapHeight ${Math.round(subset.metrics.capHeight * scale)} /StemV ${subset.metrics.stemV} /FontFile2 ${fontFileId} 0 R >>`
+    );
+    const cidFontId = addObject(
+      `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${fontName} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${descriptorId} 0 R /CIDToGIDMap /Identity /DW 1000 /W ${buildPdfCidWidthsArray(subset)} >>`
+    );
+    const toUnicodeData = encodeAscii(buildToUnicodeCmapStream(subset.newGidToUnicode));
+    const toUnicodeId = addObject(makeStreamObject('', toUnicodeData));
+    return addObject(
+      `<< /Type /Font /Subtype /Type0 /BaseFont /${fontName} /Encoding /Identity-H /DescendantFonts [${cidFontId} 0 R] /ToUnicode ${toUnicodeId} 0 R >>`
+    );
+  };
+
+  const f1Id = await addSubsetType0Font('LiberationSerif', serifSubset);
+
+  const fontRefs: string[] = [`/F1 ${f1Id} 0 R`];
+  if (usedCjkCodepoints.size > 0) {
+    const cjkMap = new Map<number, number>();
+    for (const cp of usedCjkCodepoints) {
+      cjkMap.set(cp, cp);
+    }
+    const cjkDescId = addObject(
+      '<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [-250 -250 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 70 >>'
+    );
+    const cjkCidId = addObject(
+      `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /FontDescriptor ${cjkDescId} 0 R /DW 1000 >>`
+    );
+    const cjkToUnicodeId = addObject(makeStreamObject('', encodeAscii(buildToUnicodeCmapStream(cjkMap))));
+    const f4Id = addObject(
+      `<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UTF16-H /DescendantFonts [${cjkCidId} 0 R] /ToUnicode ${cjkToUnicodeId} 0 R >>`
+    );
+    fontRefs.push(`/F4 ${f4Id} 0 R`);
+  }
+  const fontDict = `<< ${fontRefs.join(' ')} >>`;
+
+  // Embed prepared JPEG and PNG image XObjects
+  const imageObjectIds = new Map<string, number>();
+  for (const img of allImages) {
+    let smaskRef = '';
+    if (img.prepared.smask) {
+      const smaskId = addObject(
+        makeStreamObject(
+          `/Type /XObject /Subtype /Image /Width ${img.prepared.smask.width} /Height ${img.prepared.smask.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`,
+          img.prepared.smask.data
+        )
+      );
+      smaskRef = ` /SMask ${smaskId} 0 R`;
+    }
+    const decodeRef = img.prepared.decodeArray ? ` /Decode ${img.prepared.decodeArray}` : '';
+    const imgId = addObject(
+      makeStreamObject(
+        `/Type /XObject /Subtype /Image /Width ${img.prepared.width} /Height ${img.prepared.height} /ColorSpace ${img.prepared.colorSpace} /BitsPerComponent ${img.prepared.bitsPerComponent} /Filter ${img.prepared.filter}${decodeRef}${smaskRef}`,
+        img.prepared.data
+      )
+    );
+    imageObjectIds.set(img.name, imgId);
+  }
 
   const pageIds: number[] = [];
-  for (const stream of pages) {
-    const streamBytes = UTF8_ENCODER.encode(stream);
-    const contentId = addObject(`<< /Length ${streamBytes.byteLength} >>\nstream\n${stream}\nendstream`);
+  for (const page of allPages) {
+    const streamBytes = encodeAscii(serializePageOps(page));
+    const contentId = addObject(makeStreamObject('', streamBytes));
+    const xObjectRefs = [...page.imageNames]
+      .map((name) => {
+        const objId = imageObjectIds.get(name);
+        return objId !== undefined ? `/${name} ${objId} 0 R` : '';
+      })
+      .filter(Boolean);
+    const xObjPart = xObjectRefs.length > 0 ? ` /XObject << ${xObjectRefs.join(' ')} >>` : '';
     const pageId = addObject(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font ${fontDict} >> /Contents ${contentId} 0 R >>`
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font ${fontDict}${xObjPart} >> /Contents ${contentId} 0 R >>`
     );
     pageIds.push(pageId);
   }
-  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
-  objects[pagesId - 1] =
-    `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`;
 
-  const chunks: string[] = ['%PDF-1.4\n%KinloomCookbookPDF\n'];
+  objects[catalogId - 1] = encodeAscii(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+  objects[pagesId - 1] = encodeAscii(
+    `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`
+  );
+
+  const headerBytes = new Uint8Array([
+    0x25,
+    0x50,
+    0x44,
+    0x46,
+    0x2d,
+    0x31,
+    0x2e,
+    0x34,
+    0x0a, // %PDF-1.4\n
+    0x25,
+    0xe2,
+    0xe3,
+    0xcf,
+    0xd3,
+    0x0a, // binary PDF marker
+  ]);
+  const binaryParts: Uint8Array[] = [headerBytes];
   const offsets: number[] = [0];
-  let byteOffset = UTF8_ENCODER.encode(chunks[0] ?? '').byteLength;
+  let byteOffset = headerBytes.byteLength;
+
   for (let i = 0; i < objects.length; i += 1) {
-    const entry = `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+    const prefix = encodeAscii(`${i + 1} 0 obj\n`);
+    const body = objects[i] ?? new Uint8Array(0);
+    const suffix = encodeAscii('\nendobj\n');
     offsets.push(byteOffset);
-    chunks.push(entry);
-    byteOffset += UTF8_ENCODER.encode(entry).byteLength;
+    binaryParts.push(prefix, body, suffix);
+    byteOffset += prefix.byteLength + body.byteLength + suffix.byteLength;
   }
+
   const xrefStart = byteOffset;
   const xrefLines = [`xref\n0 ${objects.length + 1}\n`, '0000000000 65535 f \n'];
   for (let i = 1; i < offsets.length; i += 1) {
     xrefLines.push(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
   }
   const trailer = `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R /Info ${infoId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
-  chunks.push(xrefLines.join(''), trailer);
-  return UTF8_ENCODER.encode(chunks.join(''));
+  binaryParts.push(encodeAscii(xrefLines.join('') + trailer));
+
+  return {
+    bytes: concatUint8Arrays(binaryParts),
+    embeddedPhotosCount: allImages.length,
+    skippedPhotosCount: doc.skippedPhotosCount + unparseablePhotosCount,
+  };
 }
 
 export async function renderCookbookPdfBytes(
@@ -1002,6 +1511,8 @@ export async function renderCookbookPdfBytes(
   readonly bytes: Uint8Array;
   readonly engine: 'typst' | 'pure-ts-folio';
   readonly typstSource: string;
+  readonly embeddedPhotosCount: number;
+  readonly skippedPhotosCount: number;
 }> {
   const typstSource = emitCookbookTypstSource(doc);
   if (options?.compileTypstPdf) {
@@ -1016,12 +1527,21 @@ export async function renderCookbookPdfBytes(
       }
     }
     const bytes = await options.compileTypstPdf(typstSource, assets);
-    return { bytes, engine: 'typst', typstSource };
+    return {
+      bytes,
+      engine: 'typst',
+      typstSource,
+      embeddedPhotosCount: assets.size,
+      skippedPhotosCount: doc.skippedPhotosCount,
+    };
   }
+  const rendered = await renderPureTsCookbookPdf(doc);
   return {
-    bytes: renderPureTsCookbookPdf(doc),
+    bytes: rendered.bytes,
     engine: 'pure-ts-folio',
     typstSource,
+    embeddedPhotosCount: rendered.embeddedPhotosCount,
+    skippedPhotosCount: rendered.skippedPhotosCount,
   };
 }
 

@@ -1,6 +1,11 @@
 import { type AtomicMutationOp, safeParseEntityPayload } from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
-import { setD1SchemaCapability } from './schemaCapabilities.js';
+import {
+  collectFinalMutationOps,
+  isSoftDeleteMutationOp,
+  parseIndexMetaRow,
+  runEntityIndexBackfill,
+} from './indexBackfillHelpers.js';
 import { chunkJsonArray, prepareD1Statement } from './sqlHelpers.js';
 
 export type ReadingSourceLinkEntityType = 'event' | 'media' | 'narrative';
@@ -189,31 +194,29 @@ const UPSERT_READING_SOURCE_LINKS_META_SQL = `INSERT INTO reading_source_links_m
      ELSE reading_source_links_meta.entity_cursor_id
    END`;
 
+const READING_SOURCE_LINKS_BACKFILL_PAGE_SQL = `SELECT entity_type, entity_id, data_json, current_revision_id
+   FROM entities
+  WHERE entity_type IN ('event', 'media', 'narrative')
+    AND deleted_at IS NULL
+    AND (
+      entity_type > ?
+      OR (entity_type = ? AND entity_id > ?)
+    )
+  ORDER BY entity_type ASC, entity_id ASC
+  LIMIT ?`;
+
+const READING_SOURCE_LINKS_CAPABILITY_KEYS = [
+  'readingSourceLinks',
+  'readingSourceLinksTable',
+  'readingSourceLinksMetaSeeded',
+] as const;
+
 export function isReadingSourceLinkEntityType(value: string): value is ReadingSourceLinkEntityType {
   return value === 'event' || value === 'media' || value === 'narrative';
 }
 
 export function parseReadingSourceLinksMetaRow(rawRow: unknown): ReadingSourceLinksMetaRow | null {
-  if (rawRow === null || rawRow === undefined || typeof rawRow !== 'object') {
-    return null;
-  }
-  const rec = rawRow as Record<string, unknown>;
-  const revId = Number(rec['backfilled_revision_id'] ?? 0);
-  const complete = Number(rec['backfill_complete'] ?? 0) === 1;
-  const rawCursorType = rec['entity_cursor_type'];
-  const rawCursorId = rec['entity_cursor_id'];
-  const entityCursor =
-    typeof rawCursorType === 'string' &&
-    rawCursorType.length > 0 &&
-    typeof rawCursorId === 'string' &&
-    rawCursorId.length > 0
-      ? { entityType: rawCursorType, entityId: rawCursorId }
-      : undefined;
-  return {
-    backfilledRevisionId: Number.isFinite(revId) && revId > 0 ? Math.floor(revId) : 0,
-    backfillComplete: complete,
-    ...(entityCursor !== undefined ? { entityCursor } : {}),
-  };
+  return parseIndexMetaRow(rawRow, 'entityTypeAndId');
 }
 
 /**
@@ -292,19 +295,8 @@ export function buildSyncReadingSourceLinksStatements(
   db: D1Database,
   ops: readonly AtomicMutationOp[]
 ): D1PreparedStatement[] {
-  const finalOpByKey = new Map<
-    string,
-    { readonly entityType: ReadingSourceLinkEntityType; readonly op: AtomicMutationOp }
-  >();
-  for (const op of ops) {
-    if (isReadingSourceLinkEntityType(op.entity_type)) {
-      finalOpByKey.set(`${op.entity_type}:${op.entity_id}`, {
-        entityType: op.entity_type,
-        op,
-      });
-    }
-  }
-  if (finalOpByKey.size === 0) {
+  const finalOps = collectFinalMutationOps(ops, isReadingSourceLinkEntityType);
+  if (finalOps.size === 0) {
     return [];
   }
 
@@ -315,11 +307,10 @@ export function buildSyncReadingSourceLinksStatements(
   };
   const rowsToInsert: ReadingSourceLinkRow[] = [];
 
-  for (const { entityType, op } of finalOpByKey.values()) {
-    idsToDeleteByType[entityType].push(op.entity_id);
-    const isSoftDelete = op.soft_delete === true || op.action === 'delete' || op.after_json === null;
-    if (!isSoftDelete && op.after_json !== null) {
-      rowsToInsert.push(...extractReadingSourceLinkRows(entityType, op.entity_id, op.after_json));
+  for (const op of finalOps.values()) {
+    idsToDeleteByType[op.entity_type].push(op.entity_id);
+    if (!isSoftDeleteMutationOp(op) && op.after_json !== null) {
+      rowsToInsert.push(...extractReadingSourceLinkRows(op.entity_type, op.entity_id, op.after_json));
     }
   }
 
@@ -341,165 +332,24 @@ export function buildSyncReadingSourceLinksStatements(
   return statements;
 }
 
-function parseJsonObject(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== 'string' || raw.length === 0) {
-    return null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Malformed JSON is handled per entity type (fail-closed sentinel for events).
-  }
-  return null;
-}
-
 /**
  * One-time idempotent, watermark- and cursor-resumable backfill populating `reading_source_links`
  * from existing active `event`, `media`, and `narrative` rows in `entities`.
  */
-export async function backfillReadingSourceLinks(
+export function backfillReadingSourceLinks(
   db: D1Database,
   options?: BackfillReadingSourceLinksOptions
 ): Promise<BackfillReadingSourceLinksResult> {
-  const rawBatchSize = options?.batchSize ?? 200;
-  const batchSize = Number.isFinite(rawBatchSize)
-    ? Math.max(1, Math.min(1000, Math.floor(rawBatchSize)))
-    : 200;
-  const rawMaxBatches = options?.maxBatches;
-  const maxBatches =
-    rawMaxBatches === undefined
-      ? Number.POSITIVE_INFINITY
-      : Number.isFinite(rawMaxBatches) && rawMaxBatches >= 1
-        ? Math.floor(rawMaxBatches)
-        : 1;
-  const nowIso = options?.nowIso ?? new Date().toISOString();
-
-  const metaRaw = await prepareD1Statement(db, READING_SOURCE_LINKS_META_SQL).first<unknown>();
-  const meta = parseReadingSourceLinksMetaRow(metaRaw);
-  if (meta?.backfillComplete) {
-    setD1SchemaCapability(db, 'readingSourceLinks', true);
-    setD1SchemaCapability(db, 'readingSourceLinksTable', true);
-    setD1SchemaCapability(db, 'readingSourceLinksMetaSeeded', true);
-    return {
-      complete: true,
-      backfilledRevisionId: meta.backfilledRevisionId,
-      entitiesScanned: 0,
-      linksInserted: 0,
-    };
-  }
-
-  let watermarkRevId = meta?.backfilledRevisionId ?? 0;
-  let cursorType = options?.entityCursor?.entityType ?? meta?.entityCursor?.entityType ?? '';
-  let cursorId = options?.entityCursor?.entityId ?? meta?.entityCursor?.entityId ?? '';
-  let entitiesScanned = 0;
-  let linksInserted = 0;
-  let batchesRun = 0;
-
-  while (batchesRun < maxBatches) {
-    const res = await prepareD1Statement(
-      db,
-      `SELECT entity_type, entity_id, data_json, current_revision_id
-         FROM entities
-        WHERE entity_type IN ('event', 'media', 'narrative')
-          AND deleted_at IS NULL
-          AND (
-            entity_type > ?
-            OR (entity_type = ? AND entity_id > ?)
-          )
-        ORDER BY entity_type ASC, entity_id ASC
-        LIMIT ?`
-    )
-      .bind(cursorType, cursorType, cursorId, batchSize)
-      .all<unknown>();
-
-    const rows = res.results;
-    if (rows.length === 0) {
-      break;
-    }
-
-    const extracted: ReadingSourceLinkRow[] = [];
-    for (const rawRow of rows) {
-      if (rawRow === null || typeof rawRow !== 'object') {
-        continue;
-      }
-      const rec = rawRow as Record<string, unknown>;
-      const entityType = rec['entity_type'];
-      const entityId = rec['entity_id'];
-      const revId = Number(rec['current_revision_id'] ?? 0);
-      if (Number.isFinite(revId) && revId > watermarkRevId) {
-        watermarkRevId = revId;
-      }
-      if (
-        typeof entityType !== 'string' ||
-        !isReadingSourceLinkEntityType(entityType) ||
-        typeof entityId !== 'string'
-      ) {
-        continue;
-      }
-      cursorType = entityType;
-      cursorId = entityId;
-      const obj = parseJsonObject(rec['data_json']);
-      extracted.push(...extractReadingSourceLinkRows(entityType, entityId, obj));
-    }
-
-    const isFinalBatch = rows.length < batchSize;
-    const statements: D1PreparedStatement[] = [];
-    for (const rowsJson of chunkJsonArray(extracted)) {
-      statements.push(prepareD1Statement(db, INSERT_READING_SOURCE_LINKS_BATCH_SQL).bind(rowsJson));
-    }
-    statements.push(
-      prepareD1Statement(db, UPSERT_READING_SOURCE_LINKS_META_SQL).bind(
-        watermarkRevId,
-        isFinalBatch ? 1 : 0,
-        nowIso,
-        isFinalBatch ? null : cursorType,
-        isFinalBatch ? null : cursorId
-      )
-    );
-    await db.batch(statements);
-
-    entitiesScanned += rows.length;
-    linksInserted += extracted.length;
-    batchesRun += 1;
-
-    if (isFinalBatch) {
-      setD1SchemaCapability(db, 'readingSourceLinks', true);
-      setD1SchemaCapability(db, 'readingSourceLinksTable', true);
-      setD1SchemaCapability(db, 'readingSourceLinksMetaSeeded', true);
-      return {
-        complete: true,
-        backfilledRevisionId: watermarkRevId,
-        entitiesScanned,
-        linksInserted,
-      };
-    }
-  }
-
-  if (batchesRun >= maxBatches) {
-    return {
-      complete: false,
-      backfilledRevisionId: watermarkRevId,
-      entitiesScanned,
-      linksInserted,
-      ...(cursorType.length > 0 && cursorId.length > 0
-        ? { nextEntityCursor: { entityType: cursorType, entityId: cursorId } }
-        : {}),
-    };
-  }
-
-  await prepareD1Statement(db, UPSERT_READING_SOURCE_LINKS_META_SQL)
-    .bind(watermarkRevId, 1, nowIso, null, null)
-    .run();
-  setD1SchemaCapability(db, 'readingSourceLinks', true);
-  setD1SchemaCapability(db, 'readingSourceLinksTable', true);
-  setD1SchemaCapability(db, 'readingSourceLinksMetaSeeded', true);
-  return {
-    complete: true,
-    backfilledRevisionId: watermarkRevId,
-    entitiesScanned,
-    linksInserted,
-  };
+  return runEntityIndexBackfill({
+    db,
+    options,
+    cursorMode: 'entityTypeAndId',
+    metaWithCursorSql: READING_SOURCE_LINKS_META_SQL,
+    pageQuerySql: READING_SOURCE_LINKS_BACKFILL_PAGE_SQL,
+    insertBatchSql: INSERT_READING_SOURCE_LINKS_BATCH_SQL,
+    upsertMetaWithCursorSql: UPSERT_READING_SOURCE_LINKS_META_SQL,
+    capabilityKeys: READING_SOURCE_LINKS_CAPABILITY_KEYS,
+    isValidEntityType: isReadingSourceLinkEntityType,
+    extractRows: extractReadingSourceLinkRows,
+  });
 }

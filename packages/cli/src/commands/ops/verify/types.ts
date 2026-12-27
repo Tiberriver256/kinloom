@@ -17,7 +17,7 @@ import type { ExecutedPluginCheckResult, KinloomCliPlugin } from '../../../plugi
 import type { ArchiveLoadIssue } from '../../dataFiles.js';
 import type { KnownRasterFormat } from '../shared/imageHeader.js';
 import type { PortraitMediaAuditSummary } from '../shared/portraitMediaAudit.js';
-import type { TreeHygieneSummary } from '../tree-hygiene.js';
+import type { TreeHygieneSummary } from '../treeHygiene/types.js';
 
 export type VerifyErrorCode =
   | 'SCHEMA_VALIDATION_ERROR'

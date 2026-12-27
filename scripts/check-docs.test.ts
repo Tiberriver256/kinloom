@@ -26,6 +26,7 @@ import {
   collectCliFlagInventory,
   collectCliRecordCommands,
   collectCoreD1Migrations,
+  collectCoreMajorVersion,
   collectCorePackageExports,
   collectParameterizedDynamicOgRoutes,
   collectPluginRegistries,
@@ -43,6 +44,7 @@ import {
   collectWorkspaceInventory,
   extractHeadingSlugs,
   extractTypecheckSnippets,
+  hasOgPreviewRouteRegistered,
   runDocsCheck,
   slugifyHeading,
   typecheckDocSnippets,
@@ -1454,9 +1456,149 @@ describe('scripts/check-docs.mjs', () => {
     expect(result.violations.length).toBeGreaterThanOrEqual(7);
   });
 
+  it('passes SECURITY.md major-version parity when supported versions match packages/core/package.json and ignores templates/starter/package.json', () => {
+    const repoDir = createTempRepo({
+      'packages/core/package.json': JSON.stringify({ name: '@kinloom/core', version: '1.2.0' }),
+      'templates/starter/package.json': JSON.stringify({ name: 'kinloom-starter', version: '0.1.0' }),
+      'SECURITY.md': [
+        '# Security policy',
+        '',
+        '## Supported versions',
+        '',
+        'Kinloom publishes security fixes on the current `1.x` release line from `main`. Earlier `1.x` and `0.x` releases do not receive backports.',
+        '',
+        '| Version | Supported |',
+        '| --- | --- |',
+        '| Latest `1.x` (`main`) | Yes |',
+        '| Earlier `1.x` releases | No |',
+        '| `0.x` releases | No |',
+      ].join('\n'),
+    });
+
+    expect(collectCoreMajorVersion(repoDir)).toBe(1);
+    expect(checkSecurityAndAccessDocsParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+  });
+
+  it('flags SECURITY.md when supported versions advertise an outdated major release line', () => {
+    const repoDir = createTempRepo({
+      'packages/core/package.json': JSON.stringify({ name: '@kinloom/core', version: '2.0.0' }),
+      'SECURITY.md': [
+        '# Security policy',
+        '',
+        '## Supported versions',
+        '',
+        'Kinloom publishes security fixes on the current `1.x` release line from `main`.',
+        '',
+        '| Version | Supported |',
+        '| --- | --- |',
+        '| Latest `1.x` (`main`) | Yes |',
+        '| Earlier `1.x` releases | No |',
+      ].join('\n'),
+    });
+
+    expect(collectCoreMajorVersion(repoDir)).toBe(2);
+    const violations = checkSecurityAndAccessDocsParity(repoDir);
+    expect(violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'stale-security-supported-version',
+          file: 'SECURITY.md',
+          line: 5,
+        }),
+        expect.objectContaining({
+          rule: 'stale-security-supported-version',
+          file: 'SECURITY.md',
+          line: 9,
+        }),
+        expect.objectContaining({
+          rule: 'stale-security-supported-version',
+          file: 'SECURITY.md',
+          line: 3,
+        }),
+      ])
+    );
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+  });
+
+  it('passes GET /api/og/preview doc parity when router registers createOgPreviewRouteHandler and all three docs cover it', () => {
+    const repoDir = createTempRepo({
+      'packages/server/src/http/router.ts': [
+        'const routeHandlers = [',
+        '  createOgPreviewRouteHandler({ mode }),',
+        '];',
+      ].join('\n'),
+      'SECURITY.md': '# Security policy\n\nSigned-out previews use `GET /api/og/preview`.\n',
+      'docs/admin/access-and-privacy.md':
+        '# Access control\n\n`GET /api/og/preview` enforces a fail-closed zero-oracle boundary.\n',
+      'docs/onboarding-ux.md': '# Onboarding UX\n\nDirect private links call `GET /api/og/preview`.\n',
+      'docs/README.md': '# Docs\n- [Onboarding](onboarding-ux.md)\n',
+    });
+
+    expect(hasOgPreviewRouteRegistered(repoDir)).toBe(true);
+    expect(checkSecurityAndAccessDocsParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+  });
+
+  it('flags missing GET /api/og/preview documentation when router registers createOgPreviewRouteHandler', () => {
+    const repoDir = createTempRepo({
+      'packages/server/src/http/router.ts': [
+        'const routeHandlers = [',
+        '  createOgPreviewRouteHandler({ mode }),',
+        '];',
+      ].join('\n'),
+      'SECURITY.md': '# Security policy\n\nNo preview endpoint documented here.\n',
+      'docs/admin/access-and-privacy.md': '# Access control\n\nNo preview endpoint documented here.\n',
+      'docs/onboarding-ux.md': '# Onboarding UX\n\nOnly invite preview is documented here.\n',
+      'docs/README.md': '# Docs\n- [Onboarding](onboarding-ux.md)\n',
+    });
+
+    expect(hasOgPreviewRouteRegistered(repoDir)).toBe(true);
+    const violations = checkSecurityAndAccessDocsParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'missing-og-preview-doc',
+        file: 'SECURITY.md',
+        line: 1,
+      }),
+      expect.objectContaining({
+        rule: 'missing-og-preview-doc',
+        file: 'docs/admin/access-and-privacy.md',
+        line: 1,
+      }),
+      expect.objectContaining({
+        rule: 'missing-og-preview-doc',
+        file: 'docs/onboarding-ux.md',
+        line: 1,
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+  });
+
+  it('skips GET /api/og/preview doc parity when router does not register createOgPreviewRouteHandler', () => {
+    const repoDir = createTempRepo({
+      'packages/server/src/http/router.ts': [
+        '// createOgPreviewRouteHandler({ mode })',
+        'const routeHandlers = [];',
+      ].join('\n'),
+      'SECURITY.md': '# Security policy\n',
+    });
+
+    expect(hasOgPreviewRouteRegistered(repoDir)).toBe(false);
+    expect(checkSecurityAndAccessDocsParity(repoDir)).toEqual([]);
+  });
+
   it('passes live security and access doc parity on the repository', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     expect(collectCheckedDocFiles(repoRoot)).toContain('SECURITY.md');
+    expect(collectCoreMajorVersion(repoRoot)).toBeGreaterThanOrEqual(1);
+    expect(hasOgPreviewRouteRegistered(repoRoot)).toBe(true);
     expect(collectUserRoles(repoRoot)).toEqual(['admin', 'editor', 'viewer']);
     expect(collectSecurityHeaderPolicies(repoRoot)).toEqual({
       applicationCsp:

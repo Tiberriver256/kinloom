@@ -40,6 +40,26 @@ export function useTreePageActions({
   onboarding,
   setMobileSearchOpen,
 }: UseTreePageActionsParams) {
+  const {
+    activeAnchorPerson,
+    branchFilter,
+    commitTreeSearchParams,
+    defaultBranchId,
+    diagramLayout,
+    expandedUnionIds,
+    fullPeopleById,
+    maxGenerations,
+    mode,
+    model,
+    selectedPersonId,
+    setBranchFilter,
+    setExpandedUnionIds,
+    setMaxGenerations,
+    setMode,
+    setSelectedPersonId,
+    surface,
+  } = state;
+
   const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
   const [focusRequestSeq, setFocusRequestSeq] = useState<number>(0);
   const [drawerFocusRequestSeq, setDrawerFocusRequestSeq] = useState<number>(0);
@@ -52,29 +72,29 @@ export function useTreePageActions({
   const lastFitKeyRef = useRef<string | null>(null);
   const lastFocusedNodeRef = useRef<Element | null>(null);
   const searchParamsRef = useRef<URLSearchParams>(searchParams);
-  const surfaceRef = useRef(state.surface);
-  const expandedUnionIdsRef = useRef<ReadonlySet<string>>(state.expandedUnionIds);
+  const surfaceRef = useRef(surface);
+  const expandedUnionIdsRef = useRef<ReadonlySet<string>>(expandedUnionIds);
   const onboardingRef = useRef<OnboardingContextValue | null>(onboarding);
 
   useLayoutEffect(() => {
     searchParamsRef.current = searchParams;
-    surfaceRef.current = state.surface;
-    expandedUnionIdsRef.current = state.expandedUnionIds;
+    surfaceRef.current = surface;
+    expandedUnionIdsRef.current = expandedUnionIds;
     onboardingRef.current = onboarding;
-  }, [searchParams, state.surface, state.expandedUnionIds, onboarding]);
+  }, [searchParams, surface, expandedUnionIds, onboarding]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('tree-viewport-lock', state.surface === 'diagram');
+    document.documentElement.classList.toggle('tree-viewport-lock', surface === 'diagram');
     return (): void => {
       document.documentElement.classList.remove('tree-viewport-lock');
     };
-  }, [state.surface]);
+  }, [surface]);
 
   const handleClearFocus = useCallback((): void => {
     appliedFocusSlugRef.current = null;
     pendingUrlFocusClearRef.current = Boolean(searchParamsRef.current.get('focus')?.trim());
-    state.setSelectedPersonId(null);
-    state.commitTreeSearchParams({ focusSlug: null });
+    setSelectedPersonId(null);
+    commitTreeSearchParams({ focusSlug: null });
     setDrawerFocusRequestSeq(0);
     setLiveAnnouncement('Lineage focus cleared.');
     const prev = lastFocusedNodeRef.current;
@@ -82,19 +102,19 @@ export function useTreePageActions({
       (prev as HTMLElement).focus();
     }
     lastFocusedNodeRef.current = null;
-  }, [state.setSelectedPersonId, state.commitTreeSearchParams]);
+  }, [setSelectedPersonId, commitTreeSearchParams]);
 
   useEffect(() => {
-    if (!state.selectedPersonId || createPersonOpen || wallPrintOpen) {
+    if (!selectedPersonId || createPersonOpen || wallPrintOpen) {
       return undefined;
     }
     return attachTreeEscapeListener(handleClearFocus);
-  }, [state.selectedPersonId, createPersonOpen, wallPrintOpen, handleClearFocus]);
+  }, [selectedPersonId, createPersonOpen, wallPrintOpen, handleClearFocus]);
 
   const handleToggleUnionSiblings = useCallback(
     (unionId: string): void => {
       const wasExpanded = expandedUnionIdsRef.current.has(unionId);
-      state.setExpandedUnionIds((prev) => {
+      setExpandedUnionIds((prev) => {
         const next = new Set(prev);
         if (next.has(unionId)) {
           next.delete(unionId);
@@ -105,7 +125,7 @@ export function useTreePageActions({
       });
       setLiveAnnouncement(wasExpanded ? 'Collapsed sibling group.' : 'Expanded sibling group.');
     },
-    [state.setExpandedUnionIds]
+    [setExpandedUnionIds]
   );
 
   const handleSelectPerson = useCallback(
@@ -116,15 +136,15 @@ export function useTreePageActions({
       if (typeof document !== 'undefined' && document.activeElement) {
         lastFocusedNodeRef.current = document.activeElement;
       }
-      state.setSelectedPersonId(person.id);
+      setSelectedPersonId(person.id);
       if (isUrlSerializableFocusPerson(person)) {
         pendingUrlFocusClearRef.current = false;
         appliedFocusSlugRef.current = person.slug;
-        state.commitTreeSearchParams({ focusSlug: person.slug });
+        commitTreeSearchParams({ focusSlug: person.slug });
       } else {
         appliedFocusSlugRef.current = null;
         pendingUrlFocusClearRef.current = Boolean(searchParamsRef.current.get('focus')?.trim());
-        state.commitTreeSearchParams({ focusSlug: null });
+        commitTreeSearchParams({ focusSlug: null });
       }
       if (fromKeyboard) {
         setDrawerFocusRequestSeq((seq) => seq + 1);
@@ -134,7 +154,7 @@ export function useTreePageActions({
       onboardingRef.current?.recordSignal('tree_focus');
       setLiveAnnouncement(`Focused ${person.full_name} and traced direct lineage.`);
     },
-    [state.setSelectedPersonId, state.commitTreeSearchParams, didDragMoveRef]
+    [setSelectedPersonId, commitTreeSearchParams, didDragMoveRef]
   );
 
   const handleFocusAndCenterPerson = useCallback(
@@ -148,23 +168,36 @@ export function useTreePageActions({
       }
       applyTreeFocusPlan({
         person,
-        model: state.model,
-        branchFilter: state.branchFilter,
-        defaultBranchId: state.defaultBranchId,
-        mode: state.mode,
-        maxGenerations: state.maxGenerations,
-        setBranchFilter: state.setBranchFilter,
-        setMode: state.setMode,
-        setMaxGenerations: state.setMaxGenerations,
-        commitTreeSearchParams: state.commitTreeSearchParams,
-        setExpandedUnionIds: state.setExpandedUnionIds,
+        model,
+        branchFilter,
+        defaultBranchId,
+        mode,
+        maxGenerations,
+        setBranchFilter,
+        setMode,
+        setMaxGenerations,
+        commitTreeSearchParams,
+        setExpandedUnionIds,
       });
       pendingFocusPersonIdRef.current = person.id;
-      state.setSelectedPersonId(person.id);
+      setSelectedPersonId(person.id);
       setFocusRequestSeq((seq) => seq + 1);
       setLiveAnnouncement(`Focused ${person.full_name} and centered them in the tree.`);
     },
-    [searchParams, state]
+    [
+      searchParams,
+      model,
+      branchFilter,
+      defaultBranchId,
+      mode,
+      maxGenerations,
+      setBranchFilter,
+      setMode,
+      setMaxGenerations,
+      commitTreeSearchParams,
+      setExpandedUnionIds,
+      setSelectedPersonId,
+    ]
   );
 
   const handleSelectAnchorPerson = useCallback(
@@ -174,18 +207,18 @@ export function useTreePageActions({
       }
       const { nextBranchFilter, clearedBranch } = resolveAnchorBranchFilter({
         anchorPerson: person,
-        currentBranchFilter: state.branchFilter,
-        defaultBranchId: state.defaultBranchId,
-        peopleById: state.fullPeopleById,
+        currentBranchFilter: branchFilter,
+        defaultBranchId,
+        peopleById: fullPeopleById,
         kinship: bundle.kinship,
       });
       if (clearedBranch) {
-        state.setBranchFilter(nextBranchFilter);
+        setBranchFilter(nextBranchFilter);
       }
-      state.setMode('full');
-      state.setExpandedUnionIds(new Set());
+      setMode('full');
+      setExpandedUnionIds(new Set());
       setMobileSearchOpen(false);
-      state.commitTreeSearchParams({
+      commitTreeSearchParams({
         anchorSlug: person.slug,
         ...(clearedBranch ? { branch: nextBranchFilter } : {}),
       });
@@ -198,74 +231,95 @@ export function useTreePageActions({
           : `Tracing direct ancestors from ${person.full_name}.`
       );
     },
-    [bundle, state, setMobileSearchOpen]
+    [
+      bundle,
+      branchFilter,
+      defaultBranchId,
+      fullPeopleById,
+      setBranchFilter,
+      setMode,
+      setExpandedUnionIds,
+      commitTreeSearchParams,
+      setMobileSearchOpen,
+    ]
   );
 
   const handleResetAnchor = useCallback((): void => {
-    state.commitTreeSearchParams({ anchorSlug: null });
-    state.setExpandedUnionIds(new Set());
+    commitTreeSearchParams({ anchorSlug: null });
+    setExpandedUnionIds(new Set());
     setLiveAnnouncement('Reset direct line anchor to archive default.');
-  }, [state.commitTreeSearchParams, state.setExpandedUnionIds]);
+  }, [commitTreeSearchParams, setExpandedUnionIds]);
 
   const handleBranchFilterChange = useCallback(
     (nextBranch: string): void => {
       let clearedAnchor = false;
-      if (bundle && nextBranch !== 'all' && state.activeAnchorPerson) {
+      if (bundle && nextBranch !== 'all' && activeAnchorPerson) {
         const { clearedBranch } = resolveAnchorBranchFilter({
-          anchorPerson: state.activeAnchorPerson,
+          anchorPerson: activeAnchorPerson,
           currentBranchFilter: nextBranch,
-          defaultBranchId: state.defaultBranchId,
-          peopleById: state.fullPeopleById,
+          defaultBranchId,
+          peopleById: fullPeopleById,
           kinship: bundle.kinship,
         });
         if (clearedBranch) {
           clearedAnchor = true;
           setLiveAnnouncement(
-            `Cleared custom anchor ${state.activeAnchorPerson.full_name} because their lineage spans another branch.`
+            `Cleared custom anchor ${activeAnchorPerson.full_name} because their lineage spans another branch.`
           );
         }
       }
       appliedFocusSlugRef.current = null;
       pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
-      state.setBranchFilter(nextBranch);
-      state.setSelectedPersonId(null);
+      setBranchFilter(nextBranch);
+      setSelectedPersonId(null);
       setDrawerFocusRequestSeq(0);
-      state.setExpandedUnionIds(new Set());
-      state.commitTreeSearchParams({
+      setExpandedUnionIds(new Set());
+      commitTreeSearchParams({
         branch: nextBranch,
         focusSlug: null,
         ...(clearedAnchor ? { anchorSlug: null } : {}),
       });
       setMobileSearchOpen(false);
     },
-    [bundle, searchParams, state, setMobileSearchOpen]
+    [
+      bundle,
+      searchParams,
+      activeAnchorPerson,
+      defaultBranchId,
+      fullPeopleById,
+      setBranchFilter,
+      setSelectedPersonId,
+      setExpandedUnionIds,
+      commitTreeSearchParams,
+      setMobileSearchOpen,
+    ]
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusRequestSeq is an intentional re-centering trigger
   useLayoutEffect(() => {
     reconcileTreeViewportLayout({
       bundle,
-      activeAnchorPerson: state.activeAnchorPerson,
-      defaultBranchId: state.defaultBranchId,
-      fullPeopleById: state.fullPeopleById,
+      activeAnchorPerson,
+      defaultBranchId,
+      fullPeopleById,
       searchParams,
-      branchFilter: state.branchFilter,
-      mode: state.mode,
-      maxGenerations: state.maxGenerations,
-      model: state.model,
-      surface: state.surface,
-      expandedUnionIds: state.expandedUnionIds,
-      diagramLayout: state.diagramLayout,
+      branchFilter,
+      mode,
+      maxGenerations,
+      model,
+      surface,
+      expandedUnionIds,
+      diagramLayout,
       appliedFocusSlugRef,
       pendingUrlFocusClearRef,
       pendingFocusPersonIdRef,
       pendingAnimateRef,
       prevAnchorIdRef,
       lastFitKeyRef,
-      setBranchFilter: state.setBranchFilter,
-      setMode: state.setMode,
-      setSelectedPersonId: state.setSelectedPersonId,
-      setExpandedUnionIds: state.setExpandedUnionIds,
+      setBranchFilter,
+      setMode,
+      setSelectedPersonId,
+      setExpandedUnionIds,
       handleFocusAndCenterPerson,
       centerDiagramOnPerson: viewport.centerDiagramOnPerson,
       applyInitialViewport: viewport.applyInitialViewport,
@@ -273,7 +327,20 @@ export function useTreePageActions({
   }, [
     bundle,
     searchParams,
-    state,
+    activeAnchorPerson,
+    defaultBranchId,
+    fullPeopleById,
+    branchFilter,
+    mode,
+    maxGenerations,
+    model,
+    surface,
+    expandedUnionIds,
+    diagramLayout,
+    setBranchFilter,
+    setMode,
+    setSelectedPersonId,
+    setExpandedUnionIds,
     focusRequestSeq,
     viewport.centerDiagramOnPerson,
     handleFocusAndCenterPerson,
@@ -281,22 +348,22 @@ export function useTreePageActions({
   ]);
 
   useEffect(() => {
-    if (!isReady || state.surface !== 'diagram' || !containerRef.current) {
+    if (!isReady || surface !== 'diagram' || !containerRef.current) {
       return undefined;
     }
     return attachTreeBackgroundClickListener(containerRef.current, didDragMoveRef, () => {
       appliedFocusSlugRef.current = null;
       pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
-      state.setSelectedPersonId(null);
-      state.commitTreeSearchParams({ focusSlug: null });
+      setSelectedPersonId(null);
+      commitTreeSearchParams({ focusSlug: null });
       setDrawerFocusRequestSeq(0);
     });
   }, [
     isReady,
     searchParams,
-    state.surface,
-    state.setSelectedPersonId,
-    state.commitTreeSearchParams,
+    surface,
+    setSelectedPersonId,
+    commitTreeSearchParams,
     containerRef,
     didDragMoveRef,
   ]);

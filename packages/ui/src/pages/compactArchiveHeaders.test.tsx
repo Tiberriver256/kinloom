@@ -867,4 +867,100 @@ describe('Compact archive headers and top bar disclosures', () => {
     const bookCss = readFileSync(resolve(UI_SRC, 'plugins/bookPublishing/BookPublishing.module.css'), 'utf8');
     expect(bookCss).not.toContain('.bp-banner-row');
   });
+
+  it('compacts mobile /evidence?tab=media toolbar onto one row and hides only the gallery duplicate heading', () => {
+    const { siteConfig, bundle } = createFixture();
+    const bundleWithMedia: ArchiveBundle = {
+      ...bundle,
+      media: [
+        {
+          id: 'med_clara_portrait',
+          file: 'media/clara-portrait.jpg',
+          caption: 'Studio portrait of Clara Alder',
+          kind: 'portrait',
+          date_edtf: '1880',
+          person_id: 'per_clara',
+          person_slug: 'clara-alder',
+          person_name: 'Clara Alder',
+        },
+      ],
+    };
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/evidence?tab=media']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundleWithMedia}>
+          <EvidencePage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const gallerySection = container.querySelector<HTMLElement>(
+      `section[aria-label="${KINLOOM_VOCABULARY.evidence.mediaGalleryHeading}"]`
+    );
+    expect(gallerySection).not.toBeNull();
+
+    const toolbar = gallerySection?.querySelector<HTMLDivElement>('.evidence-media-toolbar');
+    expect(toolbar).not.toBeNull();
+    expect(toolbar?.className).toContain('person-media-controls');
+
+    const searchInput = toolbar?.querySelector<HTMLInputElement>('input[type="search"]');
+    const viewToggle = toolbar?.querySelector<HTMLDivElement>('.folio-view-toggle[role="group"]');
+    expect(searchInput).not.toBeNull();
+    expect(viewToggle).not.toBeNull();
+    expect(
+      searchInput &&
+        viewToggle &&
+        (searchInput.compareDocumentPosition(viewToggle) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    ).toBe(true);
+
+    const toggleButtons = Array.from(
+      viewToggle?.querySelectorAll<HTMLButtonElement>('.folio-view-btn') ?? []
+    );
+    expect(toggleButtons).toHaveLength(2);
+    expect(toggleButtons[0]?.textContent?.trim()).toBe('Contact Sheet');
+    expect(toggleButtons[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(toggleButtons[0]?.querySelector('.evidence-media-view-label')?.textContent).toBe('Contact Sheet');
+    expect(toggleButtons[0]?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(toggleButtons[1]?.textContent?.trim()).toBe('Folio Table');
+    expect(toggleButtons[1]?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggleButtons[1]?.querySelector('.evidence-media-view-label')?.textContent).toBe('Folio Table');
+    expect(toggleButtons[1]?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+
+    act(() => {
+      toggleButtons[1]?.click();
+    });
+    expect(toggleButtons[0]?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggleButtons[1]?.getAttribute('aria-pressed')).toBe('true');
+
+    // Empty filteredMedia unmounts the view toggle while keeping the search input inside the toolbar
+    const emptyContainer = mountEl(
+      <MemoryRouter initialEntries={['/evidence?tab=media&media=nonexistent-query']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundleWithMedia}>
+          <EvidencePage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const emptyToolbar = emptyContainer.querySelector<HTMLDivElement>('.evidence-media-toolbar');
+    expect(emptyToolbar?.querySelector('input[type="search"]')).not.toBeNull();
+    expect(emptyToolbar?.querySelector('.folio-view-toggle')).toBeNull();
+
+    // Verify mobile CSS hides only the gallery header heading (not checklist heading) and keeps toolbar single-row
+    const evidenceCss = readFileSync(resolve(UI_SRC, 'pages/EvidencePage.module.css'), 'utf8');
+    const mobileStart = evidenceCss.indexOf('@media (max-width: 768px)');
+    expect(mobileStart).toBeGreaterThan(-1);
+    const mobileBlock = evidenceCss.slice(mobileStart);
+
+    expect(mobileBlock).toMatch(
+      /\.evidence-media-header\s+\.evidence-media-heading\s*\{[^}]*position:\s*absolute;/
+    );
+    expect(mobileBlock).not.toMatch(/(?:^|\n)\s*\.evidence-media-heading\s*\{/);
+    expect(mobileBlock).toMatch(/\.evidence-media-toolbar\s*\{[^}]*flex-wrap:\s*nowrap;/);
+    expect(mobileBlock).toMatch(
+      /\.evidence-media-toolbar\s+:global\(\.search-input\)\s*\{[^}]*flex:\s*1\s+1\s+0;[^}]*min-width:\s*0;/
+    );
+    expect(mobileBlock).toMatch(
+      /\.evidence-media-toolbar\s+:global\(\.folio-view-btn\)\s*\{[^}]*min-width:\s*var\(--control-height-touch\);[^}]*min-height:\s*var\(--control-height-touch\);/
+    );
+    expect(mobileBlock).toMatch(/\.evidence-media-view-label\s*\{[^}]*position:\s*absolute;/);
+  });
 });

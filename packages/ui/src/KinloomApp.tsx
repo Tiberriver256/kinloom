@@ -216,7 +216,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/person/:slug', pageTitle: KINLOOM_VOCABULARY.nav.people },
   { path: '/places', pageTitle: KINLOOM_VOCABULARY.nav.places },
   { path: '/place/:slug', pageTitle: KINLOOM_VOCABULARY.nav.places },
-  { path: '/time', pageTitle: KINLOOM_VOCABULARY.nav.time },
+  { path: '/time', pageTitle: KINLOOM_VOCABULARY.time.heading },
   { path: '/tree', pageTitle: KINLOOM_VOCABULARY.tree.pageTitleSuffix },
   { path: '/map', pageTitle: KINLOOM_VOCABULARY.map.title },
   { path: '/kinship', pageTitle: KINLOOM_VOCABULARY.kinship.heading },

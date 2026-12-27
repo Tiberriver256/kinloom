@@ -13,7 +13,6 @@ import {
 } from '@kinloom/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../../cli.js';
-import { runIntegrateCommand } from './integrate.js';
 import { buildLookupCachePath, readLookupCache } from './pronounce/lookupCache.js';
 import {
   buildCommonsAudioUrl,
@@ -25,6 +24,7 @@ import {
   runPronounceLookupCommand,
 } from './pronounce.js';
 import { runPronunciationAuditCheck, runPronunciationVerifyCheck } from './pronunciation-checks.js';
+import { runIntegrateCommand } from './shared/integrateEngine/execute.js';
 
 const tempDirs: string[] = [];
 

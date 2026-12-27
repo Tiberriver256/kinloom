@@ -68,7 +68,7 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
             isOauth
               ? 'Enter your archive’s name, paste the archive address shown above, and choose OAuth sign-in.'
               : 'Enter your archive’s name, paste the archive address shown above, and choose No authentication.',
-            'Click Create as a plugin, then mention the archive in a chat to ask questions about family history.',
+            'Select Create as a plugin, then mention the archive in a chat to ask questions about family history.',
           ],
       note: 'All tools are marked read-only so ChatGPT cannot alter your family records.',
     },
@@ -103,19 +103,19 @@ export function getAiClientGuides(authMode: ArchiveMcpAuthMode): readonly AiClie
       summary: 'The easiest option: copy the short message below and send it in a Meta Muse chat.',
       steps: isBearer
         ? [
-            'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
-            'Tap the secure page link Meta Muse replies with and enter your read-only klm_ token.',
+            'Select "Copy Setup Message" below and paste it into any Meta Muse conversation.',
+            'Open the secure page link Meta Muse replies with and enter your read-only klm_ token.',
             'Once saved, Meta Muse will wire up the connector and you can ask about anyone in your family history.',
           ]
         : isOauth
           ? [
-              'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
-              'Tap the secure connect link that Meta Muse replies with.',
+              'Select "Copy Setup Message" below and paste it into any Meta Muse conversation.',
+              'Open the secure connect link that Meta Muse replies with.',
               'If Meta Muse asks for a Client ID, enter "meta-muse" (no Client Secret is needed), then sign in with your normal Kinloom archive account.',
               'Ask Meta Muse about anyone in your family history.',
             ]
           : [
-              'Click "Copy Setup Message" below and paste it into any Meta Muse conversation.',
+              'Select "Copy Setup Message" below and paste it into any Meta Muse conversation.',
               'Confirm the connection when Meta Muse replies (no sign-in or token required).',
               'Ask Meta Muse about anyone in your family history.',
             ],

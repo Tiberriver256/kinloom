@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { atomicWriteFileSync, withAdvisoryLock } from '../../runtime/cache.js';
 import { defaultExecFile } from '../../runtime/http.js';
 import { encodeCompactJpeg, orientedDimensions, type SavedImageInfo } from '../../runtime/image.js';
@@ -207,10 +212,16 @@ export async function cmdPdfPages(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), PDF_PAGES_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('pdf-pages')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    PDF_PAGES_PARSE_SPEC,
+    () => renderSubcommandHelp('pdf-pages'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const dpi = getNumberOption(parsed, 'dpi') ?? 150;
   const maxWidth = getNumberOption(parsed, 'maxWidth') ?? 1400;
@@ -423,10 +434,16 @@ export async function cmdPdfGrep(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), PDF_GREP_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('pdf-grep')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    PDF_GREP_PARSE_SPEC,
+    () => renderSubcommandHelp('pdf-grep'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const pdfPath = resolveUserPathFromContext(parsed.positionals[0] ?? '', ctx);
   const pattern = getStringOption(parsed, 'pattern') ?? '';

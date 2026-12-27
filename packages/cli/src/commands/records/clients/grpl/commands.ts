@@ -5,9 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
   mergeSearchQuery,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { atomicWriteFileSync, cachedJsonCall, sha256Hex } from '../../runtime/cache.js';
 import { formatStoredCdpTarget, parseCdpTargetSpec } from '../../runtime/cdp.js';
@@ -84,12 +86,7 @@ const COOKIE_OPTION: OptionSpec = {
   help: 'Optional collectiveaccess session cookie value or Cookie header (or KINLOOM_GRPL_COOKIE).',
 };
 
-const JSON_OPTION: OptionSpec = {
-  key: 'asJson',
-  kind: 'boolean',
-  flags: ['--json'],
-  help: 'Emit structured JSON output.',
-};
+const JSON_OPTION: OptionSpec = jsonOptionSpec();
 
 const REFRESH_OPTION: OptionSpec = {
   key: 'refresh',
@@ -190,15 +187,7 @@ const SEARCH_FILTER_OPTIONS: readonly OptionSpec[] = [
     metavar: 'STR',
     help: 'Filter by collection title.',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page', '-p'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based result page number (default: 1).',
-  },
+  pageOptionSpec({ flags: ['--page', '-p'], help: '1-based result page number (default: 1).' }),
 ];
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
@@ -357,22 +346,22 @@ export async function runGrplAuthSubcommand(
   overrides: GrplCommandOverrides | undefined,
   trackSecret: (s: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, AUTH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom grpl auth [--cdp-url <url|auto>] [--cookie <val>] [--daemon] [--stop] [--status] [--json]',
-          summary:
-            'Authenticate interactively with digital.grpl.org in a visible browser or manage the local CDP bridge.',
-          options: AUTH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    AUTH_SPEC,
+    {
+      usage:
+        'kinloom grpl auth [--cdp-url <url|auto>] [--cookie <val>] [--daemon] [--stop] [--status] [--json]',
+      summary:
+        'Authenticate interactively with digital.grpl.org in a visible browser or manage the local CDP bridge.',
+      options: AUTH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const asJson = getBooleanOption(parsed, 'asJson');
   const stopFlag = getBooleanOption(parsed, 'stop');
@@ -477,20 +466,20 @@ export async function runGrplBridgeSubcommand(
   ctx: RecordCommandContext,
   overrides: GrplCommandOverrides | undefined
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, BRIDGE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom grpl _bridge [--cdp-url <url|auto>] [--idle-ms <ms>]',
-          summary: 'Internal localhost CDP bridge daemon for `kinloom grpl`.',
-          options: BRIDGE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    BRIDGE_SPEC,
+    {
+      usage: 'kinloom grpl _bridge [--cdp-url <url|auto>] [--idle-ms <ms>]',
+      summary: 'Internal localhost CDP bridge daemon for `kinloom grpl`.',
+      options: BRIDGE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const rawCdp = getStringOption(parsed, 'cdpUrl') ?? 'auto';
   const cdpTarget = formatStoredCdpTarget(parseCdpTargetSpec(rawCdp));
   const resolvedCdpUrl = resolveGrplCdpEndpoint(cdpTarget, ctx.env);
@@ -514,21 +503,21 @@ export async function runGrplSearchSubcommand(
   overrides: GrplCommandOverrides | undefined,
   trackSecret: (s: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom grpl search [query] [--type objects|publications|collections|entities|multi] [--title <str>] [--idno <str>] [--date <str>] [--collection <str>] [--page <n>] [--limit <n>] [--cdp-url auto] [--json]',
-          summary: 'Search Grand Rapids Public Library Digital Collections.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom grpl search [query] [--type objects|publications|collections|entities|multi] [--title <str>] [--idno <str>] [--date <str>] [--collection <str>] [--page <n>] [--limit <n>] [--cdp-url auto] [--json]',
+      summary: 'Search Grand Rapids Public Library Digital Collections.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = mergeSearchQuery(parsed.positionals, undefined) || undefined;
   const type = String(getStringOption(parsed, 'type')) as GrplSearchType;
@@ -640,21 +629,20 @@ export async function runGrplGetSubcommand(
   overrides: GrplCommandOverrides | undefined,
   trackSecret: (s: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GET_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom grpl get <object-id-or-url> [--type objects|publications] [--cdp-url auto] [--json]',
-          summary: 'Fetch and parse a GRPL Digital Collections detail page.',
-          options: GET_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GET_SPEC,
+    {
+      usage: 'kinloom grpl get <object-id-or-url> [--type objects|publications] [--cdp-url auto] [--json]',
+      summary: 'Fetch and parse a GRPL Digital Collections detail page.',
+      options: GET_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawTarget = parsed.positionals[0] ?? '';
   const defaultType = String(getStringOption(parsed, 'type')) as GrplDetailType;
@@ -718,22 +706,21 @@ export async function runGrplDownloadSubcommand(
   overrides: GrplCommandOverrides | undefined,
   trackSecret: (s: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom grpl download <object-id-or-url> [--out-dir <dir>] [--index <n>] [--all] [--cdp-url auto] [--json]',
-          summary:
-            'Download verified archival media representations (JPEG/PNG/TIFF/PDF) from digital.grpl.org.',
-          options: DOWNLOAD_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    DOWNLOAD_SPEC,
+    {
+      usage:
+        'kinloom grpl download <object-id-or-url> [--out-dir <dir>] [--index <n>] [--all] [--cdp-url auto] [--json]',
+      summary: 'Download verified archival media representations (JPEG/PNG/TIFF/PDF) from digital.grpl.org.',
+      options: DOWNLOAD_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawTarget = parsed.positionals[0] ?? '';
   const defaultType = String(getStringOption(parsed, 'type')) as GrplDetailType;
@@ -861,21 +848,21 @@ export async function runGrplUrlSubcommand(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom grpl url [query] [--type objects|publications|collections|entities|multi] [--title <str>] [--idno <str>] [--date <str>] [--collection <str>] [--page <n>] [--json]',
-          summary: 'Build an offline digital.grpl.org CollectiveAccess search URL.',
-          options: URL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    URL_SPEC,
+    {
+      usage:
+        'kinloom grpl url [query] [--type objects|publications|collections|entities|multi] [--title <str>] [--idno <str>] [--date <str>] [--collection <str>] [--page <n>] [--json]',
+      summary: 'Build an offline digital.grpl.org CollectiveAccess search URL.',
+      options: URL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = mergeSearchQuery(parsed.positionals, undefined) || undefined;
   const type = String(getStringOption(parsed, 'type')) as GrplSearchType;

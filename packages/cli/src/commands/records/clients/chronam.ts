@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
 } from '../runtime/args.js';
 import { cachedJsonCall } from '../runtime/cache.js';
 import {
@@ -183,25 +186,11 @@ const LOC_COMMON_OPTIONS: readonly OptionSpec[] = [
     metavar: 'NAME',
     help: 'Filter by LOC collection (partof:<name> on maps/collections, co=<code/name> on prints).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit', '--per-page', '--rows', '-n'],
-    default: 10,
-    min: 1,
-    max: 100,
-    metavar: 'N',
     help: 'Results per page (c=, 1..100, default 10).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page', '-p'],
-    default: 1,
-    min: 1,
-    metavar: 'N',
-    help: 'Results page (sp=, default 1).',
-  },
+  }),
+  pageOptionSpec({ flags: ['--page', '-p'], help: 'Results page (sp=, default 1).' }),
   {
     key: 'timeout',
     kind: 'number',
@@ -225,12 +214,7 @@ const LOC_COMMON_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass the disk cache and re-query loc.gov.',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit structured JSON output with citations.',
-  },
+  jsonOptionSpec({ help: 'Emit structured JSON output with citations.' }),
 ];
 
 const LOC_FACET_OPTIONS: readonly OptionSpec[] = [
@@ -631,10 +615,11 @@ async function runLocSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, LOC_PARSE_SPECS[kind]);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderLocSearchHelp(kind)) };
+  const argResult = parseCommandArgsOrHelp(argv, LOC_PARSE_SPECS[kind], () => renderLocSearchHelp(kind), ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'termsOpt'));
   const dates = LOC_ENDPOINT_SPECS[kind].supportsDateAndPlaceFacets

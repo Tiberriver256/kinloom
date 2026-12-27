@@ -84,6 +84,9 @@ export interface UiCookbookExportResult {
   readonly contentType: string;
   readonly recipeCount: number | null;
   readonly truncated: boolean;
+  readonly engine?: string | null | undefined;
+  readonly embeddedPhotosCount?: number | null | undefined;
+  readonly skippedPhotosCount?: number | null | undefined;
 }
 
 export interface RecipesClient {
@@ -496,14 +499,24 @@ export function createHttpRecipesClient(options: HttpRecipesClientOptions = {}):
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
       const fallbackSlug = slugifyCookbookFilename(request.title ?? 'family-cookbook');
-      const rawCount = res.headers.get('x-kinloom-cookbook-recipe-count');
-      const parsedCount = rawCount !== null ? Number.parseInt(rawCount, 10) : Number.NaN;
+      const parseOptionalHeaderInt = (headerName: string): number | null => {
+        const raw = res.headers.get(headerName);
+        if (raw === null) {
+          return null;
+        }
+        const parsed = Number.parseInt(raw, 10);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      const rawEngine = res.headers.get('x-kinloom-cookbook-engine')?.trim() || null;
       return {
         blob: res.blob,
         filename: res.filename ?? `${fallbackSlug}.${request.format}`,
         contentType: res.contentType,
-        recipeCount: Number.isFinite(parsedCount) ? parsedCount : null,
+        recipeCount: parseOptionalHeaderInt('x-kinloom-cookbook-recipe-count'),
         truncated: res.headers.get('x-kinloom-cookbook-truncated') === 'true',
+        engine: rawEngine,
+        embeddedPhotosCount: parseOptionalHeaderInt('x-kinloom-cookbook-embedded-photos'),
+        skippedPhotosCount: parseOptionalHeaderInt('x-kinloom-cookbook-skipped-photos'),
       };
     },
   };

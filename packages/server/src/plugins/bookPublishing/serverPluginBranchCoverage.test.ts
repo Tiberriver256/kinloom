@@ -15,23 +15,23 @@ import {
   PDF_MEDIA_CONTENT_SECURITY_POLICY,
 } from '../../http/securityHeaders.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
+import { computeCoverDimensionsOffline } from './geometry.js';
+import { type CloudflareBrowserBinding, createDeterministicPdfRenderer } from './pdfEngine.js';
+import { createMockBookPublisherAdapter, signLuluWebhookHmacHex } from './publishers.js';
+import { BOOK_PUBLISHING_MEDIA_ROUTE, createBookPublishingServerPlugin } from './serverPlugin.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
   BOOK_PUBLISHING_COMPILE_ROUTE,
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
-  BOOK_PUBLISHING_MEDIA_ROUTE,
   BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
   BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
-  createBookPublishingServerPlugin,
-} from '../bookPublishing.js';
-import { computeCoverDimensionsOffline } from './geometry.js';
-import { type CloudflareBrowserBinding, createDeterministicPdfRenderer } from './pdfEngine.js';
-import { createMockBookPublisherAdapter, signLuluWebhookHmacHex } from './publishers.js';
-import type { BookPublisherProvider, BookShippingAddress } from './types.js';
+  type BookPublisherProvider,
+  type BookShippingAddress,
+} from './types.js';
 
 const SESSION_SECRET = 'test-book-publishing-branch-secret-32-chars!!';
 

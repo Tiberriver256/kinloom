@@ -5,7 +5,10 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
+  pageOptionSpec,
   type parseCommandArgs,
 } from '../../runtime/args.js';
 import {
@@ -100,22 +103,14 @@ const COMMON_SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'DATE',
     help: 'Ending date (YYYY, YYYY-MM, or YYYY-MM-DD).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    default: 1,
-    metavar: 'N',
-    help: 'Result page number.',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
+  pageOptionSpec({ min: undefined, help: 'Result page number.' }),
+  limitOptionSpec({
     flags: ['-n', '--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
-    metavar: 'N',
     help: 'Results per page.',
-  },
+  }),
 ];
 
 export const URL_OPTIONS: readonly OptionSpec[] = [
@@ -171,12 +166,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SECONDS',
     help: `Total timeout in seconds for browser-backed searches (default ${DEFAULT_BROWSER_TIMEOUT_S}).`,
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON.',
-  },
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
 ];
 
 export const SEARCH_PARSE_SPEC: CommandParseSpec = {
@@ -232,12 +222,7 @@ export const GET_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SECONDS',
     help: `Total timeout in seconds for browser-backed record lookups (default ${DEFAULT_BROWSER_TIMEOUT_S}).`,
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON.',
-  },
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
 ];
 
 export const GET_PARSE_SPEC: CommandParseSpec = {
@@ -311,12 +296,7 @@ export const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     flags: ['--browser'],
     help: 'Force headless Chromium website mode.',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output structured JSON including boolean cache_hit.',
-  },
+  jsonOptionSpec({ help: 'Output structured JSON including boolean cache_hit.' }),
 ];
 
 export const DOWNLOAD_PARSE_SPEC: CommandParseSpec = {
@@ -356,28 +336,15 @@ export const CENSUS1950_OPTIONS: readonly OptionSpec[] = [
     metavar: 'ED',
     help: 'Enumeration district, for example 49-16.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['-n', '--limit', '--rows'],
+    min: undefined,
+    max: undefined,
     default: CENSUS1950_DEFAULT_LIMIT,
-    metavar: 'N',
     help: 'Results per page (API size=, 1..100).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    default: 1,
-    metavar: 'N',
-    help: 'Result page number (1-based).',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON instead of text.',
-  },
+  }),
+  pageOptionSpec({ min: undefined, help: 'Result page number (1-based).' }),
+  jsonOptionSpec({ help: 'Emit JSON instead of text.' }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -424,12 +391,7 @@ export const CENSUS1950_IMAGE_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SECONDS',
     help: 'Per-image HTTP read timeout in seconds.',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON instead of text.',
-  },
+  jsonOptionSpec({ help: 'Emit JSON instead of text.' }),
   {
     key: 'refresh',
     kind: 'boolean',

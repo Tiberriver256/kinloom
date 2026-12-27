@@ -305,7 +305,7 @@ To integrate another email provider, implement the `EmailSender` interface from 
 
 When neither `options.emailSender`, `RESEND_API_KEY`, nor `SEND_EMAIL` is configured, `GET /api/auth/me` returns `authProviders.magicLink: false`, `GET /api/admin/system` reports `auth_methods.magic_link: false`, the sign-in gate hides the email form, and Site Administration and the Share dialog hide direct welcome and invite email controls.
 
-<!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers,self-update,variants -->
+<!-- kinloom-section id=dynamic-og-worker-rasterizer kind=configuration keywords=dynamicOg,og-resvg,wasm,resvg,open-graph,png,bundle-size,workers,self-update,variants,pwa,icons,favicon -->
 ## Enable dynamic Open Graph PNG cards on Cloudflare Workers
 
 The default `@kinloom/worker` entrypoint and standard release artifact (`kinloom-worker-vX.Y.Z.mjs`) exclude `@resvg/resvg-wasm` (~2.4 MiB raw / ~0.91 MiB gzipped) and embedded TrueType fonts (~220 KiB raw / ~114 KiB gzipped) so archives with `brand.dynamicOg: false` stay lean (~0.26 MiB gzipped total). When `ogImageRasterizer` is omitted, `/og/*.png` routes fall back to `/og-default.png` and include the `x-kinloom-og-fallback: missing-rasterizer` response header.
@@ -336,6 +336,10 @@ export default createCloudflareWorker({
 `@kinloom/worker/og-resvg` statically imports `@resvg/resvg-wasm/index_bg.wasm` as a pre-compiled `WebAssembly.Module` for Wrangler and Miniflare (`workerd`) with zero Node.js filesystem dependencies. Each GitHub Release publishes both the `standard` (`kinloom-worker-vX.Y.Z.mjs`) and `dynamic-og` (`kinloom-worker-dynamic-og-vX.Y.Z.mjs` plus `kinloom-resvg-vX.Y.Z.wasm`) variants. During Admin Panel or scheduled self-updates, `CloudflareWorkersSelfUpdateAdapter` selects the `dynamic-og` variant automatically when `brand.dynamicOg: true` is active, refuses to downgrade to the standard variant if a release omits `dynamic-og` metadata, and switches back to the standard variant if `brand.dynamicOg` is later set to `false`.
 
 The `dynamic-og` Worker bundle totals ~1.28 MiB gzipped (within the 3 MiB Cloudflare Workers Free Tier compressed upload limit). Public cards are cached by archive revision and brand hash in Cloudflare `caches.default` and R2 (`compiled/og/`), while uncached WASM rasterization can exceed the Free Tier 10 ms CPU limit, so Cloudflare Workers Paid is recommended when enabling `brand.dynamicOg: true`.
+
+### Runtime PWA raster icon fallbacks
+
+`createPublicPwaRouteHandler` and `buildPublicPwaRasterFallbackResponse` in `packages/server/src/http/routes/pwaRoutes.ts` also use `ogImageRasterizer` to rasterize missing `/icon-192.png`, `/icon-512.png`, `/icon-maskable-512.png`, `/apple-touch-icon.png`, and `/favicon.ico` assets at runtime when they are absent from `ASSETS`. Generated icon bytes are cached under `pwa/v1/<kind>-<brandHash>.<format>` (through `ogImageCache`) and served unauthenticated even when `ARCHIVE_MODE=private`. When both `ASSETS` and `ogImageRasterizer` omit an icon (or rasterization fails), requests return HTTP `404` with `cache-control: no-store`.
 
 <!-- kinloom-section id=static-prerender-config kind=configuration keywords=prerender-static,base-url,canonical-origin,github-pages,subpath,open-graph -->
 ## Configure static pre-rendering and GitHub Pages subpaths

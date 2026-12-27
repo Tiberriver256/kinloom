@@ -6,7 +6,7 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { atomicWriteFileSync, sha256Hex } from '../../runtime/cache.js';
 import { isPlainRecord, resolveUserPathFromContext } from '../../runtime/primitives.js';
@@ -154,10 +154,11 @@ export async function runSearch(
   if (hasHelpFlag(argv)) {
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
   }
-  const parsed = parseCommandArgs(argv, SEARCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_PARSE_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const nameOpts = getStringListOption(parsed, 'nameOpt');
   const firstName = getStringOption(parsed, 'firstName');
@@ -305,10 +306,11 @@ export async function runShow(
   if (hasHelpFlag(argv)) {
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderShowHelp()) };
   }
-  const parsed = parseCommandArgs(argv, SHOW_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderShowHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SHOW_PARSE_SPEC, renderShowHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const archive = parsed.positionals[0];
   const identifier = parsed.positionals[1];
@@ -441,10 +443,11 @@ export async function runDownload(
   if (hasHelpFlag(argv)) {
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDownloadHelp()) };
   }
-  const parsed = parseCommandArgs(argv, DOWNLOAD_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDownloadHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DOWNLOAD_PARSE_SPEC, renderDownloadHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const archive = parsed.positionals[0];
   let identifier: string | undefined = parsed.positionals[1];
@@ -606,10 +609,11 @@ export function runUrl(argv: readonly string[], ctx: RecordCommandContext): Reco
   if (hasHelpFlag(argv)) {
     return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
   }
-  const parsed = parseCommandArgs(argv, URL_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_PARSE_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const name = getStringOption(parsed, 'name');
   const place = getStringOption(parsed, 'place');

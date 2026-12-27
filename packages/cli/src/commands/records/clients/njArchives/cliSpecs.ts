@@ -1,9 +1,13 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 import { MONMOUTH_CATEGORIES, MONMOUTH_TOWNS } from './catalog.js';
 
-const DATABASES_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
-];
+const DATABASES_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec({ help: 'Emit JSON.' })];
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
   {
@@ -63,7 +67,14 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     help: 'Case number (supreme-court).',
   },
   { key: 'keyword', kind: 'string', flags: ['--keyword'], help: 'Keyword (natguard-photos).' },
-  { key: 'limit', kind: 'integer', flags: ['--limit'], min: 0, help: 'Max rows to show.' },
+  limitOptionSpec({
+    flags: ['--limit'],
+    min: 0,
+    max: undefined,
+    default: undefined,
+    metavar: undefined,
+    help: 'Max rows to show.',
+  }),
   {
     key: 'pages',
     kind: 'integer',
@@ -85,7 +96,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Cache TTL in hours (default 168; env KINLOOM_NJ_ARCHIVES_CACHE_TTL_HOURS).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  jsonOptionSpec({ help: 'Emit JSON.' }),
 ];
 
 const MONMOUTH_OPTIONS: readonly OptionSpec[] = [
@@ -117,7 +128,14 @@ const MONMOUTH_OPTIONS: readonly OptionSpec[] = [
     choices: ['starts', 'contains'],
     default: 'contains',
   },
-  { key: 'limit', kind: 'integer', flags: ['--limit'], min: 0, help: 'Max rows to show.' },
+  limitOptionSpec({
+    flags: ['--limit'],
+    min: 0,
+    max: undefined,
+    default: undefined,
+    metavar: undefined,
+    help: 'Max rows to show.',
+  }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -132,7 +150,7 @@ const MONMOUTH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Cache TTL in hours (default 168).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  jsonOptionSpec({ help: 'Emit JSON.' }),
 ];
 
 export const DATABASES_SPEC: CommandParseSpec = {

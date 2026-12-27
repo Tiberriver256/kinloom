@@ -1,4 +1,9 @@
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { encodeUrlPathPreservingSlashes } from '../../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -41,10 +46,11 @@ export async function runPortalSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PORTAL_SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPortalSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, PORTAL_SEARCH_SPEC, renderPortalSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const county = getStringOption(parsed, 'county');
   const rawDateFrom = getStringOption(parsed, 'dateFrom');
@@ -122,10 +128,11 @@ export async function runPortalItem(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PORTAL_ITEM_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPortalItemHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, PORTAL_ITEM_SPEC, renderPortalItemHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const ark = normalizeArk(parsed.positionals[0] ?? '');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -169,10 +176,11 @@ export async function runTda(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, TDA_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderTdaHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, TDA_SPEC, renderTdaHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = parsed.positionals[0];
   const limit = getNumberOption(parsed, 'limit') ?? 10;
@@ -216,10 +224,11 @@ export async function runTda(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const portal = getBooleanOption(parsed, 'portal');
   const tda = getBooleanOption(parsed, 'tda');

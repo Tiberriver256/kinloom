@@ -1,11 +1,17 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
+  type CommandHelpInput,
   type CommandParseSpec,
   formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
   type ParsedCommandArgs,
+  type ParseOrHelpResult,
   parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
+import type { RecordCommandContext } from '../../runtime/types.js';
 import { MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS, MIN_INJECTABLE_BRIDGE_IDLE_TIMEOUT_MS } from './bridge.js';
 import {
   FAMILYSEARCH_DEFAULT_DOWNLOAD_CONCURRENCY,
@@ -32,12 +38,7 @@ const CDP_URL_OPTION: OptionSpec = {
   help: 'Localhost Chrome DevTools Protocol URL or "auto" (reads DevToolsActivePort; or KINLOOM_FAMILYSEARCH_CDP_URL).',
 };
 
-const JSON_OPTION: OptionSpec = {
-  key: 'asJson',
-  kind: 'boolean',
-  flags: ['--json'],
-  help: 'Emit structured JSON output.',
-};
+const JSON_OPTION: OptionSpec = jsonOptionSpec();
 
 const CONTINUE_ON_ERROR_OPTION: OptionSpec = {
   key: 'continueOnError',
@@ -212,16 +213,7 @@ export const PERSON_OPTIONS: readonly OptionSpec[] = [
 
 export const SOURCES_OPTIONS: readonly OptionSpec[] = [
   BATCH_PID_OPTION,
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 200,
-    default: 100,
-    metavar: 'N',
-    help: 'Maximum sources to return (1..200, default: 100).',
-  },
+  limitOptionSpec({ max: 200, default: 100, help: 'Maximum sources to return (1..200, default: 100).' }),
   CONTINUE_ON_ERROR_OPTION,
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -255,16 +247,7 @@ export const MEMORIES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TYPE',
     help: 'Filter by memory type: photo, document, story, audio, or all (default: all).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum memories to return (1..100, default: 20).',
-  },
+  limitOptionSpec({ default: 20, help: 'Maximum memories to return (1..100, default: 20).' }),
   CONTINUE_ON_ERROR_OPTION,
   MODE_OPTION,
   CDP_URL_OPTION,
@@ -379,16 +362,7 @@ export const FILM_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: '1-based starting image number on the DGS film (default: 1 for DGS numbers, or max(1, current_image_number - 1) for 3:1 image ARKs).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum film frames to return (1..100, default: 20).',
-  },
+  limitOptionSpec({ default: 20, help: 'Maximum film frames to return (1..100, default: 20).' }),
   MODE_OPTION,
   CDP_URL_OPTION,
   JSON_OPTION,
@@ -588,16 +562,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TEXT',
     help: 'Free-text query (Tree scope, or parsed as a name on records scope only when --given/--surname/--name are omitted).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum search hits to return (1..100, default: 10).',
-  },
+  limitOptionSpec({ help: 'Maximum search hits to return (1..100, default: 10).' }),
   {
     key: 'offset',
     kind: 'integer',
@@ -678,16 +643,7 @@ export const CATALOG_OPTIONS: readonly OptionSpec[] = [
     flags: ['--wiki'],
     help: 'Search the FamilySearch Research Wiki instead of the Catalog.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum catalog/wiki entries to return (1..100, default: 10).',
-  },
+  limitOptionSpec({ help: 'Maximum catalog/wiki entries to return (1..100, default: 10).' }),
   {
     key: 'offset',
     kind: 'integer',
@@ -1076,6 +1032,25 @@ export function buildUnknownOptionError(
 export function parseFamilySearchArgs(argv: readonly string[], spec: CommandParseSpec): ParsedCommandArgs {
   try {
     return parseCommandArgs(argv, spec);
+  } catch (err: unknown) {
+    if (err instanceof CliValidationError) {
+      const match = UNKNOWN_OPTION_ERROR_RE.exec(err.message);
+      if (match?.[1]) {
+        throw buildUnknownOptionError(match[1], spec.options);
+      }
+    }
+    throw err;
+  }
+}
+
+export function parseFamilySearchArgsOrHelp(
+  argv: readonly string[],
+  spec: CommandParseSpec,
+  usage: CommandHelpInput,
+  ctx: Pick<RecordCommandContext, 'io'>
+): ParseOrHelpResult {
+  try {
+    return parseCommandArgsOrHelp(argv, spec, usage, ctx);
   } catch (err: unknown) {
     if (err instanceof CliValidationError) {
       const match = UNKNOWN_OPTION_ERROR_RE.exec(err.message);

@@ -1,6 +1,6 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person, Place } from '@kinloom/core';
 import { parseKinloomConfig } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildArchiveSummaryLine,
   buildDirectoryJumpTargetId,
@@ -566,7 +566,7 @@ describe('peopleDirectoryModel', () => {
     });
     expect(model26.showJumpStrip).toBe(true);
 
-    // Growth guard: <= 24 shows all; 25 caps at 18 with hiddenCount 7; expanded or active query shows all
+    // Growth guard: <= 24 shows all; 25 caps at 18 with hiddenCount 7 even during active query; expanded shows all
     const cap24 = computeVisibleSectionPeople({
       people: people25.slice(0, DIRECTORY_SECTION_CAP_TRIGGER),
       isExpanded: false,
@@ -596,8 +596,8 @@ describe('peopleDirectoryModel', () => {
       isExpanded: false,
       hasActiveQuery: true,
     });
-    expect(capQuery.visible.length).toBe(25);
-    expect(capQuery.hiddenCount).toBe(0);
+    expect(capQuery.visible.length).toBe(DIRECTORY_SECTION_INITIAL_VISIBLE);
+    expect(capQuery.hiddenCount).toBe(7);
 
     // Living auto-collapse: 12 stays expanded, 13 auto-collapses, active query expands
     const living13: Person[] = Array.from({ length: LIVING_AUTO_COLLAPSE_THRESHOLD + 1 }, (_, i) =>
@@ -1362,6 +1362,102 @@ describe('peopleDirectoryModel', () => {
       expect(withBase).toEqual(withoutBase);
       expect(withBase.storyHooks).toBe(archiveBase.storyHooks);
       expect(withBase.publicPeople).toBe(archiveBase.publicPeople);
+    }
+  });
+
+  it('pre-sorts publicPeople and precomputes search keys and per-branch photo counts without per-query bucket sorting', () => {
+    const places = [makePlace('plc_hud', 'Hudsonville', 'Hudsonville, Ottawa County, Michigan')];
+    const placesById = new Map(places.map((p) => [p.id, p]));
+    const siteConfig = makeSiteConfig();
+    const unsortedPeople: Person[] = [
+      makePerson({
+        id: 'p_z',
+        full_name: 'Zara Birch',
+        birth_year: 1870,
+        branch: 'birch',
+        media_count: 1,
+      }),
+      makePerson({
+        id: 'p_n',
+        full_name: 'Nora Alder',
+        alt_names: ['Noor'],
+        birth_year: 1882,
+        branch: 'alder',
+        primary_place_id: 'plc_hud',
+      }),
+      makePerson({
+        id: 'p_a',
+        full_name: 'Arthur Alder',
+        birth_year: 1850,
+        branch: 'alder',
+        portrait_url: 'img/arthur.jpg',
+      }),
+      makePerson({
+        id: 'p_liv_z',
+        full_name: 'Zoe Birch',
+        birth_year: 1998,
+        is_living: true,
+        branch: 'birch',
+      }),
+      makePerson({
+        id: 'p_liv_b',
+        full_name: 'Ben Alder',
+        birth_year: 1995,
+        is_living: true,
+        branch: 'alder',
+        media_count: 2,
+      }),
+    ];
+
+    const bundle = makeBundle(unsortedPeople, places);
+    const archiveBase = buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
+
+    expect(archiveBase.publicPeople.map((p) => p.full_name)).toEqual([
+      'Arthur Alder',
+      'Ben Alder',
+      'Nora Alder',
+      'Zara Birch',
+      'Zoe Birch',
+    ]);
+    expect(archiveBase.branchWithPhotosCounts).toEqual({ all: 3, alder: 2, birch: 1 });
+    expect(archiveBase.indexedPeople.map((e) => e.alphabetBucket)).toEqual(['A', 'A', 'A', 'B', 'B']);
+
+    const toSortedSpy = vi.spyOn(Array.prototype, 'toSorted');
+    try {
+      const genModel = buildPeopleDirectoryModel({
+        bundle,
+        siteConfig,
+        placesById,
+        archiveBase,
+        filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: 'a' },
+      });
+      const azModel = buildPeopleDirectoryModel({
+        bundle,
+        siteConfig,
+        placesById,
+        archiveBase,
+        filter: { view: 'az', branch: 'all', onlyWithPhotos: false, query: 'a' },
+      });
+
+      expect(genModel.sections[0]?.people.map((p) => p.full_name)).toEqual([
+        'Arthur Alder',
+        'Nora Alder',
+        'Zara Birch',
+      ]);
+      expect(genModel.livingPeople.map((p) => p.full_name)).toEqual(['Ben Alder']);
+      expect(
+        azModel.sections.map((s) => ({ heading: s.heading, names: s.people.map((p) => p.full_name) }))
+      ).toEqual([
+        { heading: 'A', names: ['Arthur Alder', 'Ben Alder', 'Nora Alder'] },
+        { heading: 'B', names: ['Zara Birch'] },
+      ]);
+      // Only bucket-key arrays (generation indices / alphabet letters) are sorted, never people buckets.
+      for (const call of toSortedSpy.mock.calls) {
+        const comparator = call[0];
+        expect(comparator).not.toBe(compareBySurnameThenGiven);
+      }
+    } finally {
+      toSortedSpy.mockRestore();
     }
   });
 });

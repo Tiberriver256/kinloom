@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import { resolveSafeChildPath, resolveUserPathFromContext } from '../../runtime/primitives.js';
 import {
@@ -44,10 +49,11 @@ export async function runDeath(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, DEATH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDeathHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, DEATH_SPEC, renderDeathHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const last = getStringOption(parsed, 'last') ?? '';
   const first = getStringOption(parsed, 'first') ?? '';
   const middle = getStringOption(parsed, 'middle') ?? '';
@@ -164,10 +170,11 @@ export async function runPre1910(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, PRE1910_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPre1910Help()) };
+  const argResult = parseCommandArgsOrHelp(rest, PRE1910_SPEC, renderPre1910Help, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const kind = (getStringOption(parsed, 'kind') ?? 'death') as 'birth' | 'death';
   const name = getStringOption(parsed, 'name') ?? '';
   const county = getStringOption(parsed, 'county') ?? '';
@@ -251,10 +258,11 @@ export async function runDetail(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, DETAIL_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDetailHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, DETAIL_SPEC, renderDetailHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const asJson = getBooleanOption(parsed, 'asJson');
   const refresh = getBooleanOption(parsed, 'refresh');
   const ttlHours = resolveMoTtl(getNumberOption(parsed, 'cacheTtlHours'), ctx);
@@ -309,10 +317,11 @@ export async function runDownload(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDownloadHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, DOWNLOAD_SPEC, renderDownloadHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const outDirRaw = getStringOption(parsed, 'outDir') ?? 'mo-death-certs';
   const overwrite = getBooleanOption(parsed, 'overwrite');
   const outDir = resolveUserPathFromContext(outDirRaw, ctx);

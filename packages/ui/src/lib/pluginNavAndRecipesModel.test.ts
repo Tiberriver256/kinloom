@@ -267,6 +267,8 @@ describe('recipesModel pure helpers and parsers', () => {
     expect(performance.now() - t0).toBeLessThan(100);
 
     expect(buildRecipesListQueryString({})).toBe('');
+    expect(buildRecipesListQueryString({ include_facets: true })).toBe('');
+    expect(buildRecipesListQueryString({ include_facets: false })).toBe('?include_facets=0');
     expect(
       buildRecipesListQueryString({
         q: ' biscuits ',
@@ -274,12 +276,13 @@ describe('recipesModel pure helpers and parsers', () => {
         tag: 'Winter',
         attributed_person_id: 'p_ada',
         favorites: true,
+        include_facets: false,
         sort: 'stars',
         limit: 12,
         offset: 24,
       })
     ).toBe(
-      '?q=biscuits&course=bread&tag=winter&attributed_person_id=p_ada&favorites=1&sort=stars&limit=12&offset=24'
+      '?q=biscuits&course=bread&tag=winter&attributed_person_id=p_ada&favorites=1&include_facets=0&sort=stars&limit=12&offset=24'
     );
   });
 
@@ -288,6 +291,11 @@ describe('recipesModel pure helpers and parsers', () => {
     expect(byStars.recipes.map((r) => r.id)).toEqual(['rec_1', 'rec_2']);
     expect(byStars.facets.courses).toEqual(['bread', 'dessert']);
     expect(byStars.facets.tags).toEqual(['autumn', 'heirloom', 'winter']);
+
+    const withoutFacets = filterStaticRecipes(SAMPLE_RECIPES, { include_facets: false, limit: 1 });
+    expect(withoutFacets.total).toBe(2);
+    expect(withoutFacets.recipes).toHaveLength(1);
+    expect(withoutFacets.facets).toEqual({ courses: [], tags: [] });
 
     expect(filterStaticRecipes(SAMPLE_RECIPES, { sort: 'newest' }).recipes.map((r) => r.id)).toEqual([
       'rec_2',

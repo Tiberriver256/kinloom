@@ -97,6 +97,8 @@ Kinloom prevents accidental owner lockout in two ways:
 
 Kinloom enforces living-person privacy at write time, compile time, API read time, and Open Graph rendering time through `resolveEffectiveLiving` (`packages/core/src/privacy/policy.ts`). On API reads, `BundleReadService` (`packages/server/src/services/bundleReadService.ts`) enforces public redaction across `getEntity`, `listRevisions`, `getRevisionSnapshot`, and batch metadata reads—returning fail-closed `404 NOT_FOUND` responses for living-only narratives in `public` mode and for living-linked media when portrait stripping is enabled.
 
+For signed-out direct private links carrying a signed `?og=` key, `GET /api/og/preview` (`createOgPreviewRouteHandler` in `packages/server/src/http/routes/og/ogAuth.ts`) enforces a fail-closed, zero-oracle boundary. The route requires private mode and a configured `sessionSecret`, pre-verifies HMAC signatures via `preVerifyExpensiveOgPreviewRoute` on canonical-ID routes (`/media/:id`, `/evidence?item=`, `/evidence?read=`, and `/evidence/:sourceId`) before querying storage, scrubs living people and living-mentioning places, and returns uniform `200 { destination: null }` responses with `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer` so unauthenticated callers cannot enumerate records, cache private previews, or leak URLs through referrers.
+
 ### How living status is classified
 
 A person is treated as living if any of three conditions hold:

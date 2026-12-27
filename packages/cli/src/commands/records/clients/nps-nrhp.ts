@@ -5,8 +5,12 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpGetJson, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -161,13 +165,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
-    metavar: 'QUERY',
-    help: 'Property name search terms.',
-  },
+  queryOptionSpec({ help: 'Property name search terms.' }),
   {
     key: 'state',
     kind: 'string',
@@ -182,31 +180,12 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'County/parish/borough name filter (applied case-insensitively).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum NRHP records to return (1..100, default: 10).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ help: 'Maximum NRHP records to return (1..100, default: 10).' }),
+  pageOptionSpec(),
+  jsonOptionSpec(),
 ];
 
-const REF_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
-];
+const REF_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec()];
 
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
 const REF_SPEC: CommandParseSpec = { options: REF_OPTIONS, allowPositionals: true };
@@ -496,21 +475,21 @@ async function runNpsNrhpSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom nps-nrhp search [QUERY...] [--state STATE] [--county COUNTY] [--limit N] [--page N] [--json]',
-          summary: 'Search the NPS NPGallery National Register of Historic Places (NRHP) JSON API.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom nps-nrhp search [QUERY...] [--state STATE] [--county COUNTY] [--limit N] [--page N] [--json]',
+      summary: 'Search the NPS NPGallery National Register of Historic Places (NRHP) JSON API.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
   const rawState = getStringOption(parsed, 'state');
@@ -585,20 +564,20 @@ async function runNpsNrhpRef(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, REF_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nps-nrhp ref <NRHP_REF_NUMBER> [--json]',
-          summary: 'Look up a single NRHP listing by its Reference Number.',
-          options: REF_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    REF_SPEC,
+    {
+      usage: 'kinloom nps-nrhp ref <NRHP_REF_NUMBER> [--json]',
+      summary: 'Look up a single NRHP listing by its Reference Number.',
+      options: REF_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const refNum = (parsed.positionals[0] ?? '').trim();
   if (!refNum || !/^[A-Za-z0-9-]+$/.test(refNum)) {
