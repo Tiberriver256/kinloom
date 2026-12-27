@@ -372,7 +372,8 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
     expect(family).not.toContain('IBM Plex Mono');
   }
 
-  // Dark-mode active DirectoryJumpStrip link uses bright amber ink (#f5cc8f -> rgb(245, 204, 143)) on transparent fill
+  // Dark-mode active DirectoryJumpStrip link (A-Z view) uses bright amber ink (#f6d191 -> rgb(246, 209, 145)) on transparent fill
+  await page.getByRole('button', { name: 'A-Z' }).click();
   const activeJump = page.locator('a[aria-current="location"]').first();
   await expect(activeJump).toBeVisible();
   const jumpStyle = await activeJump.evaluate((el) => {
