@@ -404,7 +404,7 @@ const ShareInviteModalFooter: React.FC<{
 
     {includeInvite && (
       <p className={cx(styles, 'share-meta-note')}>
-        Link stays active for 30 days. Site administrators can revoke it anytime.
+        Link stays active for 30 days. An archive administrator can turn it off at any time.
       </p>
     )}
   </>
@@ -416,6 +416,7 @@ function buildShareEmailComposerProps(params: {
   readonly linkReady: boolean;
   readonly isPreparing: boolean;
   readonly includeInvite: boolean;
+  readonly nativeShareAvailable: boolean;
   readonly pageTitle?: string | undefined;
   readonly isLiving: boolean;
 }): ShareEmailComposerProps | undefined {
@@ -424,6 +425,7 @@ function buildShareEmailComposerProps(params: {
   }
   return {
     open: params.state.emailComposerOpen,
+    includeInvite: params.includeInvite,
     recipientEmail: params.state.emailRecipient,
     personalNote: params.state.emailPersonalNote,
     isSending: params.state.isSendingEmail,
@@ -435,6 +437,7 @@ function buildShareEmailComposerProps(params: {
     onSubmit: () => {
       void params.state.handleSendShareEmail({
         includeInvite: params.includeInvite,
+        nativeShareAvailable: params.nativeShareAvailable,
         pageTitle: params.pageTitle,
         isLiving: params.isLiving,
       });
@@ -620,6 +623,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     linkReady: vm.linkReady,
     isPreparing: vm.isPreparing,
     includeInvite: vm.includeInvite,
+    nativeShareAvailable: vm.nativeShareAvailable,
     pageTitle,
     isLiving,
   });

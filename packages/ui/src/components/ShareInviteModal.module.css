@@ -468,6 +468,10 @@
   background: var(--surface-muted);
   color: var(--text-secondary);
   border-color: var(--border-control);
+  cursor: not-allowed;
+}
+
+.share-btn-primary:disabled[aria-busy="true"] {
   cursor: wait;
 }
 

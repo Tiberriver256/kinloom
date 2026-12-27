@@ -21,7 +21,7 @@ import { GENERIC_HEADING_RE, PROSE_RULES, splitSentences } from './prose-rules.m
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const ACTIVE_UI_DIRS = ['packages/ui/src'];
+export const ACTIVE_UI_DIRS = ['packages/ui/src', 'packages/server/src/email'];
 
 const COPY_JSX_ATTRIBUTES = new Set([
   'title',
@@ -202,9 +202,9 @@ export const UI_ONLY_PROSE_RULES = [
   {
     rule: 'kinloom/ui-ubiquitous-language',
     severity: 'warning',
-    pattern: /\b(have\s+been\s+revoked)\b/gi,
+    pattern: /\b(have\s+been\s+revoked|can\s+be\s+revoked|can\s+revoke)\b/gi,
     formatMessage: (match) =>
-      `Use plain language ('no longer works') instead of '${match[0]}' in reader-facing UI copy.`,
+      `Use plain language ('no longer works' or 'turn it off') instead of '${match[0]}' in reader-facing UI copy.`,
   },
   {
     rule: 'kinloom/ui-ubiquitous-language',

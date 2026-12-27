@@ -129,7 +129,7 @@ export function renderWelcomeEmail(input: RenderWelcomeEmailInput): RenderedOnbo
 
   const subject = sanitizeOnboardingHeaderText(`Welcome to ${siteTitle}`);
   const preheader = sanitizeOnboardingHeaderText(
-    `You have been enrolled as a ${roleInfo.label} in ${siteTitle}.`
+    `You have been enrolled as an archive ${roleInfo.label} in ${siteTitle}.`
   );
 
   const introCopy = addedByName
@@ -232,13 +232,14 @@ export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboar
     : '';
 
   const formattedExpiry = input.expiresAt ? formatExpiryDateUtc(input.expiresAt) : null;
+  const nonGuestTarget = pageTitle ? 'view this page' : 'explore this archive';
   const expiryNotice = !isGuestInvite
     ? archiveMode === 'public'
-      ? 'This archive is publicly accessible — open the link above to view this page without signing in.'
-      : 'Because this is a private family archive, you will need to sign in with an enrolled family account to view this page.'
+      ? `This archive is publicly accessible — open the link above to ${nonGuestTarget} without signing in.`
+      : `Because this is a private family archive, you will need to sign in with an enrolled family account to ${nonGuestTarget}.`
     : formattedExpiry
-      ? `This private family invitation link stays active until ${formattedExpiry} and can be revoked at any time by an archive administrator.`
-      : 'This private family invitation link can be used to browse the archive as a guest or enroll your email, and can be revoked at any time by an archive administrator.';
+      ? `This private family invitation link stays active until ${formattedExpiry}, and an archive administrator can turn it off at any time.`
+      : 'This private family invitation link can be used to browse the archive as a guest or enroll your email, and an archive administrator can turn it off at any time.';
 
   const ctaLabel = pageTitle ? 'Open Shared Page' : 'Open Family Archive';
 
