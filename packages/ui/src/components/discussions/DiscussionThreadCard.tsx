@@ -2,14 +2,45 @@ import type { MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { useState } from 'react';
 import { cx } from '../../lib/cx.js';
-import { formatDiscussionStatusLabel } from '../../lib/discussionModel.js';
+import {
+  computeTextQuoteRevisionBadge,
+  computeThreadRevisionBadge,
+  formatDiscussionStatusLabel,
+} from '../../lib/discussionModel.js';
 import { CopyThreadLinkButton } from './CopyThreadLinkButton.js';
 import type { ResolvedDiscussionThread } from './DiscussionModeContext.js';
 import styles from './Discussions.module.css';
 import type { RevisionSnapshotTarget } from './RevisionSnapshotDialog.js';
-import { resolveThreadBadgePresentation, ThreadAnchorPreview } from './ThreadAnchorPreview.js';
+import { ThreadAnchorPreview } from './ThreadAnchorPreview.js';
 import { ThreadCommentRow } from './ThreadCommentRow.js';
 import { ThreadReplySection } from './ThreadReplySection.js';
+
+function resolveThreadBadgePresentation(
+  item: ResolvedDiscussionThread,
+  fallbackCurrentRevisionId: number
+): { readonly label: string; readonly className: string } {
+  const { thread, textResolution, mediaResolution } = item;
+  const effectiveCurrentRevisionId = item.targetRevisionId || fallbackCurrentRevisionId;
+  const badge =
+    textResolution !== null
+      ? computeTextQuoteRevisionBadge(textResolution, effectiveCurrentRevisionId)
+      : mediaResolution !== null
+        ? computeThreadRevisionBadge(
+            mediaResolution.status === 'anchored',
+            mediaResolution.originRevisionId,
+            effectiveCurrentRevisionId
+          )
+        : computeThreadRevisionBadge(true, thread.revision_id, effectiveCurrentRevisionId);
+
+  const className =
+    badge.kind === 'outdated'
+      ? 'discussion-rev-badge discussion-rev-outdated'
+      : badge.kind === 'reanchored'
+        ? 'discussion-rev-badge discussion-rev-reanchored'
+        : 'discussion-rev-badge discussion-rev-current';
+
+  return { label: badge.label, className };
+}
 
 export interface DiscussionThreadCardProps {
   readonly item: ResolvedDiscussionThread;
