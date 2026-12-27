@@ -157,6 +157,7 @@ export {
   createPlaywrightPdfRenderer,
   type PlaywrightPdfBrowserFactory,
   type PlaywrightPdfBrowserHandle,
+  type PlaywrightPdfContextHandle,
   type PlaywrightPdfPageHandle,
   type PlaywrightPdfRendererOptions,
 } from './plugins/bookPublishingPdf.js';

@@ -23,7 +23,7 @@ function makeDoc(): CompiledBookDocument {
 }
 
 describe('createPlaywrightPdfRenderer', () => {
-  it('renders interior and cover PDFs via injected browserFactory and supports override cover dimensions', async () => {
+  it('reuses one lazy browser across interior and cover renders and closes it once on renderer.close()', async () => {
     const pdfMock = vi.fn().mockResolvedValue(Buffer.from('%PDF-1.4'));
     const setContentMock = vi.fn().mockResolvedValue(undefined);
     const pageCloseMock = vi.fn().mockResolvedValue(undefined);
@@ -38,9 +38,8 @@ describe('createPlaywrightPdfRenderer', () => {
       close: browserCloseMock,
     };
 
-    const renderer = createPlaywrightPdfRenderer({
-      browserFactory: vi.fn().mockResolvedValue(browserHandle),
-    });
+    const browserFactory = vi.fn().mockResolvedValue(browserHandle);
+    const renderer = createPlaywrightPdfRenderer({ browserFactory });
 
     expect(renderer.adapterKind).toBe('playwright-chromium');
     const interior = await renderer.renderInterior(makeDoc());
@@ -60,8 +59,174 @@ describe('createPlaywrightPdfRenderer', () => {
     } as CoverDimensionsResult;
     await renderer.renderCover(makeDoc(), overrideDims);
     expect(pdfMock).toHaveBeenLastCalledWith(expect.objectContaining({ width: '24in', height: '10in' }));
+    expect(browserFactory).toHaveBeenCalledTimes(1);
     expect(pageCloseMock).toHaveBeenCalledTimes(3);
-    expect(browserCloseMock).toHaveBeenCalledTimes(3);
+    expect(browserCloseMock).toHaveBeenCalledTimes(0);
+
+    await renderer.close?.();
+    await renderer.close?.();
+    expect(browserCloseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates concurrent Promise.all renders and isolates each document in its own context', async () => {
+    const createdContexts: Array<{ readonly id: number; readonly closed: boolean }> = [];
+    const pageCloseMock = vi.fn().mockResolvedValue(undefined);
+    const contextCloseMock = vi.fn().mockResolvedValue(undefined);
+    const browserCloseMock = vi.fn().mockResolvedValue(undefined);
+    const fallbackNewPageMock = vi.fn();
+
+    let resolveLaunch: ((handle: PlaywrightPdfBrowserHandle) => void) | undefined;
+    const browserFactory = vi.fn(
+      () =>
+        new Promise<PlaywrightPdfBrowserHandle>((resolve) => {
+          resolveLaunch = resolve;
+        })
+    );
+
+    const renderer = createPlaywrightPdfRenderer({ browserFactory });
+    const doc = makeDoc();
+
+    const rendersPromise = Promise.all([renderer.renderInterior(doc), renderer.renderCover(doc)]);
+    expect(browserFactory).toHaveBeenCalledTimes(1);
+
+    resolveLaunch?.({
+      newPage: fallbackNewPageMock,
+      newContext: vi.fn(async () => {
+        const entry = { id: createdContexts.length + 1, closed: false };
+        createdContexts.push(entry);
+        return {
+          newPage: vi.fn().mockResolvedValue({
+            setContent: vi.fn().mockResolvedValue(undefined),
+            pdf: vi.fn().mockResolvedValue(Buffer.from(`%PDF-${entry.id}`)),
+            close: pageCloseMock,
+          }),
+          close: async () => {
+            entry.closed = true;
+            await contextCloseMock();
+          },
+        };
+      }),
+      isConnected: () => true,
+      close: browserCloseMock,
+    });
+
+    const [interiorBytes, coverBytes] = await rendersPromise;
+    expect(interiorBytes.byteLength).toBeGreaterThan(0);
+    expect(coverBytes.byteLength).toBeGreaterThan(0);
+    expect(browserFactory).toHaveBeenCalledTimes(1);
+    expect(fallbackNewPageMock).not.toHaveBeenCalled();
+    expect(createdContexts).toHaveLength(2);
+    expect(createdContexts.every((ctx) => ctx.closed)).toBe(true);
+    expect(pageCloseMock).toHaveBeenCalledTimes(2);
+    expect(contextCloseMock).toHaveBeenCalledTimes(2);
+    expect(browserCloseMock).toHaveBeenCalledTimes(0);
+
+    await renderer.close?.();
+    expect(browserCloseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears cached launch promise on failure so subsequent renders retry', async () => {
+    const browserCloseMock = vi.fn().mockResolvedValue(undefined);
+    const browserFactory = vi
+      .fn<() => Promise<PlaywrightPdfBrowserHandle>>()
+      .mockRejectedValueOnce(new Error('transient launch failure'))
+      .mockResolvedValueOnce({
+        newPage: vi.fn().mockResolvedValue({
+          setContent: vi.fn().mockResolvedValue(undefined),
+          pdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-retry')),
+          close: vi.fn().mockResolvedValue(undefined),
+        }),
+        close: browserCloseMock,
+      });
+
+    const renderer = createPlaywrightPdfRenderer({ browserFactory });
+    await expect(renderer.renderInterior(makeDoc())).rejects.toThrow(/transient launch failure/);
+
+    const retryBytes = await renderer.renderInterior(makeDoc());
+    expect(new TextDecoder().decode(retryBytes)).toBe('%PDF-retry');
+    expect(browserFactory).toHaveBeenCalledTimes(2);
+
+    await renderer.close?.();
+    expect(browserCloseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('relaunches the browser when isConnected() returns false', async () => {
+    let firstConnected = true;
+    const firstCloseMock = vi.fn().mockResolvedValue(undefined);
+    const secondCloseMock = vi.fn().mockResolvedValue(undefined);
+
+    const makeBrowser = (
+      tag: string,
+      isConnected: () => boolean,
+      close: () => Promise<void>
+    ): PlaywrightPdfBrowserHandle => ({
+      newPage: vi.fn().mockResolvedValue({
+        setContent: vi.fn().mockResolvedValue(undefined),
+        pdf: vi.fn().mockResolvedValue(Buffer.from(tag)),
+        close: vi.fn().mockResolvedValue(undefined),
+      }),
+      isConnected,
+      close,
+    });
+
+    const browserFactory = vi
+      .fn<() => Promise<PlaywrightPdfBrowserHandle>>()
+      .mockResolvedValueOnce(makeBrowser('%PDF-1', () => firstConnected, firstCloseMock))
+      .mockResolvedValueOnce(makeBrowser('%PDF-2', () => true, secondCloseMock));
+
+    const renderer = createPlaywrightPdfRenderer({ browserFactory });
+    const firstBytes = await renderer.renderInterior(makeDoc());
+    expect(new TextDecoder().decode(firstBytes)).toBe('%PDF-1');
+
+    firstConnected = false;
+    const secondBytes = await renderer.renderCover(makeDoc());
+    expect(new TextDecoder().decode(secondBytes)).toBe('%PDF-2');
+    expect(browserFactory).toHaveBeenCalledTimes(2);
+    expect(firstCloseMock).toHaveBeenCalledTimes(1);
+    expect(secondCloseMock).toHaveBeenCalledTimes(0);
+
+    await renderer.close?.();
+    expect(secondCloseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('awaits an in-flight browser launch inside close() so no orphan browser remains', async () => {
+    const browserCloseMock = vi.fn().mockResolvedValue(undefined);
+    let resolveLaunch: ((handle: PlaywrightPdfBrowserHandle) => void) | undefined;
+    const browserFactory = vi.fn(
+      () =>
+        new Promise<PlaywrightPdfBrowserHandle>((resolve) => {
+          resolveLaunch = resolve;
+        })
+    );
+
+    const renderer = createPlaywrightPdfRenderer({ browserFactory });
+    const renderPromise = renderer.renderInterior(makeDoc());
+    const closePromise = renderer.close?.();
+
+    resolveLaunch?.({
+      newPage: vi.fn().mockResolvedValue({
+        setContent: vi.fn().mockResolvedValue(undefined),
+        pdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-inflight')),
+        close: vi.fn().mockResolvedValue(undefined),
+      }),
+      close: browserCloseMock,
+    });
+
+    await Promise.all([renderPromise, closePromise]);
+    expect(browserCloseMock).toHaveBeenCalledTimes(1);
+
+    // close() after a rejected launch is also a safe no-op
+    let rejectLaunch: ((err: Error) => void) | undefined;
+    const failingRenderer = createPlaywrightPdfRenderer({
+      browserFactory: () =>
+        new Promise<PlaywrightPdfBrowserHandle>((_resolve, reject) => {
+          rejectLaunch = reject;
+        }),
+    });
+    const failedRender = failingRenderer.renderInterior(makeDoc()).catch(() => {});
+    const safeClose = failingRenderer.close?.();
+    rejectLaunch?.(new Error('launch aborted'));
+    await Promise.all([failedRender, safeClose]);
   });
 
   it('falls back across playwright-core and playwright importers and throws a clear error when neither is available', async () => {
@@ -93,6 +258,8 @@ describe('createPlaywrightPdfRenderer', () => {
     expect(Array.from(bytes)).toEqual([1, 2, 3]);
     expect(importerFallback).toHaveBeenCalledWith('playwright-core');
     expect(importerFallback).toHaveBeenCalledWith('playwright');
+    await renderer.close?.();
+    expect(browserCloseErr).toHaveBeenCalledTimes(1);
 
     // Both specifiers fail -> helpful error message
     const failingRenderer = createPlaywrightPdfRenderer({

@@ -20,8 +20,15 @@ export interface PlaywrightPdfPageHandle {
   close(): Promise<void>;
 }
 
+export interface PlaywrightPdfContextHandle {
+  newPage(): Promise<PlaywrightPdfPageHandle>;
+  close(): Promise<void>;
+}
+
 export interface PlaywrightPdfBrowserHandle {
   newPage(): Promise<PlaywrightPdfPageHandle>;
+  newContext?(): Promise<PlaywrightPdfContextHandle>;
+  isConnected?(): boolean;
   close(): Promise<void>;
 }
 
@@ -71,16 +78,49 @@ export interface PlaywrightPdfRendererOptions {
 
 /**
  * Node CLI Playwright Chromium PDF renderer adapter implementing PdfRendererPort.
+ * Shares one lazy Chromium browser instance across concurrent and sequential renders,
+ * isolates each document in its own context or page, and releases the browser via close().
  * Accepts an injectable browserFactory so unit tests stay 100% hermetic without launching Chromium.
  */
 export function createPlaywrightPdfRenderer(options: PlaywrightPdfRendererOptions = {}): PdfRendererPort {
   const launchBrowser = options.browserFactory ?? (() => defaultLaunchPlaywrightBrowser(options.importer));
+  let sharedBrowserPromise: Promise<PlaywrightPdfBrowserHandle> | null = null;
+
+  function startBrowserLaunch(): Promise<PlaywrightPdfBrowserHandle> {
+    const launchPromise = (async () => launchBrowser())();
+    sharedBrowserPromise = launchPromise;
+    void launchPromise.catch(() => {
+      if (sharedBrowserPromise === launchPromise) {
+        sharedBrowserPromise = null;
+      }
+    });
+    return launchPromise;
+  }
+
+  async function getBrowser(allowRelaunch = true): Promise<PlaywrightPdfBrowserHandle> {
+    const currentPromise = sharedBrowserPromise ?? startBrowserLaunch();
+    const browser = await currentPromise;
+    if (allowRelaunch && browser.isConnected && !browser.isConnected()) {
+      if (sharedBrowserPromise === currentPromise) {
+        startBrowserLaunch();
+      }
+      await browser.close().catch(() => {});
+      return getBrowser(false);
+    }
+    return browser;
+  }
 
   async function renderHtml(html: string, widthIn: number, heightIn: number): Promise<Uint8Array> {
-    const browser = await launchBrowser();
+    const browser = await getBrowser();
+    let context: PlaywrightPdfContextHandle | undefined;
     let page: PlaywrightPdfPageHandle | undefined;
     try {
-      page = await browser.newPage();
+      if (browser.newContext) {
+        context = await browser.newContext();
+        page = await context.newPage();
+      } else {
+        page = await browser.newPage();
+      }
       await page.setContent(html, { waitUntil: 'load' });
       const raw = await page.pdf({
         preferCSSPageSize: true,
@@ -92,7 +132,21 @@ export function createPlaywrightPdfRenderer(options: PlaywrightPdfRendererOption
       return new Uint8Array(raw);
     } finally {
       await page?.close().catch(() => {});
+      await context?.close().catch(() => {});
+    }
+  }
+
+  async function close(): Promise<void> {
+    const pending = sharedBrowserPromise;
+    sharedBrowserPromise = null;
+    if (!pending) {
+      return;
+    }
+    try {
+      const browser = await pending;
       await browser.close().catch(() => {});
+    } catch {
+      // Launch failed; nothing to close.
     }
   }
 
@@ -109,5 +163,6 @@ export function createPlaywrightPdfRenderer(options: PlaywrightPdfRendererOption
       const dims = overrideCoverDimensions ?? doc.report.coverDimensions;
       return renderHtml(doc.coverHtml, dims.totalWidthIn, dims.totalHeightIn);
     },
+    close,
   };
 }

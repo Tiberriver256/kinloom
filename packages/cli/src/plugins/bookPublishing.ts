@@ -233,24 +233,35 @@ async function runBookBuildSubcommand(
   }
 
   let pdfRenderer: PdfRendererPort;
+  let ownsPdfRenderer = false;
   if (pluginOptions.pdfRenderer) {
     pdfRenderer = pluginOptions.pdfRenderer;
   } else if (values.renderer === 'playwright') {
     pdfRenderer = createPlaywrightPdfRenderer({
       browserFactory: pluginOptions.playwrightBrowserFactory,
     });
+    ownsPdfRenderer = true;
   } else if (values.renderer === 'deterministic') {
     pdfRenderer = createDeterministicPdfRenderer();
+    ownsPdfRenderer = true;
   } else {
     throw new CliValidationError(
       `Invalid --renderer '${values.renderer}'. Expected 'deterministic' or 'playwright'.`
     );
   }
 
-  const [interiorPdf, coverPdf] = await Promise.all([
-    pdfRenderer.renderInterior(compiled),
-    pdfRenderer.renderCover(compiled, compiled.report.coverDimensions),
-  ]);
+  let interiorPdf: Uint8Array;
+  let coverPdf: Uint8Array;
+  try {
+    [interiorPdf, coverPdf] = await Promise.all([
+      pdfRenderer.renderInterior(compiled),
+      pdfRenderer.renderCover(compiled, compiled.report.coverDimensions),
+    ]);
+  } finally {
+    if (ownsPdfRenderer) {
+      await pdfRenderer.close?.();
+    }
+  }
 
   const interiorCheck = inspectPdfPrepress(interiorPdf);
   const coverCheck = inspectPdfPrepress(coverPdf);
