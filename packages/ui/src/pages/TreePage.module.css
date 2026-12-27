@@ -18,11 +18,6 @@ html:global(.tree-viewport-lock) body {
   overflow: hidden;
 }
 
-.tree-shell-roll {
-  flex: 1 1 auto;
-  overflow: visible;
-}
-
 .tree-shell-diagram :global(.topbar) {
   position: relative;
   flex: 0 0 auto;

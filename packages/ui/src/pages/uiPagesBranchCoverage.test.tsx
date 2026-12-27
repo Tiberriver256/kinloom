@@ -630,9 +630,9 @@ const MapControllerHarness: React.FC<{
 const TreeViewportHarness: React.FC<{
   layout: ArchivalDiagramLayout;
   attachRefs?: boolean;
-  surface?: 'diagram' | 'roll';
+  surface?: 'diagram' | 'fan';
   engineHolder: { current: TreeViewportTransformEngine | null };
-  onSurface?: (surface: 'diagram' | 'roll') => void;
+  onSurface?: (surface: 'diagram' | 'fan') => void;
 }> = ({ layout, attachRefs = true, surface = 'diagram', engineHolder, onSurface }) => {
   useLayoutEffect(() => {
     onSurface?.(surface);
@@ -1367,8 +1367,8 @@ describe('useTreeViewportTransform & useTreeCanvasInteractions branch coverage',
 
     const layout = makeDiagramLayout();
     const engineHolder: { current: TreeViewportTransformEngine | null } = { current: null };
-    let surfaceMode: 'diagram' | 'roll' = 'diagram';
-    const onSurface = (s: 'diagram' | 'roll'): void => {
+    let surfaceMode: 'diagram' | 'fan' = 'diagram';
+    const onSurface = (s: 'diagram' | 'fan'): void => {
       surfaceMode = s;
     };
 
@@ -1585,17 +1585,17 @@ describe('useTreeViewportTransform & useTreeCanvasInteractions branch coverage',
       });
     }
 
-    // Roll surface ignores pointerdown
+    // Fan surface ignores pointerdown
     mounted.rerender(
       <TreeViewportHarness
         layout={layout}
         engineHolder={engineHolder}
         onSurface={onSurface}
         attachRefs={true}
-        surface="roll"
+        surface="fan"
       />
     );
-    expect(surfaceMode).toBe('roll');
+    expect(surfaceMode).toBe('fan');
     if (containerEl) {
       act(() => {
         const rd = new Event('pointerdown', { bubbles: true });

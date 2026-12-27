@@ -74,11 +74,12 @@ export type ResolvableCitationMedia = MediaItem & {
  */
 export function parseInlineCitationToken(rawToken: string): ParsedInlineCitationToken | null {
   const match = SINGLE_CITATION_TOKEN_RE.exec(rawToken);
-  if (!match || !match[1]) {
+  const sourceId = match?.[1];
+  if (!match || !sourceId) {
     return null;
   }
   return {
-    sourceId: match[1],
+    sourceId,
     mediaId: match[2] ?? null,
     raw: match[0],
   };

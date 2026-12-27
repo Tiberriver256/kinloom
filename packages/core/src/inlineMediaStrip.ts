@@ -81,10 +81,10 @@ function bboxesRoughlyEqual(a: MediaCalloutBbox, b: MediaCalloutBbox): boolean {
 export function parseInlineMediaStripLine(line: string): ParsedInlineMediaStrip | null {
   const trimmed = line.trim();
   const match = STANDALONE_MEDIA_STRIP_RE.exec(trimmed);
-  if (!match || !match[1]) {
+  const mediaId = match?.[1];
+  if (!match || !mediaId) {
     return null;
   }
-  const mediaId = match[1];
   const calloutId = match[2];
   const rawBbox = match[3];
   const rawCaption = match[4]?.trim();
@@ -245,7 +245,7 @@ export function validateNarrativeInlineMediaStrips(
   const errors: string[] = [];
 
   for (const narrative of narratives) {
-    if (!narrative.body_md || !narrative.body_md.includes('[[media:')) {
+    if (!narrative.body_md?.includes('[[media:')) {
       continue;
     }
     const lines = narrative.body_md.replaceAll('\r\n', '\n').split('\n');

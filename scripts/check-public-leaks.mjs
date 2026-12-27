@@ -61,7 +61,7 @@ function walk(dir) {
     const text = buf.toString('utf8');
     const hasAncestryExport = ancestryExportPattern.test(text);
     const hasGmail = text.includes('@') && gmailPattern.test(text);
-    const hasExtraTerm = combinedExtraTermsPattern !== null && combinedExtraTermsPattern.test(text);
+    const hasExtraTerm = Boolean(combinedExtraTermsPattern?.test(text));
     if (!hasAncestryExport && !hasGmail && !hasExtraTerm) continue;
     const lines = text.split(/\r?\n/);
     lines.forEach((line, idx) => {

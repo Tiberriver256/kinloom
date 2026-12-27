@@ -328,7 +328,7 @@ export function parseOgRouteTarget(
 
   if (prefix === 'evidence') {
     const parsedReading = parseReadingDocumentRoute(cleanPath, searchParams);
-    if (!parsedReading || parsedReading.source !== 'path') {
+    if (parsedReading?.source !== 'path') {
       return null;
     }
     if (strict && !sanitizeOgPathSegment(rawId)) {

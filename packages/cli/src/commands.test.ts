@@ -348,12 +348,20 @@ describe('kinloom CLI commands', () => {
     const backupWorkflow = await readFile(path.join(targetDir, '.github', 'workflows', 'backup.yml'), 'utf8');
     expect(backupWorkflow).toContain('workflow_dispatch:');
     expect(backupWorkflow).toContain('export-yaml');
+    expect(backupWorkflow).toContain('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
+    expect(backupWorkflow).toContain('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
+    expect(backupWorkflow).toContain('node-version: "24"');
+    expect(backupWorkflow).not.toContain('@v4');
 
     const reconcileWorkflow = await readFile(
       path.join(targetDir, '.github', 'workflows', 'reconcile.yml'),
       'utf8'
     );
     expect(reconcileWorkflow).toContain('reconcile');
+    expect(reconcileWorkflow).toContain('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
+    expect(reconcileWorkflow).toContain('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
+    expect(reconcileWorkflow).toContain('node-version: "24"');
+    expect(reconcileWorkflow).not.toContain('@v4');
 
     const extReadme = await readFile(path.join(targetDir, 'extensions', 'README.md'), 'utf8');
     expect(extReadme).toContain('KinloomUiPlugin');

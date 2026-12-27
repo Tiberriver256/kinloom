@@ -294,7 +294,11 @@ describe('kinloom doctor & kinloom setup — under-2-minute onboarding engine', 
     expect(staticRes.mode).toBe('static');
     const pagesWorkflow = await readFile(path.join(dir, STATIC_DEPLOY_PAGES_WORKFLOW_FILENAME), 'utf8');
     expect(pagesWorkflow).toContain('deploy-pages');
+    expect(pagesWorkflow).toContain('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
+    expect(pagesWorkflow).toContain('actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf');
+    expect(pagesWorkflow).toContain('actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346');
     expect(pagesWorkflow).toContain('kinloom prerender-static --dist dist');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
     expect(pagesWorkflow).toContain("VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH || '' }}");
     expect(await readFile(path.join(dir, STATIC_AUTO_UPDATE_WORKFLOW_FILENAME), 'utf8')).toContain(
       'kinloom/auto-update'

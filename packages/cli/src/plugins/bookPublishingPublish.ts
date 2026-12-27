@@ -1325,7 +1325,7 @@ async function stageRemoteArchiveMedia(params: {
       }
     }
 
-    if (!activeRes || !activeRes.ok) {
+    if (!activeRes?.ok) {
       await activeRes?.body?.cancel().catch(() => undefined);
       skippedOrFailed += 1;
       return;

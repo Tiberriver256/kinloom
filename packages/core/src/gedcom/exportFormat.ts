@@ -71,7 +71,7 @@ function formatSingleEdtfDate(cleaned: string): string {
   }
 
   const yMatch = /^(\d{4})$/.exec(cleaned);
-  if (yMatch && yMatch[1]) {
+  if (yMatch?.[1]) {
     return yMatch[1];
   }
 

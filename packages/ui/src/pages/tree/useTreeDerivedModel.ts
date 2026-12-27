@@ -39,7 +39,6 @@ export function useTreeDerivedModel({
     () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
     [bundle]
   );
-  const serializedSearch = searchParams.toString();
   const initialPrefs = useMemo(() => readInitialTreePreferences(searchParams), [searchParams]);
   const defaultBranchId = useMemo(() => resolveDefaultBranchId(siteConfig), [siteConfig]);
 
@@ -58,7 +57,7 @@ export function useTreeDerivedModel({
   useLayoutEffect(() => {
     searchParamsRef.current = searchParams;
     setSearchParamsRef.current = setSearchParams;
-  }, [searchParams, setSearchParams, serializedSearch]);
+  }, [searchParams, setSearchParams]);
 
   const commitTreeSearchParams = useCallback((patch: TreeSearchParamsPatch): void => {
     const currentParams = searchParamsRef.current;

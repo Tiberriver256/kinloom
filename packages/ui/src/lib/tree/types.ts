@@ -2,7 +2,7 @@ import { fastLocaleCompare, type KinshipEdge, type Person } from '@kinloom/core'
 import { formatGenerationNumeral } from '../generationNumeral.js';
 
 export type TreeLineageMode = 'spine' | 'full';
-export type TreeViewSurface = 'diagram' | 'fan' | 'roll';
+export type TreeViewSurface = 'diagram' | 'fan';
 export type SemanticZoomLevel = 'overview' | 'compact' | 'detail';
 export type TreeUnionKind = 'couple' | 'single_parent';
 

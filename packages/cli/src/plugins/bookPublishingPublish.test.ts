@@ -3768,20 +3768,45 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
         throw new Error(`Unexpected fetch: ${url}`);
       }) as unknown as typeof fetch;
 
-      // Track active overlapping calls and force portrait to finish AFTER landscape so
-      // deterministic compiledArtifacts ordering is verified under out-of-order completion.
+      // Track active overlapping calls and synchronize portrait Pass 2 with landscape cover
+      // via explicit Promise latches so overlap and out-of-order completion are deterministic under load.
       let activeIntrospectOrCompile = 0;
       let maxObservedOverlap = 0;
       let coverOverlappedWithOtherWork = false;
       let activeNonCover = 0;
+      let portraitInteriorCompileCount = 0;
+      let landscapeInteriorCompileCount = 0;
       let portraitStartedResolve: (() => void) | undefined;
       let landscapeStartedResolve: (() => void) | undefined;
+      let portraitPass2EnteredResolve: (() => void) | undefined;
+      let landscapeCoverEnteredResolve: (() => void) | undefined;
       const portraitStarted = new Promise<void>((resolve) => {
         portraitStartedResolve = resolve;
       });
       const landscapeStarted = new Promise<void>((resolve) => {
         landscapeStartedResolve = resolve;
       });
+      const portraitPass2Entered = new Promise<void>((resolve) => {
+        portraitPass2EnteredResolve = resolve;
+      });
+      const landscapeCoverEntered = new Promise<void>((resolve) => {
+        landscapeCoverEnteredResolve = resolve;
+      });
+      const awaitWithTimeout = async (promise: Promise<void>, timeoutMs: number, message: string) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            promise,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+            }),
+          ]);
+        } finally {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+          }
+        }
+      };
 
       const fakePdfBytes = Buffer.from(
         '%PDF-1.4\n1 0 obj\n<< /Type /Page /Subtype /Image >>\nendobj\n%%EOF\n',
@@ -3798,22 +3823,10 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           if (typPath.includes('book-portrait-v1')) {
             portraitStartedResolve?.();
             // Wait until landscape has also started; if execution were serialized, this would time out.
-            await Promise.race([
-              landscapeStarted,
-              new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('Expected portrait and landscape to overlap')), 2000)
-              ),
-            ]);
-            // Delay portrait slightly so landscape finishes first.
-            await new Promise((resolve) => setTimeout(resolve, 60));
+            await awaitWithTimeout(landscapeStarted, 5000, 'Expected portrait and landscape to overlap');
           } else if (typPath.includes('book-landscape-v1')) {
             landscapeStartedResolve?.();
-            await Promise.race([
-              portraitStarted,
-              new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('Expected landscape and portrait to overlap')), 2000)
-              ),
-            ]);
+            await awaitWithTimeout(portraitStarted, 5000, 'Expected landscape and portrait to overlap');
           }
           return {
             chartFolios: {},
@@ -3829,6 +3842,8 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
 
       const typstCompile = vi.fn(async ({ outputPath }: { readonly outputPath: string }) => {
         const isCover = outputPath.endsWith('-cover.pdf');
+        const isPortrait = outputPath.includes('book-portrait-v1');
+        const isLandscape = outputPath.includes('book-landscape-v1');
         activeIntrospectOrCompile += 1;
         if (!isCover) {
           activeNonCover += 1;
@@ -3837,13 +3852,32 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
         }
         maxObservedOverlap = Math.max(maxObservedOverlap, activeIntrospectOrCompile);
         try {
-          if (!isCover && outputPath.includes('book-portrait-v1')) {
-            // Keep portrait interior active long enough for landscape cover to overlap with it.
-            await new Promise((resolve) => setTimeout(resolve, 80));
-          } else {
-            await new Promise((resolve) => setTimeout(resolve, 15));
+          if (!isCover && isPortrait) {
+            portraitInteriorCompileCount += 1;
+            if (portraitInteriorCompileCount === 2) {
+              portraitPass2EnteredResolve?.();
+              // Hold portrait Pass 2 open until landscape cover overlaps with it and finishes.
+              await awaitWithTimeout(
+                landscapeCoverEntered,
+                5000,
+                'Expected landscape cover to overlap with portrait Pass 2 interior'
+              );
+            }
+          } else if (!isCover && isLandscape) {
+            landscapeInteriorCompileCount += 1;
+            if (landscapeInteriorCompileCount === 2) {
+              // Ensure portrait is already active inside Pass 2 before landscape finishes and schedules its cover.
+              await awaitWithTimeout(
+                portraitPass2Entered,
+                5000,
+                'Expected portrait Pass 2 interior to enter before landscape Pass 2 completes'
+              );
+            }
           }
           await writeFile(outputPath, fakePdfBytes);
+          if (isCover && isLandscape) {
+            landscapeCoverEnteredResolve?.();
+          }
         } finally {
           if (!isCover) {
             activeNonCover -= 1;
