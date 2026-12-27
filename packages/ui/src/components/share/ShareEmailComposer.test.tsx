@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { ShareInviteModal } from '../ShareInviteModal.js';
+import { ShareEmailComposer } from './ShareEmailComposer.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -337,5 +338,132 @@ describe('ShareInviteModal direct email delivery', () => {
       await Promise.resolve();
     });
     expect(document.body.querySelector('[data-testid="share-send-email-toggle"]')).toBeNull();
+  });
+
+  it('displays Send Invite Email vs Send Share Email and corresponding sending states based on includeInvite', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const baseProps = {
+      open: true,
+      recipientEmail: 'relative@alder.example.com',
+      personalNote: '',
+      disabled: false,
+      notice: null,
+      onToggle: () => {},
+      onRecipientEmailChange: () => {},
+      onPersonalNoteChange: () => {},
+      onSubmit: () => {},
+    };
+
+    act(() => {
+      root.render(<ShareEmailComposer {...baseProps} isSending={false} includeInvite={true} />);
+    });
+    expect(container.querySelector('[data-testid="share-send-email-submit"]')?.textContent).toBe(
+      'Send Invite Email'
+    );
+
+    act(() => {
+      root.render(<ShareEmailComposer {...baseProps} isSending={true} includeInvite={true} />);
+    });
+    expect(container.querySelector('[data-testid="share-send-email-submit"]')?.textContent).toBe(
+      'Sending Invite Email…'
+    );
+
+    act(() => {
+      root.render(<ShareEmailComposer {...baseProps} isSending={false} includeInvite={false} />);
+    });
+    expect(container.querySelector('[data-testid="share-send-email-submit"]')?.textContent).toBe(
+      'Send Share Email'
+    );
+
+    act(() => {
+      root.render(<ShareEmailComposer {...baseProps} isSending={true} includeInvite={false} />);
+    });
+    expect(container.querySelector('[data-testid="share-send-email-submit"]')?.textContent).toBe(
+      'Sending Share Email…'
+    );
+  });
+
+  it('switches submit button copy to Send Share Email in ShareInviteModal when sharing without a guest invite', async () => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+
+    const { bundle: publicBundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      people: [],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [],
+    });
+
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+      loadReadings: async () => null,
+      sendPersonalShareInviteEmail: vi.fn(async (input) => ({
+        email_sent: true,
+        recipient_email: input.recipient_email,
+      })),
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={publicBundle}
+            dataSource={dataSource}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'micah@alder.example.com',
+              displayName: 'Micah Alder',
+              role: 'editor',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canSendEmail: true,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+              isLiving={false}
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-send-email-toggle"]')?.click();
+    });
+
+    const submitBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-send-email-submit"]'
+    );
+    expect(submitBtn?.textContent).toBe('Send Share Email');
   });
 });

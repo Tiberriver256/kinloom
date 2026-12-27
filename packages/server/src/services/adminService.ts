@@ -22,8 +22,18 @@ import {
   sanitizeOnboardingHeaderText,
 } from '../email/onboardingEmails.js';
 import { KinloomHttpError } from '../errors.js';
+import type { ResolvedInvitePreviewDestination } from '../http/invitePreviewDestination.js';
+import { appendOgPreviewKeyToUrl, signOgPreviewKey } from '../http/ogPreviewKey.js';
 import { type KinloomServerPlugin, runPluginUserDeletedHooks } from '../http/pluginLifecycle.js';
 import { sanitizeNextPath } from './authService.js';
+
+function appendOgKeyPreservingHash(url: string, key: string): string {
+  const hashIndex = url.indexOf('#');
+  if (hashIndex === -1) {
+    return appendOgPreviewKeyToUrl(url, key);
+  }
+  return `${appendOgPreviewKeyToUrl(url.slice(0, hashIndex), key)}${url.slice(hashIndex)}`;
+}
 
 const SingleLineTextSchema = z.string().transform(sanitizeOnboardingHeaderText);
 
@@ -73,8 +83,9 @@ export interface AdminServiceDeps {
   emailSender?: EmailSender | undefined;
   siteConfig?: KinloomSiteConfig | undefined;
   mode?: 'private' | 'public' | undefined;
+  sessionSecret?: string | undefined;
   resolveInviteDestination?:
-    | ((nextPath: string, origin: string) => Promise<{ readonly title: string } | null>)
+    | ((nextPath: string, origin: string) => Promise<ResolvedInvitePreviewDestination | null>)
     | undefined;
   personalEmailMaxPerWindow?: number | undefined;
   personalEmailWindowMs?: number | undefined;
@@ -89,8 +100,9 @@ export class AdminService {
   private readonly emailSender?: EmailSender | undefined;
   private readonly siteConfig?: KinloomSiteConfig | undefined;
   private readonly mode: 'private' | 'public';
+  private readonly sessionSecret?: string | undefined;
   private readonly resolveInviteDestination?:
-    | ((nextPath: string, origin: string) => Promise<{ readonly title: string } | null>)
+    | ((nextPath: string, origin: string) => Promise<ResolvedInvitePreviewDestination | null>)
     | undefined;
   private readonly personalEmailMaxPerWindow: number;
   private readonly personalEmailWindowMs: number;
@@ -105,6 +117,7 @@ export class AdminService {
     this.emailSender = deps.emailSender;
     this.siteConfig = deps.siteConfig;
     this.mode = deps.mode ?? 'private';
+    this.sessionSecret = deps.sessionSecret;
     this.resolveInviteDestination = deps.resolveInviteDestination;
     this.personalEmailMaxPerWindow = deps.personalEmailMaxPerWindow ?? DEFAULT_PERSONAL_EMAIL_MAX_PER_WINDOW;
     this.personalEmailWindowMs = deps.personalEmailWindowMs ?? DEFAULT_PERSONAL_EMAIL_WINDOW_MS;
@@ -129,6 +142,14 @@ export class AdminService {
     const trimmed = raw.trim();
     if (!isValidBareEmailAddress(trimmed)) {
       throw new KinloomHttpError(400, 'INVALID_EMAIL', 'Please enter a valid recipient email address.');
+    }
+    return trimmed.toLowerCase();
+  }
+
+  private resolveValidReplyTo(raw?: string | undefined): string | undefined {
+    const trimmed = raw?.trim() ?? '';
+    if (!trimmed || !isValidBareEmailAddress(trimmed)) {
+      return undefined;
     }
     return trimmed.toLowerCase();
   }
@@ -396,11 +417,14 @@ export class AdminService {
       expiresAt: invite.expires_at,
     });
 
+    const replyTo = this.resolveValidReplyTo(params.createdBy);
+
     try {
       await this.emailSender.sendEmail({
         to: recipientEmail,
         from: '',
         fromName: this.getSiteTitle(),
+        ...(replyTo ? { replyTo } : {}),
         subject: rendered.subject,
         html: rendered.html,
         text: rendered.text,
@@ -425,6 +449,7 @@ export class AdminService {
     token: string;
     recipient_email: string;
     personal_note?: string | undefined;
+    senderEmail?: string | undefined;
     senderName?: string | undefined;
     origin: string;
   }): Promise<{ email_sent: boolean; recipient_email: string }> {
@@ -463,11 +488,17 @@ export class AdminService {
       expiresAt: invite.expires_at,
     });
 
+    const replyTo =
+      params.senderEmail !== undefined
+        ? this.resolveValidReplyTo(params.senderEmail)
+        : this.resolveValidReplyTo(invite.created_by);
+
     try {
       await this.emailSender.sendEmail({
         to: recipientEmail,
         from: '',
         fromName: this.getSiteTitle(),
+        ...(replyTo ? { replyTo } : {}),
         subject: rendered.subject,
         html: rendered.html,
         text: rendered.text,
@@ -537,30 +568,60 @@ export class AdminService {
     }
 
     // Living-person privacy invariant: never trust client-supplied page_title.
-    // Derive pre-filtered destination titles server-side and fail closed to undefined
+    // Derive pre-filtered destination metadata server-side and fail closed to undefined
     // for living people, living-linked records, or unknown paths.
-    let resolvedPageTitle: string | undefined;
+    let destination: ResolvedInvitePreviewDestination | null = null;
     if (safeNext !== '/' && this.resolveInviteDestination) {
-      const destination = await this.resolveInviteDestination(safeNext, cleanOrigin);
-      resolvedPageTitle = destination?.title;
+      destination = await this.resolveInviteDestination(safeNext, cleanOrigin);
+    }
+
+    const ogKey =
+      destination?.ogTarget && this.sessionSecret
+        ? await signOgPreviewKey(destination.ogTarget, this.sessionSecret)
+        : undefined;
+
+    if (!includeInvite && this.mode === 'private' && ogKey) {
+      shareUrl = appendOgKeyPreservingHash(shareUrl, ogKey);
+    }
+
+    let previewImageUrl: string | undefined;
+    if (destination) {
+      const rawImagePath = destination.imagePath?.trim();
+      if (rawImagePath?.startsWith('/og/')) {
+        if (rawImagePath === '/og/site.png') {
+          previewImageUrl = `${cleanOrigin}${rawImagePath}`;
+        } else if (ogKey) {
+          previewImageUrl = `${cleanOrigin}${appendOgPreviewKeyToUrl(rawImagePath, ogKey)}`;
+        } else if (this.mode === 'public') {
+          previewImageUrl = `${cleanOrigin}${rawImagePath}`;
+        }
+      } else if (destination.imageUrl?.trim().startsWith('/og/')) {
+        previewImageUrl = `${cleanOrigin}${destination.imageUrl.trim()}`;
+      }
     }
 
     const rendered = renderInviteEmail({
       siteTitle: this.getSiteTitle(),
       inviteUrl: shareUrl,
       senderName: params.senderDisplayName.trim() || params.senderEmail,
-      pageTitle: resolvedPageTitle,
+      pageTitle: destination?.title,
+      previewImageUrl,
+      previewKind: destination?.kind,
+      previewDescription: destination?.description,
       personalNote: parsed.personal_note,
       expiresAt,
       isGuestInvite: includeInvite,
       archiveMode: this.mode,
     });
 
+    const replyTo = this.resolveValidReplyTo(params.senderEmail);
+
     try {
       await this.emailSender.sendEmail({
         to: recipientEmail,
         from: '',
         fromName: this.getSiteTitle(),
+        ...(replyTo ? { replyTo } : {}),
         subject: rendered.subject,
         html: rendered.html,
         text: rendered.text,

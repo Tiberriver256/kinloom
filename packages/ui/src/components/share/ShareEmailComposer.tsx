@@ -14,6 +14,7 @@ export interface ShareEmailComposerProps {
   readonly personalNote: string;
   readonly isSending: boolean;
   readonly disabled: boolean;
+  readonly includeInvite?: boolean | undefined;
   readonly notice: ShareEmailNotice | null;
   readonly onToggle: () => void;
   readonly onRecipientEmailChange: (value: string) => void;
@@ -44,6 +45,7 @@ export const ShareEmailComposer: React.FC<ShareEmailComposerProps> = ({
   personalNote,
   isSending,
   disabled,
+  includeInvite = true,
   notice,
   onToggle,
   onRecipientEmailChange,
@@ -53,6 +55,13 @@ export const ShareEmailComposer: React.FC<ShareEmailComposerProps> = ({
   const panelId = useId();
   const recipientId = useId();
   const noteId = useId();
+  const submitLabel = includeInvite
+    ? isSending
+      ? 'Sending Invite Email…'
+      : 'Send Invite Email'
+    : isSending
+      ? 'Sending Share Email…'
+      : 'Send Share Email';
 
   return (
     <div className={cx(styles, 'share-email-section')} data-testid="share-email-section">
@@ -121,7 +130,7 @@ export const ShareEmailComposer: React.FC<ShareEmailComposerProps> = ({
             aria-busy={isSending}
             data-testid="share-send-email-submit"
           >
-            {isSending ? 'Sending Invite Email…' : 'Send Invite Email'}
+            {submitLabel}
           </button>
         </form>
       )}

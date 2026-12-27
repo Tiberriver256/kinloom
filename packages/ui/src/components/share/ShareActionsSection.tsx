@@ -156,7 +156,7 @@ const NativeShareActions: React.FC<
     >
       <CopyButtonContent isCopied={copiedTarget === 'link'} copiedLabel="Link Copied" idleLabel="Copy Link" />
     </button>
-    {emailComposer && <ShareEmailComposer {...emailComposer} />}
+    {emailComposer && <ShareEmailComposer {...emailComposer} includeInvite={includeInvite} />}
     {canSaveCardImage && onSaveCardImage && (
       <div className={cx(styles, 'share-btn-row')}>
         <button
@@ -243,7 +243,7 @@ const DesktopShareActions: React.FC<
         idleLabel="Copy Link"
       />
     </button>
-    {emailComposer && <ShareEmailComposer {...emailComposer} />}
+    {emailComposer && <ShareEmailComposer {...emailComposer} includeInvite={includeInvite} />}
     <div className={cx(styles, 'share-btn-row')}>
       {canSaveCardImage && onSaveCardImage && (
         <button

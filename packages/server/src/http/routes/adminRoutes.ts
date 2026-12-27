@@ -163,6 +163,7 @@ export function createAdminRouteHandler(
             token: decodeSegment(segments[3]),
             recipient_email: body.recipient_email,
             personal_note: body.personal_note,
+            senderEmail: adminEmail,
             senderName: adminDisplayName,
             origin: url.origin,
           })

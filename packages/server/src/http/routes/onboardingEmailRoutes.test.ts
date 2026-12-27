@@ -30,9 +30,11 @@ function createFixture(options?: {
   readonly emailConfigured?: boolean;
   readonly failSendEmail?: boolean;
   readonly mode?: 'private' | 'public';
+  readonly dynamicOg?: boolean;
 }) {
   const siteConfig = parseKinloomConfig({
     site: { title: 'Alder Family Archive', familyName: 'Alder Family', gedcomSourceName: 'ALDER_EMAIL' },
+    ...(options?.dynamicOg ? { brand: { dynamicOg: true } } : {}),
   });
   const ports = createInMemoryServerPorts(siteConfig);
   const emailSender = {
@@ -241,6 +243,7 @@ describe('Direct server-side welcome & invite email delivery', () => {
     expect(ports.emailSender.sentEmails).toHaveLength(1);
     const inviteMail = ports.emailSender.sentEmails[0]!;
     expect(inviteMail.to).toBe('relative@alder.example.com');
+    expect(inviteMail.replyTo).toBe('admin@alder.example.com');
     expect(inviteMail.html).toContain(`${ORIGIN}/invite/${created.invite.token}`);
     expect(inviteMail.html).toContain('Alder Family Archive');
     expect(inviteMail.html).toContain('Hope you enjoy the family photos!');
@@ -263,6 +266,7 @@ describe('Direct server-side welcome & invite email delivery', () => {
       recipient_email: 'cousin@alder.example.com',
     });
     expect(ports.emailSender.sentEmails).toHaveLength(2);
+    expect(ports.emailSender.sentEmails[1]?.replyTo).toBe('admin@alder.example.com');
 
     // 4. Invalid email on /send -> 400
     const badSendRes = await server.fetch(
@@ -337,7 +341,7 @@ describe('Direct server-side welcome & invite email delivery', () => {
   });
 
   it('sends editor personal share emails via POST /api/invites/personal/send-email and enforces validation, living-person privacy, and persistent rate limits', async () => {
-    const { server, makeServer, ports } = createFixture({ emailConfigured: true });
+    const { server, makeServer, ports } = createFixture({ emailConfigured: true, dynamicOg: true });
     await ports.repository.upsertUser({
       email: 'editor@alder.example.com',
       display_name: 'Zhang Wei',
@@ -460,13 +464,19 @@ describe('Direct server-side welcome & invite email delivery', () => {
 
     const sent = ports.emailSender.sentEmails[0]!;
     expect(sent.to).toBe('aunt.clara@alder.example.com');
+    expect(sent.replyTo).toBe('editor@alder.example.com');
     expect(sent.subject).toBe('Arthur Alder — Alder Family Archive');
     expect(sent.subject).not.toContain('Forged');
     expect(sent.subject).not.toMatch(/[\r\n]/);
     expect(sent.html).toContain('Look at this biography!');
     expect(sent.html).toContain(okJson.share_url);
+    expect(sent.html).toContain('Family Member');
+    expect(sent.html).toMatch(
+      /src="https:\/\/alder\.example\.com\/og\/person\/p_arthur_alder\.png\?og=v1\.[^"]+"/
+    );
+    expect(sent.text).toContain('Family Member: Arthur Alder');
 
-    // 4. Living-person target redacts title server-side even if client sends page_title
+    // 4. Living-person target redacts title, preview card, and ?og= server-side even if client sends page_title
     const livingRes = await server.fetch(
       new Request(`${ORIGIN}/api/invites/personal/send-email`, {
         method: 'POST',
@@ -475,18 +485,66 @@ describe('Direct server-side welcome & invite email delivery', () => {
           recipient_email: 'cousin.living@alder.example.com',
           next: '/person/living-alder',
           page_title: 'Alex Alder',
+          include_invite: false,
         }),
       })
     );
     expect(livingRes.status).toBe(200);
+    const livingJson = (await livingRes.json()) as { share_url: string };
+    expect(livingJson.share_url).toBe(`${ORIGIN}/person/living-alder`);
+    expect(livingJson.share_url).not.toContain('og=');
     const livingMail = ports.emailSender.sentEmails[1]!;
+    expect(livingMail.replyTo).toBe('editor@alder.example.com');
     expect(livingMail.subject).toBe('You are invited to Alder Family Archive');
     expect(livingMail.html).not.toContain('Alex Alder');
+    expect(livingMail.html).not.toContain('<img');
+    expect(livingMail.html).not.toContain('og=');
     expect(livingMail.text).not.toContain('Alex Alder');
 
+    // 4b. Private non-invite share for deceased person appends signed ?og= to share_url and preview image
+    const privateNoInviteRes = await server.fetch(
+      new Request(`${ORIGIN}/api/invites/personal/send-email`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          recipient_email: 'uncle.ben@alder.example.com',
+          next: '/person/arthur-alder#timeline',
+          include_invite: false,
+        }),
+      })
+    );
+    expect(privateNoInviteRes.status).toBe(200);
+    const privateNoInviteJson = (await privateNoInviteRes.json()) as { share_url: string };
+    expect(privateNoInviteJson.share_url).toMatch(
+      /^https:\/\/alder\.example\.com\/person\/arthur-alder\?og=v1\.[^#]+#timeline$/
+    );
+    const parsedShareUrl = new URL(privateNoInviteJson.share_url);
+    const ogKeyParam = parsedShareUrl.searchParams.get('og');
+    expect(ogKeyParam).toBeTruthy();
+    const signedOutPreviewRes = await server.fetch(
+      new Request(
+        `${ORIGIN}/api/og/preview?path=${encodeURIComponent('/person/arthur-alder')}&og=${encodeURIComponent(ogKeyParam ?? '')}`
+      )
+    );
+    expect(signedOutPreviewRes.status).toBe(200);
+    const signedOutPreviewJson = (await signedOutPreviewRes.json()) as {
+      destination?: { kind: string; title: string; imageUrl?: string } | null;
+    };
+    expect(signedOutPreviewJson.destination?.kind).toBe('person');
+    expect(signedOutPreviewJson.destination?.title).toBe('Arthur Alder (1882–1954)');
+    expect(signedOutPreviewJson.destination?.imageUrl).toContain('/og/person/p_arthur_alder.png');
+
+    const privateNoInviteMail = ports.emailSender.sentEmails[2]!;
+    expect(privateNoInviteMail.replyTo).toBe('editor@alder.example.com');
+    expect(privateNoInviteMail.html).toContain(privateNoInviteJson.share_url);
+    expect(privateNoInviteMail.html).toMatch(
+      /src="https:\/\/alder\.example\.com\/og\/person\/p_arthur_alder\.png\?og=v1\.[^"]+"/
+    );
+    expect(privateNoInviteMail.html).toContain('enrolled family account');
+
     // 5. Rate limit enforcement persists across fresh createKinloomServer instances (Cloudflare Workers parity):
-    // 2 already sent above, 8 more succeed (total 10), 11th returns 429 on a fresh server instance
-    for (let i = 0; i < 8; i += 1) {
+    // 3 already sent above, 7 more succeed (total 10), 11th returns 429 on a fresh server instance
+    for (let i = 0; i < 7; i += 1) {
       const freshServer = makeServer();
       const res = await freshServer.fetch(
         new Request(`${ORIGIN}/api/invites/personal/send-email`, {

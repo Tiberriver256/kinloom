@@ -428,6 +428,7 @@ function buildShareEmailComposerProps(params: {
     personalNote: params.state.emailPersonalNote,
     isSending: params.state.isSendingEmail,
     disabled: !params.linkReady || params.isPreparing,
+    includeInvite: params.includeInvite,
     notice: params.state.emailNotice,
     onToggle: params.state.toggleEmailComposer,
     onRecipientEmailChange: params.state.setEmailRecipient,
