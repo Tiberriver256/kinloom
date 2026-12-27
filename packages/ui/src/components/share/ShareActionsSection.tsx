@@ -3,6 +3,7 @@ import { cx } from '../../lib/cx.js';
 import { QrCodeDisclosure } from '../QrCodeDisclosure.js';
 import styles from '../ShareInviteModal.module.css';
 import { buildMailtoUrl, buildSmsUrl } from '../shareHelpers.js';
+import { ShareEmailComposer, type ShareEmailComposerProps } from './ShareEmailComposer.js';
 
 const CheckIcon: React.FC = () => (
   <svg
@@ -92,6 +93,7 @@ export interface ShareActionsSectionProps {
   readonly canSaveCardImage?: boolean | undefined;
   readonly canShareCardImage?: boolean | undefined;
   readonly isSharingCardImage?: boolean | undefined;
+  readonly emailComposer?: ShareEmailComposerProps | undefined;
   readonly onRetry: () => void;
   readonly onNativeShare: () => void;
   readonly onCopyLink: () => void;
@@ -112,6 +114,7 @@ const NativeShareActions: React.FC<
     | 'canSaveCardImage'
     | 'canShareCardImage'
     | 'isSharingCardImage'
+    | 'emailComposer'
     | 'onNativeShare'
     | 'onCopyLink'
     | 'onSaveCardImage'
@@ -127,6 +130,7 @@ const NativeShareActions: React.FC<
   canSaveCardImage = false,
   canShareCardImage = false,
   isSharingCardImage = false,
+  emailComposer,
   onNativeShare,
   onCopyLink,
   onSaveCardImage,
@@ -152,6 +156,7 @@ const NativeShareActions: React.FC<
     >
       <CopyButtonContent isCopied={copiedTarget === 'link'} copiedLabel="Link Copied" idleLabel="Copy Link" />
     </button>
+    {emailComposer && <ShareEmailComposer {...emailComposer} />}
     {canSaveCardImage && onSaveCardImage && (
       <div className={cx(styles, 'share-btn-row')}>
         <button
@@ -201,6 +206,7 @@ const DesktopShareActions: React.FC<
     | 'emailBody'
     | 'messageText'
     | 'canSaveCardImage'
+    | 'emailComposer'
     | 'onCopyLink'
     | 'onCopyMessage'
     | 'onSaveCardImage'
@@ -216,6 +222,7 @@ const DesktopShareActions: React.FC<
   emailBody,
   messageText,
   canSaveCardImage = false,
+  emailComposer,
   onCopyLink,
   onCopyMessage,
   onSaveCardImage,
@@ -236,6 +243,7 @@ const DesktopShareActions: React.FC<
         idleLabel="Copy Link"
       />
     </button>
+    {emailComposer && <ShareEmailComposer {...emailComposer} />}
     <div className={cx(styles, 'share-btn-row')}>
       {canSaveCardImage && onSaveCardImage && (
         <button
@@ -316,6 +324,7 @@ export const ShareActionsSection: React.FC<ShareActionsSectionProps> = (props) =
         canSaveCardImage={props.canSaveCardImage}
         canShareCardImage={props.canShareCardImage}
         isSharingCardImage={props.isSharingCardImage}
+        emailComposer={props.emailComposer}
         onNativeShare={props.onNativeShare}
         onCopyLink={props.onCopyLink}
         onSaveCardImage={props.onSaveCardImage}
@@ -336,6 +345,7 @@ export const ShareActionsSection: React.FC<ShareActionsSectionProps> = (props) =
       emailBody={props.emailBody}
       messageText={props.messageText}
       canSaveCardImage={props.canSaveCardImage}
+      emailComposer={props.emailComposer}
       onCopyLink={props.onCopyLink}
       onCopyMessage={props.onCopyMessage}
       onSaveCardImage={props.onSaveCardImage}

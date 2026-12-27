@@ -34,6 +34,7 @@ export interface ArchiveCapabilities {
   hasTalk: boolean;
   canManageSite: boolean;
   canCreateInvites?: boolean;
+  canSendEmail?: boolean;
   canReadArchive?: boolean;
   hasReadings?: boolean;
   hasMediaChecklist?: boolean;
@@ -87,6 +88,7 @@ export function normalizeCapabilities(
     hasTalk: caps.hasTalk ?? false,
     canManageSite: caps.canManageSite ?? false,
     ...(caps.canCreateInvites !== undefined ? { canCreateInvites: caps.canCreateInvites } : {}),
+    ...(caps.canSendEmail !== undefined ? { canSendEmail: caps.canSendEmail } : {}),
     ...(caps.canReadArchive !== undefined ? { canReadArchive: caps.canReadArchive } : {}),
     ...(caps.hasReadings !== undefined ? { hasReadings: caps.hasReadings } : {}),
     ...(caps.hasMediaChecklist !== undefined ? { hasMediaChecklist: caps.hasMediaChecklist } : {}),

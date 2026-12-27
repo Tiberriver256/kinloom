@@ -532,6 +532,85 @@ export class D1AccessAndTalkStore implements AccessControlStore, TalkCommentStor
     return rawRow !== null ? mapMagicLinkRow(parseDbMagicLinkRow(rawRow)) : null;
   }
 
+  private async ensurePersonalShareEmailLogTable(): Promise<void> {
+    await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `CREATE TABLE IF NOT EXISTS personal_share_email_log (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           sender_email TEXT NOT NULL,
+           sent_at TEXT NOT NULL
+         )`
+      ).run()
+    );
+    await withTransientD1Retry(() =>
+      prepareD1Statement(
+        this.db,
+        `CREATE INDEX IF NOT EXISTS idx_personal_share_email_log_sender_sent_at
+           ON personal_share_email_log (sender_email, sent_at DESC)`
+      ).run()
+    );
+  }
+
+  private isMissingPersonalShareEmailLogTableError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    return /no such table:\s*personal_share_email_log/i.test(message);
+  }
+
+  async countRecentPersonalShareEmails(senderEmail: string, sinceIso: string): Promise<number> {
+    const normalized = senderEmail.trim().toLowerCase();
+    const runQuery = () =>
+      withTransientD1Retry(() =>
+        prepareD1Statement(
+          this.db,
+          `SELECT COUNT(*) AS count
+             FROM personal_share_email_log
+             WHERE sender_email = ? AND sent_at > ?`
+        )
+          .bind(normalized, sinceIso)
+          .first<unknown>()
+      );
+
+    let rawRow: unknown;
+    try {
+      rawRow = await runQuery();
+    } catch (error) {
+      if (!this.isMissingPersonalShareEmailLogTableError(error)) {
+        throw error;
+      }
+      await this.ensurePersonalShareEmailLogTable();
+      rawRow = await runQuery();
+    }
+    const row = rawRow !== null ? parseDbCountRow(rawRow) : null;
+    return row?.count ?? 0;
+  }
+
+  async recordPersonalShareEmailSend(senderEmail: string, sentAtIso: string): Promise<void> {
+    const normalized = senderEmail.trim().toLowerCase();
+    const runInsert = () =>
+      withTransientD1Retry(
+        () =>
+          prepareD1Statement(
+            this.db,
+            `INSERT INTO personal_share_email_log (sender_email, sent_at)
+               VALUES (?, ?)`
+          )
+            .bind(normalized, sentAtIso)
+            .run(),
+        { retryTransportErrors: false }
+      );
+
+    try {
+      await runInsert();
+    } catch (error) {
+      if (!this.isMissingPersonalShareEmailLogTableError(error)) {
+        throw error;
+      }
+      await this.ensurePersonalShareEmailLogTable();
+      await runInsert();
+    }
+  }
+
   async findActiveAgentTokenByHash(tokenHash: Sha256Hex): Promise<AgentTokenRecord | null> {
     const rawRow = await withTransientD1Retry(() =>
       prepareD1Statement(

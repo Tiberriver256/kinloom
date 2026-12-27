@@ -28,10 +28,11 @@ export interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettingsPanels }) => {
-  const { session, dataSource, adminDataSource, capabilities } = useArchiveData();
+  const { session, dataSource, adminDataSource, capabilities, authProviders } = useArchiveData();
   const onboarding = useOptionalOnboarding();
   const recordOnboardingSignal = onboarding?.recordSignal;
   const client: AdminDataSource | null = adminClient ?? adminDataSource ?? dataSource.admin ?? null;
+  const emailConfigured = capabilities.canSendEmail ?? authProviders.magicLink;
 
   const [signInOpen, setSignInOpen] = useState(false);
 
@@ -40,6 +41,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     client,
     canManageSite: capabilities.canManageSite,
     activeTab: nav.activeTab,
+    emailConfigured,
     recordOnboardingSignal,
   });
   const system = useAdminSystemData({
@@ -116,12 +118,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
             onToggleRole={access.handleToggleRole}
             onUpdateRole={access.handleUpdateRole}
             canCreateUser={access.canCreateUser}
+            emailConfigured={emailConfigured}
             newMemberEmail={access.newMemberEmail}
             newMemberName={access.newMemberName}
             newMemberRole={access.newMemberRole}
+            sendWelcomeEmail={access.sendWelcomeEmail}
+            memberNotice={access.memberNotice}
             onNewMemberEmailChange={access.setNewMemberEmail}
             onNewMemberNameChange={access.setNewMemberName}
             onNewMemberRoleChange={access.setNewMemberRole}
+            onSendWelcomeEmailChange={access.setSendWelcomeEmail}
+            onDismissMemberNotice={() => {
+              access.setMemberNotice(null);
+            }}
             onCreateUser={access.handleCreateUser}
           />
 
@@ -129,15 +138,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
             invites={access.invites}
             inviteLabel={access.inviteLabel}
             inviteDays={access.inviteDays}
+            inviteRecipientEmail={access.inviteRecipientEmail}
             createdInviteUrl={access.createdInviteUrl}
+            inviteNotice={access.inviteNotice}
+            emailConfigured={emailConfigured}
             busyKey={access.busyKey}
             copiedKey={access.copiedKey}
             pendingConfirm={access.pendingConfirm}
             onInviteLabelChange={access.setInviteLabel}
             onInviteDaysChange={access.setInviteDays}
+            onInviteRecipientEmailChange={access.setInviteRecipientEmail}
             onCreateInvite={access.handleCreateInvite}
+            onSendInviteEmail={access.canSendInviteEmail ? access.handleSendInviteEmail : undefined}
             onDismissCreatedInvite={() => {
               access.setCreatedInviteUrl(null);
+            }}
+            onDismissInviteNotice={() => {
+              access.setInviteNotice(null);
             }}
             onCopyText={access.copyText}
             onSetPendingConfirm={access.setPendingConfirm}

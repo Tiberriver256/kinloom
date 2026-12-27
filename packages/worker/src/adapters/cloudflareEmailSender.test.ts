@@ -131,9 +131,12 @@ describe('CloudflareEmailSender.sendEmail and RFC 2047 encoding', () => {
       const suppressedSender = new CloudflareEmailSender({
         binding: {
           send: async () => {
-            const err = Object.assign(new Error('Suppressed recipient secret-person@example.test'), {
-              code: 'E_RECIPIENT_SUPPRESSED',
-            });
+            const err = Object.assign(
+              new Error('Suppressed recipient secret-person@example.test token inv_secretToken_98765'),
+              {
+                code: 'E_RECIPIENT_SUPPRESSED',
+              }
+            );
             throw err;
           },
         },
@@ -150,6 +153,7 @@ describe('CloudflareEmailSender.sendEmail and RFC 2047 encoding', () => {
 
       expect(errorSpy).toHaveBeenCalled();
       expect(String(errorSpy.mock.calls[0]?.[0])).not.toContain('secret-person@example.test');
+      expect(String(errorSpy.mock.calls[0]?.[0])).not.toContain('inv_secretToken_98765');
     } finally {
       errorSpy.mockRestore();
     }

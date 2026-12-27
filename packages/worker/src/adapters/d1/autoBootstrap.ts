@@ -31,7 +31,7 @@ const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0022_reading_source_links.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0023_personal_share_email_log.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -464,6 +464,14 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     entity_cursor_type TEXT,
     entity_cursor_id TEXT
   )`,
+  // 0023_personal_share_email_log.sql
+  `CREATE TABLE IF NOT EXISTS personal_share_email_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_email TEXT NOT NULL,
+    sent_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_personal_share_email_log_sender_sent_at
+    ON personal_share_email_log (sender_email, sent_at DESC)`,
 ];
 
 export interface AutoBootstrapResult {

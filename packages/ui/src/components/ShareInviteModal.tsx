@@ -16,6 +16,7 @@ import {
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
 import { ShareActionsSection } from './share/ShareActionsSection.js';
 import { type ShareCardCaptionMode, ShareCardPreview } from './share/ShareCardPreview.js';
+import type { ShareEmailComposerProps } from './share/ShareEmailComposer.js';
 import { useShareCardActions, useShareCardPreview } from './share/useShareCardPreview.js';
 import {
   appendOgPreviewKey,
@@ -162,17 +163,20 @@ function deriveShareInviteCapabilities(params: {
   readonly isLiving: boolean;
   readonly buildMode?: string | undefined;
   readonly session?:
-    | { readonly authenticated?: boolean; readonly principal_kind?: string }
+    | { readonly authenticated?: boolean; readonly principal_kind?: string; readonly role?: string }
     | null
     | undefined;
   readonly canCreateInvites?: boolean | undefined;
+  readonly emailConfigured: boolean;
   readonly hasGetOrCreatePersonalShareInvite: boolean;
   readonly hasMintOgPreviewKey: boolean;
+  readonly hasSendPersonalShareInviteEmail: boolean;
 }): {
   readonly isPrivate: boolean;
   readonly effectiveTargetPath: string | undefined;
   readonly canMintInvite: boolean;
   readonly canMintOgPreviewKey: boolean;
+  readonly canSendShareEmail: boolean;
 } {
   const isPrivate = params.buildMode === 'private';
   const effectiveTargetPath =
@@ -192,7 +196,14 @@ function deriveShareInviteCapabilities(params: {
       params.hasMintOgPreviewKey &&
       isOgPreviewablePath(effectiveTargetPath, params.baseUrl)
   );
-  return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
+  const canSendShareEmail = Boolean(
+    params.emailConfigured &&
+      params.session?.authenticated &&
+      params.session.principal_kind === 'user' &&
+      (params.session.role === 'admin' || params.session.role === 'editor') &&
+      params.hasSendPersonalShareInviteEmail
+  );
+  return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey, canSendShareEmail };
 }
 
 function resolvePreviewCardMode(params: {
@@ -336,6 +347,176 @@ const ShareTimestampToggleRow: React.FC<{
   );
 };
 
+const ShareInviteAccessNotices: React.FC<{
+  readonly showAccountRequiredNotice: boolean;
+  readonly showPrivacyCue: boolean;
+  readonly showAccessToggle: boolean;
+  readonly plainLinkOnly: boolean;
+  readonly objectPhrase: string;
+  readonly onSelectLinkAccess: (plainOnly: boolean) => void;
+}> = ({
+  showAccountRequiredNotice,
+  showPrivacyCue,
+  showAccessToggle,
+  plainLinkOnly,
+  objectPhrase,
+  onSelectLinkAccess,
+}) => (
+  <>
+    {showAccountRequiredNotice && (
+      <div
+        className={cx(styles, 'share-account-notice')}
+        role="note"
+        data-testid="share-account-required-notice"
+      >
+        <strong className={cx(styles, 'share-account-notice-title')}>Existing members only</strong>
+        Only editors and administrators can create new guest passes. Anyone who opens this link must sign in
+        with an existing family account.
+      </div>
+    )}
+
+    {showPrivacyCue && (
+      <p className={cx(styles, 'share-privacy-cue')}>
+        Includes private details for living family — share only with trusted relatives.
+      </p>
+    )}
+
+    {showAccessToggle && (
+      <ShareAccessToggle
+        plainLinkOnly={plainLinkOnly}
+        objectPhrase={objectPhrase}
+        onSelect={onSelectLinkAccess}
+      />
+    )}
+  </>
+);
+
+const ShareInviteModalFooter: React.FC<{
+  readonly statusMessage: string | null;
+  readonly includeInvite: boolean;
+}> = ({ statusMessage, includeInvite }) => (
+  <>
+    {statusMessage && (
+      <p className={cx(styles, 'share-status')} role="status" aria-live="polite">
+        {statusMessage}
+      </p>
+    )}
+
+    {includeInvite && (
+      <p className={cx(styles, 'share-meta-note')}>
+        Link stays active for 30 days. Site administrators can revoke it anytime.
+      </p>
+    )}
+  </>
+);
+
+function buildShareEmailComposerProps(params: {
+  readonly canSendShareEmail: boolean;
+  readonly state: ReturnType<typeof useShareInviteState>;
+  readonly linkReady: boolean;
+  readonly isPreparing: boolean;
+  readonly includeInvite: boolean;
+  readonly pageTitle?: string | undefined;
+  readonly isLiving: boolean;
+}): ShareEmailComposerProps | undefined {
+  if (!params.canSendShareEmail) {
+    return undefined;
+  }
+  return {
+    open: params.state.emailComposerOpen,
+    recipientEmail: params.state.emailRecipient,
+    personalNote: params.state.emailPersonalNote,
+    isSending: params.state.isSendingEmail,
+    disabled: !params.linkReady || params.isPreparing,
+    notice: params.state.emailNotice,
+    onToggle: params.state.toggleEmailComposer,
+    onRecipientEmailChange: params.state.setEmailRecipient,
+    onPersonalNoteChange: params.state.setEmailPersonalNote,
+    onSubmit: () => {
+      void params.state.handleSendShareEmail({
+        includeInvite: params.includeInvite,
+        pageTitle: params.pageTitle,
+        isLiving: params.isLiving,
+      });
+    },
+  };
+}
+
+function deriveShareCardMetadata(params: {
+  readonly mode: 'archive' | 'page';
+  readonly targetPath?: string | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly dynamicOg?: boolean | undefined;
+  readonly pageTitle?: string | undefined;
+  readonly archiveTitle: string;
+  readonly isLiving: boolean;
+  readonly isPrivate: boolean;
+  readonly canMintInvite: boolean;
+  readonly plainLinkOnly: boolean;
+  readonly canMintOgPreviewKey: boolean;
+  readonly ogKeySettled: boolean;
+  readonly ogPreviewKey: string | null;
+}) {
+  const previewCardMode = resolvePreviewCardMode({
+    mode: params.mode,
+    isPrivate: params.isPrivate,
+    canMintInvite: params.canMintInvite,
+    plainLinkOnly: params.plainLinkOnly,
+    canMintOgPreviewKey: params.canMintOgPreviewKey,
+    ogKeySettled: params.ogKeySettled,
+    ogPreviewKey: params.ogPreviewKey,
+  });
+  const prerenderedStaticOg = hasPrerenderedStaticOgSignal();
+  const ogImagePath = resolveOgCardImagePath({
+    mode: previewCardMode,
+    targetPath: params.targetPath,
+    baseUrl: params.baseUrl,
+    dynamicOg: params.dynamicOg,
+    prerenderedStaticOg,
+    isLiving: params.isLiving,
+  });
+  const showEpisodePreviewCardHint = Boolean(
+    !params.isLiving &&
+      (params.canMintOgPreviewKey ||
+        (Boolean(params.dynamicOg) &&
+          ogImagePath !== null &&
+          isAudioEpisodeOgRoutePath(params.targetPath, params.baseUrl)))
+  );
+  const downloadFilename = buildOgCardDownloadFilename({
+    mode: previewCardMode,
+    pageTitle: params.pageTitle,
+    archiveTitle: params.archiveTitle,
+    isLiving: params.isLiving,
+  });
+  const altText = buildOgCardAltText({
+    mode: previewCardMode,
+    pageTitle: params.pageTitle,
+    archiveTitle: params.archiveTitle,
+    isLiving: params.isLiving,
+  });
+  const includeInvite = params.canMintInvite && !params.plainLinkOnly;
+  const captionMode = resolvePreviewCaptionMode({
+    mode: params.mode,
+    isLiving: params.isLiving,
+    isPrivate: params.isPrivate,
+    includeInvite,
+    canMintOgPreviewKey: params.canMintOgPreviewKey,
+    ogKeySettled: params.ogKeySettled,
+    ogPreviewKey: params.ogPreviewKey,
+  });
+  const copyMessageFeedback = includeInvite
+    ? 'Invite message copied — paste into email or text.'
+    : 'Message copied — paste into email or text.';
+  return {
+    ogImagePath,
+    showEpisodePreviewCardHint,
+    downloadFilename,
+    altText,
+    captionMode,
+    copyMessageFeedback,
+  };
+}
+
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   open,
   onClose,
@@ -347,7 +528,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
   portalToBody = true,
   audioPreview,
 }) => {
-  const { siteConfig, baseUrl, bundle, session, capabilities, dataSource } = useArchiveData();
+  const { siteConfig, baseUrl, bundle, session, capabilities, authProviders, dataSource } = useArchiveData();
   const titleId = useId();
   const [includeTimestamp, setIncludeTimestamp] = useState(true);
   const { showTimestampToggle, timestampSeconds, toggledTargetPath } = resolveAudioTimestampTarget(
@@ -356,7 +537,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     includeTimestamp
   );
 
-  const { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey } =
+  const { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey, canSendShareEmail } =
     deriveShareInviteCapabilities({
       mode,
       targetPath: toggledTargetPath,
@@ -365,8 +546,10 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
       buildMode: bundle?.meta.build_mode,
       session,
       canCreateInvites: capabilities.canCreateInvites,
+      emailConfigured: capabilities.canSendEmail ?? authProviders.magicLink,
       hasGetOrCreatePersonalShareInvite: Boolean(dataSource.getOrCreatePersonalShareInvite),
       hasMintOgPreviewKey: Boolean(dataSource.mintOgPreviewKey),
+      hasSendPersonalShareInviteEmail: Boolean(dataSource.sendPersonalShareInviteEmail),
     });
 
   const sheetRef = useDialogFocusTrap<HTMLDivElement>({ open, onClose });
@@ -379,8 +562,14 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     dataSource,
   });
 
-  const previewCardMode = resolvePreviewCardMode({
+  const cardMeta = deriveShareCardMetadata({
     mode,
+    targetPath: effectiveTargetPath,
+    baseUrl,
+    dynamicOg: siteConfig.brand?.dynamicOg,
+    pageTitle,
+    archiveTitle: siteConfig.site.title,
+    isLiving,
     isPrivate,
     canMintInvite,
     plainLinkOnly: state.plainLinkOnly,
@@ -388,23 +577,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     ogKeySettled: state.ogKeySettled,
     ogPreviewKey: state.ogPreviewKey,
   });
-  const prerenderedStaticOg = hasPrerenderedStaticOgSignal();
-  const ogImagePath = resolveOgCardImagePath({
-    mode: previewCardMode,
-    targetPath: effectiveTargetPath,
-    baseUrl,
-    dynamicOg: siteConfig.brand?.dynamicOg,
-    prerenderedStaticOg,
-    isLiving,
-  });
-  const showEpisodePreviewCardHint = Boolean(
-    !isLiving &&
-      (canMintOgPreviewKey ||
-        (Boolean(siteConfig.brand?.dynamicOg) &&
-          ogImagePath !== null &&
-          isAudioEpisodeOgRoutePath(effectiveTargetPath, baseUrl)))
-  );
-  const cardPreview = useShareCardPreview({ open, ogImagePath });
+  const cardPreview = useShareCardPreview({ open, ogImagePath: cardMeta.ogImagePath });
 
   const vm = deriveShareModalFlags({
     isPrivate,
@@ -434,36 +607,22 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     url: vm.effectiveUrl,
   });
 
-  const cardDownloadFilename = buildOgCardDownloadFilename({
-    mode: previewCardMode,
-    pageTitle,
-    archiveTitle: siteConfig.site.title,
-    isLiving,
-  });
-  const cardAltText = buildOgCardAltText({
-    mode: previewCardMode,
-    pageTitle,
-    archiveTitle: siteConfig.site.title,
-    isLiving,
-  });
   const cardActions = useShareCardActions({
     cardPreview,
-    filename: cardDownloadFilename,
+    filename: cardMeta.downloadFilename,
     nativeTitle: copy.nativeTitle,
     announceStatus: state.announceStatus,
   });
-  const cardCaptionMode = resolvePreviewCaptionMode({
-    mode,
-    isLiving,
-    isPrivate,
+
+  const emailComposer = buildShareEmailComposerProps({
+    canSendShareEmail,
+    state,
+    linkReady: vm.linkReady,
+    isPreparing: vm.isPreparing,
     includeInvite: vm.includeInvite,
-    canMintOgPreviewKey,
-    ogKeySettled: state.ogKeySettled,
-    ogPreviewKey: state.ogPreviewKey,
+    pageTitle,
+    isLiving,
   });
-  const copyMessageFeedback = vm.includeInvite
-    ? 'Invite message copied — paste into email or text.'
-    : 'Message copied — paste into email or text.';
 
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
@@ -509,42 +668,25 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           <ShareTimestampToggleRow
             timestampSeconds={timestampSeconds}
             includeTimestamp={includeTimestamp}
-            showPreviewCardHint={showEpisodePreviewCardHint}
+            showPreviewCardHint={cardMeta.showEpisodePreviewCardHint}
             onToggle={setIncludeTimestamp}
           />
         )}
 
-        {vm.showAccountRequiredNotice && (
-          <div
-            className={cx(styles, 'share-account-notice')}
-            role="note"
-            data-testid="share-account-required-notice"
-          >
-            <strong className={cx(styles, 'share-account-notice-title')}>Existing members only</strong>
-            Only editors and administrators can create new guest passes. Anyone who opens this link must sign
-            in with an existing family account.
-          </div>
-        )}
-
-        {vm.showPrivacyCue && (
-          <p className={cx(styles, 'share-privacy-cue')}>
-            Includes private details for living family — share only with trusted relatives.
-          </p>
-        )}
-
-        {vm.showAccessToggle && (
-          <ShareAccessToggle
-            plainLinkOnly={state.plainLinkOnly}
-            objectPhrase={copy.objectPhrase}
-            onSelect={state.selectLinkAccess}
-          />
-        )}
+        <ShareInviteAccessNotices
+          showAccountRequiredNotice={vm.showAccountRequiredNotice}
+          showPrivacyCue={vm.showPrivacyCue}
+          showAccessToggle={vm.showAccessToggle}
+          plainLinkOnly={state.plainLinkOnly}
+          objectPhrase={copy.objectPhrase}
+          onSelectLinkAccess={state.selectLinkAccess}
+        />
 
         <ShareCardPreview
           status={cardPreview.status}
           previewUrl={cardPreview.previewUrl}
-          altText={cardAltText}
-          captionMode={cardCaptionMode}
+          altText={cardMeta.altText}
+          captionMode={cardMeta.captionMode}
           onImageError={cardPreview.markError}
         />
 
@@ -575,6 +717,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           canSaveCardImage={cardActions.canSaveCardImage}
           canShareCardImage={cardActions.canShareCardImage}
           isSharingCardImage={cardActions.isSharingCardImage}
+          emailComposer={emailComposer}
           onRetry={() => {
             void state.loadPersonalInvite();
           }}
@@ -595,23 +738,13 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
             );
           }}
           onCopyMessage={() => {
-            void state.handleCopy(vm.linkReady, copy.messageText, copyMessageFeedback, 'message');
+            void state.handleCopy(vm.linkReady, copy.messageText, cardMeta.copyMessageFeedback, 'message');
           }}
           onSaveCardImage={cardActions.handleSaveCardImage}
           onShareCardImage={cardActions.handleShareCardImage}
         />
 
-        {state.statusMessage && (
-          <p className={cx(styles, 'share-status')} role="status" aria-live="polite">
-            {state.statusMessage}
-          </p>
-        )}
-
-        {vm.includeInvite && (
-          <p className={cx(styles, 'share-meta-note')}>
-            Link stays active for 30 days. Site administrators can revoke it anytime.
-          </p>
-        )}
+        <ShareInviteModalFooter statusMessage={state.statusMessage} includeInvite={vm.includeInvite} />
       </div>
     </div>
   );

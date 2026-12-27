@@ -4,10 +4,12 @@ import type {
   AgentTokenScope,
   CreatedAgentTokenResponse,
   CreatedInviteResponse,
+  CreatedUserWithDeliveryResponse,
   InviteRecord,
   PluginSettingsSnapshot,
   PluginSettingsUpdateRequest,
   PublicAgentTokenRecord,
+  SendInviteEmailResponse,
   UserRecord,
   UserRole,
 } from '@kinloom/core';
@@ -32,7 +34,9 @@ import {
   parseAgentTokensListResponse,
   parseCreatedAgentTokenResponse,
   parseCreatedInviteResponse,
+  parseCreatedUserWithDeliveryResponse,
   parseInvitesListResponse,
+  parseSendInviteEmailResponse,
   parseUserResponse,
   parseUsersListResponse,
 } from './responseParsers.js';
@@ -58,8 +62,25 @@ export function createHttpAdminDataSource(transport: HttpTransportCallbacks): Ad
     async listUsers(): Promise<readonly UserRecord[]> {
       return transport.requestJson('/api/admin/users', parseUsersListResponse);
     },
-    async createUser(input: { email: string; display_name: string; role: UserRole }): Promise<UserRecord> {
+    async createUser(input: {
+      email: string;
+      display_name: string;
+      role: UserRole;
+      send_welcome_email?: boolean;
+    }): Promise<UserRecord> {
       return transport.requestJson('/api/admin/users', parseUserResponse, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+    },
+    async createUserWithDelivery(input: {
+      email: string;
+      display_name: string;
+      role: UserRole;
+      send_welcome_email?: boolean;
+    }): Promise<CreatedUserWithDeliveryResponse> {
+      return transport.requestJson('/api/admin/users', parseCreatedUserWithDeliveryResponse, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),
@@ -81,12 +102,31 @@ export function createHttpAdminDataSource(transport: HttpTransportCallbacks): Ad
     async listInvites(): Promise<readonly InviteRecord[]> {
       return transport.requestJson('/api/admin/invites', parseInvitesListResponse);
     },
-    async createInvite(input: { label: string; expires_in_days?: number }): Promise<CreatedInviteResponse> {
+    async createInvite(input: {
+      label: string;
+      expires_in_days?: number;
+      recipient_email?: string;
+      personal_note?: string;
+    }): Promise<CreatedInviteResponse> {
       return transport.requestJson('/api/admin/invites', parseCreatedInviteResponse, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),
       });
+    },
+    async sendInviteEmail(
+      token: string,
+      input: { recipient_email: string; personal_note?: string }
+    ): Promise<SendInviteEmailResponse> {
+      return transport.requestJson(
+        `/api/admin/invites/${encodeURIComponent(token)}/send`,
+        parseSendInviteEmailResponse,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(input),
+        }
+      );
     },
     async revokeInvite(token: string): Promise<void> {
       await deleteNoContent(`/api/admin/invites/${encodeURIComponent(token)}`);

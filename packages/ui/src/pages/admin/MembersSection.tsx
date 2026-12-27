@@ -11,6 +11,7 @@ import layoutStyles from '../../styles/Layout.module.css';
 import { AdminConfirmStack, AdminTableRegion } from './AdminAccessPrimitives.js';
 import navStyles from './AdminNavShell.module.css';
 import { type AdminConfirmState, formatTabularIsoDate } from './adminHelpers.js';
+import type { AdminEmailNotice } from './useAdminAccessData.js';
 
 export interface MembersSectionProps {
   readonly users: readonly UserRecord[];
@@ -22,12 +23,17 @@ export interface MembersSectionProps {
   readonly onToggleRole: (user: UserRecord) => Promise<void>;
   readonly onUpdateRole?: ((user: UserRecord, nextRole: UserRole) => Promise<void>) | undefined;
   readonly canCreateUser?: boolean | undefined;
+  readonly emailConfigured?: boolean | undefined;
   readonly newMemberEmail?: string | undefined;
   readonly newMemberName?: string | undefined;
   readonly newMemberRole?: UserRole | undefined;
+  readonly sendWelcomeEmail?: boolean | undefined;
+  readonly memberNotice?: AdminEmailNotice | null | undefined;
   readonly onNewMemberEmailChange?: ((value: string) => void) | undefined;
   readonly onNewMemberNameChange?: ((value: string) => void) | undefined;
   readonly onNewMemberRoleChange?: ((role: UserRole) => void) | undefined;
+  readonly onSendWelcomeEmailChange?: ((checked: boolean) => void) | undefined;
+  readonly onDismissMemberNotice?: (() => void) | undefined;
   readonly onCreateUser?: ((event: React.FormEvent) => Promise<void>) | undefined;
 }
 
@@ -43,12 +49,17 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
   onToggleRole,
   onUpdateRole,
   canCreateUser = false,
+  emailConfigured = false,
   newMemberEmail = '',
   newMemberName = '',
   newMemberRole = 'viewer',
+  sendWelcomeEmail = true,
+  memberNotice = null,
   onNewMemberEmailChange,
   onNewMemberNameChange,
   onNewMemberRoleChange,
+  onSendWelcomeEmailChange,
+  onDismissMemberNotice,
   onCreateUser,
 }) => (
   <section
@@ -108,6 +119,19 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
               ))}
             </Select>
           </label>
+          {emailConfigured && onSendWelcomeEmailChange && (
+            <label className={cx(navStyles, 'admin-checkbox-label')}>
+              <input
+                type="checkbox"
+                className={cx(navStyles, 'admin-checkbox-input')}
+                checked={sendWelcomeEmail}
+                onChange={(event) => {
+                  onSendWelcomeEmailChange(event.currentTarget.checked);
+                }}
+              />
+              <span>Send welcome email</span>
+            </label>
+          )}
           <button
             type="submit"
             className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
@@ -117,6 +141,28 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
           </button>
         </form>
       )}
+    {memberNotice && (
+      <output
+        className={cx(
+          wikiPanelStyles,
+          `wiki-status-banner ${memberNotice.tone === 'success' ? 'is-success' : 'is-warning'}`
+        )}
+        aria-live="polite"
+      >
+        <p>{memberNotice.message}</p>
+        {onDismissMemberNotice && (
+          <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
+            <button
+              type="button"
+              className={cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm')}
+              onClick={onDismissMemberNotice}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </output>
+    )}
     {users.length === 0 ? (
       <p className={cx(controlStyles, 'empty-ring-note')}>No enrolled members found.</p>
     ) : (

@@ -19,6 +19,7 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
   private readonly users = new Map<string, UserRecord>();
   private readonly invites = new Map<string, InviteRecord>();
   private readonly magicLinks = new Map<string, MagicLinkRecord>();
+  private readonly personalShareEmailLog: { sender_email: string; sent_at: string }[] = [];
   private readonly agentTokens = new Map<string, AgentTokenRecord>();
   private nextCommentId = 1;
 
@@ -210,6 +211,24 @@ export class InMemoryAccessAndTalkStore implements AccessControlStore, TalkComme
     }
     record.used_at = nowIso;
     return structuredClone(record);
+  }
+
+  async countRecentPersonalShareEmails(senderEmail: string, sinceIso: string): Promise<number> {
+    const normalized = senderEmail.trim().toLowerCase();
+    let count = 0;
+    for (const entry of this.personalShareEmailLog) {
+      if (entry.sender_email === normalized && entry.sent_at > sinceIso) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async recordPersonalShareEmailSend(senderEmail: string, sentAtIso: string): Promise<void> {
+    this.personalShareEmailLog.push({
+      sender_email: senderEmail.trim().toLowerCase(),
+      sent_at: sentAtIso,
+    });
   }
 
   async findActiveAgentTokenByHash(tokenHash: Sha256Hex): Promise<AgentTokenRecord | null> {

@@ -231,7 +231,8 @@ describe('ResendEmailSender', () => {
 
       const sender500 = new ResendEmailSender({
         apiKey,
-        fetchImpl: async () => new Response(`Internal error ${'x'.repeat(400)}`, { status: 500 }),
+        fetchImpl: async () =>
+          new Response(`Internal error inv_secretToken_12345 ${'x'.repeat(400)}`, { status: 500 }),
       });
       await expect(
         sender500.sendEmail({
@@ -242,6 +243,7 @@ describe('ResendEmailSender', () => {
           text: 'Hi',
         })
       ).rejects.toMatchObject({ status: 502, code: 'EMAIL_DELIVERY_FAILED' });
+      expect(String(errorSpy.mock.calls.at(-1)?.[0])).not.toContain('inv_secretToken_12345');
 
       const senderNetwork = new ResendEmailSender({
         apiKey,
