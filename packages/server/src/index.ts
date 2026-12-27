@@ -234,11 +234,13 @@ export {
 export {
   createDynamicOgRouteHandler,
   createOgPreviewKeyRouteHandler,
+  createOgPreviewRouteHandler,
   createPrivacyAndOgRouteHandler,
   type DynamicOgRequestOptions,
   type DynamicOgRouteHandlerDeps,
   handleDynamicOgRequest,
   type OgPreviewKeyRouteHandlerDeps,
+  type OgPreviewRouteHandlerDeps,
   PRIVATE_OG_CACHE_CONTROL,
   type PrivacyAndOgRouteHandlerDeps,
   PUBLIC_OG_CACHE_CONTROL,

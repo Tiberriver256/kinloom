@@ -11,6 +11,39 @@ export function addUnique(map: Map<string, string[]>, key: string, value: string
   }
 }
 
+export interface KinshipAdjacencyMaps {
+  readonly parentMap: Map<string, string[]>;
+  readonly childMap: Map<string, string[]>;
+  readonly spouseMap: Map<string, string[]>;
+}
+
+export function buildKinshipAdjacencyMaps(
+  kinship: readonly KinshipEdge[],
+  allowedIds?: { has(id: string): boolean } | undefined
+): KinshipAdjacencyMaps {
+  const parentMap = new Map<string, string[]>();
+  const childMap = new Map<string, string[]>();
+  const spouseMap = new Map<string, string[]>();
+
+  for (const edge of kinship) {
+    if (allowedIds && (!allowedIds.has(edge.from) || !allowedIds.has(edge.to))) {
+      continue;
+    }
+    if (edge.relation === 'parent') {
+      addUnique(childMap, edge.from, edge.to);
+      addUnique(parentMap, edge.to, edge.from);
+    } else if (edge.relation === 'child') {
+      addUnique(childMap, edge.to, edge.from);
+      addUnique(parentMap, edge.from, edge.to);
+    } else if (edge.relation === 'spouse') {
+      addUnique(spouseMap, edge.from, edge.to);
+      addUnique(spouseMap, edge.to, edge.from);
+    }
+  }
+
+  return { parentMap, childMap, spouseMap };
+}
+
 const DEFAULT_GENERATION_SPAN_YEARS = 28;
 
 function sortedUnique(items: readonly string[] | undefined): string[] {

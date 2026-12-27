@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 test.describe('People landing mobile editorial layout (#89, #90)', () => {
   test('renders frontispiece Reader guide trigger and above-the-fold ancestors on fresh 390x844 and 360x800 visits with zero pre-dismissal', async ({
@@ -8,7 +8,10 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
       { name: '390x844', width: 390, height: 844 },
       { name: '360x800', width: 360, height: 800 },
     ]) {
-      const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+      const context = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        isMobile: true,
+      });
       try {
         const page = await context.newPage();
         await page.goto('/');
@@ -38,7 +41,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           const filtersPanel = document.querySelector('.index-filters-panel');
           const aboutBody = document.querySelector('.index-banner-about');
           return {
-            docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
+            docOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             guideTriggerHeight: trigger ? Math.round(trigger.getBoundingClientRect().height) : 0,
             directoryShellTop: directoryShell ? Math.round(directoryShell.getBoundingClientRect().top) : 9999,
             firstGroupTop: firstGroup ? Math.round(firstGroup.getBoundingClientRect().top) : 9999,
@@ -53,7 +56,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           };
         });
 
-        expect(metrics.docOverflowX, `docOverflowX at ${vp.name}`).toBeLessThanOrEqual(1);
+        expect(metrics.docOverflowX, `docOverflowX at ${vp.name}`).toBeLessThanOrEqual(0);
         expect(
           metrics.guideTriggerHeight,
           `guideTrigger >= 44px touch height on fresh landing at ${vp.name}`
@@ -84,12 +87,12 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
             (el.textContent ?? '').trim()
           );
           return {
-            docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
+            docOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             longestHookLen: hooks.reduce((max, h) => Math.max(max, h.length), 0),
             hasSnapshotLink: snapshotLinks.some((t) => /^\d{4} snapshot →$/.test(t)),
           };
         });
-        expect(expandedMetrics.docOverflowX, `overflow expanded at ${vp.name}`).toBeLessThanOrEqual(1);
+        expect(expandedMetrics.docOverflowX, `overflow expanded at ${vp.name}`).toBeLessThanOrEqual(0);
         expect(expandedMetrics.longestHookLen, `story hook rendered at ${vp.name}`).toBeGreaterThan(10);
         expect(expandedMetrics.hasSnapshotLink, `snapshot link rendered at ${vp.name}`).toBe(true);
         await expandAllBtn.click();
@@ -98,9 +101,9 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         await page.locator('.index-about-toggle').click();
         await expect(page.locator('.index-banner-about.is-open')).toBeVisible();
         const overflowWithAbout = await page.evaluate(
-          () => document.documentElement.scrollWidth - window.innerWidth
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth
         );
-        expect(overflowWithAbout, `overflow with About open at ${vp.name}`).toBeLessThanOrEqual(1);
+        expect(overflowWithAbout, `overflow with About open at ${vp.name}`).toBeLessThanOrEqual(0);
         await page.locator('.index-about-toggle').click();
 
         // Open Filters popover, apply photo filter, verify active badge, and clear cleanly
@@ -110,9 +113,9 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         await page.locator('.index-media-filter-btn').click();
         await expect(filtersBtn.locator('.index-filters-badge')).toHaveText('1');
         const overflowWithFilters = await page.evaluate(
-          () => document.documentElement.scrollWidth - window.innerWidth
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth
         );
-        expect(overflowWithFilters, `overflow with Filters open at ${vp.name}`).toBeLessThanOrEqual(1);
+        expect(overflowWithFilters, `overflow with Filters open at ${vp.name}`).toBeLessThanOrEqual(0);
         await page.locator('.index-clear-btn').click();
         await expect(filtersBtn.locator('.index-filters-badge')).toHaveCount(0);
       } finally {
@@ -224,6 +227,61 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         .toEqual({ fadeStart: '0px', hasEndFade: true });
     } finally {
       await context.close();
+    }
+  });
+
+  test('keeps zero horizontal overflow and flush jump strip bleed across mobile widths in By Generation and A-Z views', async ({
+    browser,
+  }) => {
+    const viewports = [
+      { name: '360x667', width: 360, height: 667 },
+      { name: '375x667', width: 375, height: 667 },
+      { name: '390x844', width: 390, height: 844 },
+      { name: '414x896', width: 414, height: 896 },
+      { name: '430x932', width: 430, height: 932 },
+    ];
+
+    const measureOverflowAndBleed = async (page: Page) =>
+      page.evaluate(() => {
+        const doc = document.documentElement;
+        const wrap = document.querySelector<HTMLElement>('.jump-strip-wrap');
+        const rect = wrap?.getBoundingClientRect();
+        return {
+          scrollWidth: doc.scrollWidth,
+          clientWidth: doc.clientWidth,
+          overflowX: doc.scrollWidth - doc.clientWidth,
+          jumpLeft: rect ? Math.round(rect.left) : null,
+          jumpRight: rect ? Math.round(rect.right) : null,
+        };
+      });
+
+    for (const vp of viewports) {
+      const context = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        isMobile: true,
+      });
+      try {
+        const page = await context.newPage();
+        await page.goto('/');
+        await page.waitForSelector('nav[aria-label="Jump to generation"]', { state: 'visible' });
+
+        const genMetrics = await measureOverflowAndBleed(page);
+        expect(genMetrics.overflowX, `By Generation overflow at ${vp.name}`).toBe(0);
+        expect(genMetrics.jumpLeft, `By Generation jump strip left at ${vp.name}`).toBe(0);
+        expect(genMetrics.jumpRight, `By Generation jump strip right at ${vp.name}`).toBe(
+          genMetrics.clientWidth
+        );
+
+        await page.getByRole('button', { name: 'A-Z' }).click();
+        await page.waitForSelector('nav[aria-label="Jump to surname letter"]', { state: 'visible' });
+
+        const azMetrics = await measureOverflowAndBleed(page);
+        expect(azMetrics.overflowX, `A-Z overflow at ${vp.name}`).toBe(0);
+        expect(azMetrics.jumpLeft, `A-Z jump strip left at ${vp.name}`).toBe(0);
+        expect(azMetrics.jumpRight, `A-Z jump strip right at ${vp.name}`).toBe(azMetrics.clientWidth);
+      } finally {
+        await context.close();
+      }
     }
   });
 });

@@ -1,6 +1,11 @@
 import { CliValidationError } from '../../../../errors.js';
 import { getStringListOption, type ParsedCommandArgs } from '../../runtime/args.js';
-import type { RecordCommandContext } from '../../runtime/types.js';
+import {
+  emitJsonStdout,
+  emitStdout,
+  type RecordCommandContext,
+  type RecordCommandOutcome,
+} from '../../runtime/types.js';
 import { createBrowserTransport } from './browserTransport.js';
 import { validatePid } from './identifiers.js';
 import { createOAuthTransport } from './oauthTransport.js';
@@ -9,6 +14,7 @@ import {
   INTERACTIVE_LOGIN_ACTION,
   isOAuthSessionExpired,
   loadSession,
+  redactFamilySearchSecrets,
   resolveFamilySearchEnv,
 } from './session.js';
 import {
@@ -187,6 +193,134 @@ export async function withTransportSession<T>(
   fn: () => Promise<T>
 ): Promise<T> {
   return transport.withSession ? await transport.withSession(fn) : await fn();
+}
+
+export type FamilySearchBatchErrorCode = FamilySearchErrorCode | 'UNKNOWN_ERROR';
+
+export interface FamilySearchBatchFailure {
+  readonly errorCode: FamilySearchBatchErrorCode;
+  readonly message: string;
+}
+
+export interface FamilySearchBatchEnvelope<TItem> {
+  readonly ok: boolean;
+  readonly batch: true;
+  readonly requested: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly results: readonly TItem[];
+}
+
+export interface RunFamilySearchBatchOptions<
+  TTarget,
+  TResult,
+  TSuccessItem extends { readonly target: string; readonly ok: true; readonly result: TResult },
+  TFailureItem extends {
+    readonly target: string;
+    readonly ok: false;
+    readonly error_code: FamilySearchBatchErrorCode;
+    readonly message: string;
+  },
+> {
+  readonly transport: FamilySearchTransport;
+  readonly ctx: RecordCommandContext;
+  readonly targets: readonly TTarget[];
+  readonly continueOnError: boolean;
+  readonly asJson: boolean;
+  readonly batchLabel: string;
+  readonly getPreparsedFailure?: ((target: TTarget) => FamilySearchBatchFailure | undefined) | undefined;
+  readonly fetchItem: (target: TTarget) => Promise<TResult>;
+  readonly buildSuccessItem: (target: TTarget, result: TResult) => TSuccessItem;
+  readonly buildFailureItem: (target: TTarget, failure: FamilySearchBatchFailure) => TFailureItem;
+  readonly formatSuccessLines: (result: TResult) => readonly string[];
+  readonly formatFailureLine: (item: TFailureItem) => string;
+}
+
+export async function runFamilySearchBatch<
+  TTarget,
+  TResult,
+  TSuccessItem extends { readonly target: string; readonly ok: true; readonly result: TResult },
+  TFailureItem extends {
+    readonly target: string;
+    readonly ok: false;
+    readonly error_code: FamilySearchBatchErrorCode;
+    readonly message: string;
+  },
+>(
+  options: RunFamilySearchBatchOptions<TTarget, TResult, TSuccessItem, TFailureItem>
+): Promise<RecordCommandOutcome> {
+  const {
+    transport,
+    ctx,
+    targets,
+    continueOnError,
+    asJson,
+    batchLabel,
+    getPreparsedFailure,
+    fetchItem,
+    buildSuccessItem,
+    buildFailureItem,
+    formatSuccessLines,
+    formatFailureLine,
+  } = options;
+
+  const batchItems: (TSuccessItem | TFailureItem)[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  await withTransportSession(transport, async () => {
+    for (const target of targets) {
+      const preparsedFailure = getPreparsedFailure?.(target);
+      if (preparsedFailure) {
+        batchItems.push(buildFailureItem(target, preparsedFailure));
+        failed += 1;
+        continue;
+      }
+      try {
+        const result = await fetchItem(target);
+        batchItems.push(buildSuccessItem(target, result));
+        succeeded += 1;
+      } catch (err: unknown) {
+        if (!continueOnError || isFatalBatchError(err)) {
+          throw err;
+        }
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        batchItems.push(
+          buildFailureItem(target, {
+            errorCode: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
+            message: redactFamilySearchSecrets(rawMessage),
+          })
+        );
+        failed += 1;
+      }
+    }
+  });
+
+  const batchResult: FamilySearchBatchEnvelope<TSuccessItem | TFailureItem> = {
+    ok: succeeded > 0,
+    batch: true,
+    requested: targets.length,
+    succeeded,
+    failed,
+    results: batchItems,
+  };
+  const exitCode = batchResult.ok ? 0 : 1;
+
+  if (asJson) {
+    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
+  }
+
+  const lines: string[] = [
+    `${batchLabel}: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
+  ];
+  for (const item of batchItems) {
+    if (item.ok) {
+      lines.push('', ...formatSuccessLines(item.result));
+    } else {
+      lines.push('', formatFailureLine(item));
+    }
+  }
+  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 export function isFatalDossierError(err: unknown): boolean {

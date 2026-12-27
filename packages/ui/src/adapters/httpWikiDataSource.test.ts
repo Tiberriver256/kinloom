@@ -820,4 +820,49 @@ describe('HttpWikiDataSource', () => {
       });
     }
   });
+
+  it('fetches and sanitizes signed ?og= previews via previewOgDestination', async () => {
+    const requestedUrls: string[] = [];
+    const ds = new HttpWikiDataSource({
+      fetchImpl: async (input) => {
+        requestedUrls.push(String(input));
+        return jsonResponse({
+          destination: {
+            kind: 'person',
+            title: 'Arthur Alder (1898–1974)',
+            description: 'Shipwright in Portland, Oregon.',
+            imageUrl: '/og/person/per_arthur.png?og=v1.signedkey123',
+          },
+        });
+      },
+    });
+
+    const preview = await ds.previewOgDestination({
+      path: '/person/arthur-alder',
+      og: 'v1.signedkey123',
+    });
+    expect(requestedUrls).toEqual(['/api/og/preview?path=%2Fperson%2Farthur-alder&og=v1.signedkey123']);
+    expect(preview).toEqual({
+      destination: {
+        kind: 'person',
+        title: 'Arthur Alder (1898–1974)',
+        description: 'Shipwright in Portland, Oregon.',
+        imageUrl: '/og/person/per_arthur.png?og=v1.signedkey123',
+      },
+    });
+
+    const nullDs = new HttpWikiDataSource({
+      fetchImpl: async () => jsonResponse({ destination: null }),
+    });
+    expect(await nullDs.previewOgDestination({ path: '/person/living', og: 'v1.bad' })).toEqual({
+      destination: null,
+    });
+
+    const badShapeDs = new HttpWikiDataSource({
+      fetchImpl: async () => jsonResponse({ ok: true }),
+    });
+    await expect(
+      badShapeDs.previewOgDestination({ path: '/person/arthur-alder', og: 'v1.signedkey123' })
+    ).rejects.toThrow('Invalid OG preview response');
+  });
 });
