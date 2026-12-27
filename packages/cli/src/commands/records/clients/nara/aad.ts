@@ -7,8 +7,11 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import { CookieJar, DEFAULT_RETRY_STATUSES, httpRequest, SsrfBlockedError } from '../../runtime/http.js';
@@ -178,31 +181,13 @@ export const AAD_OPTIONS: readonly OptionSpec[] = [
     metavar: 'KEY=VAL',
     help: 'Additional query parameter filter in key=value form (repeatable).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based result page number (default: 1).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
+  pageOptionSpec({ help: '1-based result page number (default: 1).' }),
+  limitOptionSpec({
     flags: ['-n', '--limit', '--rows'],
-    min: 1,
-    max: 100,
     default: 25,
-    metavar: 'N',
     help: 'Maximum rows to return (1..100, default: 25).',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit deterministic structured JSON with boolean cache_hit.',
-  },
+  }),
+  jsonOptionSpec({ help: 'Emit deterministic structured JSON with boolean cache_hit.' }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -871,10 +856,11 @@ export async function runAad(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, AAD_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderAadHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, AAD_PARSE_SPEC, renderAadHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const database = resolveAadDatabase(getStringOption(parsed, 'database'));
   const table = validateAadTableId(getStringOption(parsed, 'table'));

@@ -1,10 +1,9 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import { collapseWhitespace, loadHtml } from '../../runtime/parse.js';
@@ -293,27 +292,27 @@ export async function runEmigrants(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, EMIGRANTS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives emigrants [options]',
-          summary:
-            'Search the Migration Institute of Finland Emigrant Register (free basic search; paid membership required for full record details).',
-          options: EMIGRANTS_OPTIONS,
-          notes: [
-            'Examples:',
-            '  kinloom fi-archives emigrants --surname Virtanen --given Matti --json',
-            '  kinloom fi-archives emigrants --surname Mäkinen --registry passports --limit 20',
-            `Full record view membership info: ${EMIGRANT_MEMBERSHIP_URL}`,
-          ],
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    EMIGRANTS_SPEC,
+    {
+      usage: 'kinloom fi-archives emigrants [options]',
+      summary:
+        'Search the Migration Institute of Finland Emigrant Register (free basic search; paid membership required for full record details).',
+      options: EMIGRANTS_OPTIONS,
+      notes: [
+        'Examples:',
+        '  kinloom fi-archives emigrants --surname Virtanen --given Matti --json',
+        '  kinloom fi-archives emigrants --surname Mäkinen --registry passports --limit 20',
+        `Full record view membership info: ${EMIGRANT_MEMBERSHIP_URL}`,
+      ],
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 30;
   if (limit < 1 || limit > 500) {

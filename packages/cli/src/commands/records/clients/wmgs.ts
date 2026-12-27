@@ -5,8 +5,10 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest } from '../runtime/http.js';
@@ -146,16 +148,7 @@ const NEWSPAPERS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'MODE',
     help: 'Name match operator: bw (begins with) or eq (exact).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 25,
-    metavar: 'N',
-    help: 'Maximum records to return (1..100, default: 25).',
-  },
+  limitOptionSpec({ default: 25, help: 'Maximum records to return (1..100, default: 25).' }),
   {
     key: 'skip',
     kind: 'integer',
@@ -165,7 +158,7 @@ const NEWSPAPERS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: '0-based offset for pagination (default: 0).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 const MARRIAGES_OPTIONS: readonly OptionSpec[] = [
@@ -187,16 +180,7 @@ const MARRIAGES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'MODE',
     help: 'Name match operator: bw (begins with) or eq (exact).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 25,
-    metavar: 'N',
-    help: 'Maximum records to return (1..100, default: 25).',
-  },
+  limitOptionSpec({ default: 25, help: 'Maximum records to return (1..100, default: 25).' }),
   {
     key: 'skip',
     kind: 'integer',
@@ -206,7 +190,7 @@ const MARRIAGES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: '0-based offset for pagination (default: 0).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 const KDL_OPTIONS: readonly OptionSpec[] = [
@@ -231,17 +215,8 @@ const KDL_OPTIONS: readonly OptionSpec[] = [
     metavar: 'YYYY',
     help: 'Filter collections/issues covering 4-digit year.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 25,
-    metavar: 'N',
-    help: 'Maximum archive entries to return (1..100, default: 25).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 25, help: 'Maximum archive entries to return (1..100, default: 25).' }),
+  jsonOptionSpec(),
 ];
 
 const MIGENWEB_OPTIONS: readonly OptionSpec[] = [
@@ -261,17 +236,8 @@ const MIGENWEB_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SECTION',
     help: `Kent County section (${Object.keys(MIGENWEB_SECTIONS).join(', ')}).`,
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 25,
-    metavar: 'N',
-    help: 'Maximum links to return (1..100, default: 25).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 25, help: 'Maximum links to return (1..100, default: 25).' }),
+  jsonOptionSpec(),
 ];
 
 const OAKLAND_OPTIONS: readonly OptionSpec[] = [
@@ -291,17 +257,8 @@ const OAKLAND_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SOURCE',
     help: 'Partner source: all, ocphs, or milford (default: all).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 25,
-    metavar: 'N',
-    help: 'Maximum partner links/hits to return (1..100, default: 25).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 25, help: 'Maximum partner links/hits to return (1..100, default: 25).' }),
+  jsonOptionSpec(),
 ];
 
 const NEWSPAPERS_SPEC: CommandParseSpec = { options: NEWSPAPERS_OPTIONS, allowPositionals: true };
@@ -356,21 +313,21 @@ async function runWmgsNewspapers(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, NEWSPAPERS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom wmgs newspapers [SURNAME] [--surname NAME] [--first NAME] [--year YYYY] [--type CODE] [--limit N] [--skip N] [--json]',
-          summary: 'Search WMGS West Michigan Newspapers Index (open plain-HTTP FileMaker portal).',
-          options: NEWSPAPERS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    NEWSPAPERS_SPEC,
+    {
+      usage:
+        'kinloom wmgs newspapers [SURNAME] [--surname NAME] [--first NAME] [--year YYYY] [--type CODE] [--limit N] [--skip N] [--json]',
+      summary: 'Search WMGS West Michigan Newspapers Index (open plain-HTTP FileMaker portal).',
+      options: NEWSPAPERS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surname = resolveOptionalText(parsed.positionals, getStringOption(parsed, 'surname'));
   const firstName = getStringOption(parsed, 'firstName')?.trim() || undefined;
@@ -458,21 +415,21 @@ async function runWmgsMarriages(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MARRIAGES_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom wmgs marriages [SURNAME] [--surname NAME] [--first NAME] [--soundex CODE] [--limit N] [--skip N] [--json]',
-          summary: 'Search WMGS Kent County Marriage Index (open plain-HTTP FileMaker portal).',
-          options: MARRIAGES_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    MARRIAGES_SPEC,
+    {
+      usage:
+        'kinloom wmgs marriages [SURNAME] [--surname NAME] [--first NAME] [--soundex CODE] [--limit N] [--skip N] [--json]',
+      summary: 'Search WMGS Kent County Marriage Index (open plain-HTTP FileMaker portal).',
+      options: MARRIAGES_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surname = resolveOptionalText(parsed.positionals, getStringOption(parsed, 'surname'));
   const firstName = getStringOption(parsed, 'firstName')?.trim() || undefined;
@@ -553,20 +510,20 @@ async function runWmgsMarriages(
 }
 
 async function runWmgsKdl(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, KDL_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wmgs kdl [QUERY] [--path SUBDIR] [--year YYYY] [--limit N] [--json]',
-          summary: 'Browse and filter Kent District Library Digital Archives (https://archives.kdl.org/).',
-          options: KDL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    KDL_SPEC,
+    {
+      usage: 'kinloom wmgs kdl [QUERY] [--path SUBDIR] [--year YYYY] [--limit N] [--json]',
+      summary: 'Browse and filter Kent District Library Digital Archives (https://archives.kdl.org/).',
+      options: KDL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveOptionalText(parsed.positionals, getStringOption(parsed, 'query'));
   const subPath = getStringOption(parsed, 'subPath');
@@ -620,20 +577,20 @@ async function runWmgsMiGenWeb(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MIGENWEB_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wmgs migenweb [QUERY] [--section NAME] [--limit N] [--json]',
-          summary: 'Browse and filter MIGenWeb Kent County index pages (https://www.migenweb.org/kent/).',
-          options: MIGENWEB_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    MIGENWEB_SPEC,
+    {
+      usage: 'kinloom wmgs migenweb [QUERY] [--section NAME] [--limit N] [--json]',
+      summary: 'Browse and filter MIGenWeb Kent County index pages (https://www.migenweb.org/kent/).',
+      options: MIGENWEB_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveOptionalText(parsed.positionals, getStringOption(parsed, 'query'));
   const section = String(getStringOption(parsed, 'section'));
@@ -685,20 +642,20 @@ async function runWmgsOakland(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, OAKLAND_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wmgs oakland [QUERY] [--source all|ocphs|milford] [--limit N] [--json]',
-          summary: 'Query/browse Milford Public Library and OCPHS Oakland County archives.',
-          options: OAKLAND_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    OAKLAND_SPEC,
+    {
+      usage: 'kinloom wmgs oakland [QUERY] [--source all|ocphs|milford] [--limit N] [--json]',
+      summary: 'Query/browse Milford Public Library and OCPHS Oakland County archives.',
+      options: OAKLAND_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveOptionalText(parsed.positionals, getStringOption(parsed, 'query'));
   const source = String(getStringOption(parsed, 'source')) as 'all' | 'ocphs' | 'milford';

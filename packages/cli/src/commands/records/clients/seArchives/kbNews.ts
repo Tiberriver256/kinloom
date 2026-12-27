@@ -1,5 +1,10 @@
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import { collapseWhitespace, loadHtml } from '../../runtime/parse.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
@@ -372,10 +377,11 @@ export async function runKbNews(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, KB_NEWS_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderKbNewsHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, KB_NEWS_SPEC, renderKbNewsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = (getStringOption(parsed, 'query') ?? parsed.positionals[0] ?? '').trim();
   if (!query) {

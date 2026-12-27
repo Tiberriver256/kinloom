@@ -5,8 +5,10 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -148,16 +150,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TYPE',
     help: 'IARA record type: all, container, series, entity (default: all).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum records to return (1..100, default: 20).',
-  },
+  limitOptionSpec({ default: 20, help: 'Maximum records to return (1..100, default: 20).' }),
   {
     key: 'start',
     kind: 'integer',
@@ -167,7 +160,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'OFFSET',
     help: '0-based result offset for pagination (default: 0).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 const SEARCH_SPEC: CommandParseSpec = {
@@ -469,10 +462,11 @@ async function runInSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderInSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_SPEC, renderInSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surnameOpt = getStringOption(parsed, 'surname')?.trim();
   const positionalSurname = parsed.positionals[0]?.trim();

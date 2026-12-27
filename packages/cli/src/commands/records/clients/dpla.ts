@@ -1,13 +1,19 @@
 import { CliValidationError } from '../../../errors.js';
 import {
   type CommandParseSpec,
+  endYearOptionSpec,
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSubcommandAlias,
+  startYearOptionSpec,
   validateYearStringOption,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpGetJson, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -139,7 +145,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'hub',
     kind: 'string',
@@ -154,39 +160,10 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'STATE',
     help: 'U.S. state name or 2-letter postal code filter.',
   },
-  {
-    key: 'startYear',
-    kind: 'string',
-    flags: ['--start-year'],
-    metavar: 'YYYY',
-    help: 'Earliest item year (4 digits, inclusive).',
-  },
-  {
-    key: 'endYear',
-    kind: 'string',
-    flags: ['--end-year'],
-    metavar: 'YYYY',
-    help: 'Latest item year (4 digits, inclusive).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum items to return (1..100, default: 10).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
+  startYearOptionSpec({ flags: ['--start-year'], help: 'Earliest item year (4 digits, inclusive).' }),
+  endYearOptionSpec({ flags: ['--end-year'], help: 'Latest item year (4 digits, inclusive).' }),
+  limitOptionSpec({ help: 'Maximum items to return (1..100, default: 10).' }),
+  pageOptionSpec(),
   {
     key: 'apiKey',
     kind: 'string',
@@ -194,7 +171,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'KEY',
     help: 'DPLA API v2 key (defaults to DPLA_API_KEY env var; never logged or printed).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 const ITEM_OPTIONS: readonly OptionSpec[] = [
@@ -205,7 +182,7 @@ const ITEM_OPTIONS: readonly OptionSpec[] = [
     metavar: 'KEY',
     help: 'DPLA API v2 key (defaults to DPLA_API_KEY env var; never logged or printed).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
@@ -578,21 +555,21 @@ async function runDplaSearch(
   ctx: RecordCommandContext,
   trackKey: (key: string) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom dpla search [QUERY...] [--hub HUB] [--state STATE] [--start-year YYYY] [--end-year YYYY] [--limit N] [--page N] [--api-key KEY] [--json]',
-          summary: 'Search the Digital Public Library of America (DPLA) v2 items API.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom dpla search [QUERY...] [--hub HUB] [--state STATE] [--start-year YYYY] [--end-year YYYY] [--limit N] [--page N] [--api-key KEY] [--json]',
+      summary: 'Search the Digital Public Library of America (DPLA) v2 items API.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
   const hub = getStringOption(parsed, 'hub');
@@ -643,20 +620,20 @@ async function runDplaItem(
   ctx: RecordCommandContext,
   trackKey: (key: string) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ITEM_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom dpla item <ID> [--api-key KEY] [--json]',
-          summary: 'Fetch full metadata and archival citation for a single DPLA item.',
-          options: ITEM_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ITEM_SPEC,
+    {
+      usage: 'kinloom dpla item <ID> [--api-key KEY] [--json]',
+      summary: 'Fetch full metadata and archival citation for a single DPLA item.',
+      options: ITEM_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawId = parsed.positionals[0] ?? '';
   const id = validateDplaItemId(rawId);

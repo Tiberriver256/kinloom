@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
 } from '../runtime/args.js';
 import { cachedJsonCall } from '../runtime/cache.js';
 import {
@@ -110,13 +113,11 @@ export interface MoResourceGuide {
 }
 
 const SHSMO_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
+  queryOptionSpec({
     flags: ['--query', '--terms', '-q'],
     metavar: 'TEXT',
     help: 'Search term (alias for positional QUERY).',
-  },
+  }),
   {
     key: 'collection',
     kind: 'string',
@@ -131,16 +132,7 @@ const SHSMO_OPTIONS: readonly OptionSpec[] = [
     flags: ['--collections', '--list-collections'],
     help: 'List available SHSMO Digital Collections instead of searching items.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    default: 20,
-    min: 1,
-    max: 100,
-    metavar: 'N',
-    help: 'Maximum records to return (1..100, default: 20).',
-  },
+  limitOptionSpec({ default: 20, help: 'Maximum records to return (1..100, default: 20).' }),
   {
     key: 'cacheTtlHours',
     kind: 'number',
@@ -155,7 +147,7 @@ const SHSMO_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass the disk cache for this request.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
 const SHSMO_SPEC: CommandParseSpec = {
@@ -185,7 +177,7 @@ const SOLDIERS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'Missouri county name.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
 const LAND_OPTIONS: readonly OptionSpec[] = [
@@ -203,7 +195,7 @@ const LAND_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'Missouri county name.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
 const SOLDIERS_SPEC: CommandParseSpec = { options: SOLDIERS_OPTIONS, allowPositionals: true };
@@ -520,10 +512,11 @@ function isShsmoSearchPayload(value: unknown): value is ShsmoSearchPayload {
 }
 
 async function runShsmo(rest: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, SHSMO_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderShsmoHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, SHSMO_SPEC, renderShsmoHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const listCollections = getBooleanOption(parsed, 'listCollections');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -712,10 +705,11 @@ function runResourceGuide(
   ctx: RecordCommandContext
 ): RecordCommandOutcome {
   const spec = topic === 'soldiers' ? SOLDIERS_SPEC : LAND_SPEC;
-  const parsed = parseCommandArgs(rest, spec);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderResourceGuideHelp(topic)) };
+  const argResult = parseCommandArgsOrHelp(rest, spec, () => renderResourceGuideHelp(topic), ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const posQuery = parsed.positionals
     .map((p) => p.trim())

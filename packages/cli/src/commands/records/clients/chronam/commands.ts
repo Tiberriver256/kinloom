@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { atomicWriteFileSync } from '../../runtime/cache.js';
 import { atomicCopyFileSync, isPlainRecord } from '../../runtime/primitives.js';
 import {
@@ -49,10 +54,11 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_PARSE_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'termsOpt'));
   const dates = resolveDates(
@@ -122,10 +128,11 @@ export async function runGetPage(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PAGE_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPageHelp(cmdName)) };
+  const argResult = parseCommandArgsOrHelp(argv, PAGE_PARSE_SPEC, () => renderPageHelp(cmdName), ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   let resourceUrl = parsed.positionals[0];
   const lccn = getStringOption(parsed, 'lccn');
@@ -189,10 +196,11 @@ export async function runDownload(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDownloadHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DOWNLOAD_PARSE_SPEC, renderDownloadHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   let resourceUrl = parsed.positionals[0];
   const lccn = getStringOption(parsed, 'lccn');
@@ -329,10 +337,11 @@ export async function runDownload(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_PARSE_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveQuery(parsed.positionals, getStringOption(parsed, 'termsOpt'));
   const dates = resolveDates(

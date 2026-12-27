@@ -3,11 +3,10 @@ import path from 'node:path';
 import * as cheerio from 'cheerio';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import {
   atomicWriteFileSync,
@@ -357,25 +356,25 @@ export async function runAstia(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ASTIA_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives astia <folder-id-or-url> [options]',
-          summary: 'List National Archives of Finland (Astia) folder scans and download cached scan images.',
-          options: ASTIA_OPTIONS,
-          notes: [
-            'Examples:',
-            '  kinloom fi-archives astia 1299923671 --list --json',
-            '  kinloom fi-archives astia 1299923671 --pages 1-3 --out-dir ./astia-scans --json',
-          ],
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ASTIA_SPEC,
+    {
+      usage: 'kinloom fi-archives astia <folder-id-or-url> [options]',
+      summary: 'List National Archives of Finland (Astia) folder scans and download cached scan images.',
+      options: ASTIA_OPTIONS,
+      notes: [
+        'Examples:',
+        '  kinloom fi-archives astia 1299923671 --list --json',
+        '  kinloom fi-archives astia 1299923671 --pages 1-3 --out-dir ./astia-scans --json',
+      ],
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const ref = parsed.positionals[0] as string;
   const { folderId, manifestUrl } = parseAstiaFolderRef(ref);

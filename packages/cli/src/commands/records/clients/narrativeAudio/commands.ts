@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getBooleanOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import { getBooleanOption, getStringOption, parseCommandArgsOrHelp } from '../../runtime/args.js';
 import { resolveUserPathFromContext } from '../../runtime/primitives.js';
 import {
   emitStdout,
@@ -39,10 +39,11 @@ import {
 } from './ttsConfig.js';
 
 export function runList(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, LIST_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderListHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, LIST_PARSE_SPEC, renderListHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const yamlPath = requireExistingFile(parsed.positionals[0] ?? '', 'narratives YAML', ctx);
   const kind = getStringOption(parsed, 'kind') ?? 'biography';
@@ -63,10 +64,11 @@ export function runList(argv: readonly string[], ctx: RecordCommandContext): Rec
 }
 
 export function runExtract(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, EXTRACT_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderExtractHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, EXTRACT_PARSE_SPEC, renderExtractHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const yamlPath = requireExistingFile(parsed.positionals[0] ?? '', 'narratives YAML', ctx);
   const narrativeId = parsed.positionals[1];
@@ -79,10 +81,11 @@ export function runExtract(argv: readonly string[], ctx: RecordCommandContext): 
 }
 
 export function runCheck(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, CHECK_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCheckHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CHECK_PARSE_SPEC, renderCheckHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const scriptArg = parsed.positionals[0] ?? '';
   const scriptPath = requireExistingFile(scriptArg, 'script file', ctx);
@@ -108,10 +111,11 @@ export async function runSynth(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SYNTH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSynthHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SYNTH_PARSE_SPEC, renderSynthHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const scriptPath = requireExistingFile(parsed.positionals[0] ?? '', 'script file', ctx);
   const namesArg = getStringOption(parsed, 'names');
@@ -192,10 +196,11 @@ export async function runTranscribe(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, TRANSCRIBE_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderTranscribeHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, TRANSCRIBE_PARSE_SPEC, renderTranscribeHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const audioPath = requireExistingFile(parsed.positionals[0] ?? '', 'audio file', ctx);
   const model = getStringOption(parsed, 'model') ?? DEFAULT_TEXT_MODEL;
