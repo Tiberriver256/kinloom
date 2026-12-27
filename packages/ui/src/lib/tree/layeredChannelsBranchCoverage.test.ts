@@ -1,4 +1,6 @@
+import type { KinshipEdge, Person } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
+import { buildArchivalTreeModel, computeArchivalDiagramLayout } from '../archivalTreeModel.js';
 import {
   applyOrientedCouplesAndPolish,
   buildLayeredGraphWithDummyChannels,
@@ -1140,7 +1142,7 @@ describe('layeredChannels behavioral branch coverage', () => {
     expect(resFallback.graph.layers[1]).toHaveLength(2);
   });
 
-  it('filters crossing-free nodes, preserves full-layer sifting up to 80 items, and uses bounded-window sifting above 80', () => {
+  it('filters crossing-free nodes, preserves full-layer sifting up to 24 items, and uses barycenter-anchored bounded-window sifting above 24', () => {
     const makeEdge = (
       sourceId: string,
       targetId: string,
@@ -1210,18 +1212,33 @@ describe('layeredChannels behavioral branch coverage', () => {
       };
     };
 
-    // 1. Small and medium layers (k = 24, 25, 40, 60, 80): use full-layer sifting (eager <= 24,
-    //    lazy symmetric rows 25..80), preserving full-layer search and span tie-breaking while
-    //    skipping crossing-free nodes.
-    for (const k of [24, 25, 40, 60, 80]) {
+    // 1. Small layers (k = 24): use eager full-layer sifting while skipping crossing-free nodes.
+    const g24 = buildMixedWidthGraph(24);
+    const res24 = minimizeLayeredCrossingsWithStats(g24);
+    const res24Repeat = minimizeLayeredCrossings(g24);
+    expect(res24.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
+      res24Repeat.layers.map((l) => l.map((i) => i.id))
+    );
+    expect(res24.stats.siftFullMatrixCalls).toBeGreaterThan(0);
+    expect(res24.stats.siftBoundedWindowCalls).toBe(0);
+    expect(res24.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
+    expect(countGraphCrossingsRef(res24.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(g24));
+    const top24Ids = res24.graph.layers[0]!.map((i) => i.id);
+    for (let i = 3; i < 23; i += 1) {
+      expect(top24Ids.indexOf(`t24_${i}`)).toBeLessThan(top24Ids.indexOf(`t24_${i + 1}`));
+    }
+
+    // 2. Medium and wide layers (k = 25, 40, 60, 80, 84 > 24): use barycenter-anchored
+    //    bounded-window sifting, never allocating or populating the full quadratic delta matrix.
+    for (const k of [25, 40, 60, 80, 84]) {
       const gk = buildMixedWidthGraph(k);
       const resK = minimizeLayeredCrossingsWithStats(gk);
       const resKRepeat = minimizeLayeredCrossings(gk);
       expect(resK.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
         resKRepeat.layers.map((l) => l.map((i) => i.id))
       );
-      expect(resK.stats.siftFullMatrixCalls).toBeGreaterThan(0);
-      expect(resK.stats.siftBoundedWindowCalls).toBe(0);
+      expect(resK.stats.siftBoundedWindowCalls).toBeGreaterThan(0);
+      expect(resK.stats.siftFullMatrixCalls).toBe(0);
       expect(resK.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
       expect(countGraphCrossingsRef(resK.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(gk));
       // Crossing-free tail nodes must remain ordered without unnecessary sifting moves.
@@ -1229,22 +1246,6 @@ describe('layeredChannels behavioral branch coverage', () => {
       for (let i = 3; i < k - 1; i += 1) {
         expect(topIds.indexOf(`t${k}_${i}`)).toBeLessThan(topIds.indexOf(`t${k}_${i + 1}`));
       }
-    }
-
-    // 2. Wide layers (k = 84 > 80): use bounded-window sifting, never full quadratic matrix.
-    const g84 = buildMixedWidthGraph(84);
-    const res84 = minimizeLayeredCrossingsWithStats(g84);
-    const res84Repeat = minimizeLayeredCrossings(g84);
-    expect(res84.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
-      res84Repeat.layers.map((l) => l.map((i) => i.id))
-    );
-    expect(res84.stats.siftBoundedWindowCalls).toBeGreaterThan(0);
-    expect(res84.stats.siftFullMatrixCalls).toBe(0);
-    expect(res84.stats.siftNodesSkippedCrossingFree).toBeGreaterThan(0);
-    expect(countGraphCrossingsRef(res84.graph)).toBeLessThanOrEqual(countGraphCrossingsRef(g84));
-    const top84Ids = res84.graph.layers[0]!.map((i) => i.id);
-    for (let i = 3; i < 83; i += 1) {
-      expect(top84Ids.indexOf(`t84_${i}`)).toBeLessThan(top84Ids.indexOf(`t84_${i + 1}`));
     }
 
     // 3. Mid-pass crossing introduction counterexample:
@@ -1294,7 +1295,7 @@ describe('layeredChannels behavioral branch coverage', () => {
 
     // 4. Long-range (>8-slot) relocation parity on a 40-wide layer (25..80 range):
     //    node at slot 0 connects to bottom slot 39 while slots 1..38 are monotonic.
-    //    Full-layer sifting up to width 80 resolves all crossings to 0.
+    //    Barycenter-anchored bounded-window sifting resolves all crossings to 0 without full-matrix work.
     const longTop = Array.from({ length: 40 }, (_, i) => makeDummyLayerItem(`lt_${i}`, 0));
     const longBot = Array.from({ length: 40 }, (_, i) => makeDummyLayerItem(`lb_${i}`, 1));
     const longEdges = [
@@ -1308,7 +1309,193 @@ describe('layeredChannels behavioral branch coverage', () => {
       dummyChainsByEdgeKey: new Map(),
       portsByUnitId: new Map(),
     });
+    expect(longRes.stats.siftFullMatrixCalls).toBe(0);
     expect(countGraphCrossingsRef(longRes.graph)).toBe(0);
+  });
+
+  it('uses winner-only restart sifting and bounded-window sifting on 300- and 600-person synthetic archives with deterministic crossing parity', () => {
+    const branches = ['alder', 'mercer', 'bramwell', 'vance', 'hale', 'linden'] as const;
+    const padNum = (n: number, w: number) => String(n).padStart(w, '0');
+    const buildSyntheticArchive = (perGen: number): { people: Person[]; kinship: KinshipEdge[] } => {
+      const people: Person[] = [];
+      const kinship: KinshipEdge[] = [];
+      const genBuckets: Person[][] = Array.from({ length: 10 }, () => []);
+      let counter = 0;
+      for (let gen = 0; gen < 10; gen += 1) {
+        const baseBirthYear = 1735 + gen * 25;
+        for (let idx = 0; idx < perGen; idx += 1) {
+          counter += 1;
+          const id = `per_bench_${padNum(counter, 4)}`;
+          const branch = branches[idx % branches.length]!;
+          const birthYear = baseBirthYear + (idx % 9);
+          const isLiving = gen === 9;
+          const person: Person = {
+            id,
+            slug: `person-${counter}`,
+            full_name: `Person ${counter} ${branch}`,
+            given_name: `Person ${counter}`,
+            surname: branch,
+            alt_names: [],
+            sex: idx % 2 === 0 ? 'M' : 'F',
+            is_living: isLiving,
+            lineage_group:
+              gen === 8 && idx === 0
+                ? 'pivot_ancestor'
+                : idx < 12
+                  ? 'direct_ancestor'
+                  : idx % 4 === 0
+                    ? 'spouse_in_law'
+                    : 'collateral',
+            branch,
+            birth_edtf: String(birthYear),
+            death_edtf: isLiving ? '' : String(birthYear + 65),
+            birth_year: birthYear,
+            death_year: isLiving
+              ? null
+              : gen > 0 && idx >= Math.floor(perGen * 0.4) * 2
+                ? birthYear + 5
+                : birthYear + 65,
+            event_count: 0,
+            primary_place_id: null,
+            portrait_url: null,
+            has_primary_source: true,
+          };
+          people.push(person);
+          genBuckets[gen]!.push(person);
+        }
+      }
+      const pairs = Math.floor(perGen * 0.4);
+      for (let gen = 0; gen < 10; gen += 1) {
+        const members = genBuckets[gen]!;
+        for (let pair = 0; pair < pairs; pair += 1) {
+          const a = members[pair * 2];
+          const b = members[pair * 2 + 1];
+          if (a && b) {
+            kinship.push({
+              from: a.id,
+              to: b.id,
+              relation: 'spouse',
+              family_xref: `@F_${gen}_${pair}@`,
+            });
+          }
+        }
+        if (gen > 0) {
+          const prev = genBuckets[gen - 1]!;
+          for (let idx = 0; idx < members.length; idx += 1) {
+            const child = members[idx]!;
+            const coupleIdx = idx % pairs;
+            const father = prev[coupleIdx * 2];
+            const mother = prev[coupleIdx * 2 + 1];
+            if (father) {
+              kinship.push({
+                from: father.id,
+                to: child.id,
+                relation: 'parent',
+                family_xref: `@F_${gen - 1}_${coupleIdx}@`,
+              });
+            }
+            if (mother && idx % 6 !== 5) {
+              kinship.push({
+                from: mother.id,
+                to: child.id,
+                relation: 'parent',
+                family_xref: `@F_${gen - 1}_${coupleIdx}@`,
+              });
+            }
+          }
+        }
+      }
+      return { people, kinship };
+    };
+
+    const countGraphCrossingsRef = (graph: LayeredGraph): number => {
+      const posById = new Map<string, number>();
+      for (const layer of graph.layers) {
+        for (let r = 0; r < layer.length; r += 1) {
+          posById.set(layer[r]!.id, r);
+        }
+      }
+      let total = 0;
+      for (let l = 0; l < graph.layers.length - 1; l += 1) {
+        const bandEdges = graph.edges.filter((e) => e.sourceLayer === l && e.targetLayer === l + 1);
+        for (let i = 0; i < bandEdges.length; i += 1) {
+          const ea = bandEdges[i]!;
+          const sa = (posById.get(ea.sourceId) ?? 0) + ea.sourcePortNorm;
+          const ta = (posById.get(ea.targetId) ?? 0) + ea.targetPortNorm;
+          for (let j = i + 1; j < bandEdges.length; j += 1) {
+            const eb = bandEdges[j]!;
+            const sb = (posById.get(eb.sourceId) ?? 0) + eb.sourcePortNorm;
+            const tb = (posById.get(eb.targetId) ?? 0) + eb.targetPortNorm;
+            if ((sa < sb - 1e-6 && ta > tb + 1e-6) || (sb < sa - 1e-6 && tb > ta + 1e-6)) {
+              total += 1;
+            }
+          }
+        }
+      }
+      return total;
+    };
+
+    const footprint = (_m: ArchivalTreeModel, unit: TreeFamilyUnit) => ({
+      width: unit.orderedMemberIds.length * 196,
+      memberOffsetX: 0,
+    });
+
+    // 1. 300-person archive (132 items, <= 200 so forward + reverse sift on winner only: <= 20 calls).
+    const arch300 = buildSyntheticArchive(30);
+    const model300 = buildArchivalTreeModel({
+      people: arch300.people,
+      kinship: arch300.kinship,
+      branchFilter: 'all',
+      mode: 'full',
+      expandedUnionIds: new Set(),
+    });
+    const raw300 = buildLayeredGraphWithDummyChannels(model300, footprint);
+    const res300 = minimizeLayeredCrossingsWithStats(raw300);
+    expect(res300.stats.siftFullMatrixCalls + res300.stats.siftBoundedWindowCalls).toBeLessThanOrEqual(
+      raw300.layers.length * 2
+    );
+    expect(res300.stats.siftBoundedWindowCalls).toBe(0);
+
+    // 2. 600-person archive (264 items, > 200 so forward sift on winner only: <= 10 calls;
+    //    layers of width 36 use bounded-window sifting, layers of width 24 use eager full-matrix).
+    const arch600 = buildSyntheticArchive(60);
+    const model600 = buildArchivalTreeModel({
+      people: arch600.people,
+      kinship: arch600.kinship,
+      branchFilter: 'all',
+      mode: 'full',
+      expandedUnionIds: new Set(),
+    });
+    const raw600 = buildLayeredGraphWithDummyChannels(model600, footprint);
+    const res600A = minimizeLayeredCrossingsWithStats(raw600);
+    const res600B = minimizeLayeredCrossings(raw600);
+    expect(res600A.graph.layers.map((l) => l.map((i) => i.id))).toEqual(
+      res600B.layers.map((l) => l.map((i) => i.id))
+    );
+    const wideLayerCount = raw600.layers.filter((l) => l.length > 24).length;
+    expect(wideLayerCount).toBeGreaterThan(0);
+    expect(res600A.stats.siftBoundedWindowCalls).toBe(wideLayerCount);
+    expect(res600A.stats.siftFullMatrixCalls).toBeLessThanOrEqual(raw600.layers.length - wideLayerCount);
+    expect(countGraphCrossingsRef(res600A.graph)).toBeLessThanOrEqual(1123);
+
+    const oriented600 = orientCouplesTowardParents(model600, res600A.graph);
+    const polished600 =
+      oriented600.flippedCount > 0
+        ? applyOrientedCouplesAndPolish(
+            oriented600.model,
+            res600A.graph,
+            oriented600.flippedUnitIds,
+            footprint
+          )
+        : res600A.graph;
+    expect(countGraphCrossingsRef(polished600)).toBeLessThanOrEqual(1060);
+
+    // 3. Exact determinism across repeated computeArchivalDiagramLayout runs.
+    const layoutA = computeArchivalDiagramLayout(model600);
+    const layoutB = computeArchivalDiagramLayout(model600);
+    expect(layoutA.nodes.map((n) => [n.person.id, n.x, n.y])).toEqual(
+      layoutB.nodes.map((n) => [n.person.id, n.x, n.y])
+    );
   });
 
   it('polishes only affected layers locally across boundary layers, empty neighbors, and small vs large graphs', () => {
