@@ -1,7 +1,7 @@
 {
   "name": "@kinloom/docs",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.6.1",
   "type": "module",
   "license": "MIT",
   "description": "Calm, Apple Support-style end-user documentation guide and printable PDF manuals for Kinloom.",
@@ -16,7 +16,7 @@
     "verify:search": "node scripts/verify-search-ranking.mjs"
   },
   "dependencies": {
-    "@kinloom/tokens": "1.6.0",
+    "@kinloom/tokens": "1.6.1",
     "@orama/orama": "^3.1.18",
     "@react-router/node": "^7.18.7",
     "fumadocs-core": "^17.0.2",
