@@ -56,6 +56,8 @@ const COPY_OBJECT_KEYS = new Set([
   'summaryLines',
   'shortLabel',
   'sources',
+  'detail',
+  'steps',
 ]);
 
 const NON_COPY_PROP_KEYS = new Set([
@@ -213,6 +215,16 @@ export const UI_ONLY_PROSE_RULES = [
       /\b(server-hosted|static\s+sites?|static\s+archives?(?:\s+exports?)?|no\s+server\s+requests?)\b/gi,
     formatMessage: (match) =>
       `Avoid hosting jargon '${match[0]}' in reader-facing UI copy; describe archive capabilities in plain language.`,
+  },
+  {
+    rule: 'kinloom/ui-input-neutral-ui',
+    severity: 'warning',
+    pattern:
+      /(?<!double-)\b(one(?:-|\s+)click|single\s+click|click(?!\s+(?:on|to|here)\b)|tap(?!\s+(?:on|to)\b))\b/gi,
+    formatMessage: (match) =>
+      /^(?:one(?:-|\s+)click|single\s+click)$/i.test(match[0])
+        ? `Use input-neutral phrasing ('in one step' or 'single-step') instead of '${match[0]}' in reader-facing UI copy.`
+        : `Use input-neutral verb 'select' (or 'open') instead of '${match[0]}' in reader-facing UI copy.`,
   },
 ];
 

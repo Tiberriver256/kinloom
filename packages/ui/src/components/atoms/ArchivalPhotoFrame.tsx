@@ -53,7 +53,7 @@ export const ArchivalPhotoFrame: React.FC<{ caption: string; photoUrl?: string |
         ) : (
           <>
             <span className={cx(atomStyles, 'wireframe-photo-label')}>
-              Archival Photograph Needed · Click for Details
+              Archival Photograph Needed · Select for Details
             </span>
             <span className={cx(atomStyles, 'wireframe-photo-caption')}>{caption}</span>
           </>

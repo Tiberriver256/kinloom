@@ -1289,8 +1289,8 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       await act(async () => {
         findButtonByText(mobileMount.container, 'Next step')?.click();
       });
-      expect(mobileMount.container.textContent).toContain('Tap the Search button in the top bar');
-      expect(mobileMount.container.textContent).toContain('Tap Close');
+      expect(mobileMount.container.textContent).toContain('Select the Search button in the top bar');
+      expect(mobileMount.container.textContent).toContain('Select Close');
       expect(mobileMount.container.textContent).not.toContain('Cmd/Ctrl+K');
       // Chapter 3 on < 640px mobile references Options
       await act(async () => {

@@ -98,7 +98,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         targetRouteLabel: 'Open Evidence & Sources',
         highlights: [
           'Switch between Text, Side-by-Side, and Original Scan modes.',
-          'Copy formatted archival citations with a single click.',
+          'Copy formatted archival citations in one step.',
           'Open Photos & Documents to browse portraits, headstones, and record scans.',
         ],
       },
@@ -172,7 +172,7 @@ const RAW_CORE_TUTORIAL_CHAPTERS: readonly KinloomTutorialChapter[] = [
         targetRouteLabel: 'Open Migration Map',
         highlights: [
           'Toggle between By person and Chronological route playback.',
-          'Click any mapped town to open its Place Profile and who passed through.',
+          'Select any mapped town to open its Place Profile and who passed through.',
         ],
       },
       {
@@ -367,13 +367,13 @@ export function resolveCoreTutorialStepForViewport(
     return {
       ...step,
       instructions:
-        'Tap the Search button in the top bar to search people, places, dated events, and archival source pages.',
+        'Select the Search button in the top bar to search people, places, dated events, and archival source pages.',
       transcript:
-        'Tap the Search button in the top bar anywhere in the archive to open Global Search. Enter a surname, town, year, or source phrase to open the matching Person Profile or record page, then tap Close when you are done.',
+        'Select the Search button in the top bar anywhere in the archive to open Global Search. Enter a surname, town, year, or source phrase to open the matching Person Profile or record page, then select Close when you are done.',
       highlights: [
         'Matches alternate spellings and maiden names automatically.',
         'Searches both structured records and full-text source pages.',
-        'Tap Close at any time to leave Global Search and return to the page.',
+        'Select Close at any time to leave Global Search and return to the page.',
       ],
     };
   }
