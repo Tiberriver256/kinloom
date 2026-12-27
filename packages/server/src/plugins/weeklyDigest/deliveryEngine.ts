@@ -20,6 +20,7 @@ export type DigestDeliveryProvider = 'cloudflare_email' | 'resend';
 export const LEASE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const RUN_RESUME_DEADLINE_MS = 48 * 60 * 60 * 1000; // 48 hours
 export const CLOUDFLARE_CHUNK_LIMIT = 10;
+export const CLOUDFLARE_SEND_CONCURRENCY = 4;
 export const MAX_DELIVERY_ATTEMPTS = 3;
 const RETRY_BACKOFF_MS = [15 * 60 * 1000, 60 * 60 * 1000, 4 * 60 * 60 * 1000] as const;
 
@@ -55,6 +56,7 @@ export interface ProcessRunChunkOptions {
   readonly sleepImpl?: (ms: number) => Promise<void>;
   readonly wallClockBudgetMs?: number;
   readonly nowMsImpl?: () => number;
+  readonly cloudflareSendConcurrency?: number;
 }
 
 export interface ProcessRunChunkResult {
@@ -327,78 +329,115 @@ export async function processDigestRunChunk(options: ProcessRunChunkOptions): Pr
         suppressions,
       });
     } else {
-      // cloudflare_email: 1 recipient at a time, guarded by wall-clock budget
+      // cloudflare_email: bounded concurrency, guarded by wall-clock budget
       const sentOutcomes: DeliverySentOutcome[] = [];
       const failedOutcomes: DeliveryFailedOutcome[] = [];
-      try {
-        for (const row of claimed) {
-          if ((options.nowMsImpl ?? Date.now)() - startWallMs >= wallBudgetMs) {
-            failedOutcomes.push({
-              email: row.email,
-              permanent: false,
-              errorCode: 'WALL_CLOCK_BUDGET',
-              errorMessage: 'Deferred to next tick due to wall-clock budget',
-              nextRetryAt: nowIso,
-            });
-            continue;
+      const rawConcurrency = options.cloudflareSendConcurrency ?? CLOUDFLARE_SEND_CONCURRENCY;
+      const maxConcurrency = Math.max(
+        1,
+        Math.min(
+          CLOUDFLARE_CHUNK_LIMIT,
+          Number.isFinite(rawConcurrency) ? Math.floor(rawConcurrency) : CLOUDFLARE_SEND_CONCURRENCY
+        )
+      );
+      const workerCount = Math.min(maxConcurrency, claimed.length);
+      let nextIndex = 0;
+      let aborted = false;
+
+      const sendSingleRecipient = async (row: (typeof claimed)[number]): Promise<void> => {
+        if ((options.nowMsImpl ?? Date.now)() - startWallMs >= wallBudgetMs) {
+          failedOutcomes.push({
+            email: row.email,
+            permanent: false,
+            errorCode: 'WALL_CLOCK_BUDGET',
+            errorMessage: 'Deferred to next tick due to wall-clock budget',
+            nextRetryAt: nowIso,
+          });
+          return;
+        }
+        const sub = subscriberMeta.get(row.email);
+        const nonce = sub?.subscription_nonce ?? 1;
+        const token = await signDigestToken(
+          {
+            purpose: 'unsub',
+            canonicalOrigin: options.siteOrigin,
+            email: row.email,
+            subscriptionNonce: nonce,
+            issuedAtUnix: nowUnixSeconds,
+          },
+          options.hmacSecret
+        );
+        const unsubUrl = `${normalizedSiteOrigin}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
+        try {
+          if (!options.emailSender?.sendEmail) {
+            throw new Error('EmailSender.sendEmail is not configured');
           }
-          const sub = subscriberMeta.get(row.email);
-          const nonce = sub?.subscription_nonce ?? 1;
-          const token = await signDigestToken(
-            {
-              purpose: 'unsub',
-              canonicalOrigin: options.siteOrigin,
-              email: row.email,
-              subscriptionNonce: nonce,
-              issuedAtUnix: nowUnixSeconds,
+          const personalized = applyRecipientSalutation({
+            html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+            text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
+            displayName: sub?.display_name,
+          });
+          const res = await options.emailSender.sendEmail({
+            to: row.email,
+            from: options.fromEmail,
+            fromName: options.fromName,
+            ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
+            subject: snapshot.subject,
+            html: personalized.html,
+            text: personalized.text,
+            headers: {
+              'List-Unsubscribe': `<${unsubUrl}>`,
+              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
             },
-            options.hmacSecret
-          );
-          const unsubUrl = `${normalizedSiteOrigin}/api/plugins/weekly-digest/unsubscribe?token=${encodeURIComponent(token)}`;
+          });
+          sentOutcomes.push({
+            email: row.email,
+            messageId: res.messageId ?? null,
+            nowIso,
+          });
+        } catch (err) {
+          const msg = sanitizeDigestError(err);
+          const permanent =
+            /E_RECIPIENT_|not configured/i.test(msg) || row.attempt_count >= MAX_DELIVERY_ATTEMPTS;
+          const backoffMs =
+            RETRY_BACKOFF_MS[Math.min(row.attempt_count - 1, RETRY_BACKOFF_MS.length - 1)] ??
+            RETRY_BACKOFF_MS[2];
+          failedOutcomes.push({
+            email: row.email,
+            permanent,
+            errorCode: 'CLOUDFLARE_EMAIL_ERROR',
+            errorMessage: msg,
+            nextRetryAt: permanent ? null : new Date(nowMs + backoffMs).toISOString(),
+          });
+        }
+      };
+
+      const runWorker = async (): Promise<void> => {
+        while (!aborted) {
+          const idx = nextIndex;
+          if (idx >= claimed.length) {
+            return;
+          }
+          nextIndex += 1;
+          const row = claimed[idx];
+          if (!row) continue;
           try {
-            if (!options.emailSender?.sendEmail) {
-              throw new Error('EmailSender.sendEmail is not configured');
-            }
-            const personalized = applyRecipientSalutation({
-              html: snapshot.htmlTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-              text: snapshot.textTemplate.replaceAll('{{UNSUBSCRIBE_URL}}', unsubUrl),
-              displayName: sub?.display_name,
-            });
-            const res = await options.emailSender.sendEmail({
-              to: row.email,
-              from: options.fromEmail,
-              fromName: options.fromName,
-              ...(options.replyToEmail ? { replyTo: options.replyToEmail } : {}),
-              subject: snapshot.subject,
-              html: personalized.html,
-              text: personalized.text,
-              headers: {
-                'List-Unsubscribe': `<${unsubUrl}>`,
-                'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-              },
-            });
-            sentOutcomes.push({
-              email: row.email,
-              messageId: res.messageId ?? null,
-              nowIso,
-            });
+            await sendSingleRecipient(row);
           } catch (err) {
-            const msg = sanitizeDigestError(err);
-            const permanent =
-              /E_RECIPIENT_|not configured/i.test(msg) || row.attempt_count >= MAX_DELIVERY_ATTEMPTS;
-            const backoffMs =
-              RETRY_BACKOFF_MS[Math.min(row.attempt_count - 1, RETRY_BACKOFF_MS.length - 1)] ??
-              RETRY_BACKOFF_MS[2];
-            failedOutcomes.push({
-              email: row.email,
-              permanent,
-              errorCode: 'CLOUDFLARE_EMAIL_ERROR',
-              errorMessage: msg,
-              nextRetryAt: permanent ? null : new Date(nowMs + backoffMs).toISOString(),
-            });
+            aborted = true;
+            throw err;
           }
         }
+      };
+
+      const activeWorkers: Array<Promise<void>> = [];
+      try {
+        for (let i = 0; i < workerCount; i += 1) {
+          activeWorkers.push(runWorker());
+        }
+        await Promise.all(activeWorkers);
       } finally {
+        await Promise.allSettled(activeWorkers);
         if (sentOutcomes.length > 0 || failedOutcomes.length > 0) {
           await options.store.recordChunkOutcomes({
             runId: options.run.run_id,
