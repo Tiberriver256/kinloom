@@ -5,7 +5,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 14px 18px;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-md);
   border: var(--border-width-thin, 1px) solid var(--border-decorative);
   background: var(--surface-linen);
 }

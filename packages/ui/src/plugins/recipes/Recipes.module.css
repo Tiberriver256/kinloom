@@ -1980,7 +1980,7 @@
   max-height: calc(100dvh - 32px);
   background: var(--surface-card);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
   overflow: hidden;
   color: var(--text-primary);
@@ -1998,7 +1998,7 @@
 
 .cookbook-modal-title {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-size: var(--text-xl);
   line-height: 1.25;
   color: var(--text-primary);
@@ -2272,7 +2272,7 @@
 
 .cookbook-folio-title {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-size: var(--text-lg);
   font-style: italic;
   line-height: 1.3;
@@ -2392,12 +2392,12 @@
 }
 
 .cookbook-status-error {
-  color: var(--status-danger);
+  color: var(--diff-del-fg);
   font-weight: 600;
 }
 
 .cookbook-status-ok {
-  color: var(--status-success);
+  color: var(--diff-add-fg);
   font-weight: 600;
 }
 

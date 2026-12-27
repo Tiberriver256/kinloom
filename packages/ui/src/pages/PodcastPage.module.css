@@ -134,7 +134,7 @@
 .podcast-episode-card {
   background: var(--surface-card);
   border: var(--border-width-thin) solid var(--border-decorative);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-md);
   padding: 18px 20px;
   display: flex;
   flex-direction: column;

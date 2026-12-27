@@ -256,7 +256,7 @@
   padding: 14px 18px;
   background: var(--surface-card);
   border: var(--border-width-thin) solid var(--border-decorative);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
   gap: 12px;
