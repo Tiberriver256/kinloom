@@ -299,7 +299,6 @@ const TreeHarness: React.FC<{
     animateFitToViewport,
     centerDiagramOnPoint: vi.fn(),
     centerDiagramOnPerson: vi.fn(() => true),
-    scrollRollToPerson: vi.fn(() => true),
     handleDiagramZoomBy,
     handleDiagramResetZoom,
     getViewportSnapshot: vi.fn(() => ({

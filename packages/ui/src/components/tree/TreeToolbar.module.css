@@ -12,7 +12,6 @@
   z-index: 38;
 }
 
-:global(.tree-page-roll) .tree-toolbar-shell,
 :global(.tree-page-fan) .tree-toolbar-shell {
   position: sticky;
   top: var(--shell-chrome-offset, var(--topbar-height));
@@ -32,7 +31,6 @@
   pointer-events: none;
 }
 
-:global(.tree-page-roll) .tree-toolbar-shell .tree-toolbar,
 :global(.tree-page-fan) .tree-toolbar-shell .tree-toolbar {
   pointer-events: auto;
   max-width: 100%;
@@ -654,7 +652,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :global(.tree-page-roll) .tree-toolbar-shell,
   :global(.tree-page-fan) .tree-toolbar-shell {
     transition: none;
   }
@@ -746,7 +743,6 @@
     padding: 6px 10px;
   }
 
-  :global(.tree-page-roll) .tree-toolbar-shell,
   :global(.tree-page-fan) .tree-toolbar-shell {
     position: sticky;
     top: var(--shell-chrome-offset, var(--topbar-height));
@@ -763,12 +759,10 @@
     transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  :global(.tree-page-roll) .tree-toolbar-shell:global(.is-filters-open),
   :global(.tree-page-fan) .tree-toolbar-shell:global(.is-filters-open) {
     will-change: auto;
   }
 
-  :global(html[data-topbar-hidden="true"]) :global(.tree-page-roll) .tree-toolbar-shell,
   :global(html[data-topbar-hidden="true"]) :global(.tree-page-fan) .tree-toolbar-shell {
     transform: translateY(calc(-1 * var(--topbar-height)));
   }
@@ -904,7 +898,6 @@
 
 @media (max-width: 639px) {
   .tree-toolbar-shell,
-  :global(.tree-page-roll) .tree-toolbar-shell,
   :global(.tree-page-fan) .tree-toolbar-shell {
     padding: 1px 6px;
   }
@@ -1025,9 +1018,6 @@
   :global(.tree-page-diagram) .tree-toolbar-shell:global(.is-filters-open),
   :global(.tree-page-diagram) .tree-toolbar-shell:global(.is-popover-open),
   :global(.tree-page-diagram) .tree-toolbar-shell:focus-within,
-  :global(.tree-page-roll) .tree-toolbar-shell:global(.is-filters-open),
-  :global(.tree-page-roll) .tree-toolbar-shell:global(.is-popover-open),
-  :global(.tree-page-roll) .tree-toolbar-shell:focus-within,
   :global(.tree-page-fan) .tree-toolbar-shell:global(.is-filters-open),
   :global(.tree-page-fan) .tree-toolbar-shell:global(.is-popover-open),
   :global(.tree-page-fan) .tree-toolbar-shell:focus-within {
@@ -1204,7 +1194,6 @@
 
 @media (max-width: 389px) {
   .tree-toolbar-shell,
-  :global(.tree-page-roll) .tree-toolbar-shell,
   :global(.tree-page-fan) .tree-toolbar-shell {
     padding: 1px 4px;
   }
@@ -1224,7 +1213,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :global(.tree-page-roll) .tree-toolbar-shell,
   :global(.tree-page-fan) .tree-toolbar-shell,
   :global(.tree-page-diagram) .tree-toolbar-shell {
     transition: none;

@@ -1384,7 +1384,6 @@ describe('useTreeViewportTransform & useTreeCanvasInteractions branch coverage',
     expect(engineHolder.current?.readContainerOffset(true).width).toBe(1200);
     expect(engineHolder.current?.clampTransform({ zoom: 1, pan: { x: 0, y: 0 } }).zoom).toBe(1);
     expect(engineHolder.current?.computeFitTransform().zoom).toBeGreaterThan(0);
-    expect(engineHolder.current?.scrollRollToPerson('per_henry')).toBe(false);
     expect(engineHolder.current?.centerDiagramOnPerson('missing', false)).toBe(false);
     engineHolder.current?.handleDiagramZoomBy(1.2);
     engineHolder.current?.handleDiagramResetZoom();
@@ -1453,10 +1452,7 @@ describe('useTreeViewportTransform & useTreeCanvasInteractions branch coverage',
       // Reduced motion instant apply
       reducedMotion = true;
       engineHolder.current?.animateFitToViewport();
-      expect(engineHolder.current?.scrollRollToPerson('per_henry')).toBe(true);
-      expect(engineHolder.current?.scrollRollToPerson('unknown')).toBe(false);
       reducedMotion = false;
-      expect(engineHolder.current?.scrollRollToPerson('per_henry')).toBe(true);
     });
 
     // Inertia ticking + wall clamp + decay to stop

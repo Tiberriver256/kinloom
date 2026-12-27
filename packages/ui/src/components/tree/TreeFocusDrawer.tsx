@@ -36,7 +36,7 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
   placesById,
   thumbUrl,
   baseUrl,
-  surface = 'roll',
+  surface = 'diagram',
   focusRequestSeq = 0,
   onSelectPerson,
   onClearFocus,
