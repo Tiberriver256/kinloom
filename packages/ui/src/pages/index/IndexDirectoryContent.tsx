@@ -1,6 +1,6 @@
 import type { Person, Place } from '@kinloom/core';
 import type React from 'react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
@@ -405,6 +405,8 @@ export interface IndexDirectoryContentProps {
   readonly canEdit: boolean;
   readonly canManageSite: boolean;
   readonly onboarding: OnboardingContextValue | null;
+  readonly accordionRef: React.RefObject<HTMLElement | null>;
+  readonly onSyncAllExpanded: () => void;
   readonly onAddPerson: () => void;
   readonly onClearFilters: () => void;
   readonly onExpandSection: (sectionId: string) => void;
@@ -425,18 +427,14 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
   canEdit,
   canManageSite,
   onboarding,
+  accordionRef,
+  onSyncAllExpanded,
   onAddPerson,
   onClearFilters,
   onExpandSection,
 }) {
-  const accordionRef = useRef<HTMLElement | null>(null);
   const prevHasActiveQueryRef = useRef<boolean>(false);
-  const [allExpanded, setAllExpanded] = useState<boolean>(false);
-  const [prevView, setPrevView] = useState<PeopleDirectoryView>(view);
-  if (view !== prevView) {
-    setPrevView(view);
-    setAllExpanded(false);
-  }
+  const syncExpandedFromEffect = useEffectEvent(onSyncAllExpanded);
 
   const groupIdsKey = useMemo(() => {
     const ids: string[] = [];
@@ -449,27 +447,6 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
     return ids.join('|');
   }, [view, model.livingPeople.length, model.sections]);
 
-  const syncAllExpanded = useCallback((): void => {
-    const container = accordionRef.current;
-    if (!container) {
-      return;
-    }
-    const items = container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]');
-    setAllExpanded(items.length > 0 && Array.from(items).every((item) => item.open));
-  }, []);
-
-  const handleToggleAll = useCallback((): void => {
-    const container = accordionRef.current;
-    if (!container) {
-      return;
-    }
-    const nextOpen = !allExpanded;
-    for (const item of container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')) {
-      item.open = nextOpen;
-    }
-    setAllExpanded(nextOpen);
-  }, [allExpanded]);
-
   const handleOpenJumpTarget = useCallback(
     (targetId: string): void => {
       const container = accordionRef.current;
@@ -481,10 +458,10 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
       ).find((item) => item.id === targetId);
       if (target && !target.open) {
         target.open = true;
-        syncAllExpanded();
+        onSyncAllExpanded();
       }
     },
-    [syncAllExpanded]
+    [accordionRef, onSyncAllExpanded]
   );
 
   // Open matching groups automatically while searching; collapse back when the search query clears.
@@ -502,15 +479,15 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
           item.open = true;
         }
       }
-      syncAllExpanded();
+      syncExpandedFromEffect();
     } else if (prevHasActiveQueryRef.current) {
       for (const item of items) {
         item.open = false;
       }
-      syncAllExpanded();
+      syncExpandedFromEffect();
     }
     prevHasActiveQueryRef.current = hasActiveQuery;
-  }, [hasActiveQuery, groupIdsKey, syncAllExpanded]);
+  }, [accordionRef, hasActiveQuery, groupIdsKey]);
 
   // Expand collapsed groups before printing and restore them afterwards.
   useEffect(() => {
@@ -534,7 +511,7 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
         item.open = false;
       }
       openedForPrint.clear();
-      syncAllExpanded();
+      syncExpandedFromEffect();
     };
 
     window.addEventListener('beforeprint', handleBeforePrint);
@@ -543,7 +520,7 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
       window.removeEventListener('beforeprint', handleBeforePrint);
       window.removeEventListener('afterprint', handleAfterPrint);
     };
-  }, [syncAllExpanded]);
+  }, [accordionRef]);
 
   const hasVisibleResults = model.sections.length > 0 || model.livingPeople.length > 0;
 
@@ -583,11 +560,11 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
 
   return (
     <div className={cx(indexStyles, 'index-directory-shell')}>
-      {model.showJumpStrip && (
+      {view === 'az' && model.showJumpStrip && (
         <DirectoryJumpStrip
-          ariaLabel={view === 'generation' ? 'Jump to generation' : 'Jump to surname letter'}
-          compact={view === 'az'}
-          showCounts={view === 'generation'}
+          ariaLabel="Jump to surname letter"
+          compact
+          showCounts={false}
           items={model.jumpItems.map((item) => ({
             id: item.id,
             label: item.label,
@@ -605,19 +582,9 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
         className={cx(indexStyles, 'index-directory-accordion')}
         aria-labelledby="directory-groups-heading"
       >
-        <div className={cx(indexStyles, 'index-directory-toolbar')}>
-          <h2 id="directory-groups-heading" className={cx(indexStyles, 'index-directory-toolbar-label')}>
-            {view === 'generation' ? 'Browse by generation' : 'Browse alphabetically'}
-          </h2>
-          <button
-            type="button"
-            className={cx(indexStyles, 'index-directory-toggle-all')}
-            aria-expanded={allExpanded}
-            onClick={handleToggleAll}
-          >
-            {allExpanded ? 'Collapse all' : 'Expand all'}
-          </button>
-        </div>
+        <h2 id="directory-groups-heading" className="visually-hidden">
+          {view === 'generation' ? 'Browse by generation' : 'Browse alphabetically'}
+        </h2>
 
         <div key={view} className={cx(indexStyles, 'index-directory-groups')}>
           {view === 'generation' && model.livingPeople.length > 0 && (
@@ -626,7 +593,7 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
               placesById={placesById}
               personThumbMap={personThumbMap}
               baseUrl={baseUrl}
-              onToggle={syncAllExpanded}
+              onToggle={onSyncAllExpanded}
             />
           )}
 
@@ -641,7 +608,7 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
               storyHooks={model.storyHooks}
               baseUrl={baseUrl}
               onExpandSection={onExpandSection}
-              onToggle={syncAllExpanded}
+              onToggle={onSyncAllExpanded}
             />
           ))}
         </div>

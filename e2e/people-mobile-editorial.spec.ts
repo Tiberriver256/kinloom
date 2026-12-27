@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 
 test.describe('People landing mobile editorial layout (#89, #90)', () => {
-  test('renders frontispiece Reader guide trigger and above-the-fold ancestors on fresh 390x844 and 360x800 visits with zero pre-dismissal', async ({
+  test('renders uncluttered 2-row frontispiece, zero checklist pill, and above-the-fold generation rows on fresh 390x844 and 360x800 visits', async ({
     browser,
   }) => {
     for (const vp of [
@@ -20,13 +20,12 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
         const storageLen = await page.evaluate(() => window.localStorage.length);
         expect(storageLen, `fresh visitor localStorage at ${vp.name}`).toBe(0);
 
-        const guideTrigger = page.getByTestId('frontispiece-guide-trigger');
-        await expect(guideTrigger).toBeVisible();
-        await expect(guideTrigger).toContainText('Getting Started Checklist');
+        await expect(page.getByTestId('frontispiece-guide-trigger')).toHaveCount(0);
         await expect(page.getByTestId('onboarding-checklist-card')).toHaveCount(0);
+        await expect(page.locator('nav[aria-label="Jump to generation"]')).toHaveCount(0);
 
         const metrics = await page.evaluate(() => {
-          const trigger = document.querySelector('[data-testid="frontispiece-guide-trigger"]');
+          const aboutToggle = document.querySelector('.index-about-toggle');
           const directoryShell = document.querySelector('.index-directory-shell');
           const groups = [...document.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')];
           const firstGroup = groups[0];
@@ -42,7 +41,7 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           const aboutBody = document.querySelector('.index-banner-about');
           return {
             docOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            guideTriggerHeight: trigger ? Math.round(trigger.getBoundingClientRect().height) : 0,
+            aboutToggleHeight: aboutToggle ? Math.round(aboutToggle.getBoundingClientRect().height) : 0,
             directoryShellTop: directoryShell ? Math.round(directoryShell.getBoundingClientRect().top) : 9999,
             firstGroupTop: firstGroup ? Math.round(firstGroup.getBoundingClientRect().top) : 9999,
             visibleGroupsAboveFold,
@@ -58,16 +57,16 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
 
         expect(metrics.docOverflowX, `docOverflowX at ${vp.name}`).toBeLessThanOrEqual(0);
         expect(
-          metrics.guideTriggerHeight,
-          `guideTrigger >= 44px touch height on fresh landing at ${vp.name}`
+          metrics.aboutToggleHeight,
+          `aboutToggle >= 44px touch height on fresh landing at ${vp.name}`
         ).toBeGreaterThanOrEqual(44);
         expect(
           metrics.directoryShellTop,
           `directoryShellTop within compact budget at ${vp.name}`
-        ).toBeLessThanOrEqual(270);
-        expect(metrics.firstGroupTop, `firstGroupTop at ${vp.name}`).toBeLessThan(420);
+        ).toBeLessThanOrEqual(255);
+        expect(metrics.firstGroupTop, `firstGroupTop at ${vp.name}`).toBeLessThanOrEqual(260);
         expect(metrics.visibleGroupsAboveFold, `visibleGroupsAboveFold at ${vp.name}`).toBeGreaterThanOrEqual(
-          3
+          7
         );
         expect(metrics.allStartCollapsed, `groups start collapsed at ${vp.name}`).toBe(true);
         expect(metrics.firstGroupTitle).toMatch(/^Generation\s+[IVXLCDM]+$/);
@@ -124,15 +123,14 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
     }
   });
 
-  test('clears DirectoryJumpStrip edge fades when switching jump modes or widening past overflow (#103)', async ({
+  test('omits jump strip in By Generation view and clears A-Z DirectoryJumpStrip edge fades when widening past overflow (#103)', async ({
     browser,
   }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     try {
       const page = await context.newPage();
       await page.goto('/');
-      const eraNav = page.locator('nav[aria-label="Jump to generation"]');
-      await expect(eraNav).toBeVisible();
+      await expect(page.locator('nav[aria-label="Jump to generation"]')).toHaveCount(0);
 
       const readFadeState = async (selector: string) =>
         page.evaluate(async (sel) => {
@@ -156,27 +154,6 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
           };
         }, selector);
 
-      const eraStart = await readFadeState('nav[aria-label="Jump to generation"]');
-      expect(eraStart).not.toBeNull();
-      expect(eraStart?.scrollWidth).toBeGreaterThan(eraStart?.clientWidth ?? 0);
-      expect(eraStart?.fadeStart).toBe('0px');
-      expect(eraStart?.fadeEnd).not.toBe('0px');
-      expect(eraStart?.animationDuration).toBe('auto, auto');
-
-      await eraNav.evaluate((el) => {
-        el.scrollLeft = 40;
-      });
-      const eraMid = await readFadeState('nav[aria-label="Jump to generation"]');
-      expect(eraMid?.fadeStart).not.toBe('0px');
-      expect(eraMid?.fadeEnd).not.toBe('0px');
-
-      await eraNav.evaluate((el) => {
-        el.scrollLeft = el.scrollWidth - el.clientWidth;
-      });
-      const eraEnd = await readFadeState('nav[aria-label="Jump to generation"]');
-      expect(eraEnd?.fadeStart).not.toBe('0px');
-      expect(eraEnd?.fadeEnd).toBe('0px');
-
       await page.getByRole('button', { name: 'A-Z' }).click();
       const azNav = page.locator('nav[aria-label="Jump to surname letter"]');
       await expect(azNav).toBeVisible();
@@ -186,13 +163,14 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
       const azOverflows = (azState?.scrollWidth ?? 0) > (azState?.clientWidth ?? 0);
       if (azOverflows) {
         expect(azState?.fadeEnd).not.toBe('0px');
+        expect(azState?.animationDuration).toBe('auto, auto');
         await azNav.evaluate((el) => {
           el.scrollLeft = 40;
         });
         const azScrolled = await readFadeState('nav[aria-label="Jump to surname letter"]');
         expect(azScrolled?.fadeStart).not.toBe('0px');
 
-        await page.setViewportSize({ width: 640, height: 844 });
+        await page.setViewportSize({ width: 1280, height: 800 });
         await expect
           .poll(async () => readFadeState('nav[aria-label="Jump to surname letter"]'))
           .toMatchObject({ fadeStart: '0px', fadeEnd: '0px' });
@@ -204,33 +182,14 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
       }
 
       await page.getByRole('button', { name: 'By Generation' }).click();
-      await expect(eraNav).toBeVisible();
-      await eraNav.evaluate((el) => {
-        el.scrollLeft = 40;
-      });
-      const eraScrolledAgain = await readFadeState('nav[aria-label="Jump to generation"]');
-      expect(eraScrolledAgain?.fadeStart).not.toBe('0px');
-
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await expect
-        .poll(async () => readFadeState('nav[aria-label="Jump to generation"]'))
-        .toMatchObject({ fadeStart: '0px', fadeEnd: '0px' });
-      const desktopState = await readFadeState('nav[aria-label="Jump to generation"]');
-      expect(desktopState?.scrollWidth).toBeLessThanOrEqual(desktopState?.clientWidth ?? 0);
-
-      await page.setViewportSize({ width: 390, height: 844 });
-      await expect
-        .poll(async () => {
-          const state = await readFadeState('nav[aria-label="Jump to generation"]');
-          return state ? { fadeStart: state.fadeStart, hasEndFade: state.fadeEnd !== '0px' } : null;
-        })
-        .toEqual({ fadeStart: '0px', hasEndFade: true });
+      await expect(page.locator('nav[aria-label="Jump to generation"]')).toHaveCount(0);
+      await expect(page.locator('nav[aria-label="Jump to surname letter"]')).toHaveCount(0);
     } finally {
       await context.close();
     }
   });
 
-  test('keeps zero horizontal overflow and flush jump strip bleed across mobile widths in By Generation and A-Z views', async ({
+  test('keeps zero horizontal overflow across mobile widths in By Generation and flush jump strip bleed in A-Z view', async ({
     browser,
   }) => {
     const viewports = [
@@ -263,14 +222,12 @@ test.describe('People landing mobile editorial layout (#89, #90)', () => {
       try {
         const page = await context.newPage();
         await page.goto('/');
-        await page.waitForSelector('nav[aria-label="Jump to generation"]', { state: 'visible' });
+        await page.waitForSelector('details[data-directory-group]', { state: 'visible' });
+        await expect(page.locator('nav[aria-label="Jump to generation"]')).toHaveCount(0);
 
         const genMetrics = await measureOverflowAndBleed(page);
         expect(genMetrics.overflowX, `By Generation overflow at ${vp.name}`).toBe(0);
-        expect(genMetrics.jumpLeft, `By Generation jump strip left at ${vp.name}`).toBe(0);
-        expect(genMetrics.jumpRight, `By Generation jump strip right at ${vp.name}`).toBe(
-          genMetrics.clientWidth
-        );
+        expect(genMetrics.jumpLeft, `By Generation omits jump strip at ${vp.name}`).toBeNull();
 
         await page.getByRole('button', { name: 'A-Z' }).click();
         await page.waitForSelector('nav[aria-label="Jump to surname letter"]', { state: 'visible' });

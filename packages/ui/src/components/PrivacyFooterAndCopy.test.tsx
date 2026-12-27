@@ -500,6 +500,8 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           canEdit={false}
           canManageSite={false}
           onboarding={null}
+          accordionRef={{ current: null }}
+          onSyncAllExpanded={() => {}}
           onAddPerson={() => {}}
           onClearFilters={() => {}}
           onExpandSection={() => {}}
@@ -528,6 +530,8 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           canEdit={true}
           canManageSite={true}
           onboarding={null}
+          accordionRef={{ current: null }}
+          onSyncAllExpanded={() => {}}
           onAddPerson={() => {}}
           onClearFilters={() => {}}
           onExpandSection={() => {}}
@@ -558,6 +562,9 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           showBranchSelector={false}
           model={model}
           mobileFiltersOpen={false}
+          showToggleAll={false}
+          allExpanded={false}
+          onToggleAll={() => {}}
           onSetMobileFiltersOpen={() => {}}
           onViewChange={() => {}}
           onBranchChange={() => {}}

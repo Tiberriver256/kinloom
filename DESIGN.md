@@ -95,3 +95,23 @@ Cotton Rag `#F5EFE2` is Kinloom's intentional archival paper canvas in light mod
 - **Focus:** Explicit `2px solid var(--action-focus)` with `2px` offset on `:focus-visible`.
 - **Reduced motion:** Global `@media (prefers-reduced-motion: reduce)` rule disables transitions, animations, and smooth scrolling.
 - **Print:** Dedicated `@media print` stylesheet strips navigation chrome and prints crisp dark ink on white paper.
+
+## Mobile Above-the-Fold Chrome Budget (Poka-yoke)
+
+Primary archival content must dominate the mobile viewport immediately above the fold on `390×844` and `360×800` screens. Every ceiling below is enforced automatically in CI by `e2e/above-the-fold-budget.spec.ts`:
+
+| Route | Primary Content Target | `390×844` Ceiling |
+| --- | --- | --- |
+| `/` (viewer) | First `details[data-directory-group]` | `top <= 254px` (single-row control bar `<= 56px`) |
+| `/` (authenticated editor) | First `details[data-directory-group]` with `+ Add Person` | `top <= 258px` (single-row control bar `<= 56px`) |
+| `/places` | First `.places-directory-section` / `.place-ledger-row` | `top <= 230px` / `top <= 280px` |
+| `/time` | First `.time-lane` | `top <= 262px` |
+| `/person/:slug` | `section[aria-label="Biography"]` / `.person-header` | `top <= 410px` / `height <= 240px` |
+| `/tree` | Diagram canvas (`main#main-content`) / toolbar / fan canvas | `top <= 20px` / toolbar `bottom <= 165px` / fan `top <= 165px` |
+| `/map` | `.map-canvas` / map toolbar | `top <= 20px` / toolbar `bottom <= 186px` |
+
+Enforce these structural chrome rules on every UI change:
+
+- **Onboarding stays in menus:** Onboarding checklists belong inside the **Guide** or account menu, never as persistent banners or trigger pills on `/`.
+- **No duplicate jump strips:** Never render a jump strip that repeats an immediately visible collapsed group list (keep `DirectoryJumpStrip` on `/` for `A-Z` letter jumps only).
+- **One-in, one-out chrome rule:** Never stack a new toolbar band above primary content on mobile. Integrate secondary actions into the existing single-row control bar or collapse them into the mobile filter sheet.

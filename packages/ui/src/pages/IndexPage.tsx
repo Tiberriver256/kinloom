@@ -310,6 +310,39 @@ function useDirectoryQuerySync(urlQuery: string, setSearchParams: ReturnType<typ
   };
 }
 
+function useDirectoryAccordionState(view: PeopleDirectoryView) {
+  const accordionRef = useRef<HTMLElement | null>(null);
+  const [allExpanded, setAllExpanded] = useState<boolean>(false);
+  const [prevView, setPrevView] = useState<PeopleDirectoryView>(view);
+  if (view !== prevView) {
+    setPrevView(view);
+    setAllExpanded(false);
+  }
+
+  const syncAllExpanded = useCallback((): void => {
+    const container = accordionRef.current;
+    if (!container) {
+      return;
+    }
+    const items = container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]');
+    setAllExpanded(items.length > 0 && Array.from(items).every((item) => item.open));
+  }, []);
+
+  const handleToggleAll = useCallback((): void => {
+    const container = accordionRef.current;
+    if (!container) {
+      return;
+    }
+    const nextOpen = !allExpanded;
+    for (const item of container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')) {
+      item.open = nextOpen;
+    }
+    setAllExpanded(nextOpen);
+  }, [allExpanded]);
+
+  return { accordionRef, allExpanded, syncAllExpanded, handleToggleAll };
+}
+
 export const IndexPage: React.FC = () => {
   const {
     siteConfig,
@@ -378,10 +411,13 @@ export const IndexPage: React.FC = () => {
     () => parseDirectoryFilterUrlParams(searchParams, model.populatedBranches),
     [searchParams, model.populatedBranches]
   );
+  const { accordionRef, allExpanded, syncAllExpanded, handleToggleAll } = useDirectoryAccordionState(view);
   const activeBranchConfig = useMemo(
     () => (branch !== 'all' ? model.populatedBranches.find((b) => b.id === branch) : undefined),
     [branch, model.populatedBranches]
   );
+  const hasVisibleDirectoryGroups =
+    model.sections.length > 0 || (view === 'generation' && model.livingPeople.length > 0);
 
   const resetExpanded = useCallback((): void => {
     setExpandedSectionIds(new Set());
@@ -529,6 +565,9 @@ export const IndexPage: React.FC = () => {
               showBranchSelector={model.populatedBranches.length > 1}
               model={model}
               mobileFiltersOpen={mobileFiltersOpen}
+              showToggleAll={hasVisibleDirectoryGroups}
+              allExpanded={allExpanded}
+              onToggleAll={handleToggleAll}
               onSetMobileFiltersOpen={setMobileFiltersOpen}
               onViewChange={handleViewChange}
               onBranchChange={handleBranchChange}
@@ -561,6 +600,8 @@ export const IndexPage: React.FC = () => {
               canEdit={capabilities.canEdit}
               canManageSite={capabilities.canManageSite}
               onboarding={onboarding}
+              accordionRef={accordionRef}
+              onSyncAllExpanded={syncAllExpanded}
               onAddPerson={openCreate}
               onClearFilters={handleClearFilters}
               onExpandSection={handleExpandSection}

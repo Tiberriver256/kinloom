@@ -434,18 +434,17 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       />
     );
 
-    // Fresh landing on / renders the synchronous frontispiece Getting Started Checklist trigger without an inline strip
-    const initialTrigger = firstMount.container.querySelector<HTMLButtonElement>(
-      '[data-testid="frontispiece-guide-trigger"]'
-    );
-    expect(initialTrigger).toBeTruthy();
-    expect(initialTrigger?.textContent).toBe('Getting Started Checklist');
+    // Fresh landing on / renders NO frontispiece Getting Started Checklist pill; checklist opens via Guide menu
+    expect(firstMount.container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
     expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(await waitForLazyText(firstMount.container, 'Guide')).toBe(true);
-    expect(initialTrigger?.textContent).toBe('Getting Started Checklist');
-    expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
+    const firstGuideBtn = findButtonByText(firstMount.container, 'Guide');
+    expect(firstGuideBtn).toBeTruthy();
     await act(async () => {
-      initialTrigger?.click();
+      firstGuideBtn?.click();
+    });
+    await act(async () => {
+      findButtonByText(firstMount.container, 'Getting Started Checklist')?.click();
     });
     expect(await waitForLazyText(firstMount.container, 'Explore this family archive')).toBe(true);
     const card = firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]');
@@ -453,7 +452,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(card?.textContent).toContain('Explore this family archive');
     expect(card?.textContent).toContain('0 of 6 steps completed');
     expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
-      'Getting Started checklist expanded.'
+      'Getting Started checklist opened.'
     );
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
 
@@ -478,23 +477,22 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     expect(firstMount.container.textContent).toContain('1 of 6 steps completed');
 
-    // Collapse closes the drawer while keeping the frontispiece trigger updated and announces via persistent live region
+    // Collapse closes the drawer while keeping / free of any frontispiece checklist pill
     await act(async () => {
       findButtonByText(firstMount.container, 'Collapse')?.click();
     });
     expect(firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
-    const triggerAfterCollapse = firstMount.container.querySelector<HTMLButtonElement>(
-      '[data-testid="frontispiece-guide-trigger"]'
-    );
-    expect(triggerAfterCollapse).toBeTruthy();
-    expect(triggerAfterCollapse?.textContent).toBe('Getting Started Checklist');
+    expect(firstMount.container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
     expect(firstMount.container.textContent).not.toContain('Explore this family archive');
     expect(firstMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
       'Getting Started checklist collapsed.'
     );
     expect(findButtonByText(firstMount.container, 'Guide')).toBeTruthy();
     await act(async () => {
-      triggerAfterCollapse?.click();
+      findButtonByText(firstMount.container, 'Guide')?.click();
+    });
+    await act(async () => {
+      findButtonByText(firstMount.container, 'Getting Started Checklist')?.click();
     });
     expect(
       firstMount.container.querySelector('[data-testid="onboarding-checklist-card"]')?.textContent
@@ -553,16 +551,12 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     // Topbar Guide trigger stays persistent while inline checklist is open
     expect(findButtonByText(secondMount.container, 'Guide')).toBeTruthy();
 
-    // Collapse closes the drawer while keeping the frontispiece trigger visible, then reopen via Guide menu
+    // Collapse closes the drawer and reopens via Guide menu with no frontispiece pill
     await act(async () => {
       findButtonByText(secondMount.container, 'Collapse')?.click();
     });
     expect(secondMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
-    const recollapsedTrigger = secondMount.container.querySelector(
-      '[data-testid="frontispiece-guide-trigger"]'
-    );
-    expect(recollapsedTrigger).toBeTruthy();
-    expect(recollapsedTrigger?.textContent).toBe('Getting Started Checklist');
+    expect(secondMount.container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
     expect(secondMount.container.textContent).not.toContain('Explore this family archive');
     expect(secondMount.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
       'Getting Started checklist collapsed.'
@@ -675,15 +669,14 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       </ArchiveProvider>
     );
 
-    const editorTrigger = mounted.container.querySelector<HTMLButtonElement>(
-      '[data-testid="frontispiece-guide-trigger"]'
-    );
-    expect(editorTrigger).toBeTruthy();
-    expect(editorTrigger?.textContent).toBe('Getting Started Checklist');
+    expect(mounted.container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
     expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
     await act(async () => {
-      editorTrigger?.click();
+      findButtonByText(mounted.container, 'Guide')?.click();
+    });
+    await act(async () => {
+      findButtonByText(mounted.container, 'Getting Started Checklist')?.click();
       await Promise.resolve();
     });
     expect(await waitForLazyText(mounted.container, 'Make your first archival contribution')).toBe(true);
@@ -701,15 +694,13 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     });
     expect(launcherSpy).toHaveBeenCalledTimes(1);
 
-    // Collapse closes the drawer while keeping the frontispiece Getting Started Checklist trigger visible
+    // Collapse closes the drawer while keeping / free of any frontispiece trigger, then reopens via Guide menu
     await act(async () => {
       findButtonByText(mounted.container, 'Collapse')?.click();
       await Promise.resolve();
     });
     expect(mounted.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
-    const editorRecollapsed = mounted.container.querySelector('[data-testid="frontispiece-guide-trigger"]');
-    expect(editorRecollapsed).toBeTruthy();
-    expect(editorRecollapsed?.textContent).toBe('Getting Started Checklist');
+    expect(mounted.container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Make your first archival contribution');
     expect(mounted.container.querySelector('[data-testid="onboarding-live-region"]')?.textContent).toBe(
       'Getting Started checklist collapsed.'
@@ -734,7 +725,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     await mounted.unmount();
   });
 
-  it('shows frontispiece trigger for invite_viewer, announces dismiss via persistent live region, and skips checklist model when dismissed', async () => {
+  it('omits frontispiece trigger for invite_viewer, opens checklist via Guide menu, announces dismiss via persistent live region, and skips checklist model when dismissed', async () => {
     const inviteMount = await mountComponent(
       <ArchiveProvider
         siteConfig={SITE_CONFIG}
@@ -753,15 +744,14 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       </ArchiveProvider>
     );
 
-    const trigger = inviteMount.container.querySelector<HTMLButtonElement>(
-      '[data-testid="frontispiece-guide-trigger"]'
-    );
-    expect(trigger).toBeTruthy();
-    expect(trigger?.textContent).toBe('Getting Started Checklist');
+    expect(inviteMount.container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
     expect(inviteMount.container.querySelector('[data-testid="onboarding-checklist-card"]')).toBeNull();
 
     await act(async () => {
-      trigger?.click();
+      findButtonByText(inviteMount.container, 'Guide')?.click();
+    });
+    await act(async () => {
+      findButtonByText(inviteMount.container, 'Getting Started Checklist')?.click();
     });
     expect(await waitForLazyText(inviteMount.container, 'Explore this family archive')).toBe(true);
     await act(async () => {
@@ -815,16 +805,15 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
     expect(liveRegionBefore?.getAttribute('aria-live')).toBe('polite');
     expect(liveRegionBefore?.textContent).toBe('');
 
-    const viewerTrigger = viewerMount.container.querySelector<HTMLButtonElement>(
-      '[data-testid="frontispiece-guide-trigger"]'
-    );
-    expect(viewerTrigger).toBeTruthy();
-    expect(viewerTrigger?.textContent).toBe('Getting Started Checklist');
+    expect(viewerMount.container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
     expect(viewerMount.container.textContent).not.toContain('Getting Started Checklist · Admin');
     expect(viewerMount.container.textContent).not.toContain('Verify your Kinloom archive');
 
     await act(async () => {
-      viewerTrigger?.click();
+      findButtonByText(viewerMount.container, 'Guide')?.click();
+    });
+    await act(async () => {
+      findButtonByText(viewerMount.container, 'Getting Started Checklist')?.click();
     });
     expect(await waitForLazyText(viewerMount.container, 'Explore this family archive')).toBe(true);
 

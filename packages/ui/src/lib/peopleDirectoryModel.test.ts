@@ -542,29 +542,37 @@ describe('peopleDirectoryModel', () => {
     expect(emptyModel.sections).toEqual([]);
   });
 
-  it('enforces Jump Strip (> 25), Living auto-collapse (> 12), and 24/18 growth guard thresholds', () => {
+  it('enforces Jump Strip (> 25 in A-Z only), Living auto-collapse (> 12), and 24/18 growth guard thresholds', () => {
     const people25: Person[] = Array.from({ length: DIRECTORY_JUMP_STRIP_THRESHOLD }, (_, i) =>
       makePerson({ id: `h_${i}`, full_name: `Ancestor ${i} Alder`, birth_year: 1850 + (i % 40) })
     );
-    const model25 = buildPeopleDirectoryModel({
+    const model25Az = buildPeopleDirectoryModel({
       bundle: makeBundle(people25),
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
-      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
+      filter: { view: 'az', branch: 'all', onlyWithPhotos: false, query: '' },
     });
-    expect(model25.showJumpStrip).toBe(false);
+    expect(model25Az.showJumpStrip).toBe(false);
 
     const people26 = [
       ...people25,
       makePerson({ id: 'h_26', full_name: 'Ancestor 26 Alder', birth_year: 1875 }),
     ];
-    const model26 = buildPeopleDirectoryModel({
+    const model26Gen = buildPeopleDirectoryModel({
       bundle: makeBundle(people26),
       siteConfig: makeSiteConfig(),
       placesById: new Map(),
       filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
     });
-    expect(model26.showJumpStrip).toBe(true);
+    expect(model26Gen.showJumpStrip).toBe(false);
+
+    const model26Az = buildPeopleDirectoryModel({
+      bundle: makeBundle(people26),
+      siteConfig: makeSiteConfig(),
+      placesById: new Map(),
+      filter: { view: 'az', branch: 'all', onlyWithPhotos: false, query: '' },
+    });
+    expect(model26Az.showJumpStrip).toBe(true);
 
     // Growth guard: <= 24 shows all; 25 caps at 18 with hiddenCount 7 even during active query; expanded shows all
     const cap24 = computeVisibleSectionPeople({

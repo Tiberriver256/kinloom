@@ -3,10 +3,8 @@ import { memo, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalImage } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
-import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { ResolvedArchiveFrontispiece } from '../../lib/peopleDirectoryModel.js';
-import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import layoutStyles from '../../styles/Layout.module.css';
 import indexStyles from '../IndexPage.module.css';
 
@@ -17,72 +15,45 @@ export interface ArchiveFrontispieceProps {
   readonly onAddPerson: () => void;
 }
 
-interface FrontispieceGuideTrigger {
-  readonly label: string;
-  readonly isOpen: boolean;
-  readonly onOpen: () => void;
-}
+const InfoCircleIcon: React.FC = () => (
+  <svg
+    className={cx(indexStyles, 'index-about-toggle-icon')}
+    viewBox="0 0 20 20"
+    width="16"
+    height="16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.75"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <circle cx="10" cy="10" r="8" />
+    <path d="M10 9v4.5" />
+    <circle cx="10" cy="6.25" r="0.6" fill="currentColor" stroke="none" />
+  </svg>
+);
 
 interface FrontispieceMetaRowProps {
   readonly metadataParts: readonly string[];
-  readonly hasCollapsibleAbout: boolean;
-  readonly aboutOpen: boolean;
-  readonly aboutId: string;
-  readonly onToggleAbout: () => void;
-  readonly guideTrigger: FrontispieceGuideTrigger | null;
 }
 
-const FrontispieceMetaRow: React.FC<FrontispieceMetaRowProps> = ({
-  metadataParts,
-  hasCollapsibleAbout,
-  aboutOpen,
-  aboutId,
-  onToggleAbout,
-  guideTrigger,
-}) => {
-  if (metadataParts.length === 0 && !hasCollapsibleAbout && !guideTrigger) {
+const FrontispieceMetaRow: React.FC<FrontispieceMetaRowProps> = ({ metadataParts }) => {
+  if (metadataParts.length === 0) {
     return null;
   }
 
   return (
     <div className={cx(indexStyles, 'index-banner-meta-row')}>
-      {metadataParts.length > 0 && (
-        <div className={cx(indexStyles, 'index-banner-meta')}>
-          {metadataParts.map((part, idx) => (
-            <span key={part}>
-              {idx > 0 ? ' · ' : ''}
-              <span className={cx(indexStyles, 'index-banner-meta-item')}>{part}</span>
-            </span>
-          ))}
-        </div>
-      )}
-      {(hasCollapsibleAbout || guideTrigger) && (
-        <div className={cx(indexStyles, 'index-banner-actions')}>
-          {hasCollapsibleAbout && (
-            <button
-              type="button"
-              className={cx(indexStyles, 'index-about-toggle')}
-              aria-expanded={aboutOpen}
-              aria-controls={aboutId}
-              onClick={onToggleAbout}
-            >
-              {aboutOpen ? 'Hide info' : 'About this archive'}
-            </button>
-          )}
-          {guideTrigger && (
-            <button
-              type="button"
-              className={cx(indexStyles, 'index-guide-trigger')}
-              data-testid="frontispiece-guide-trigger"
-              aria-expanded={guideTrigger.isOpen}
-              aria-haspopup="dialog"
-              onClick={guideTrigger.onOpen}
-            >
-              {guideTrigger.label}
-            </button>
-          )}
-        </div>
-      )}
+      <div className={cx(indexStyles, 'index-banner-meta')}>
+        {metadataParts.map((part, idx) => (
+          <span key={part}>
+            {idx > 0 ? ' · ' : ''}
+            <span className={cx(indexStyles, 'index-banner-meta-item')}>{part}</span>
+          </span>
+        ))}
+      </div>
     </div>
   );
 };
@@ -127,32 +98,16 @@ export const ArchiveFrontispiece = memo<ArchiveFrontispieceProps>(function Archi
 }) {
   const aboutId = useId();
   const [aboutOpen, setAboutOpen] = useState(false);
-  const onboarding = useOptionalOnboarding();
   const hasCollapsibleAbout =
     frontispiece.intro.length > 0 || frontispiece.featuredLinks.length > 0 || Boolean(frontispiece.image);
   const metadataParts = useMemo(
     () => (frontispiece.metadataLine ? frontispiece.metadataLine.split(' · ') : []),
     [frontispiece.metadataLine]
   );
-  const guideTrigger = useMemo<FrontispieceGuideTrigger | null>(() => {
-    if (
-      !onboarding ||
-      (onboarding.role !== 'viewer' && onboarding.role !== 'editor') ||
-      onboarding.state.checklist_visibility === 'dismissed'
-    ) {
-      return null;
-    }
-    return {
-      label: KINLOOM_VOCABULARY.onboarding.gettingStartedChecklist,
-      isOpen: onboarding.state.checklist_visibility === 'open',
-      onOpen: () => {
-        onboarding.setChecklistVisibility('open');
-      },
-    };
-  }, [onboarding]);
   const bannerClass = frontispiece.isEditorialFrontispiece
     ? 'index-banner index-frontispiece'
     : 'index-banner';
+  const aboutLabel = aboutOpen ? 'Hide info' : 'About this archive';
 
   return (
     <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(indexStyles, bannerClass))}>
@@ -164,23 +119,37 @@ export const ArchiveFrontispiece = memo<ArchiveFrontispieceProps>(function Archi
             )}
             <h1>{frontispiece.headline}</h1>
           </div>
-          {canEdit && (
-            <button type="button" className={cx(indexStyles, 'index-add-person-btn')} onClick={onAddPerson}>
-              + Add Person
-            </button>
+          {(hasCollapsibleAbout || canEdit) && (
+            <div className={cx(indexStyles, 'index-banner-head-actions')}>
+              {hasCollapsibleAbout && (
+                <button
+                  type="button"
+                  className={cx(indexStyles, 'index-about-toggle')}
+                  aria-expanded={aboutOpen}
+                  aria-controls={aboutId}
+                  title={aboutLabel}
+                  onClick={() => {
+                    setAboutOpen((open) => !open);
+                  }}
+                >
+                  <InfoCircleIcon />
+                  <span className={cx(indexStyles, 'index-about-toggle-label')}>{aboutLabel}</span>
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  className={cx(indexStyles, 'index-add-person-btn')}
+                  onClick={onAddPerson}
+                >
+                  + Add Person
+                </button>
+              )}
+            </div>
           )}
         </div>
 
-        <FrontispieceMetaRow
-          metadataParts={metadataParts}
-          hasCollapsibleAbout={hasCollapsibleAbout}
-          aboutOpen={aboutOpen}
-          aboutId={aboutId}
-          onToggleAbout={() => {
-            setAboutOpen((open) => !open);
-          }}
-          guideTrigger={guideTrigger}
-        />
+        <FrontispieceMetaRow metadataParts={metadataParts} />
 
         <div id={aboutId} className={cx(indexStyles, `index-banner-about${aboutOpen ? ' is-open' : ''}`)}>
           <p>{frontispiece.intro}</p>

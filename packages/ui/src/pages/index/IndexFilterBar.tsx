@@ -28,6 +28,9 @@ export interface IndexFilterBarProps {
   readonly showBranchSelector: boolean;
   readonly model: PeopleDirectoryModel;
   readonly mobileFiltersOpen: boolean;
+  readonly showToggleAll: boolean;
+  readonly allExpanded: boolean;
+  readonly onToggleAll: () => void;
   readonly onSetMobileFiltersOpen: React.Dispatch<React.SetStateAction<boolean>>;
   readonly onViewChange: (nextView: PeopleDirectoryView) => void;
   readonly onBranchChange: (nextBranch: string) => void;
@@ -47,6 +50,9 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
   showBranchSelector,
   model,
   mobileFiltersOpen,
+  showToggleAll,
+  allExpanded,
+  onToggleAll,
   onSetMobileFiltersOpen,
   onViewChange,
   onBranchChange,
@@ -94,6 +100,17 @@ export const IndexFilterBar: React.FC<IndexFilterBarProps> = ({
                 </button>
               ))}
             </div>
+
+            {showToggleAll && (
+              <button
+                type="button"
+                className={cx(indexStyles, 'index-directory-toggle-all')}
+                aria-expanded={allExpanded}
+                onClick={onToggleAll}
+              >
+                {allExpanded ? 'Collapse all' : 'Expand all'}
+              </button>
+            )}
 
             <MobileFilterTriggerButton
               drawer={drawer}

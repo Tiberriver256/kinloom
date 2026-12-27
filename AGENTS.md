@@ -60,6 +60,24 @@ Follow [Kinloom ubiquitous language](docs/ubiquitous-language.md) across code co
 - Keep `##` and `###` sections self-contained under 400 words with topic-anchored headings (no generic `## Overview`, `## Introduction`, or `## Known limitations`) and max heading depth `###`.
 - Ban minimizing words (`simply`, `easily`, `just`, `quick`, `quickly`) and use input-neutral UI verbs (`select`, `go to`, `enter`).
 
+## Mobile Above-the-Fold Chrome Budget (Poka-yoke)
+
+Keep primary content above the fold on `390×844` and `360×800` viewports. CI enforces these hard `390×844` ceilings in `e2e/above-the-fold-budget.spec.ts` (mirrored in `DESIGN.md`):
+
+- `/` (viewer): first `details[data-directory-group]` `top <= 254px`; single-row filter bar `height <= 56px` with zero horizontal overflow at `390×844` and `360×800`.
+- `/` (authenticated editor with `+ Add Person`): first `details[data-directory-group]` `top <= 258px`; single-row filter bar `height <= 56px`.
+- `/places`: first `.places-directory-section` `top <= 230px`; first `.place-ledger-row` `top <= 280px`.
+- `/time`: first `.time-lane` `top <= 262px`.
+- `/person/:slug`: `section[aria-label="Biography"]` `top <= 410px`; `.person-header` `height <= 240px`.
+- `/tree`: diagram canvas `top <= 20px`; toolbar `bottom <= 165px`; fan canvas `.fan-chart-shell` `top <= 165px`.
+- `/map`: `.map-canvas` `top <= 20px`; map toolbar `bottom <= 186px`.
+
+Follow these strict layout invariants on every UI edit:
+
+- Keep onboarding checklists inside the **Guide** or account menu; never add persistent onboarding banners or trigger pills to `/`.
+- Never render a jump strip that duplicates an immediately visible collapsed group list (keep `DirectoryJumpStrip` on `/` in `A-Z` view only).
+- Apply a one-in, one-out rule for above-the-fold controls: never add a new toolbar band above primary content on mobile.
+
 ## Related topics
 
 - [Kinloom repository overview](README.md)

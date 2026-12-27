@@ -733,7 +733,7 @@ export function buildPeopleDirectoryModel(params: {
     filteredPeople,
     sections,
     livingPeople,
-    showJumpStrip: filteredPeople.length > DIRECTORY_JUMP_STRIP_THRESHOLD,
+    showJumpStrip: false,
     autoCollapseLiving,
     jumpItems,
     storyHooks,

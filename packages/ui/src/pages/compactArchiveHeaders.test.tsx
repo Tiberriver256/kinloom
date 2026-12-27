@@ -210,6 +210,9 @@ describe('Compact archive headers and top bar disclosures', () => {
     const desktopSection = indexCss.slice(0, indexCss.indexOf('@media (max-width: 960px)'));
     expect(desktopSection).toMatch(/\.index-about-toggle\s*\{[^}]*display:\s*inline-flex;/);
     expect(desktopSection).toMatch(/\.index-banner-about\s*\{[^}]*display:\s*none;/);
+    expect(indexCss).not.toContain('.index-guide-trigger');
+    expect(indexCss).not.toContain('.index-banner-actions');
+    expect(indexCss).not.toContain('.index-directory-toolbar');
 
     const mobile768Start = indexCss.indexOf('@media (max-width: 768px)');
     const mobile640Start = indexCss.indexOf('@media (max-width: 640px)');
@@ -218,23 +221,20 @@ describe('Compact archive headers and top bar disclosures', () => {
     const mobile768Block = indexCss.slice(mobile768Start, mobile640Start);
     const mobile640Block = indexCss.slice(mobile640Start);
 
-    expect(mobile768Block).toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*[1-9]\d*px;/);
-    expect(mobile768Block).not.toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*-/);
     expect(mobile768Block).toMatch(/\.index-banner\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
     expect(mobile768Block).toMatch(/\.index-frontispiece\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
     expect(mobile768Block).toContain('min-height: var(--control-height-touch);');
 
-    expect(mobile640Block).toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*[1-9]\d*px;/);
-    expect(mobile640Block).not.toMatch(/\.index-banner-actions\s*\{[^}]*margin-top:\s*-/);
     expect(mobile640Block).toMatch(/\.index-banner\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
     expect(mobile640Block).toMatch(/\.index-frontispiece\s*\{[^}]*margin-bottom:\s*[1-9]\d*px;/);
     expect(mobile640Block).toContain('min-height: var(--control-height-touch);');
+    expect(mobile640Block).toContain('.index-about-toggle-label');
 
     const mobile420Start = indexCss.indexOf('@media (max-width: 420px)');
     expect(mobile420Start).toBeGreaterThan(mobile640Start);
     const mobile420Block = indexCss.slice(mobile420Start, indexCss.lastIndexOf('@media (max-width: 768px)'));
     expect(mobile420Block).toContain('padding-inline: 12px;');
-    expect(mobile420Block).toContain('font-size: clamp(var(--text-2xs), 3.3vw, var(--text-xs));');
+    expect(mobile420Block).toContain('.index-toolbar-primary');
 
     const topBarCss = readFileSync(resolve(UI_SRC, 'components/ExplorerTopBar.module.css'), 'utf8');
     expect(topBarCss).toContain('inset: var(--topbar-height, 52px) 0 0 0;');

@@ -519,13 +519,8 @@ describe('IndexPage People Directory (#65)', () => {
       </MemoryRouter>
     );
 
-    const jumpNav = container.querySelector('nav[aria-label="Jump to generation"]');
-    expect(jumpNav).toBeTruthy();
-    const jumpLinks = [...(jumpNav?.querySelectorAll<HTMLAnchorElement>('a') ?? [])];
-    expect(jumpLinks[0]?.getAttribute('href')).toBe('#dir-sec-living');
-    expect(jumpLinks[1]?.getAttribute('href')).toBe('#dir-sec-gen-1');
-    const livingJumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-living"]');
-    const gen1JumpLink = jumpNav?.querySelector<HTMLAnchorElement>('a[href="#dir-sec-gen-1"]');
+    // By Generation omits the redundant jump strip above collapsed generation groups
+    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
 
     const eraSection = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1');
     const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
@@ -534,8 +529,9 @@ describe('IndexPage People Directory (#65)', () => {
     expect(eraSection?.querySelectorAll('.person-card').length).toBe(18);
     expect(livingSection?.querySelectorAll('li').length).toBe(14);
 
-    act(() => {
-      gen1JumpLink?.click();
+    await act(async () => {
+      eraSection?.querySelector<HTMLElement>('summary')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(eraSection?.open).toBe(true);
 
@@ -548,8 +544,9 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(eraSection?.querySelectorAll('.person-card').length).toBe(25);
 
-    act(() => {
-      livingJumpLink?.click();
+    await act(async () => {
+      livingSection?.querySelector<HTMLElement>('summary')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(livingSection?.open).toBe(true);
     expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
@@ -574,11 +571,28 @@ describe('IndexPage People Directory (#65)', () => {
     act(() => {
       azBtn?.click();
     });
+    const azJumpNav = container.querySelector('nav[aria-label="Jump to surname letter"]');
+    expect(azJumpNav).toBeTruthy();
+    const firstAzJump = azJumpNav?.querySelector<HTMLAnchorElement>('a');
+    const firstAzTargetId = firstAzJump?.getAttribute('href')?.slice(1) ?? '';
+    const firstAzDetails = container.querySelector<HTMLDetailsElement>(`#${firstAzTargetId}`);
+    expect(firstAzDetails?.open).toBe(false);
+    act(() => {
+      firstAzJump?.click();
+    });
+    expect(firstAzDetails?.open).toBe(true);
+    act(() => {
+      eraBtn?.click();
+    });
+    act(() => {
+      azBtn?.click();
+    });
     expect(container.querySelector('nav[aria-label="Jump to surname letter"]')).toBeTruthy();
     act(() => {
       eraBtn?.click();
     });
-    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeTruthy();
+    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
+    expect(container.querySelector('nav[aria-label="Jump to surname letter"]')).toBeNull();
 
     const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
     if (searchInput) {
@@ -812,12 +826,12 @@ describe('IndexPage People Directory (#65)', () => {
     });
     expect(filtersToggle?.querySelector('.index-filters-badge')).toBeNull();
 
-    const jumpLinks = [
-      ...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to generation"] a'),
-    ];
-    expect(jumpLinks[0]?.textContent).toBe('Living (1)');
-    expect(jumpLinks[1]?.textContent).toBe('Gen II (20)');
-    expect(jumpLinks[2]?.textContent).toBe('Gen I (9)');
+    // Generation view omits the redundant jump strip above collapsed generation rows
+    expect(container.querySelector('nav[aria-label="Jump to generation"]')).toBeNull();
+    expect(container.querySelector('[data-testid="frontispiece-guide-trigger"]')).toBeNull();
+    expect(container.querySelector('#directory-groups-heading')?.classList.contains('visually-hidden')).toBe(
+      true
+    );
 
     const gen1Card = container.querySelector<HTMLDetailsElement>('#dir-sec-gen-1');
     const gen1Summary = gen1Card?.querySelector('summary');
@@ -841,6 +855,10 @@ describe('IndexPage People Directory (#65)', () => {
     act(() => {
       azBtn?.click();
     });
+    const azJumpLinks = [
+      ...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to surname letter"] a'),
+    ];
+    expect(azJumpLinks.map((a) => a.textContent)).toEqual(['A', 'B']);
     expect(container.querySelector('.jump-count')).toBeNull();
     expect(container.textContent).not.toContain('Private living career note that must not leak');
 
