@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard } from '../../components/shareHelpers.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import type { AdminSectionTabId } from './AdminSettingsShell.js';
-import type { AdminConfirmState } from './adminHelpers.js';
+import { type AdminConfirmState, buildInviteUrl } from './adminHelpers.js';
 
 export interface AdminEmailNotice {
   readonly tone: 'success' | 'warning';
@@ -347,7 +347,7 @@ export function useAdminAccessData({
         ...(Number.isFinite(parsedDays) && parsedDays > 0 ? { expires_in_days: parsedDays } : {}),
         ...(trimmedRecipient ? { recipient_email: trimmedRecipient } : {}),
       });
-      setCreatedInviteUrl(res.invite_url);
+      setCreatedInviteUrl(buildInviteUrl(res.invite.token));
       setInviteLabel('');
       setInviteRecipientEmail('');
       setSnapshot((prev) =>

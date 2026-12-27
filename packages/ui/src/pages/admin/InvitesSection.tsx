@@ -125,6 +125,7 @@ const InviteRowEmailForm: React.FC<{
 
 const InviteRowActionButtons: React.FC<{
   readonly inv: InviteRecord;
+  readonly isExpired: boolean;
   readonly canSendEmail: boolean;
   readonly isCopied: boolean;
   readonly isRowBusy: boolean;
@@ -132,9 +133,19 @@ const InviteRowActionButtons: React.FC<{
   readonly onOpenRowEmail: (token: string) => void;
   readonly onCopyText: (key: string, text: string) => void;
   readonly onSetPendingConfirm: (next: AdminConfirmState | null) => void;
-}> = ({ inv, canSendEmail, isCopied, isRowBusy, busy, onOpenRowEmail, onCopyText, onSetPendingConfirm }) => (
+}> = ({
+  inv,
+  isExpired,
+  canSendEmail,
+  isCopied,
+  isRowBusy,
+  busy,
+  onOpenRowEmail,
+  onCopyText,
+  onSetPendingConfirm,
+}) => (
   <div className={cx(navStyles, 'admin-action-cluster')}>
-    {canUseNativeShare() && (
+    {!isExpired && canUseNativeShare() && (
       <button
         type="button"
         className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
@@ -160,19 +171,21 @@ const InviteRowActionButtons: React.FC<{
         Send Email
       </button>
     )}
-    <button
-      type="button"
-      className={joinClasses(
-        cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm'),
-        cx(navStyles, 'admin-copy-btn')
-      )}
-      onClick={() => {
-        onCopyText(`invite:${inv.token}`, buildInviteUrl(inv.token));
-      }}
-    >
-      <CopyStateIcon copied={isCopied} />
-      <span>{isCopied ? 'Copied' : 'Copy Link'}</span>
-    </button>
+    {!isExpired && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm'),
+          cx(navStyles, 'admin-copy-btn')
+        )}
+        onClick={() => {
+          onCopyText(`invite:${inv.token}`, buildInviteUrl(inv.token));
+        }}
+      >
+        <CopyStateIcon copied={isCopied} />
+        <span>{isCopied ? 'Copied' : 'Copy Link'}</span>
+      </button>
+    )}
     <button
       type="button"
       className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
@@ -229,9 +242,8 @@ const InviteTableRow: React.FC<{
   const isRowBusy = busyKey === `revoke_invite:${inv.token}`;
   const isSendingRow = busyKey === `send_invite:${inv.token}`;
   const isEmailingRow = emailingToken === inv.token;
-  const canSendEmail = Boolean(
-    emailConfigured && onSendInviteEmail && !inv.revoked_at && !isInviteExpired(inv)
-  );
+  const isExpired = isInviteExpired(inv);
+  const canSendEmail = Boolean(emailConfigured && onSendInviteEmail && !inv.revoked_at && !isExpired);
   const isCopied = copiedKey === `invite:${inv.token}`;
 
   return (
@@ -243,7 +255,7 @@ const InviteTableRow: React.FC<{
         </span>
       </td>
       <td>
-        <RevocableStatusBadge revoked={Boolean(inv.revoked_at)} />
+        <RevocableStatusBadge revoked={Boolean(inv.revoked_at)} expired={isExpired} />
       </td>
       <td data-label="Uses" className={cx(navStyles, 'is-num')} translate="no">
         {inv.uses.toLocaleString('en-US')}
@@ -287,6 +299,7 @@ const InviteTableRow: React.FC<{
           ) : (
             <InviteRowActionButtons
               inv={inv}
+              isExpired={isExpired}
               canSendEmail={canSendEmail}
               isCopied={isCopied}
               isRowBusy={isRowBusy}

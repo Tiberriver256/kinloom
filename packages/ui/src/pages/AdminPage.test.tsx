@@ -864,4 +864,126 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     });
     expect(container.querySelector('[role="tabpanel"]')).toBeNull();
   });
+
+  it('displays and copies the /invite/:token landing URL in the banner even when createInvite returns /api/auth/invite/:token', async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: { writeText },
+    });
+    cleanups.push(() => {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    });
+
+    const createdToken = 'inv_landing_9876543210abcdef';
+    const invites: InviteRecord[] = [];
+    const adminClient: AdminDataSource = {
+      listUsers: async () => [
+        {
+          email: 'admin@example.com',
+          display_name: 'Site Admin',
+          role: 'admin',
+          added_by: 'system',
+          added_at: '2026-01-01T00:00:00Z',
+          last_login_at: '2026-06-01T00:00:00Z',
+        },
+      ],
+      updateUserRole: async () => {
+        throw new Error('unused');
+      },
+      listInvites: async () => [...invites],
+      createInvite: async (input) => {
+        const rec: InviteRecord = {
+          token: createdToken,
+          label: input.label,
+          created_by: 'admin@example.com',
+          expires_at: '2099-12-31T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+          created_at: '2026-06-03T00:00:00Z',
+        };
+        invites.unshift(rec);
+        return {
+          invite: rec,
+          invite_url: `https://archive.example.test/api/auth/invite/${createdToken}`,
+        };
+      },
+      revokeInvite: async () => {},
+      listAgentTokens: async () => [],
+      createAgentToken: async () => {
+        throw new Error('unused');
+      },
+      revokeAgentToken: async () => {},
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'admin@example.com',
+              displayName: 'Site Admin',
+              role: 'admin',
+            }}
+            capabilities={{ canEdit: true, canManageSite: true, canUploadMedia: true }}
+          >
+            <AdminPage adminClient={adminClient} />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const inviteInput = container.querySelector<HTMLInputElement>('#invites input[type="text"]');
+    const inviteForm = container.querySelector<HTMLFormElement>('#invites form');
+    expect(inviteInput).not.toBeNull();
+    expect(inviteForm).not.toBeNull();
+    act(() => {
+      if (inviteInput) {
+        setNativeValue(inviteInput, 'Landing Gate Link');
+      }
+    });
+    await act(async () => {
+      inviteForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const expectedUrl = buildInviteUrl(createdToken);
+    const bannerCode = container.querySelector<HTMLElement>('#invites output code');
+    expect(bannerCode).not.toBeNull();
+    expect(bannerCode?.getAttribute('title')).toBe(expectedUrl);
+    expect(bannerCode?.getAttribute('title')).not.toContain('/api/auth/invite/');
+    expect(bannerCode?.textContent).toContain('/invite/');
+
+    const copyCreatedBtn = [...container.querySelectorAll<HTMLButtonElement>('#invites output button')].find(
+      (b) => b.textContent?.trim() === 'Copy Invite Link'
+    );
+    expect(copyCreatedBtn).toBeDefined();
+    await act(async () => {
+      copyCreatedBtn?.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(expectedUrl);
+  });
 });
