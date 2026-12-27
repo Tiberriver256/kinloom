@@ -19,6 +19,41 @@
  *    because `WeeklyDigestOptInBanner` is not auto-mounted in `examples/demo/src/main.tsx`.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const CORE_PACKAGE_JSON_PATH = path.resolve(THIS_DIR, '..', '..', '..', 'packages', 'core', 'package.json');
+
+export function deriveMockVersions(currentVersion) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(currentVersion).trim());
+  if (!match) {
+    throw new Error(`Invalid semantic version in packages/core/package.json: ${currentVersion}`);
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const nextMinorVersion = `${major}.${minor + 1}.0`;
+  const previousMinorVersion = minor > 0 ? `${major}.${minor - 1}.0` : `${Math.max(0, major - 1)}.0.0`;
+  return {
+    currentVersion: `${major}.${minor}.${match[3]}`,
+    nextMinorVersion,
+    previousMinorVersion,
+  };
+}
+
+function readWorkspaceVersions() {
+  const pkg = JSON.parse(fs.readFileSync(CORE_PACKAGE_JSON_PATH, 'utf8'));
+  return deriveMockVersions(pkg.version);
+}
+
+export const WORKSPACE_MOCK_VERSIONS = readWorkspaceVersions();
+const {
+  currentVersion: CURRENT_VERSION,
+  nextMinorVersion: NEXT_MINOR_VERSION,
+  previousMinorVersion: PREVIOUS_MINOR_VERSION,
+} = WORKSPACE_MOCK_VERSIONS;
+
 export const PHASE4_SYNTHETIC_FIXTURES = {
   podcastToken: {
     token: 'demo-personal-podcast-link',
@@ -510,15 +545,15 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
   },
 
   siteUpdates: {
-    current_version: '0.168.0',
+    current_version: CURRENT_VERSION,
     deployment_mode: 'live_server',
     supports_live_apply: true,
     github_writeback_required: false,
     release_feed_origin: 'https://github.com/Tiberriver256/kinloom',
     last_checked_at: '2026-04-12T17:45:00Z',
     available_release: {
-      version: '0.169.0',
-      tag: 'v0.169.0',
+      version: NEXT_MINOR_VERSION,
+      tag: `v${NEXT_MINOR_VERSION}`,
       bump_kind: 'minor',
       published_at: '2026-04-12T12:00:00Z',
       summary: 'Adds recipe box print formatting improvements and faster book PDF typesetting.',
@@ -526,7 +561,7 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
         'Two-column printable recipe cards with automatic ingredient scaling.',
         'Improved cover spine calculations for multi-volume family books.',
       ],
-      release_url: 'https://github.com/Tiberriver256/kinloom/releases/tag/v0.169.0',
+      release_url: `https://github.com/Tiberriver256/kinloom/releases/tag/v${NEXT_MINOR_VERSION}`,
       provenance_url: 'https://github.com/Tiberriver256/kinloom/attestations',
       sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
       requires_migrations: [],
@@ -563,11 +598,11 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
     },
     checkpoints: [
       {
-        checkpoint_id: 'chk_20260401_016700',
+        checkpoint_id: `chk_20260401_${PREVIOUS_MINOR_VERSION.replaceAll('.', '_')}`,
         created_at: '2026-04-01T03:15:00Z',
         created_by: 'Sidney Jones',
-        from_version: '0.167.0',
-        target_version: '0.168.0',
+        from_version: PREVIOUS_MINOR_VERSION,
+        target_version: CURRENT_VERSION,
         head_revision_id: 12,
         entity_count: 142,
         schema_migration_level: '0018_family_recipes',
@@ -584,7 +619,7 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
     {
       plugin_id: 'kinloom-mcp-server',
       plugin_name: 'AI Assistants (Remote MCP)',
-      plugin_version: '0.168.0',
+      plugin_version: CURRENT_VERSION,
       status: 'active',
       updated_at: '2026-04-10T14:00:00Z',
       schema: {
@@ -617,7 +652,7 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
     {
       plugin_id: 'kinloom-weekly-digest',
       plugin_name: 'Weekly Family Updates Email',
-      plugin_version: '0.168.0',
+      plugin_version: CURRENT_VERSION,
       status: 'active',
       updated_at: '2026-04-11T09:00:00Z',
       schema: {
@@ -659,9 +694,9 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
   systemDiagnostics: {
     generated_at: '2026-04-12T18:15:00Z',
     versions: {
-      core_version: '0.168.0',
-      server_version: '0.168.0',
-      worker_version: '0.168.0',
+      core_version: CURRENT_VERSION,
+      server_version: CURRENT_VERSION,
+      worker_version: CURRENT_VERSION,
       build_commit_sha: 'a4f9c21d8b3e6019',
       build_timestamp: '2026-04-10T14:22:00Z',
       schema_migration_level: '0018_family_recipes',
@@ -732,7 +767,7 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
         id: 'kinloom-mcp-server',
         name: 'AI Assistants (Remote MCP)',
         surface: 'server',
-        version: '0.168.0',
+        version: CURRENT_VERSION,
         status: 'active',
         route_count: 1,
         hooks: ['http'],
@@ -742,7 +777,7 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
         id: 'kinloom-book-publishing',
         name: 'Archival Book Publishing',
         surface: 'server',
-        version: '0.168.0',
+        version: CURRENT_VERSION,
         status: 'active',
         route_count: 6,
         hooks: ['http'],
