@@ -160,6 +160,8 @@ export type ShareContentKind =
   | 'place'
   | 'story'
   | 'recipe'
+  | 'episode'
+  | 'podcast'
   | 'page';
 
 interface ShareKindCopySpec {
@@ -224,6 +226,16 @@ const SHARE_KIND_COPY: Readonly<Record<ShareContentKind, ShareKindCopySpec>> = {
     objectPhrase: 'this recipe',
     actionPhrase: 'view this recipe',
   },
+  episode: {
+    modalTitle: 'Share episode',
+    objectPhrase: 'this episode',
+    actionPhrase: 'listen to this episode',
+  },
+  podcast: {
+    modalTitle: 'Share podcast',
+    objectPhrase: 'this podcast',
+    actionPhrase: 'listen to this podcast',
+  },
   page: {
     modalTitle: 'Share this page',
     objectPhrase: 'this page',
@@ -253,6 +265,7 @@ export interface ShareCopyResult {
   readonly modalTitle: string;
   readonly modalSubtitle: string;
   readonly modalSubject: string | null;
+  readonly objectPhrase: string;
   readonly nativeTitle: string;
   readonly messageText: string;
   readonly emailSubject: string;
@@ -267,12 +280,14 @@ export function buildShareCopy(params: {
   readonly isLiving?: boolean | undefined;
   readonly isPrivate: boolean;
   readonly includeInvite: boolean;
+  readonly hasAccessDetails?: boolean | undefined;
   readonly url: string;
 }): ShareCopyResult {
   const archive = params.archiveTitle.trim() || 'Family Archive';
   const safePageTitle = !params.isLiving && params.pageTitle?.trim() ? params.pageTitle.trim() : null;
 
   const requiresAccountSignIn = params.isPrivate && !params.includeInvite;
+  const hasAccessDetails = Boolean(params.hasAccessDetails);
 
   if (params.mode === 'archive') {
     const modalTitle =
@@ -281,7 +296,9 @@ export function buildShareCopy(params: {
       params.isPrivate && params.includeInvite
         ? 'Send a private guest link so relatives can open the archive right away — no password or account needed.'
         : requiresAccountSignIn
-          ? 'Send a direct link to this private archive. Recipients must sign in with an existing family account.'
+          ? hasAccessDetails
+            ? 'Send a direct link to this private archive.'
+            : 'Send a direct link to this private archive. Recipients must sign in with an existing family account.'
           : 'Send a link so family can explore our stories, photos, and family tree.';
     const intro =
       params.isPrivate && params.includeInvite
@@ -296,6 +313,7 @@ export function buildShareCopy(params: {
       modalTitle,
       modalSubtitle,
       modalSubject: null,
+      objectPhrase: 'this archive',
       nativeTitle: archive,
       messageText: `${intro}\n${params.url}`,
       emailSubject: `Our ${archive}`,
@@ -309,9 +327,13 @@ export function buildShareCopy(params: {
   const modalTitle = spec.modalTitle;
   const modalSubtitle =
     params.isPrivate && params.includeInvite
-      ? `Send a private guest link to ${spec.objectPhrase} — they can open it right away without an account or password.`
+      ? hasAccessDetails
+        ? `Send a private guest link to ${spec.objectPhrase}.`
+        : `Send a private guest link to ${spec.objectPhrase} — they can open it right away without an account or password.`
       : requiresAccountSignIn
-        ? `Send a direct link to ${spec.objectPhrase}. Recipients must sign in with an existing family account.`
+        ? hasAccessDetails
+          ? `Send a direct link to ${spec.objectPhrase}.`
+          : `Send a direct link to ${spec.objectPhrase}. Recipients must sign in with an existing family account.`
         : `Send a direct link so family can ${spec.actionPhrase}.`;
 
   const intro = requiresAccountSignIn
@@ -332,6 +354,7 @@ export function buildShareCopy(params: {
     modalTitle,
     modalSubtitle,
     modalSubject: safePageTitle,
+    objectPhrase: spec.objectPhrase,
     nativeTitle: safePageTitle ? `${safePageTitle} — ${archive}` : archive,
     messageText: `${intro}\n${params.url}`,
     emailSubject: safePageTitle ? `${safePageTitle} — ${archive}` : `A page from our ${archive}`,

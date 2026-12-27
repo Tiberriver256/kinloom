@@ -1544,6 +1544,20 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       shareKind: 'book',
       isLiving: false,
     });
+    expect(resolveSharePageContext('page', '/podcast', '', peopleBySlug, placesBySlug)).toEqual({
+      targetPath: '/podcast',
+      pageTitle: 'Family Podcast',
+      shareKind: 'podcast',
+      isLiving: false,
+    });
+    expect(
+      resolveSharePageContext('page', '/podcast/', '?kind=biography', peopleBySlug, placesBySlug)
+    ).toEqual({
+      targetPath: '/podcast/?kind=biography',
+      pageTitle: 'Family Podcast',
+      shareKind: 'podcast',
+      isLiving: false,
+    });
 
     const dataSource: ArchiveDataSource = {
       loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),

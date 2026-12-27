@@ -197,6 +197,8 @@ describe('PodcastPage (/podcast)', () => {
       });
       await waitForCondition(() => document.querySelector('[data-testid="share-invite-modal"]') !== null);
       const episodeModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(episodeModal?.querySelector('h2')?.textContent).toBe('Share episode');
+      expect(episodeModal?.textContent).toContain('Send a direct link so family can listen to this episode.');
       expect(episodeModal?.querySelector('[data-testid="share-audio-preview"]')?.textContent).toContain(
         'Life of Clara Alder'
       );
@@ -211,6 +213,17 @@ describe('PodcastPage (/podcast)', () => {
       expect(episodeUrl).toContain('/person/clara-alder');
       expect(episodeUrl).toContain('audio=clara-alder-biography');
       expect(episodeUrl).not.toContain('token=');
+
+      const copyMessageBtn = Array.from(episodeModal?.querySelectorAll('button') ?? []).find((b) =>
+        b.textContent?.includes('Copy Message')
+      );
+      await act(async () => {
+        copyMessageBtn?.click();
+        await Promise.resolve();
+      });
+      expect(episodeModal?.querySelector('[role="status"]')?.textContent).toBe(
+        'Message copied — paste into email or text.'
+      );
 
       const closeEpisodeModalBtn = episodeModal?.querySelector<HTMLButtonElement>(
         'button[aria-label="Close share dialog"]'

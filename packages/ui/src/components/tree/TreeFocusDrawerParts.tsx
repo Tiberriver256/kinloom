@@ -57,8 +57,6 @@ export function buildKinSummaryParts(spotlight: LineageSpotlight | null): readon
 }
 
 export interface FocusDrawerDerivedData {
-  readonly firstParent: Person | undefined;
-  readonly firstChild: Person | undefined;
   readonly isCurrentAnchor: boolean;
   readonly gen: number | undefined;
   readonly isEarlyLoss: boolean;
@@ -79,12 +77,8 @@ export function resolveFocusDrawerData(params: {
   readonly activeAnchorPersonId: string | null;
 }): FocusDrawerDerivedData {
   const { person, model, spotlight, placesById, thumbUrl, baseUrl, activeAnchorPersonId } = params;
-  const firstParentId = (model.parentMap.get(person.id) ?? [])[0];
-  const firstChildId = (model.childMap.get(person.id) ?? [])[0];
   const effectiveThumb = thumbUrl?.trim() || resolvePersonPortraitUrl(person);
   return {
-    firstParent: firstParentId ? model.peopleById.get(firstParentId) : undefined,
-    firstChild: firstChildId ? model.peopleById.get(firstChildId) : undefined,
     isCurrentAnchor: activeAnchorPersonId === person.id,
     gen: model.genByPersonId.get(person.id),
     isEarlyLoss: model.earlyLossIds.has(person.id),
@@ -95,110 +89,6 @@ export function resolveFocusDrawerData(params: {
     mediaCount: person.media_count ?? 0,
   };
 }
-
-export interface TreeFocusLoomBarProps {
-  readonly person: Person;
-  readonly resolvedThumb: string | null;
-  readonly vitalDates: string;
-  readonly loomDetailsOpen: boolean;
-  readonly firstParent: Person | undefined;
-  readonly firstChild: Person | undefined;
-  readonly onToggleDetails: () => void;
-  readonly onClearFocus: () => void;
-  readonly onSelectPerson: (person: Person) => void;
-}
-
-export const TreeFocusLoomBar: React.FC<TreeFocusLoomBarProps> = ({
-  person,
-  resolvedThumb,
-  vitalDates,
-  loomDetailsOpen,
-  firstParent,
-  firstChild,
-  onToggleDetails,
-  onClearFocus,
-  onSelectPerson,
-}) => (
-  <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-controls')}>
-    <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-top')}>
-      <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-person')}>
-        <PersonPortrait
-          name={person.full_name}
-          src={resolvedThumb}
-          variant="print"
-          size="sm"
-          loading="eager"
-          decorative={true}
-          className={cx(treeFocusStyles, 'tree-focus-avatar-frame')}
-        />
-        <div className={cx(treeFocusStyles, 'tree-focus-identity-copy')}>
-          <h2 className={cx(treeFocusStyles, 'tree-focus-name')}>{person.full_name}</h2>
-          <div className={cx(treeFocusStyles, 'tree-focus-dates')}>{vitalDates}</div>
-        </div>
-      </div>
-      <div className={cx(treeFocusStyles, 'tree-focus-loom-bar-btns')}>
-        <button
-          type="button"
-          className={joinClasses(
-            cx(controlStyles, 'pill-btn'),
-            cx(treeFocusStyles, 'tree-focus-loom-details-btn')
-          )}
-          aria-expanded={loomDetailsOpen}
-          onClick={onToggleDetails}
-        >
-          {loomDetailsOpen ? 'Hide ▾' : 'Details ▴'}
-        </button>
-        <button
-          type="button"
-          className={joinClasses(cx(controlStyles, 'pill-btn'), cx(treeFocusStyles, 'tree-focus-close-btn'))}
-          aria-label="Clear focus"
-          onClick={onClearFocus}
-        >
-          <span aria-hidden="true">×</span>
-        </button>
-      </div>
-    </div>
-    <div className={cx(treeFocusStyles, 'tree-focus-loom-stepper')}>
-      {firstParent && (
-        <button
-          type="button"
-          className={joinClasses(
-            cx(controlStyles, 'pill-btn'),
-            cx(treeFocusStyles, 'tree-focus-loom-step-btn')
-          )}
-          onClick={() => {
-            onSelectPerson(firstParent);
-          }}
-        >
-          ↑ {firstParent.given_name || firstParent.full_name}
-        </button>
-      )}
-      <Link
-        to={`/person/${person.slug}`}
-        className={joinClasses(
-          cx(controlStyles, 'pill-btn active'),
-          cx(treeFocusStyles, 'tree-focus-timeline-link tree-focus-loom-open-btn')
-        )}
-      >
-        Open →
-      </Link>
-      {firstChild && (
-        <button
-          type="button"
-          className={joinClasses(
-            cx(controlStyles, 'pill-btn'),
-            cx(treeFocusStyles, 'tree-focus-loom-step-btn')
-          )}
-          onClick={() => {
-            onSelectPerson(firstChild);
-          }}
-        >
-          ↓ {firstChild.given_name || firstChild.full_name}
-        </button>
-      )}
-    </div>
-  </div>
-);
 
 export interface TreeFocusHeaderProps {
   readonly gen: number | undefined;

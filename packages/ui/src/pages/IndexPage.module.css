@@ -1565,6 +1565,7 @@
 
 @media (max-width: 420px) {
   .index-page-main {
+    --directory-inline-bleed: 12px;
     padding-inline: 12px;
   }
 

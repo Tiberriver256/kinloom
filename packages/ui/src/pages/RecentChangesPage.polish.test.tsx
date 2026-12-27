@@ -1,6 +1,12 @@
 /** @vitest-environment jsdom */
 import type { ArchiveBundle, ArchiveDataSource, KinloomSiteConfig, RevisionRecord } from '@kinloom/core';
-import { asRevisionId, compileArchive, deriveKinshipEdgeId, parseKinloomConfig } from '@kinloom/core';
+import {
+  asRevisionId,
+  compileArchive,
+  deriveKinshipEdgeId,
+  formatRevisionHeadline,
+  parseKinloomConfig,
+} from '@kinloom/core';
 import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,7 +20,6 @@ import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { useArchiveUi } from '../context/ArchiveUiContext.js';
 import { EvidencePage } from './EvidencePage.js';
 import { RecentChangesPage } from './RecentChangesPage.js';
-import { formatRevisionHeadline } from './recentChanges/fieldReportFormatter.js';
 import { buildEntityLinkMap } from './recentChanges/recentChangesViewModel.js';
 
 declare global {

@@ -429,6 +429,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     isLiving,
     isPrivate,
     includeInvite: vm.includeInvite,
+    hasAccessDetails: vm.showAccessToggle || vm.showAccountRequiredNotice,
     url: vm.effectiveUrl,
   });
 
@@ -459,10 +460,9 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     ogKeySettled: state.ogKeySettled,
     ogPreviewKey: state.ogPreviewKey,
   });
-  const copyMessageFeedback =
-    isPrivate && !vm.includeInvite
-      ? 'Message copied — paste into email or text.'
-      : 'Invite message copied — paste into email or text.';
+  const copyMessageFeedback = vm.includeInvite
+    ? 'Invite message copied — paste into email or text.'
+    : 'Message copied — paste into email or text.';
 
   const modalContent = (
     <div className={cx(styles, 'share-backdrop')} data-testid="share-invite-backdrop">
@@ -532,7 +532,11 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
         )}
 
         {vm.showAccessToggle && (
-          <ShareAccessToggle plainLinkOnly={state.plainLinkOnly} onSelect={state.selectLinkAccess} />
+          <ShareAccessToggle
+            plainLinkOnly={state.plainLinkOnly}
+            objectPhrase={copy.objectPhrase}
+            onSelect={state.selectLinkAccess}
+          />
         )}
 
         <ShareCardPreview

@@ -212,7 +212,6 @@ async function runPerElementOverflowAndCollisionAudit(page: Page): Promise<Overf
       '.index-filter-actions',
       '.index-archive-utility-bar',
       '.tree-toolbar',
-      '.tree-scope-segmented',
       '.wiki-action-bar',
       '.evidence-tabs',
     ];

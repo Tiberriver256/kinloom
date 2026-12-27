@@ -9,11 +9,11 @@ import {
   type BookIrPersonDossier,
   type MediaCalloutBbox,
   type MediaItem,
+  QR_MAX_UTF8_BYTES,
   resolveSeoCanonicalOrigin,
 } from '@kinloom/core';
 import { cleanArchivalCaptionText, formatUniquePlateMeta } from '../bookArchivalText.js';
 import { parseImageDataUriDimensions } from '../bookDataModel.js';
-import { QR_MAX_UTF8_BYTES } from '../qrCodeSvg.js';
 import type { BookEdition, BookTrimPresetId } from '../types.js';
 
 export const DEFAULT_TARGET_VOLUME_PAGES = 320;

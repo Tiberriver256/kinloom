@@ -1,4 +1,10 @@
-import type { Person, RevisionRecord, SourceRecord } from '@kinloom/core';
+import {
+  type DuplicateEventWarning,
+  formatBatchReportSummary,
+  type Person,
+  type RevisionRecord,
+  type SourceRecord,
+} from '@kinloom/core';
 import type { ChangeKind } from '@kinloom/core/changesets';
 import type React from 'react';
 import { Link } from 'react-router-dom';
@@ -16,7 +22,6 @@ import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import changesStyles from '../RecentChangesPage.module.css';
 import { ChangeKindBadge } from './ChangeKindBadge.js';
-import { type DuplicateEventWarning, formatBatchReportSummary } from './fieldReportFormatter.js';
 import { DuplicateEventWarningList, RevisionFeedItem } from './RevisionFeedItem.js';
 import type { FeedGroup, PendingRevertConfirm, ResolvedEntityLink } from './recentChangesViewModel.js';
 

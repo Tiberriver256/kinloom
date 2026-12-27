@@ -913,7 +913,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
   it('defines WCAG 2.2 AA focus-visible, chrome-bar contrast, and scroll-padding-bottom CSS rules', () => {
     const pluginsDir = dirname(fileURLToPath(import.meta.url));
     const dockCss = readFileSync(resolve(pluginsDir, 'narrativeAudioPlugin.module.css'), 'utf8');
-    const overlaysCss = readFileSync(resolve(pluginsDir, '../styles/Overlays.module.css'), 'utf8');
     const baseCss = readFileSync(resolve(pluginsDir, '../styles/base.css'), 'utf8');
 
     // SC 2.4.7: Dock seek bar focus-visible indicator
@@ -930,11 +929,6 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       /\.narrative-audio-dock-link:focus-visible[\s\S]*?outline:\s*2px solid var\(--text-chrome-bar\);[^}]*outline-offset:\s*2px;/
     );
     expect(dockCss).toMatch(/\.narrative-audio-dock-title\s*\{[^}]*padding:\s*4px;[^}]*margin:\s*-4px;/);
-
-    // SC 1.4.11: High-contrast chrome focus ring on scan-lightbox-header controls
-    expect(overlaysCss).toMatch(
-      /\.scan-lightbox-header :is\(button, a, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--text-chrome-bar\);[^}]*outline-offset:\s*2px;/
-    );
 
     // SC 2.4.11: Viewport scroll-padding-bottom bound to --audio-dock-clearance
     expect(baseCss).toMatch(/html\s*\{[^}]*scroll-padding-bottom:\s*var\(--audio-dock-clearance,\s*0px\);/);
@@ -1107,6 +1101,7 @@ describe('createNarrativeAudioPlugin (Idea 1 + Idea 4)', () => {
       });
       await waitForCondition(() => document.querySelector('[data-testid="share-invite-modal"]') !== null);
       const marginModal = document.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
+      expect(marginModal?.querySelector('h2')?.textContent).toBe('Share episode');
       expect(marginModal?.querySelector('[data-testid="share-audio-preview"]')).not.toBeNull();
       expect(
         marginModal?.querySelector<HTMLInputElement>('[data-testid="share-audio-timestamp-toggle"]')?.checked

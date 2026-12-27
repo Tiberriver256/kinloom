@@ -1,5 +1,5 @@
 import { fastLocaleCompare, type KinshipEdge, type Person } from '@kinloom/core';
-import { addUnique, inferGenerations } from './generationInference.js';
+import { buildKinshipAdjacencyMaps, inferGenerations } from './generationInference.js';
 import {
   type ArchivalTreeModel,
   type BuildArchivalTreeInput,
@@ -264,25 +264,7 @@ function getPrecomputedBranchTopology(
   const resolvedAnchorId =
     normalizedAnchor.length > 0 && peopleById.has(normalizedAnchor) ? normalizedAnchor : null;
 
-  const parentMap = new Map<string, string[]>();
-  const childMap = new Map<string, string[]>();
-  const spouseMap = new Map<string, string[]>();
-
-  for (const edge of kinship) {
-    if (!branchIds.has(edge.from) || !branchIds.has(edge.to)) {
-      continue;
-    }
-    if (edge.relation === 'parent') {
-      addUnique(childMap, edge.from, edge.to);
-      addUnique(parentMap, edge.to, edge.from);
-    } else if (edge.relation === 'child') {
-      addUnique(childMap, edge.to, edge.from);
-      addUnique(parentMap, edge.from, edge.to);
-    } else if (edge.relation === 'spouse') {
-      addUnique(spouseMap, edge.from, edge.to);
-      addUnique(spouseMap, edge.to, edge.from);
-    }
-  }
+  const { parentMap, childMap, spouseMap } = buildKinshipAdjacencyMaps(kinship, branchIds);
 
   const genByPersonId = inferGenerations(branchPeople, kinship, parentMap, childMap, spouseMap);
 

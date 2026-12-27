@@ -7,7 +7,7 @@ import {
   type NarrativeAudioDownloadDescriptor,
   type NarrativeAudioDownloadInput,
   sanitizeAudioFilenameStem,
-} from '../lib/narrativeAudioDownload.js';
+} from '../components/mediaDownload.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 import {
   type ActiveNarrativeAudioTrack,
@@ -19,7 +19,8 @@ import {
   NarrativeAudioUrlHydrator,
   resolveNarrativeAudioLabels,
 } from './narrativeAudio/audioContext.js';
-import { NarrativeAudioDock, NarrativeAudioMarginBar } from './narrativeAudio/NarrativeAudioPlayers.js';
+import { NarrativeAudioDock } from './narrativeAudio/NarrativeAudioDock.js';
+import { NarrativeAudioMarginBar } from './narrativeAudio/NarrativeAudioMarginBar.js';
 import {
   isNarrativePersonLiving,
   readNarrativeAudioMeta,
