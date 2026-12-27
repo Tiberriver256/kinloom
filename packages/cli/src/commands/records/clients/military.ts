@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { CookieJar, DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -123,32 +126,14 @@ const GRAVES_OPTIONS: readonly OptionSpec[] = [
   { key: 'middle', kind: 'string', flags: ['--middle'], metavar: 'MIDDLE', help: 'Middle name or initial.' },
   { key: 'birthYear', kind: 'string', flags: ['--birth-year'], metavar: 'YYYY', help: '4-digit birth year.' },
   { key: 'deathYear', kind: 'string', flags: ['--death-year'], metavar: 'YYYY', help: '4-digit death year.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum burial records to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum burial records to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const SHIPS_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'NAME', help: 'Ship or unit name.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum DANFS/naval history volumes to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  queryOptionSpec({ metavar: 'NAME', help: 'Ship or unit name.' }),
+  limitOptionSpec({ max: 50, help: 'Maximum DANFS/naval history volumes to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const BIRLS_OPTIONS: readonly OptionSpec[] = [
@@ -161,13 +146,10 @@ const BIRLS_OPTIONS: readonly OptionSpec[] = [
   },
   { key: 'first', kind: 'string', flags: ['--first', '--given'], metavar: 'FIRST', help: 'Given name.' },
   { key: 'middle', kind: 'string', flags: ['--middle'], metavar: 'MIDDLE', help: 'Middle name or initial.' },
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
+  queryOptionSpec({
     metavar: 'NAME',
     help: 'Full name query (e.g. "Alden Mercer") when --last/--first are omitted.',
-  },
+  }),
   {
     key: 'birthYear',
     kind: 'string',
@@ -189,17 +171,8 @@ const BIRLS_OPTIONS: readonly OptionSpec[] = [
     metavar: 'BRANCH',
     help: 'Branch of service filter (e.g. ARMY, NAVY, AIR FORCE, MARINE CORPS).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum BIRLS records to return (1..100, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ help: 'Maximum BIRLS records to return (1..100, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const GRAVES_SPEC: CommandParseSpec = { options: GRAVES_OPTIONS, allowPositionals: true };
@@ -671,21 +644,21 @@ async function runVaGraves(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GRAVES_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom military graves --last <SURNAME> [--first GIVEN] [--birth-year YYYY] [--death-year YYYY] [--limit N] [--json]',
-          summary: 'Search U.S. Department of Veterans Affairs Nationwide Gravesite Locator.',
-          options: GRAVES_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GRAVES_SPEC,
+    {
+      usage:
+        'kinloom military graves --last <SURNAME> [--first GIVEN] [--birth-year YYYY] [--death-year YYYY] [--limit N] [--json]',
+      summary: 'Search U.S. Department of Veterans Affairs Nationwide Gravesite Locator.',
+      options: GRAVES_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const lastName = getStringOption(parsed, 'last') ?? parsed.positionals[0] ?? '';
   const firstName = getStringOption(parsed, 'first') ?? parsed.positionals[1];
   const middleName = getStringOption(parsed, 'middle');
@@ -751,22 +724,22 @@ async function runMilitaryBirls(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, BIRLS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom military birls [NAME...] [--last SURNAME] [--first GIVEN] [--birth-year YYYY[-YYYY]] [--death-year YYYY[-YYYY]] [--branch BRANCH] [--limit N] [--json]',
-          summary:
-            'Search the open VA BIRLS Death File (19.5M deceased U.S. veterans liberated via FOIA by Reclaim the Records at birls.org).',
-          options: BIRLS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    BIRLS_SPEC,
+    {
+      usage:
+        'kinloom military birls [NAME...] [--last SURNAME] [--first GIVEN] [--birth-year YYYY[-YYYY]] [--death-year YYYY[-YYYY]] [--branch BRANCH] [--limit N] [--json]',
+      summary:
+        'Search the open VA BIRLS Death File (19.5M deceased U.S. veterans liberated via FOIA by Reclaim the Records at birls.org).',
+      options: BIRLS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const flagLast = getStringOption(parsed, 'last');
   const flagFirst = getStringOption(parsed, 'first');
@@ -872,21 +845,21 @@ async function runMilitaryShips(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SHIPS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom military ships [QUERY...] [--query NAME] [--limit N] [--json]',
-          summary:
-            'Search digitized DANFS naval ship histories on Internet Archive and provide NHHC DANFS index links.',
-          options: SHIPS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SHIPS_SPEC,
+    {
+      usage: 'kinloom military ships [QUERY...] [--query NAME] [--limit N] [--json]',
+      summary:
+        'Search digitized DANFS naval ship histories on Internet Archive and provide NHHC DANFS index links.',
+      options: SHIPS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
   const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
   if (queryOpt) {

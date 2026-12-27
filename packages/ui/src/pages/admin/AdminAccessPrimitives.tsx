@@ -31,18 +31,23 @@ export const CopyStateIcon: React.FC<CopyStateIconProps> = ({ copied }) => (
 
 export interface RevocableStatusBadgeProps {
   readonly revoked: boolean;
+  readonly expired?: boolean | undefined;
 }
 
-export const RevocableStatusBadge: React.FC<RevocableStatusBadgeProps> = ({ revoked }) => (
-  <span
-    className={joinClasses(
-      cx(wikiChromeStyles, revoked ? 'wiki-badge wiki-badge-conflict' : 'wiki-badge wiki-badge-cited'),
-      cx(navStyles, 'admin-nowrap-chip')
-    )}
-  >
-    {revoked ? 'Revoked' : 'Active'}
-  </span>
-);
+export const RevocableStatusBadge: React.FC<RevocableStatusBadgeProps> = ({ revoked, expired = false }) => {
+  const badgeClass = revoked
+    ? 'wiki-badge wiki-badge-conflict'
+    : expired
+      ? 'wiki-badge wiki-badge-memory'
+      : 'wiki-badge wiki-badge-cited';
+  const label = revoked ? 'Revoked' : expired ? 'Expired' : 'Active';
+
+  return (
+    <span className={joinClasses(cx(wikiChromeStyles, badgeClass), cx(navStyles, 'admin-nowrap-chip'))}>
+      {label}
+    </span>
+  );
+};
 
 export interface AdminConfirmStackProps {
   readonly consequence: string;

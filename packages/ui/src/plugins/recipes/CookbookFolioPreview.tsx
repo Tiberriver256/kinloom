@@ -71,9 +71,9 @@ function formatSpecBadge(format: UiCookbookExportFormat): string {
     return 'EPUB 3.0 · Reflowable';
   }
   if (format === 'json') {
-    return 'Portable JSON · Schema v1';
+    return 'Portable JSON · Recipe backup';
   }
-  return '6 × 9 in · Typst Folio';
+  return '6 × 9 in · Print PDF';
 }
 
 export const CookbookFolioPreview: React.FC<CookbookFolioPreviewProps> = ({

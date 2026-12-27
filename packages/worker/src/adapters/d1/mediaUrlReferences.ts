@@ -8,8 +8,13 @@ import {
   validateMediaForPrivacy,
 } from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
-import { setD1SchemaCapability } from './schemaCapabilities.js';
-import { chunkJsonArray, extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
+import {
+  loadIndexMetaRow,
+  markIndexBackfillCapabilities,
+  normalizeBackfillOptions,
+  parseIndexMetaRow,
+} from './indexBackfillHelpers.js';
+import { chunkJsonArray, parseJsonObject, prepareD1Statement } from './sqlHelpers.js';
 
 export type MediaUrlReferenceSourceKind =
   'person_portrait' | 'media_person' | 'media_event' | 'media_malformed' | 'event_person' | 'event_malformed';
@@ -200,15 +205,11 @@ const UPSERT_MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL = `INSERT INTO media_url_
      ELSE media_url_references_meta.entity_cursor_id
    END`;
 
-function isMissingEntityCursorColumnError(error: unknown): boolean {
-  return extractErrorMessages(error).some((text) => {
-    const lower = text.toLowerCase();
-    return (
-      (lower.includes('no such column') || lower.includes('has no column named')) &&
-      lower.includes('entity_cursor')
-    );
-  });
-}
+const MEDIA_URL_REFERENCES_CAPABILITY_KEYS = [
+  'mediaUrlReferences',
+  'mediaUrlReferencesTable',
+  'mediaUrlReferencesMetaSeeded',
+] as const;
 
 function collectNormalizedUrls(values: readonly unknown[]): string[] {
   const seen = new Set<string>();
@@ -381,26 +382,7 @@ export function buildInsertMediaUrlReferenceStatements(
 }
 
 export function parseMediaUrlReferenceMetaRow(raw: unknown): MediaUrlReferencesMetaRow | null {
-  if (raw === null || typeof raw !== 'object') {
-    return null;
-  }
-  const rec = raw as Record<string, unknown>;
-  const rev = Number(rec['backfilled_revision_id'] ?? 0);
-  const complete = Number(rec['backfill_complete'] ?? 0) === 1;
-  const cursorType = rec['entity_cursor_type'];
-  const cursorId = rec['entity_cursor_id'];
-  const entityCursor =
-    typeof cursorType === 'string' &&
-    cursorType.length > 0 &&
-    typeof cursorId === 'string' &&
-    cursorId.length > 0
-      ? { entityType: cursorType, entityId: cursorId }
-      : undefined;
-  return {
-    backfilledRevisionId: Number.isFinite(rev) ? rev : 0,
-    backfillComplete: complete,
-    ...(entityCursor !== undefined ? { entityCursor } : {}),
-  };
+  return parseIndexMetaRow(raw, 'entityTypeAndId');
 }
 
 function parseMediaUrlReferenceLookupRow(raw: unknown): MediaUrlReferenceLookupRow | null {
@@ -537,21 +519,6 @@ export function evaluateMediaUrlReferenceRowsByUrl(
   return linkedUrls;
 }
 
-function parseJsonObject(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== 'string') {
-    return null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Malformed JSON string cannot be parsed to extract URLs.
-  }
-  return null;
-}
-
 /**
  * One-time idempotent, watermark-resumable backfill populating `media_url_references` from
  * existing `revisions` and `entities` rows (`person`, `media`, and `event`). Both phases are
@@ -561,35 +528,17 @@ export async function backfillMediaUrlReferences(
   db: D1Database,
   options?: BackfillMediaUrlReferencesOptions
 ): Promise<BackfillMediaUrlReferencesResult> {
-  const rawBatchSize = options?.batchSize ?? 200;
-  const batchSize = Number.isFinite(rawBatchSize)
-    ? Math.max(1, Math.min(1000, Math.floor(rawBatchSize)))
-    : 200;
-  const rawMaxBatches = options?.maxBatches;
-  const maxBatches =
-    rawMaxBatches === undefined
-      ? Number.POSITIVE_INFINITY
-      : Number.isFinite(rawMaxBatches) && rawMaxBatches >= 1
-        ? Math.floor(rawMaxBatches)
-        : 1;
-  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const { batchSize, maxBatches, nowIso } = normalizeBackfillOptions(options);
 
-  let hasEntityCursorColumns = true;
-  let metaRaw: unknown;
-  try {
-    metaRaw = await prepareD1Statement(db, MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL).first<unknown>();
-  } catch (error) {
-    if (!isMissingEntityCursorColumnError(error)) {
-      throw error;
-    }
-    hasEntityCursorColumns = false;
-    metaRaw = await prepareD1Statement(db, MEDIA_URL_REFERENCES_META_SQL).first<unknown>();
-  }
-  const meta = parseMediaUrlReferenceMetaRow(metaRaw);
+  const { meta, hasEntityCursorColumns } = await loadIndexMetaRow({
+    db,
+    cursorMode: 'entityTypeAndId',
+    metaWithCursorSql: MEDIA_URL_REFERENCES_META_WITH_CURSOR_SQL,
+    fallbackMetaSql: MEDIA_URL_REFERENCES_META_SQL,
+    missingCursorColumnSubstring: 'entity_cursor',
+  });
   if (meta?.backfillComplete) {
-    setD1SchemaCapability(db, 'mediaUrlReferences', true);
-    setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
-    setD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded', true);
+    markIndexBackfillCapabilities(db, MEDIA_URL_REFERENCES_CAPABILITY_KEYS);
     return {
       complete: true,
       backfilledRevisionId: meta.backfilledRevisionId,
@@ -782,9 +731,7 @@ export async function backfillMediaUrlReferences(
     await prepareD1Statement(db, UPSERT_MEDIA_URL_REFERENCES_META_SQL).bind(finalWatermark, 1, nowIso).run();
   }
 
-  setD1SchemaCapability(db, 'mediaUrlReferences', true);
-  setD1SchemaCapability(db, 'mediaUrlReferencesTable', true);
-  setD1SchemaCapability(db, 'mediaUrlReferencesMetaSeeded', true);
+  markIndexBackfillCapabilities(db, MEDIA_URL_REFERENCES_CAPABILITY_KEYS);
 
   return {
     complete: true,

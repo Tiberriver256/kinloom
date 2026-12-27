@@ -5,7 +5,7 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { launchOptionalChromium } from '../../runtime/browser.js';
 import { cachedJsonCall, cacheKeyFor, readSchemaCacheEntry } from '../../runtime/cache.js';
@@ -70,10 +70,11 @@ export async function runSearch(
   ctx: RecordCommandContext,
   overrides: CaArchivesOverrides = {}
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const q = parsed.positionals.join(' ');
   const selectedSources = getStringListOption(parsed, 'sources') as readonly CaSearchableSource[];
@@ -234,10 +235,11 @@ export async function runSearch(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const q = parsed.positionals.join(' ');
   const selected = getStringListOption(parsed, 'sources') as readonly CaSource[];
@@ -260,10 +262,11 @@ export async function runGet(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GET_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderGetHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, GET_SPEC, renderGetHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const portalId = getStringOption(parsed, 'portalId');
   const exhibitsId = getStringOption(parsed, 'exhibitsId');
@@ -342,10 +345,11 @@ export async function runMjc(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MJC_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderMjcHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, MJC_SPEC, renderMjcHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = parsed.positionals.join(' ').trim();
   if (!query) {

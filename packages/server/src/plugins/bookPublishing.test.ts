@@ -57,19 +57,24 @@ import {
   signLuluWebhookHmacHex,
   verifyLuluWebhookHmac,
 } from './bookPublishing/publishers.js';
-import type { BookPhysicalSpec, BookShippingAddress, PdfRendererPort } from './bookPublishing/types.js';
+import { createBookPublishingRuntimeContext } from './bookPublishing/runtimeContext.js';
+import {
+  BOOK_PUBLISHING_MEDIA_ROUTE,
+  createBookPublishingServerPlugin,
+} from './bookPublishing/serverPlugin.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
   BOOK_PUBLISHING_COMPILE_ROUTE,
   BOOK_PUBLISHING_ESTIMATE_ROUTE,
   BOOK_PUBLISHING_JOBS_ROUTE,
-  BOOK_PUBLISHING_MEDIA_ROUTE,
   BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
   BOOK_PUBLISHING_PLUGIN_ID,
   BOOK_PUBLISHING_STATUS_ROUTE,
   BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
-  createBookPublishingServerPlugin,
-} from './bookPublishing.js';
+  type BookPhysicalSpec,
+  type BookShippingAddress,
+  type PdfRendererPort,
+} from './bookPublishing/types.js';
 
 const SESSION_SECRET = 'test-book-publishing-secret-at-least-32-chars!!';
 
@@ -2924,5 +2929,94 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
     expect(fullJson.volume_plan.is_multi_volume).toBe(true);
     expect(fullJson.volume_plan.total_volumes).toBeGreaterThanOrEqual(2);
     expect(snapshotLoads).toBe(0);
+  });
+
+  it('resolveBookBackend reads settings and all three secrets in parallel and preserves empty-settings fallback on error', async () => {
+    const siteConfig = makeSyntheticSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig, {
+      initialIso: '2026-12-06T14:00:00.000Z',
+    });
+    const baseStore = basePorts.pluginSettingsStore!;
+    await baseStore.savePluginSettings({
+      pluginId: BOOK_PUBLISHING_PLUGIN_ID,
+      values: { book_backend: 'github-actions' },
+      secretMutations: [
+        { key: 'book_ci_publish_token', action: 'set', value: 'tok_ci_parallel' },
+        { key: 'github_token', action: 'set', value: 'tok_gh_parallel' },
+        { key: 'container_auth_token', action: 'set', value: 'tok_ct_parallel' },
+      ],
+      updatedBy: 'steward@example.org',
+      updatedAt: basePorts.clock.nowIso(),
+    });
+
+    let activeReads = 0;
+    let maxActiveReads = 0;
+    const trackRead = async <T>(fn: () => Promise<T>): Promise<T> => {
+      activeReads += 1;
+      if (activeReads > maxActiveReads) maxActiveReads = activeReads;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      try {
+        return await fn();
+      } finally {
+        activeReads -= 1;
+      }
+    };
+
+    const observedFactoryCalls: Array<{
+      settings: Readonly<Record<string, unknown>>;
+      secrets: Readonly<Record<string, string | null>>;
+    }> = [];
+    const runtime = createBookPublishingRuntimeContext({
+      bookBackendFactory: ({ settings, secrets }) => {
+        observedFactoryCalls.push({ settings, secrets });
+        return null;
+      },
+    });
+
+    const parallelPorts = {
+      ...basePorts,
+      pluginSettingsStore: {
+        adapterKind: baseStore.adapterKind,
+        getSettings: (pluginId: string) => trackRead(() => baseStore.getSettings(pluginId)),
+        getSecretValue: (pluginId: string, key: string) =>
+          trackRead(() => baseStore.getSecretValue!(pluginId, key)),
+        getSecretMetadata: (pluginId: string) => baseStore.getSecretMetadata(pluginId),
+        savePluginSettings: (params: Parameters<typeof baseStore.savePluginSettings>[0]) =>
+          baseStore.savePluginSettings(params),
+      },
+    };
+
+    await runtime.resolveBookBackend(parallelPorts);
+    expect(maxActiveReads).toBe(4);
+    expect(observedFactoryCalls).toHaveLength(1);
+    expect(observedFactoryCalls[0]).toEqual({
+      settings: { book_backend: 'github-actions' },
+      secrets: {
+        book_ci_publish_token: 'tok_ci_parallel',
+        github_token: 'tok_gh_parallel',
+        container_auth_token: 'tok_ct_parallel',
+      },
+    });
+
+    // Store error falls back cleanly to empty settings and empty secrets
+    const failingPorts = {
+      ...basePorts,
+      pluginSettingsStore: {
+        adapterKind: baseStore.adapterKind,
+        getSettings: () => baseStore.getSettings(BOOK_PUBLISHING_PLUGIN_ID),
+        getSecretValue: async () => {
+          throw new Error('simulated D1 error');
+        },
+        getSecretMetadata: (pluginId: string) => baseStore.getSecretMetadata(pluginId),
+        savePluginSettings: (params: Parameters<typeof baseStore.savePluginSettings>[0]) =>
+          baseStore.savePluginSettings(params),
+      },
+    };
+    await runtime.resolveBookBackend(failingPorts);
+    expect(observedFactoryCalls).toHaveLength(2);
+    expect(observedFactoryCalls[1]).toEqual({
+      settings: {},
+      secrets: {},
+    });
   });
 });

@@ -11,9 +11,10 @@ import {
   getStringListOption,
   getStringOption,
   httpGetJson,
+  jsonOptionSpec,
   type OptionSpec,
   parseCacheTtlHours,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
   type RecordCommandContext,
   type RecordCommandOutcome,
   type RecordHandler,
@@ -183,12 +184,7 @@ const BIB_OPTIONS: readonly OptionSpec[] = [
     flags: ['--full'],
     help: 'Full record with MARC-XML.',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Print raw API JSON.',
-  },
+  jsonOptionSpec({ help: 'Print raw API JSON.' }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -268,10 +264,11 @@ function renderUrlHelp(): string {
 }
 
 async function runBib(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, BIB_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderBibHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, BIB_PARSE_SPEC, renderBibHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const ids = getStringListOption(parsed, 'ids');
   const full = getBooleanOption(parsed, 'full');
@@ -340,10 +337,11 @@ async function runBib(argv: readonly string[], ctx: RecordCommandContext): Promi
 }
 
 function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_PARSE_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0];
   const searchType = getStringOption(parsed, 'searchType') ?? 'all';
   const params = `lookfor=${encodeURIComponent(query ?? '')}&type=${encodeURIComponent(searchType)}&inst=`;

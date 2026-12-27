@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 import { VALID_LANGS } from './domain.js';
 
 export const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
@@ -110,14 +117,12 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'LANG',
     help: 'Language for returned archive and type labels (default: nl).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit', '-n', '--rows'],
-    default: 10,
-    metavar: 'N',
+    min: undefined,
+    max: undefined,
     help: 'Results to return per query (default: 10, max 100).',
-  },
+  }),
   {
     key: 'start',
     kind: 'integer',
@@ -126,20 +131,12 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Offset for paging (default: 0, max 10000).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
+  pageOptionSpec({
+    default: undefined,
     metavar: 'PAGE',
     help: '1-based page. Sets start to (page - 1) times the limit sent to the API. Do not combine with --start.',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit structured API JSON output.',
-  },
+  }),
+  jsonOptionSpec({ help: 'Emit structured API JSON output.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -158,12 +155,7 @@ const SHOW_OPTIONS: readonly OptionSpec[] = [
     metavar: 'LANG',
     help: 'Language for returned labels (default: nl).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit raw A2A JSON output.',
-  },
+  jsonOptionSpec({ help: 'Emit raw A2A JSON output.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -210,12 +202,7 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PATH',
     help: 'Output file for one scan, or the output directory when --all is set.',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON with cache_hit and files or scans.',
-  },
+  jsonOptionSpec({ help: 'Emit JSON with cache_hit and files or scans.' }),
   {
     key: 'lang',
     kind: 'string',

@@ -64,7 +64,7 @@ export const SharedTokenPronunciationEditor: React.FC<SharedTokenPronunciationEd
       className={`${cx(pronunciationBadgeStyles, 'wiki-pronunciation-breakdown')} ${localStyles['token-section']}`}
     >
       <p className={localStyles['pronunciation-intro']}>
-        Tap any name token to edit its shared Respelling and IPA across all matching records.
+        Select any name token to edit its shared Respelling and IPA across all matching records.
       </p>
 
       <div

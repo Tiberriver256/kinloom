@@ -1,4 +1,10 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 import { DIGI_DEFAULT_TIMEOUT_MS, DIGIHAKEMISTO_PRESETS } from './domain.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -25,8 +31,15 @@ export const PARISHES_OPTIONS: readonly OptionSpec[] = [
     flags: ['--query', '-q'],
     help: 'Filter parish names or codes (Finnish or Swedish).',
   },
-  { key: 'limit', kind: 'integer', flags: ['--limit'], help: 'Maximum parishes to display.' },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  limitOptionSpec({
+    flags: ['--limit'],
+    min: undefined,
+    max: undefined,
+    default: undefined,
+    metavar: undefined,
+    help: 'Maximum parishes to display.',
+  }),
+  jsonOptionSpec({ help: 'Emit JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -79,19 +92,20 @@ export const HISKI_OPTIONS: readonly OptionSpec[] = [
   { key: 'village', kind: 'string', flags: ['--village'], help: 'Village or farm name (ikyla).' },
   { key: 'fromYear', kind: 'string', flags: ['--from-year', '--start-year'], help: 'Start year (YYYY).' },
   { key: 'toYear', kind: 'string', flags: ['--to-year', '--end-year'], help: 'End year (YYYY).' },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 30,
+    metavar: undefined,
     help: 'Maximum records to return (1-1000, default 30).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  }),
+  jsonOptionSpec({ help: 'Emit JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
 export const EVENT_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  jsonOptionSpec({ help: 'Emit JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -109,14 +123,15 @@ export const ARCHIVES_OPTIONS: readonly OptionSpec[] = [
     flags: ['--digitized'],
     help: 'Show only archives marked as digitized.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 30,
+    metavar: undefined,
     help: 'Maximum archive rows to return (default 30).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  }),
+  jsonOptionSpec({ help: 'Emit JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -127,14 +142,15 @@ export const ARCHIVE_OPTIONS: readonly OptionSpec[] = [
     flags: ['--digitized'],
     help: 'Show only digitized child series/volumes.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 50,
+    metavar: undefined,
     help: 'Maximum child rows to return (default 50).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  }),
+  jsonOptionSpec({ help: 'Emit JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -160,20 +176,13 @@ export const ASTIA_OPTIONS: readonly OptionSpec[] = [
     metavar: 'DIR',
     help: 'Output directory for downloaded scans.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
-    metavar: 'N',
+    max: undefined,
+    default: undefined,
     help: 'Maximum scans to list when --list is active.',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit deterministic JSON with boolean cache_hit.',
-  },
+  }),
+  jsonOptionSpec({ help: 'Emit deterministic JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -233,14 +242,15 @@ export const EMIGRANTS_OPTIONS: readonly OptionSpec[] = [
     flags: ['--departure-date'],
     help: 'Departure date filter (DD.MM.YYYY).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 30,
+    metavar: undefined,
     help: 'Maximum records to return (1-500, default 30).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  }),
+  jsonOptionSpec({ help: 'Emit JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -267,13 +277,14 @@ export const DIGI_OPTIONS: readonly OptionSpec[] = [
     default: 'relevance',
     help: 'Sort order: relevance, date-asc, or date-desc (default: relevance).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Maximum results to display (1-100, default 20).',
-  },
+  }),
   {
     key: 'timeoutMs',
     kind: 'integer',
@@ -281,7 +292,7 @@ export const DIGI_OPTIONS: readonly OptionSpec[] = [
     default: DIGI_DEFAULT_TIMEOUT_MS,
     help: `Per-attempt HTTP timeout in ms (500-30000, default ${DIGI_DEFAULT_TIMEOUT_MS}).`,
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON with boolean cache_hit.' },
+  jsonOptionSpec({ help: 'Emit JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 

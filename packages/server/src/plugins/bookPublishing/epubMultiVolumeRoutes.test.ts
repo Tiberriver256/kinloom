@@ -18,7 +18,6 @@ import { sha256Hex } from '../../crypto.js';
 import { createKinloomServer } from '../../http/router.js';
 import { MEDIA_CONTENT_SECURITY_POLICY } from '../../http/securityHeaders.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
-import { createBookPublishingServerPlugin } from '../bookPublishing.js';
 import {
   artifactMediaKey,
   cachedArtifactIdsForHash,
@@ -40,6 +39,7 @@ import {
 import { buildEpubBundleZip, buildFallbackEpubCoverPng, validateEpubPackageAsync } from './epubFromIr.js';
 import { hydrateBookMediaForEpub } from './mediaHydration.js';
 import { createBookPublishingRuntimeContext } from './runtimeContext.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_ROUTE,
   BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,

@@ -1907,7 +1907,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: multipartFailFetch },
           { multipartThresholdBytes: 256, multipartChunkBytes: 256, sleepFn: async () => {} }
         )
-      ).rejects.toThrow(/Artifact upload failed with HTTP 502 on multipart part 2/);
+      ).rejects.toThrow(/Artifact upload failed with HTTP 502 on multipart part \d+/);
       expect(aborted).toBe(true);
 
       // 6. Legacy /ci-media 404 without marker falls back to /media/*; fallback 401 still aborts immediately!
@@ -4130,6 +4130,182 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       ).rejects.toThrow(/portrait-compile-boom/);
 
       expect(siblingSignalAborted).toBe(true);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('uploads multipart parts concurrently with bounded overlap, preserves ascending partNumber order, retries transient 5xx, and shares the upload semaphore across artifacts', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-upload-conc-'));
+    const outDir = path.join(workDir, 'out');
+    try {
+      const contentHash = `sha256:${'a'.repeat(64)}`;
+      let activeUploads = 0;
+      let maxActiveUploads = 0;
+      const completedMultipartPayloads: Array<{
+        readonly filename: string;
+        readonly parts: Array<{ readonly partNumber: number; readonly etag: string }>;
+      }> = [];
+      const singlePutFilenames: string[] = [];
+      let retriedPart2 = false;
+
+      // Synchronization gate: hold the first 3 concurrent data uploads until all 3 are in flight,
+      // then release them in reverse order to prove bounded overlap AND ascending partNumber sorting.
+      const gateReleases: Array<() => void> = [];
+      let gateOpened = false;
+      const waitForOverlapGate = async (): Promise<void> => {
+        if (gateOpened) return;
+        await new Promise<void>((resolve) => {
+          gateReleases.push(resolve);
+          if (gateReleases.length >= 3) {
+            gateOpened = true;
+            // Release in reverse order so higher partNumbers / later artifacts finish first.
+            while (gateReleases.length > 0) {
+              const release = gateReleases.pop();
+              release?.();
+            }
+          }
+        });
+      };
+
+      const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'stale',
+              currentContentHash: contentHash,
+              publishedContentHash: null,
+              engineVersion: '2.0.0',
+              edition: 'public',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              meta: { site_title: 'Concurrent Upload Archive', family_name: 'Alder' },
+              schemaVersion: 1,
+              generatedAt: '2026-12-10T00:00:00Z',
+              people: [],
+              events: [],
+              places: [],
+              sources: [],
+              media: [],
+              narratives: [],
+              kinship: [],
+              residence_spans: [],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as { readonly filename?: string };
+          return new Response(JSON.stringify({ ok: true, uploadId: `mpu-${parsed.filename ?? 'file'}` }), {
+            status: 201,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE)) {
+          const parsedUrl = new URL(url);
+          const partNumber = Number(parsedUrl.searchParams.get('partNumber'));
+          activeUploads += 1;
+          maxActiveUploads = Math.max(maxActiveUploads, activeUploads);
+          try {
+            await waitForOverlapGate();
+            if (partNumber === 2 && !retriedPart2) {
+              retriedPart2 = true;
+              return new Response('Transient R2 503', { status: 503 });
+            }
+            return new Response(JSON.stringify({ ok: true, partNumber, etag: `etag-${partNumber}` }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          } finally {
+            activeUploads -= 1;
+          }
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_COMPLETE_ROUTE)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+            readonly filename: string;
+            readonly parts: Array<{ readonly partNumber: number; readonly etag: string }>;
+          };
+          completedMultipartPayloads.push(parsed);
+          return new Response(JSON.stringify({ ok: true, byteLength: 1024 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+          const parsedUrl = new URL(url);
+          const filename = parsedUrl.searchParams.get('filename') ?? '';
+          activeUploads += 1;
+          maxActiveUploads = Math.max(maxActiveUploads, activeUploads);
+          try {
+            await waitForOverlapGate();
+            singlePutFilenames.push(filename);
+            return new Response(JSON.stringify({ ok: true }), {
+              status: 201,
+              headers: { 'content-type': 'application/json' },
+            });
+          } finally {
+            activeUploads -= 1;
+          }
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 201,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      // Produce 2 small PDFs (single-PUT, <= 1200 bytes) + 1 larger EPUB (multipart, > 1200 bytes)
+      // so both single-PUT and multipart parts compete for the same uploadConcurrency = 3 semaphore.
+      const fakePdfBytes = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+      const typstCompile = async ({ outputPath }: { readonly outputPath: string }): Promise<void> => {
+        await writeFile(outputPath, fakePdfBytes);
+      };
+
+      const exitCode = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://archive.example',
+          '--token',
+          'ci-token',
+          '--formats',
+          'portrait-pdf,epub',
+          '--out',
+          outDir,
+        ],
+        { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl },
+        {
+          typstCompile,
+          multipartThresholdBytes: 1200,
+          multipartChunkBytes: 512,
+          uploadConcurrency: 3,
+          sleepFn: async () => {},
+        }
+      );
+
+      expect(exitCode).toBe(EXIT_OK);
+      expect(maxActiveUploads).toBeGreaterThan(1);
+      expect(maxActiveUploads).toBeLessThanOrEqual(3);
+      expect(retriedPart2).toBe(true);
+      expect(singlePutFilenames.length).toBeGreaterThanOrEqual(2);
+      expect(completedMultipartPayloads.length).toBeGreaterThanOrEqual(1);
+      for (const payload of completedMultipartPayloads) {
+        expect(payload.parts.length).toBeGreaterThanOrEqual(3);
+        const partNumbers = payload.parts.map((p) => p.partNumber);
+        const expectedAscending = Array.from({ length: payload.parts.length }, (_, i) => i + 1);
+        expect(partNumbers).toEqual(expectedAscending);
+        for (const p of payload.parts) {
+          expect(p.etag).toBe(`etag-${p.partNumber}`);
+        }
+      }
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }

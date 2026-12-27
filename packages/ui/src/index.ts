@@ -223,7 +223,7 @@ export type { TreeFocusDrawerProps } from './components/tree/TreeFocusDrawer.js'
 export { TreeFocusDrawer } from './components/tree/TreeFocusDrawer.js';
 export type { TreeOrthogonalCanvasProps } from './components/tree/TreeOrthogonalCanvas.js';
 export { TreeOrthogonalCanvas } from './components/tree/TreeOrthogonalCanvas.js';
-export type { TreeToolbarProps } from './components/tree/TreeToolbar.js';
+export type { TreeToolbarProps, TreeToolbarSearchContext } from './components/tree/TreeToolbar.js';
 export { TreeToolbar } from './components/tree/TreeToolbar.js';
 export type { TutorialMediaStageProps } from './components/tutorials/TutorialMediaStage.js';
 export { TutorialMediaStage } from './components/tutorials/TutorialMediaStage.js';

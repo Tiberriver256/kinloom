@@ -379,4 +379,5 @@ export interface PdfRendererPort {
   readonly adapterKind: string;
   renderInterior(doc: CompiledBookDocument): Promise<Uint8Array>;
   renderCover(doc: CompiledBookDocument, coverDimensions?: CoverDimensionsResult): Promise<Uint8Array>;
+  close?(): Promise<void>;
 }

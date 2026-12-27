@@ -98,6 +98,7 @@ export interface UseShareInviteStateResult {
   readonly setEmailPersonalNote: (value: string) => void;
   readonly handleSendShareEmail: (params: {
     readonly includeInvite: boolean;
+    readonly nativeShareAvailable: boolean;
     readonly pageTitle?: string | undefined;
     readonly isLiving: boolean;
   }) => Promise<void>;
@@ -238,10 +239,12 @@ export function useShareInviteState({
   const handleSendShareEmail = useCallback(
     async ({
       includeInvite,
+      nativeShareAvailable,
       pageTitle,
       isLiving,
     }: {
       readonly includeInvite: boolean;
+      readonly nativeShareAvailable: boolean;
       readonly pageTitle?: string | undefined;
       readonly isLiving: boolean;
     }) => {
@@ -252,6 +255,9 @@ export function useShareInviteState({
       if (!trimmedRecipient) {
         return;
       }
+      const fallbackActions = nativeShareAvailable
+        ? 'Copy Link or Send by Text or Email'
+        : 'Copy Link or Open Email App';
       setIsSendingEmail(true);
       setEmailNotice(null);
       try {
@@ -269,12 +275,14 @@ export function useShareInviteState({
           setEmailPersonalNote('');
           setEmailNotice({
             tone: 'success',
-            message: `Invite email sent to ${res.recipient_email}.`,
+            message: includeInvite
+              ? `Invite email sent to ${res.recipient_email}.`
+              : `Email sent to ${res.recipient_email}.`,
           });
         } else {
           setEmailNotice({
             tone: 'warning',
-            message: 'We could not send that email right now. Use Copy Link or Open Email App instead.',
+            message: `We could not send that email right now. Use ${fallbackActions} instead.`,
           });
         }
       } catch (err) {
@@ -282,8 +290,8 @@ export function useShareInviteState({
           tone: 'warning',
           message:
             err instanceof Error && err.message.trim().length > 0
-              ? `${err.message} You can still use Copy Link or Open Email App.`
-              : 'We could not send that email right now. Use Copy Link or Open Email App instead.',
+              ? `${err.message} You can still use ${fallbackActions}.`
+              : `We could not send that email right now. Use ${fallbackActions} instead.`,
         });
       } finally {
         setIsSendingEmail(false);
@@ -338,7 +346,7 @@ export function useShareInviteState({
             setStatusMessage('Link copied — ready to paste into a text or email.');
           } else {
             setManualCopyUrl(effectiveUrl);
-            setStatusMessage('Tap and hold the link below to copy it.');
+            setStatusMessage('Select and copy the link below.');
           }
         }
       } finally {

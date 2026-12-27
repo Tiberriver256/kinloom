@@ -87,6 +87,7 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
   return (
     <div className={cx(evidenceStyles, 'evidence-media-stack')}>
       <section
+        aria-label={KINLOOM_VOCABULARY.evidence.mediaGalleryHeading}
         className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(evidenceStyles, 'evidence-media-box'))}
       >
         <div className={cx(evidenceStyles, 'evidence-media-header')}>
@@ -99,7 +100,23 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
               document scans.
             </p>
           </div>
-          <div className={cx(mediaGalleryStyles, 'person-media-controls')}>
+          <div
+            className={joinClasses(
+              cx(mediaGalleryStyles, 'person-media-controls'),
+              cx(evidenceStyles, 'evidence-media-toolbar')
+            )}
+          >
+            <input
+              type="search"
+              spellCheck={false}
+              className={cx(controlStyles, 'search-input')}
+              placeholder={KINLOOM_VOCABULARY.evidence.mediaSearchPlaceholder}
+              value={mediaQuery}
+              onChange={(e) => {
+                onMediaQueryChange(e.target.value);
+              }}
+              aria-label={KINLOOM_VOCABULARY.evidence.mediaSearchAria}
+            />
             {filteredMedia.length > 0 && (
               <div
                 className={cx(mediaGalleryStyles, 'folio-view-toggle')}
@@ -117,7 +134,19 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
                     setViewMode('contact');
                   }}
                 >
-                  Contact Sheet
+                  <svg
+                    className={cx(evidenceStyles, 'evidence-media-view-icon')}
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="0.75" />
+                    <rect x="9" y="1.5" width="5.5" height="5.5" rx="0.75" />
+                    <rect x="1.5" y="9" width="5.5" height="5.5" rx="0.75" />
+                    <rect x="9" y="9" width="5.5" height="5.5" rx="0.75" />
+                  </svg>
+                  <span className={cx(evidenceStyles, 'evidence-media-view-label')}>Contact Sheet</span>
                 </button>
                 <button
                   type="button"
@@ -130,21 +159,22 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
                     setViewMode('table');
                   }}
                 >
-                  Folio Table
+                  <svg
+                    className={cx(evidenceStyles, 'evidence-media-view-icon')}
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path d="M2 3.5h12M2 8h12M2 12.5h12" />
+                  </svg>
+                  <span className={cx(evidenceStyles, 'evidence-media-view-label')}>Folio Table</span>
                 </button>
               </div>
             )}
-            <input
-              type="search"
-              spellCheck={false}
-              className={cx(controlStyles, 'search-input')}
-              placeholder={KINLOOM_VOCABULARY.evidence.mediaSearchPlaceholder}
-              value={mediaQuery}
-              onChange={(e) => {
-                onMediaQueryChange(e.target.value);
-              }}
-              aria-label={KINLOOM_VOCABULARY.evidence.mediaSearchAria}
-            />
           </div>
         </div>
 

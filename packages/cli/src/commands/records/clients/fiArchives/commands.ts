@@ -1,10 +1,9 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import {
   emitJsonStdout,
@@ -58,20 +57,20 @@ export async function runParishes(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PARISHES_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives parishes [options]',
-          summary: 'List or filter HisKi Finnish parishes and 4-digit codes.',
-          options: PARISHES_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    PARISHES_SPEC,
+    {
+      usage: 'kinloom fi-archives parishes [options]',
+      summary: 'List or filter HisKi Finnish parishes and 4-digit codes.',
+      options: PARISHES_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = getStringOption(parsed, 'query');
   const limit = getNumberOption(parsed, 'limit');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -119,20 +118,20 @@ export async function runHiski(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, HISKI_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives hiski [options]',
-          summary: 'Search HisKi parish baptisms, marriages, burials, and moves.',
-          options: HISKI_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    HISKI_SPEC,
+    {
+      usage: 'kinloom fi-archives hiski [options]',
+      summary: 'Search HisKi parish baptisms, marriages, burials, and moves.',
+      options: HISKI_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 30;
   if (limit < 1 || limit > 1000) {
@@ -267,20 +266,20 @@ export async function runEvent(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, EVENT_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives event <EVENT_REF> [options]',
-          summary: 'Inspect one HisKi event detail page (with SSHY scan link).',
-          options: EVENT_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    EVENT_SPEC,
+    {
+      usage: 'kinloom fi-archives event <EVENT_REF> [options]',
+      summary: 'Inspect one HisKi event detail page (with SSHY scan link).',
+      options: EVENT_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const [parishCode, bookCode, rowId] = parseEventRef(parsed.positionals[0] ?? '');
   const refresh = getBooleanOption(parsed, 'refresh');
   const ttlHours = resolveTtlHours(getNumberOption(parsed, 'cacheTtlHours'), ctx);
@@ -321,20 +320,20 @@ export async function runArchivesSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ARCHIVES_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives archives [QUERY] [options]',
-          summary: 'Search National Archives of Finland (Astia) via Digihakemisto.',
-          options: ARCHIVES_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ARCHIVES_SPEC,
+    {
+      usage: 'kinloom fi-archives archives [QUERY] [options]',
+      summary: 'Search National Archives of Finland (Astia) via Digihakemisto.',
+      options: ARCHIVES_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 30;
   if (limit < 1 || limit > 500) {
@@ -394,20 +393,20 @@ export async function runArchiveInspect(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ARCHIVE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives archive <ARCHIVE_ID> [options]',
-          summary: 'Inspect one Digihakemisto/Astia archive series or volume list.',
-          options: ARCHIVE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ARCHIVE_SPEC,
+    {
+      usage: 'kinloom fi-archives archive <ARCHIVE_ID> [options]',
+      summary: 'Inspect one Digihakemisto/Astia archive series or volume list.',
+      options: ARCHIVE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 50;
   if (limit < 1 || limit > 500) {
@@ -468,20 +467,20 @@ export async function runArchiveInspect(
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
   const normalized = normalizeOptionalValueFlags(argv, new Set(['--hiski', '--digihakemisto']));
-  const parsed = parseCommandArgs(normalized, URL_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom fi-archives url [options]',
-          summary: 'Build verified browser URLs for Finna, Astia, HisKi, Digihakemisto, Digi, SSHY.',
-          options: URL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    normalized,
+    URL_SPEC,
+    {
+      usage: 'kinloom fi-archives url [options]',
+      summary: 'Build verified browser URLs for Finna, Astia, HisKi, Digihakemisto, Digi, SSHY.',
+      options: URL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const lines: string[] = [];
   const finna = getStringOption(parsed, 'finna');

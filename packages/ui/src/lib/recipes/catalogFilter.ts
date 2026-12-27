@@ -19,6 +19,7 @@ export interface RecipesListQueryParams {
   readonly tag?: string | undefined;
   readonly attributed_person_id?: string | undefined;
   readonly favorites?: boolean | undefined;
+  readonly include_facets?: boolean | undefined;
   readonly sort?: UiRecipeSortMode | undefined;
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
@@ -41,6 +42,9 @@ export function buildRecipesListQueryString(params: RecipesListQueryParams = {})
   if (params.favorites) {
     sp.set('favorites', '1');
   }
+  if (params.include_facets === false) {
+    sp.set('include_facets', '0');
+  }
   if (params.sort) {
     sp.set('sort', params.sort);
   }
@@ -62,18 +66,23 @@ export function filterStaticRecipes(
   params: RecipesListQueryParams = {},
   showHomeWidget = true
 ): UiRecipeListResponse {
-  const courseSet = new Set<UiRecipeCourse>();
-  const tagSet = new Set<string>();
-  for (const recipe of recipes) {
-    courseSet.add(recipe.course);
-    for (const tag of recipe.tags) {
-      tagSet.add(tag.toLowerCase());
+  let facets: { readonly courses: UiRecipeCourse[]; readonly tags: string[] };
+  if (params.include_facets === false) {
+    facets = { courses: [], tags: [] };
+  } else {
+    const courseSet = new Set<UiRecipeCourse>();
+    const tagSet = new Set<string>();
+    for (const recipe of recipes) {
+      courseSet.add(recipe.course);
+      for (const tag of recipe.tags) {
+        tagSet.add(tag.toLowerCase());
+      }
     }
+    facets = {
+      courses: [...courseSet].toSorted((a, b) => a.localeCompare(b)),
+      tags: [...tagSet].toSorted((a, b) => a.localeCompare(b)),
+    };
   }
-  const facets = {
-    courses: [...courseSet].toSorted((a, b) => a.localeCompare(b)),
-    tags: [...tagSet].toSorted((a, b) => a.localeCompare(b)),
-  };
 
   const needle = params.q?.trim().toLowerCase() ?? '';
   const tagFilter = params.tag?.trim().toLowerCase() ?? '';

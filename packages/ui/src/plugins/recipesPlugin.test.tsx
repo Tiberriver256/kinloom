@@ -692,7 +692,7 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
         setNativeValue(searchInput, 'cider');
       }
     });
-    await flushUi();
+    await waitForCondition(() => !container.textContent?.includes('Oatmeal Honey Biscuits'));
     expect(container.textContent).toContain('Autumn Cider Pie');
     expect(container.textContent).not.toContain('Oatmeal Honey Biscuits');
 
@@ -754,7 +754,9 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
     act(() => {
       if (searchInput) setNativeValue(searchInput, 'no-such-dish-xyz');
     });
-    await flushUi();
+    await waitForCondition(
+      () => container.textContent?.includes('No recipes match the active filters') ?? false
+    );
     expect(container.textContent).toContain('No recipes match the active filters');
     const emptyClearBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent === 'Clear filters'
@@ -2990,5 +2992,168 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
       root.unmount();
     });
     container.remove();
+  });
+
+  it('debounces catalog search keystrokes, flushes clears immediately, keeps card grid mounted during refresh, and avoids modal refetches on parent re-render', async () => {
+    const { createStaticRecipesClient } = await import('../adapters/recipesClient.js');
+    const baseClient = createStaticRecipesClient({ recipes: SAMPLE_RECIPES });
+    const pendingResolvers: Array<() => void> = [];
+    let holdNextFetch = false;
+    const listSpy = vi.fn<RecipesClient['listRecipes']>(async (params, options) => {
+      const result = await baseClient.listRecipes(params, options);
+      if (holdNextFetch) {
+        holdNextFetch = false;
+        await new Promise<void>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      return result;
+    });
+    const client: RecipesClient = {
+      ...baseClient,
+      listRecipes: listSpy,
+    };
+    const recipesPlugin = createRecipesUiPlugin({ enabled: true, client });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            plugins={[recipesPlugin]}
+            initialEntries={['/recipes']}
+          />
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(listSpy).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain('Oatmeal Honey Biscuits');
+
+      // 1. Typing a 10-character query within the debounce window calls listRecipes once with trimmed query
+      const searchInput = must(
+        container.querySelector<HTMLInputElement>('input[type="search"]') ?? undefined,
+        'search input'
+      );
+      const tenCharWord = 'biscuitpie';
+      for (let i = 1; i <= tenCharWord.length; i += 1) {
+        const prefix = i === tenCharWord.length ? `  ${tenCharWord}  ` : tenCharWord.slice(0, i);
+        act(() => {
+          setNativeValue(searchInput, prefix);
+        });
+        expect(searchInput.value).toBe(prefix);
+      }
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(listSpy).toHaveBeenCalledTimes(2);
+      expect(listSpy.mock.calls[1]?.[0]?.q).toBe('biscuitpie');
+
+      // 2. Clicking Clear filters immediately triggers a single refresh with empty query without waiting for debounce
+      const clearBtn = must(
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+          (b) => b.textContent === 'Clear filters'
+        ),
+        'Clear filters button'
+      );
+      await act(async () => {
+        clearBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(listSpy).toHaveBeenCalledTimes(3);
+      expect(listSpy.mock.calls[2]?.[0]?.q).toBeUndefined();
+      expect(container.textContent).toContain('Oatmeal Honey Biscuits');
+
+      // 3. During a search refresh after initial load, ArchivalCardGrid stays mounted and banner actions stay visible
+      const gridBeforeRefresh = must(
+        container.querySelector<HTMLElement>('[class*="archival-card-grid"]') ?? undefined,
+        'ArchivalCardGrid'
+      );
+      const activeSearchInput = must(
+        container.querySelector<HTMLInputElement>('input[type="search"]') ?? undefined,
+        'active search input'
+      );
+      holdNextFetch = true;
+      act(() => {
+        setNativeValue(activeSearchInput, 'cider');
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+      });
+
+      expect(listSpy).toHaveBeenCalledTimes(4);
+      const gridDuringRefresh = container.querySelector<HTMLElement>('[class*="archival-card-grid"]');
+      expect(gridDuringRefresh).toBe(gridBeforeRefresh);
+      expect(gridDuringRefresh?.closest('[aria-busy="true"]')).not.toBeNull();
+      expect(container.textContent).toContain('2\u00A0recipes');
+      expect(container.textContent).toContain('Build Cookbook');
+
+      await act(async () => {
+        for (const resolve of pendingResolvers.splice(0)) {
+          resolve();
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(container.querySelector<HTMLElement>('[class*="archival-card-grid"]')).toBe(gridBeforeRefresh);
+      expect(container.textContent).toContain('Autumn Cider Pie');
+      expect(container.textContent).not.toContain('Oatmeal Honey Biscuits');
+
+      // 4. Clearing search input to empty string flushes immediately without waiting for debounce
+      await act(async () => {
+        setNativeValue(activeSearchInput, '');
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(listSpy).toHaveBeenCalledTimes(5);
+      expect(listSpy.mock.calls[4]?.[0]?.q).toBeUndefined();
+
+      // 5. Open CookbookBuilderModal and re-render parent RecipeCatalogPage with unchanged filters -> 0 extra calls
+      vi.useRealTimers();
+      const cookbookBtn = must(
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+          b.textContent?.includes('Build Cookbook')
+        ),
+        'Build Cookbook button'
+      );
+      await act(async () => {
+        cookbookBtn.click();
+      });
+      await waitForCondition(() => container.querySelector('dialog') !== null);
+      await flushUi();
+
+      const callsAfterModalOpen = listSpy.mock.calls.length;
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            plugins={[recipesPlugin]}
+            initialEntries={['/recipes']}
+          />
+        );
+      });
+      await flushUi();
+      expect(listSpy.mock.calls.length).toBe(callsAfterModalOpen);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

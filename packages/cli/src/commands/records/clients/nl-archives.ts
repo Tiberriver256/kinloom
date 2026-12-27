@@ -5,9 +5,13 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   mergeSearchQuery,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
@@ -149,7 +153,7 @@ const OAI_VERBS: readonly NlOaiVerb[] = [
 ];
 
 const ZEELAND_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'source',
     kind: 'string',
@@ -204,42 +208,15 @@ const ZEELAND_OPTIONS: readonly OptionSpec[] = [
     metavar: 'OFFSET',
     help: '0-based Mais-Flexis result offset (mistart, default: 0).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum records to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum records to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const ROTTERDAM_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    max: 500,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum records to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  queryOptionSpec(),
+  pageOptionSpec({ max: 500 }),
+  limitOptionSpec({ max: 50, help: 'Maximum records to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const NATIONAAL_OPTIONS: readonly OptionSpec[] = [
@@ -260,13 +237,10 @@ const NATIONAAL_OPTIONS: readonly OptionSpec[] = [
     metavar: 'VERB',
     help: 'OAI-PMH verb: Identify, ListSets, ListMetadataFormats, ListIdentifiers, ListRecords, GetRecord.',
   },
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
+  queryOptionSpec({
     metavar: 'TEXT',
     help: 'Optional client-side keyword filter across returned OAI-PMH items.',
-  },
+  }),
   {
     key: 'prefix',
     kind: 'string',
@@ -309,17 +283,8 @@ const NATIONAAL_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TOKEN',
     help: 'Optional OAI-PMH resumptionToken for paginating subsequent batches.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum items to return (1..100, default: 20).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 20, help: 'Maximum items to return (1..100, default: 20).' }),
+  jsonOptionSpec(),
 ];
 
 const ZEELAND_SPEC: CommandParseSpec = { options: ZEELAND_OPTIONS, allowPositionals: true };
@@ -962,21 +927,21 @@ async function runNlZeeland(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ZEELAND_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom nl-archives zeeland [QUERY...] [--query Q] [--source zeeuws|archieven] [--archive-id ID] [--place PLACE] [--from YEAR] [--to YEAR] [--start N] [--limit N] [--json]',
-          summary: 'Search Zeeuws Archief / Zeeuwen Gezocht or Archieven.nl Mais-Flexis open HTML portal.',
-          options: ZEELAND_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ZEELAND_SPEC,
+    {
+      usage:
+        'kinloom nl-archives zeeland [QUERY...] [--query Q] [--source zeeuws|archieven] [--archive-id ID] [--place PLACE] [--from YEAR] [--to YEAR] [--start N] [--limit N] [--json]',
+      summary: 'Search Zeeuws Archief / Zeeuwen Gezocht or Archieven.nl Mais-Flexis open HTML portal.',
+      options: ZEELAND_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(
     parsed.positionals,
@@ -1054,20 +1019,20 @@ async function runNlRotterdam(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ROTTERDAM_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nl-archives rotterdam [QUERY...] [--query Q] [--page N] [--limit N] [--json]',
-          summary: 'Search Stadsarchief Rotterdam open HTML search portal.',
-          options: ROTTERDAM_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ROTTERDAM_SPEC,
+    {
+      usage: 'kinloom nl-archives rotterdam [QUERY...] [--query Q] [--page N] [--limit N] [--json]',
+      summary: 'Search Stadsarchief Rotterdam open HTML search portal.',
+      options: ROTTERDAM_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(
     parsed.positionals,
@@ -1131,22 +1096,22 @@ async function runNlNationaal(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, NATIONAAL_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom nl-archives nationaal [FILTER...] [--endpoint archive|actoren] [--verb VERB] [--prefix PREFIX] [--set SPEC] [--identifier ID] [--from DATE] [--until DATE] [--resumption-token TOKEN] [--limit N] [--json]',
-          summary:
-            'Harvest or inspect Nationaal Archief Netherlands and Actorenregister OAI-PMH XML feeds (Stamboeken, inventories, and authorities).',
-          options: NATIONAAL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    NATIONAAL_SPEC,
+    {
+      usage:
+        'kinloom nl-archives nationaal [FILTER...] [--endpoint archive|actoren] [--verb VERB] [--prefix PREFIX] [--set SPEC] [--identifier ID] [--from DATE] [--until DATE] [--resumption-token TOKEN] [--limit N] [--json]',
+      summary:
+        'Harvest or inspect Nationaal Archief Netherlands and Actorenregister OAI-PMH XML feeds (Stamboeken, inventories, and authorities).',
+      options: NATIONAAL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const endpoint = getStringOption(parsed, 'endpoint') as NlNationaalEndpoint;
   const identifier = getStringOption(parsed, 'identifier');

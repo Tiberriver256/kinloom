@@ -31,6 +31,7 @@ export interface DerivedLivingNameRule {
 export interface CompiledLivingNameMatcher {
   exactPattern: RegExp | null;
   derivedRules: DerivedLivingNameRule[];
+  deceasedSupersetPattern?: RegExp | null | undefined;
 }
 
 export interface CompileLivingNameMatcherOptions {
@@ -55,6 +56,7 @@ export interface SourceCitingEventLike {
 }
 
 const MAX_LIVING_NAME_HITS = 50;
+const UNICODE_WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
 const matcherCombinedPrefilter = new WeakMap<CompiledLivingNameMatcher, RegExp>();
 
 export function extractLatestEdtfYear(raw: unknown): number | null {
@@ -274,6 +276,107 @@ function addStoredMultiwordNames(person: LivingNamePerson, out: Set<string>): vo
   }
 }
 
+function charBeforeIndex(text: string, idx: number): string {
+  const prevCode = text.charCodeAt(idx - 1);
+  if (idx >= 2 && prevCode >= 0xdc00 && prevCode <= 0xdfff) {
+    return text.slice(idx - 2, idx);
+  }
+  return text.charAt(idx - 1);
+}
+
+function charAtIndex(text: string, idx: number): string {
+  const code = text.charCodeAt(idx);
+  if (idx + 1 < text.length && code >= 0xd800 && code <= 0xdbff) {
+    return text.slice(idx, idx + 2);
+  }
+  return text.charAt(idx);
+}
+
+function containsWordBoundedSubstring(haystackLower: string, needleLower: string): boolean {
+  if (haystackLower.length <= needleLower.length) {
+    return false;
+  }
+  let searchFrom = 0;
+  const maxStart = haystackLower.length - needleLower.length;
+  while (searchFrom <= maxStart) {
+    const idx = haystackLower.indexOf(needleLower, searchFrom);
+    if (idx === -1) {
+      return false;
+    }
+    const beforeOk = idx === 0 || !UNICODE_WORD_CHAR_RE.test(charBeforeIndex(haystackLower, idx));
+    const afterIdx = idx + needleLower.length;
+    const afterOk =
+      afterIdx === haystackLower.length || !UNICODE_WORD_CHAR_RE.test(charAtIndex(haystackLower, afterIdx));
+    if (beforeOk && afterOk) {
+      return true;
+    }
+    searchFrom = idx + 1;
+  }
+  return false;
+}
+
+function collectDeceasedSupersetNames(
+  livingLabels: readonly string[],
+  deceasedPeople: readonly LivingNamePerson[]
+): string[] {
+  if (livingLabels.length === 0 || deceasedPeople.length === 0) {
+    return [];
+  }
+  const livingLowers = [...new Set(livingLabels.map((label) => label.toLowerCase()))];
+  const candidateDeceased = new Set<string>();
+  for (const deceased of deceasedPeople) {
+    addStoredMultiwordNames(deceased, candidateDeceased);
+  }
+  if (candidateDeceased.size === 0) {
+    return [];
+  }
+  const supersets: string[] = [];
+  for (const deceasedName of candidateDeceased) {
+    const deceasedLower = deceasedName.toLowerCase();
+    for (const livingLower of livingLowers) {
+      if (containsWordBoundedSubstring(deceasedLower, livingLower)) {
+        supersets.push(deceasedName);
+        break;
+      }
+    }
+  }
+  return supersets;
+}
+
+function collectDeceasedSupersetSpans(pattern: RegExp, text: string): Array<[number, number]> {
+  if (!mayMatchPattern(pattern, text)) {
+    return [];
+  }
+  const hasLeadingBoundaryGroup = pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX);
+  const spans: Array<[number, number]> = [];
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const prefix = hasLeadingBoundaryGroup ? (match[1] ?? '') : '';
+    const matchedText = hasLeadingBoundaryGroup ? match[2] : match[0];
+    if (!matchedText) {
+      continue;
+    }
+    const start = match.index + prefix.length;
+    spans.push([start, start + matchedText.length]);
+  }
+  return spans;
+}
+
+function isStrictlyInsideSpan(
+  matchStart: number,
+  matchEnd: number,
+  spans: readonly [number, number][]
+): boolean {
+  const matchLen = matchEnd - matchStart;
+  for (const [spanStart, spanEnd] of spans) {
+    if (spanStart <= matchStart && matchEnd <= spanEnd && spanEnd - spanStart > matchLen) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function buildUnicodeAlternationRegex(names: readonly string[]): RegExp | null {
   if (names.length === 0) {
     return null;
@@ -346,9 +449,14 @@ export function compileLivingNameMatcher(
     }
   }
 
+  const deceasedSupersetPattern = buildUnicodeAlternationRegex(
+    collectDeceasedSupersetNames(allCombinedLabels, deceasedPeople)
+  );
+
   const matcher: CompiledLivingNameMatcher = {
     exactPattern: buildUnicodeAlternationRegex([...exactNames]),
     derivedRules,
+    deceasedSupersetPattern,
   };
   if (allCombinedLabels.length > 0 && (matcher.exactPattern ? 1 : 0) + derivedRules.length > 1) {
     const prefilterKey = /./;
@@ -445,10 +553,15 @@ export function collectLivingNameHitsWithMatcher(
   if (!matcher.exactPattern && matcher.derivedRules.length === 0) {
     return [];
   }
+  const deceasedSupersetPattern = matcher.deceasedSupersetPattern ?? null;
   const combined = matcherCombinedPrefilter.get(matcher);
   const hits: LivingNameHit[] = [];
   const seen = new Set<string>();
-  const scanPattern = (pattern: RegExp, target: LivingNameTarget): boolean => {
+  const scanPattern = (
+    pattern: RegExp,
+    target: LivingNameTarget,
+    getDeceasedSpans: () => readonly [number, number][]
+  ): boolean => {
     if (!mayMatchPattern(pattern, target.text)) {
       return false;
     }
@@ -462,6 +575,10 @@ export function collectLivingNameHitsWithMatcher(
         continue;
       }
       const matchStart = match.index + prefix.length;
+      const matchEnd = matchStart + text.length;
+      if (deceasedSupersetPattern && isStrictlyInsideSpan(matchStart, matchEnd, getDeceasedSpans())) {
+        continue;
+      }
       const key = `${target.location}\0${matchStart}\0${text.toLowerCase()}`;
       if (seen.has(key)) {
         continue;
@@ -482,14 +599,23 @@ export function collectLivingNameHitsWithMatcher(
     if (combined && !mayMatchPattern(combined, target.text)) {
       continue;
     }
-    if (matcher.exactPattern && scanPattern(matcher.exactPattern, target)) {
+    let deceasedSpans: Array<[number, number]> | null = null;
+    const getDeceasedSpans = (): readonly [number, number][] => {
+      if (deceasedSpans === null) {
+        deceasedSpans = deceasedSupersetPattern
+          ? collectDeceasedSupersetSpans(deceasedSupersetPattern, target.text)
+          : [];
+      }
+      return deceasedSpans;
+    };
+    if (matcher.exactPattern && scanPattern(matcher.exactPattern, target, getDeceasedSpans)) {
       return hits;
     }
     for (const rule of matcher.derivedRules) {
       if (rule.minYear !== null && typeof target.maxYear === 'number' && target.maxYear < rule.minYear) {
         continue;
       }
-      if (scanPattern(rule.pattern, target)) {
+      if (scanPattern(rule.pattern, target, getDeceasedSpans)) {
         return hits;
       }
     }

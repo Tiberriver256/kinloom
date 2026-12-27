@@ -7,7 +7,7 @@ import {
   getBooleanOption,
   getNumberOption,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { isPlainRecord, resolveUserPathFromContext } from '../../runtime/primitives.js';
 import {
@@ -415,10 +415,11 @@ export async function runQa(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, QA_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderQaHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, QA_PARSE_SPEC, renderQaHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const minDurationSeconds = getNumberOption(parsed, 'minDuration') ?? DEFAULT_QA_MIN_DURATION;
   const maxDurationSeconds = getNumberOption(parsed, 'maxDuration') ?? DEFAULT_QA_MAX_DURATION;

@@ -13,6 +13,7 @@ import type React from 'react';
 import {
   createContext,
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -405,14 +406,14 @@ export interface PluginSlotProps {
  * Renders every plugin contribution registered for `name`.
  * Returns `null` when no plugins contribute output so empty slots add zero DOM clutter.
  */
-export const PluginSlot: React.FC<PluginSlotProps> = ({
+export const PluginSlot = memo<PluginSlotProps>(function PluginSlot({
   name,
   person,
   place,
   narrative,
   className,
   as = 'div',
-}) => {
+}) {
   const { plugins } = useKinloomPlugins();
   const { bundle, siteConfig, baseUrl, session, capabilities } = useArchiveData();
 
@@ -470,4 +471,4 @@ export const PluginSlot: React.FC<PluginSlotProps> = ({
       {rendered}
     </div>
   );
-};
+});

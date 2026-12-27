@@ -14,8 +14,9 @@ import {
 } from '@kinloom/core';
 import * as fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
-import { INTEGRATE_YAML_FILES, INTEGRATION_RECEIPT_FILENAME, runIntegrateCommand } from './integrate.js';
 import { runIntegrateBatchCommand } from './integrate-batch.js';
+import { runIntegrateCommand } from './shared/integrateEngine/execute.js';
+import { INTEGRATE_YAML_FILES, INTEGRATION_RECEIPT_FILENAME } from './shared/integrateEngine/types.js';
 
 const INTEGRATE_PROP_SEED = 20261129;
 

@@ -7,7 +7,7 @@ import {
   getBooleanOption,
   getStringOption,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { resolveUserPathFromContext } from '../../runtime/primitives.js';
 import {
@@ -124,10 +124,11 @@ export function buildScriptNamesMap(
 }
 
 export function runScaffold(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, SCAFFOLD_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderScaffoldHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SCAFFOLD_PARSE_SPEC, renderScaffoldHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const repoDir = resolveUserPathFromContext(getStringOption(parsed, 'repo') ?? '.', ctx);
   const outArg = getStringOption(parsed, 'out');

@@ -1,8 +1,15 @@
-import { formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  endYearOptionSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 import { MATCH_CHOICES, NEWSPAPER_FIELD_CHOICES } from './domain.js';
 
 export const CACHE_AND_JSON_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -68,13 +75,12 @@ export function peopleSearchOptions(includeMother: boolean, includeType: boolean
       default: '',
       help: 'Earliest year or date (YYYY or YYYY-MM-DD).',
     },
-    {
-      key: 'endYear',
-      kind: 'string',
+    endYearOptionSpec({
       flags: ['--end-year'],
       default: '',
+      metavar: undefined,
       help: 'Latest year or date (YYYY or YYYY-MM-DD).',
-    },
+    }),
     {
       key: 'certId',
       kind: 'string',
@@ -82,20 +88,15 @@ export function peopleSearchOptions(includeMother: boolean, includeType: boolean
       default: '',
       help: 'Exact MNHS certificate ID.',
     },
-    {
-      key: 'page',
-      kind: 'integer',
-      flags: ['--page'],
-      default: 1,
-      help: '1-based results page (default: 1).',
-    },
-    {
-      key: 'limit',
-      kind: 'integer',
+    pageOptionSpec({ min: undefined, metavar: undefined, help: '1-based results page (default: 1).' }),
+    limitOptionSpec({
       flags: ['--limit'],
+      min: undefined,
+      max: undefined,
       default: 25,
+      metavar: undefined,
       help: 'Results per page, 1-100 (default: 25).',
-    },
+    }),
     ...CACHE_AND_JSON_OPTIONS
   );
   return opts;
@@ -129,13 +130,12 @@ export const NEWSPAPERS_SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: '',
     help: 'Earliest publication date (YYYY or YYYY-MM-DD).',
   },
-  {
-    key: 'endYear',
-    kind: 'string',
+  endYearOptionSpec({
     flags: ['--end-year'],
     default: '',
+    metavar: undefined,
     help: 'Latest publication date (YYYY or YYYY-MM-DD).',
-  },
+  }),
   {
     key: 'county',
     kind: 'string',
@@ -151,13 +151,14 @@ export const NEWSPAPERS_SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: '',
     help: 'Filter by newspaper title.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Results per page, 1-100 (default: 20).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -183,12 +184,10 @@ export const NEWSPAPERS_DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     flags: ['--overwrite'],
     help: 'Overwrite an existing output file.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
-export const MDL_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
-];
+export const MDL_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec({ help: 'Output structured JSON.' })];
 
 export function renderNewspapersHelp(): string {
   return formatCommandUsage({

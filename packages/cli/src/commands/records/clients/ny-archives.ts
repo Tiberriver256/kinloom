@@ -5,8 +5,12 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
   validateYearStringOption,
@@ -61,53 +65,27 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const NEWSPAPERS_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   { key: 'from', kind: 'string', flags: ['--from'], metavar: 'YYYY', help: 'Start year (4 digits).' },
   { key: 'to', kind: 'string', flags: ['--to'], metavar: 'YYYY', help: 'End year (4 digits).' },
   { key: 'county', kind: 'string', flags: ['--county'], metavar: 'COUNTY', help: 'New York county filter.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum newspaper hits to return (1..50, default: 10).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum newspaper hits to return (1..50, default: 10).' }),
+  pageOptionSpec(),
+  jsonOptionSpec(),
 ];
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum collection records to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  queryOptionSpec(),
+  limitOptionSpec({ max: 50, help: 'Maximum collection records to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const URLS_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   { key: 'from', kind: 'string', flags: ['--from'], metavar: 'YYYY', help: 'Start year (4 digits).' },
   { key: 'to', kind: 'string', flags: ['--to'], metavar: 'YYYY', help: 'End year (4 digits).' },
   { key: 'county', kind: 'string', flags: ['--county'], metavar: 'COUNTY', help: 'New York county filter.' },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 const NEWSPAPERS_SPEC: CommandParseSpec = { options: NEWSPAPERS_OPTIONS, allowPositionals: true };
@@ -284,21 +262,21 @@ async function runNyNewspapers(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, NEWSPAPERS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom ny-archives newspapers [QUERY...] [--from YYYY] [--to YYYY] [--county NAME] [--limit N] [--json]',
-          summary: 'Search NYS Historic Newspapers via ChronAm-compatible JSON/HTML search.',
-          options: NEWSPAPERS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    NEWSPAPERS_SPEC,
+    {
+      usage:
+        'kinloom ny-archives newspapers [QUERY...] [--from YYYY] [--to YYYY] [--county NAME] [--limit N] [--json]',
+      summary: 'Search NYS Historic Newspapers via ChronAm-compatible JSON/HTML search.',
+      options: NEWSPAPERS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = resolveSearchQuery(
     parsed.positionals,
     getStringOption(parsed, 'queryOpt'),
@@ -369,20 +347,20 @@ async function runNyDigitalSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ny-archives search [QUERY...] [--query Q] [--limit N] [--json]',
-          summary: 'Search open New York State Archives Digital Collections.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage: 'kinloom ny-archives search [QUERY...] [--query Q] [--limit N] [--json]',
+      summary: 'Search open New York State Archives Digital Collections.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = resolveSearchQuery(
     parsed.positionals,
     getStringOption(parsed, 'queryOpt'),
@@ -430,20 +408,20 @@ async function runNyDigitalSearch(
 }
 
 function runNyUrls(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URLS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ny-archives urls [QUERY...] [--from YYYY] [--to YYYY] [--county NAME] [--json]',
-          summary: 'Build offline search URLs for New York newspapers and archives.',
-          options: URLS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    URLS_SPEC,
+    {
+      usage: 'kinloom ny-archives urls [QUERY...] [--from YYYY] [--to YYYY] [--county NAME] [--json]',
+      summary: 'Build offline search URLs for New York newspapers and archives.',
+      options: URLS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = resolveSearchQuery(
     parsed.positionals,
     getStringOption(parsed, 'queryOpt'),

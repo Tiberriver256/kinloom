@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   validateYearStringOption,
 } from '../../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../../runtime/http.js';
@@ -37,26 +40,11 @@ export interface DigMichNewsHit {
 }
 
 const DIGMICHNEWS_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
-    metavar: 'QUERY',
-    help: 'Search query string.',
-  },
+  queryOptionSpec({ help: 'Search query string.' }),
   { key: 'from', kind: 'string', flags: ['--from'], metavar: 'YYYY', help: 'Start year filter (4 digits).' },
   { key: 'to', kind: 'string', flags: ['--to'], metavar: 'YYYY', help: 'End year filter (4 digits).' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum newspaper hits to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum newspaper hits to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 export const DIGMICHNEWS_SPEC: CommandParseSpec = {
@@ -143,10 +131,11 @@ export async function runDigMichNews(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DIGMICHNEWS_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDigMichNewsHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DIGMICHNEWS_SPEC, renderDigMichNewsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
   const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
   if (queryOpt) {

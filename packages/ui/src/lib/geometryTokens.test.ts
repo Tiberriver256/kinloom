@@ -134,6 +134,14 @@ describe('semantic geometry tokens & CSS module hygiene (#100)', () => {
     expect(personCss).toMatch(
       /\.person-family-disclosure-toggle\s*\{[^}]*min-height:\s*var\(--control-height-min-pointer\);/
     );
+    const personMobileCss = personCss.split('@media (max-width: 768px)')[1] ?? '';
+    expect(personMobileCss).toMatch(
+      /\.person-family-disclosure-toggle\s*\{[^}]*min-height:\s*var\(--control-height-touch\);/
+    );
+    expect(personMobileCss).not.toMatch(/\.person-family-disclosure-toggle\s*\{[^}]*flex-wrap:\s*nowrap;/);
+    expect(personMobileCss).not.toMatch(
+      /\.person-family-disclosure-title\s*\{[^}]*text-overflow:\s*ellipsis;/
+    );
     expect(personCss).toMatch(
       /\.person-family-chip\s*\{[^}]*align-items:\s*baseline;[^}]*min-height:\s*var\(--control-height-min-pointer\);/
     );

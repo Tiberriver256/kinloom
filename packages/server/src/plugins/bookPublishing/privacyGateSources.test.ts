@@ -11,12 +11,13 @@ import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import type { FixedClock } from '../../adapters/systemClock.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
-import { BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE, createBookPublishingServerPlugin } from '../bookPublishing.js';
 import { compileBookIr } from './bookIrCompiler.js';
 import { compileArchivalBook } from './compiler.js';
 import { emitEpubFromBookIr } from './epubFromIr.js';
 import { createDeterministicPdfRenderer } from './pdfEngine.js';
 import { runBookPrivacyGate } from './privacyGate.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
+import { BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE } from './types.js';
 import { emitTypstVolumeFromIr } from './typstEmitter.js';
 
 const GENERATED_AT_ISO = '2026-12-13T00:00:00.000Z';

@@ -19,7 +19,6 @@ import {
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { InMemorySiteUpdateAdapter } from '../../services/siteUpdateService.js';
 import { createSyntheticHistoricalPerson } from '../../testing/contract/harness.js';
-import { BOOK_PUBLISHING_PLUGIN_ID, createBookPublishingServerPlugin } from '../bookPublishing.js';
 import { loadArchiveBundleForBook } from './archiveReadiness.js';
 import {
   BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE,
@@ -43,7 +42,9 @@ import {
 } from './backendControlPlane.js';
 import { BOOK_PUBLISHING_DATABASE_NAMESPACE, BOOK_PUBLISHING_PLUGIN_MIGRATIONS } from './jobsStore.js';
 import { validateContainerEndpointUrlSetting } from './pluginSettings.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
 import { InMemoryBookPublishingStateStore, SqlBookPublishingStateStore } from './stateStore.js';
+import { BOOK_PUBLISHING_PLUGIN_ID } from './types.js';
 
 const SESSION_SECRET = 'test-book-control-plane-secret-at-least-32-chars!!';
 const CI_TOKEN = 'ci-secret-token-for-book-builds-12345';
@@ -3207,5 +3208,194 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     );
     expect(privateDownloadRes.status).toBe(200);
     expect(await privateDownloadRes.text()).toContain('LEGACY-UNTAGGED-BOOK');
+  });
+
+  it('verifies preuploaded artifacts and writes inline artifacts concurrently (<= 6 in flight) while preserving exact manifest.artifacts order', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const stateStore = new InMemoryBookPublishingStateStore();
+    const backend = createFakeLiveBackend();
+
+    const contentHash = `sha256:${'e'.repeat(64)}`;
+    const hashPrefix = 'e'.repeat(16);
+    const totalArtifacts = 10;
+
+    // Seed 10 preuploaded artifacts in MediaStore
+    const preuploadedPayloadArtifacts = [];
+    for (let i = 1; i <= totalArtifacts; i += 1) {
+      const filename = `vol-${i}.pdf`;
+      const bytes = new TextEncoder().encode(`%PDF-1.7\n%volume-${i}-${'x'.repeat(i * 4)}\n`);
+      const r2Key = `books/${hashPrefix}/${filename}`;
+      await basePorts.mediaStore.put({
+        key: r2Key,
+        body: bytes.buffer,
+        contentType: 'application/pdf',
+        sha256: asSha256Hex('e'.repeat(64)),
+      });
+      preuploadedPayloadArtifacts.push({
+        artifactId: `art-${i}`,
+        format: 'portrait-pdf' as const,
+        kind: 'interior' as const,
+        volumeNumber: i,
+        totalVolumes: totalArtifacts,
+        volumeTitle: `Volume ${i}`,
+        filename,
+        contentType: 'application/pdf' as const,
+        preuploaded: true as const,
+        byteLength: bytes.byteLength,
+        sha256: contentHash,
+      });
+    }
+
+    let activeHeads = 0;
+    let maxActiveHeads = 0;
+    const headGateReleases: Array<() => void> = [];
+    let headGateOpened = false;
+
+    let activePuts = 0;
+    let maxActivePuts = 0;
+    const putGateReleases: Array<() => void> = [];
+    let putGateOpened = false;
+
+    const instrumentedMediaStore = {
+      adapterKind: basePorts.mediaStore.adapterKind,
+      get: basePorts.mediaStore.get.bind(basePorts.mediaStore),
+      async head(key: string) {
+        activeHeads += 1;
+        maxActiveHeads = Math.max(maxActiveHeads, activeHeads);
+        try {
+          if (!headGateOpened) {
+            await new Promise<void>((resolve) => {
+              headGateReleases.push(resolve);
+              if (headGateReleases.length >= 6) {
+                headGateOpened = true;
+                // Release in reverse order so later indices complete before earlier indices
+                while (headGateReleases.length > 0) {
+                  headGateReleases.pop()?.();
+                }
+              }
+            });
+          }
+          return await basePorts.mediaStore.head(key);
+        } finally {
+          activeHeads -= 1;
+        }
+      },
+      async put(input: Parameters<typeof basePorts.mediaStore.put>[0]) {
+        activePuts += 1;
+        maxActivePuts = Math.max(maxActivePuts, activePuts);
+        try {
+          if (!putGateOpened) {
+            await new Promise<void>((resolve) => {
+              putGateReleases.push(resolve);
+              if (putGateReleases.length >= 6) {
+                putGateOpened = true;
+                while (putGateReleases.length > 0) {
+                  putGateReleases.pop()?.();
+                }
+              }
+            });
+          }
+          return await basePorts.mediaStore.put(input);
+        } finally {
+          activePuts -= 1;
+        }
+      },
+    };
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...basePorts,
+        mediaStore: instrumentedMediaStore,
+        plugins: [
+          {
+            id: 'book-publishing-concurrent-r2-test',
+            name: 'Book Publishing Concurrent R2 Test',
+            version: '1.0.0',
+            routes: createBookBackendControlPlaneRoutes({
+              pluginVersion: '1.0.0',
+              loadArchiveBundle: () => loadArchiveBundleForBook(basePorts, siteConfig),
+              resolveBackend: async () => backend,
+              resolveStateStore: () => stateStore,
+              resolveCiPublishToken: async () => CI_TOKEN,
+            }),
+          },
+        ],
+      },
+    });
+
+    // 1. Preuploaded publish -> concurrent R2 head checks capped at 6, exact manifest order preserved
+    const preuploadedRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash,
+          edition: 'public',
+          engineVersion: '2.0.0',
+          irSchemaVersion: '2.0.0',
+          totalPeople: 4,
+          totalVolumes: totalArtifacts,
+          publishedBy: 'kinloom-cli',
+          artifacts: preuploadedPayloadArtifacts,
+        }),
+      })
+    );
+    expect(preuploadedRes.status).toBe(201);
+    expect(maxActiveHeads).toBe(6);
+    const savedPreuploaded = await stateStore.getState();
+    expect(savedPreuploaded?.manifest?.artifacts.map((a) => a.artifactId)).toEqual(
+      preuploadedPayloadArtifacts.map((a) => a.artifactId)
+    );
+
+    // 2. Inline publish -> concurrent R2 put writes capped at 6, exact manifest order preserved
+    const inlineHash = `sha256:${'f'.repeat(64)}`;
+    const inlinePayloadArtifacts = Array.from({ length: totalArtifacts }, (_, idx) => {
+      const i = idx + 1;
+      const contentBase64 = Buffer.from(`%PDF-1.7\n%inline-${i}\n`, 'utf8').toString('base64');
+      return {
+        artifactId: `inline-${i}`,
+        format: 'portrait-pdf' as const,
+        kind: 'interior' as const,
+        volumeNumber: i,
+        totalVolumes: totalArtifacts,
+        volumeTitle: `Inline Volume ${i}`,
+        filename: `inline-vol-${i}.pdf`,
+        contentType: 'application/pdf' as const,
+        contentBase64,
+      };
+    });
+
+    const inlineRes = await server.fetch(
+      new Request(`https://archive.example${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: inlineHash,
+          edition: 'public',
+          engineVersion: '2.0.0',
+          irSchemaVersion: '2.0.0',
+          totalPeople: 4,
+          totalVolumes: totalArtifacts,
+          publishedBy: 'kinloom-cli',
+          artifacts: inlinePayloadArtifacts,
+        }),
+      })
+    );
+    expect(inlineRes.status).toBe(201);
+    expect(maxActivePuts).toBe(6);
+    const savedInline = await stateStore.getState();
+    expect(savedInline?.manifest?.artifacts.map((a) => a.artifactId)).toEqual(
+      inlinePayloadArtifacts.map((a) => a.artifactId)
+    );
   });
 });

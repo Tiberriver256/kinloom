@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSearchQuery,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
@@ -69,7 +72,7 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const PRESERVICA_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'itemRef',
     kind: 'string',
@@ -77,32 +80,14 @@ const PRESERVICA_OPTIONS: readonly OptionSpec[] = [
     metavar: 'ID_OR_URL',
     help: 'Fetch metadata for a specific Vermont Preservica IO_/SO_ item ID or URL.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum search hits to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum search hits to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const VHS_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum search hits to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  queryOptionSpec(),
+  limitOptionSpec({ max: 50, help: 'Maximum search hits to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const PRESERVICA_SPEC: CommandParseSpec = { options: PRESERVICA_OPTIONS, allowPositionals: true };
@@ -329,21 +314,20 @@ async function runVtPreservica(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PRESERVICA_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom vt-archives preservica [QUERY...] [--query Q] [--item ID_OR_URL] [--limit N] [--json]',
-          summary: 'Search Vermont State Archives Preservica portal or fetch metadata for an IO_/SO_ item.',
-          options: PRESERVICA_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    PRESERVICA_SPEC,
+    {
+      usage: 'kinloom vt-archives preservica [QUERY...] [--query Q] [--item ID_OR_URL] [--limit N] [--json]',
+      summary: 'Search Vermont State Archives Preservica portal or fetch metadata for an IO_/SO_ item.',
+      options: PRESERVICA_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const itemRef = getStringOption(parsed, 'itemRef');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -428,20 +412,20 @@ async function runVtPreservica(
 }
 
 async function runVtVhs(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, VHS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom vt-archives vhs [QUERY...] [--query Q] [--limit N] [--json]',
-          summary: 'Search Vermont Historical Society website and research listings.',
-          options: VHS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    VHS_SPEC,
+    {
+      usage: 'kinloom vt-archives vhs [QUERY...] [--query Q] [--limit N] [--json]',
+      summary: 'Search Vermont Historical Society website and research listings.',
+      options: VHS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveSearchQuery(
     parsed.positionals,

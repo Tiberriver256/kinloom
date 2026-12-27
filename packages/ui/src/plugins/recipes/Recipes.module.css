@@ -107,6 +107,11 @@
 }
 
 /* Catalog card */
+.recipe-grid-refreshing {
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
 .recipe-card {
   display: flex;
   flex-direction: column;
@@ -2402,6 +2407,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .recipe-grid-refreshing,
   .recipe-card,
   .recipe-clear-btn,
   .recipe-cookbook-btn,

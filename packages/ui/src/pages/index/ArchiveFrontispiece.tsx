@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useId, useMemo, useState } from 'react';
+import { memo, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalImage } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
@@ -119,12 +119,12 @@ const FrontispieceFigure: React.FC<FrontispieceFigureProps> = ({ frontispiece, b
   );
 };
 
-export const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
+export const ArchiveFrontispiece = memo<ArchiveFrontispieceProps>(function ArchiveFrontispiece({
   frontispiece,
   baseUrl,
   canEdit,
   onAddPerson,
-}) => {
+}) {
   const aboutId = useId();
   const [aboutOpen, setAboutOpen] = useState(false);
   const onboarding = useOptionalOnboarding();
@@ -206,4 +206,4 @@ export const ArchiveFrontispiece: React.FC<ArchiveFrontispieceProps> = ({
       <FrontispieceFigure frontispiece={frontispiece} baseUrl={baseUrl} aboutOpen={aboutOpen} />
     </section>
   );
-};
+});

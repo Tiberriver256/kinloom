@@ -410,7 +410,7 @@ export interface IndexDirectoryContentProps {
   readonly onExpandSection: (sectionId: string) => void;
 }
 
-export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
+export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function IndexDirectoryContent({
   totalPeopleCount,
   model,
   view,
@@ -428,7 +428,7 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
   onAddPerson,
   onClearFilters,
   onExpandSection,
-}) => {
+}) {
   const accordionRef = useRef<HTMLElement | null>(null);
   const prevHasActiveQueryRef = useRef<boolean>(false);
   const [allExpanded, setAllExpanded] = useState<boolean>(false);
@@ -648,4 +648,4 @@ export const IndexDirectoryContent: React.FC<IndexDirectoryContentProps> = ({
       </section>
     </div>
   );
-};
+});

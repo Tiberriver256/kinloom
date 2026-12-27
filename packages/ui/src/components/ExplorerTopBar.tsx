@@ -1,5 +1,4 @@
-import type React from 'react';
-import { Suspense } from 'react';
+import { memo, Suspense } from 'react';
 import { cx } from '../lib/cx.js';
 import topBarStyles from './ExplorerTopBar.module.css';
 import { lazyImport } from './lazyImport.js';
@@ -23,7 +22,9 @@ export interface ExplorerTopBarProps {
   readonly canvasChromeCollapsible?: boolean;
 }
 
-export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
+export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar({
+  canvasChromeCollapsible = false,
+}) {
   const state = useExplorerTopBarState(canvasChromeCollapsible);
   const { menus, uiState, uiActions, discussions, onboarding, theme, chrome, sessionState, actions } = state;
 
@@ -216,4 +217,4 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
       />
     </>
   );
-};
+});

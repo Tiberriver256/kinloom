@@ -41,8 +41,8 @@ const FORMAT_CARDS: readonly {
 }[] = [
   {
     id: 'pdf',
-    title: 'Print-Ready PDF (Typst)',
-    detail: '6 × 9 in archival folio with TOC & colophon',
+    title: 'Print-Ready PDF',
+    detail: '6 × 9 in print layout with table of contents',
     ctaLabel: 'Generate Cookbook PDF',
   },
   {
@@ -84,6 +84,7 @@ function buildFilteredCountQuery(filters: UiCookbookExportFilters): RecipesListQ
     ...(filters.era ? { era: filters.era } : {}),
     ...(filters.tag ? { tag: filters.tag } : {}),
     ...(filters.attributed_person_id ? { attributed_person_id: filters.attributed_person_id } : {}),
+    include_facets: false,
     limit: 1,
     offset: 0,
   };
@@ -332,7 +333,7 @@ const CookbookBuilderFooter: React.FC<CookbookBuilderFooterProps> = ({
         <span>No recipes match this scope yet.</span>
       ) : (
         <span>
-          Ready to compile {activeRecipeCount} {activeRecipeCount === 1 ? 'recipe' : 'recipes'}.
+          Ready to build {activeRecipeCount} {activeRecipeCount === 1 ? 'recipe' : 'recipes'}.
         </span>
       )}
     </output>
@@ -393,27 +394,60 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
     initialFocusRef: titleInputRef,
   });
 
+  const filterQuery = currentFilters.q ?? '';
+  const filterCourse = currentFilters.course ?? '';
+  const filterEra = currentFilters.era ?? '';
+  const filterTag = currentFilters.tag ?? '';
+  const filterAncestorId = currentFilters.attributed_person_id ?? '';
+
   useEffect(() => {
     if (!open) {
       return;
     }
+    const knownAll = activeTab === 'all' && !hasActiveFilters ? currentTotal : null;
+    const knownFavorites = activeTab === 'favorites' && !hasActiveFilters ? currentTotal : null;
+    const knownFiltered = activeTab === 'all' && hasActiveFilters ? currentTotal : null;
     const controller = new AbortController();
     const loadCounts = async (): Promise<void> => {
       try {
         const [allRes, favRes, filteredRes] = await Promise.all([
-          client.listRecipes({ limit: 1, offset: 0 }, { signal: controller.signal }),
-          client.listRecipes({ favorites: true, limit: 1, offset: 0 }, { signal: controller.signal }),
-          hasActiveFilters
-            ? client.listRecipes(buildFilteredCountQuery(currentFilters), { signal: controller.signal })
-            : Promise.resolve(null),
+          knownAll !== null
+            ? Promise.resolve(null)
+            : client.listRecipes(
+                { include_facets: false, limit: 1, offset: 0 },
+                { signal: controller.signal }
+              ),
+          knownFavorites !== null
+            ? Promise.resolve(null)
+            : client.listRecipes(
+                { favorites: true, include_facets: false, limit: 1, offset: 0 },
+                { signal: controller.signal }
+              ),
+          !hasActiveFilters || knownFiltered !== null
+            ? Promise.resolve(null)
+            : client.listRecipes(
+                buildFilteredCountQuery({
+                  ...(filterQuery ? { q: filterQuery } : {}),
+                  ...(filterCourse ? { course: filterCourse } : {}),
+                  ...(filterEra ? { era: filterEra } : {}),
+                  ...(filterTag ? { tag: filterTag } : {}),
+                  ...(filterAncestorId ? { attributed_person_id: filterAncestorId } : {}),
+                }),
+                { signal: controller.signal }
+              ),
         ]);
         if (controller.signal.aborted) {
           return;
         }
+        const resolvedAll = knownAll ?? allRes?.total ?? currentTotal;
+        const resolvedFavorites = knownFavorites ?? favRes?.total ?? 0;
+        const resolvedFiltered = hasActiveFilters
+          ? (knownFiltered ?? filteredRes?.total ?? currentTotal)
+          : resolvedAll;
         setCounts({
-          all: allRes?.total ?? currentTotal,
-          favorites: favRes?.total ?? 0,
-          filtered: hasActiveFilters ? (filteredRes?.total ?? currentTotal) : (allRes?.total ?? currentTotal),
+          all: resolvedAll,
+          favorites: resolvedFavorites,
+          filtered: resolvedFiltered,
         });
       } catch {
         // Keep initial counts if background count refresh fails.
@@ -423,7 +457,18 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
     return () => {
       controller.abort();
     };
-  }, [client, currentFilters, currentTotal, hasActiveFilters, open]);
+  }, [
+    activeTab,
+    client,
+    currentTotal,
+    filterAncestorId,
+    filterCourse,
+    filterEra,
+    filterQuery,
+    filterTag,
+    hasActiveFilters,
+    open,
+  ]);
 
   if (!open) {
     return null;
@@ -488,7 +533,7 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
               Build Family Cookbook
             </h2>
             <p className={cx(recipeStyles, 'cookbook-modal-subtitle')}>
-              Compile heirloom recipes into a print-ready 6 × 9 in folio, e-book, or portable archive.
+              Gather heirloom recipes into a print-ready PDF, e-book, or portable backup.
             </p>
           </div>
           <button

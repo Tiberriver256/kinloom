@@ -57,6 +57,11 @@ function handleAnchorPickerKeyDown(params: {
   }
 }
 
+interface QueryScopedActiveIndex {
+  readonly query: string;
+  readonly index: number;
+}
+
 export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   activeAnchor,
   query,
@@ -71,17 +76,41 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   const inputId = useId();
   const listboxId = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [prevQuery, setPrevQuery] = useState(query);
+  const [navState, setNavState] = useState<QueryScopedActiveIndex>(() => ({
+    query,
+    index: searchNavReset(),
+  }));
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  if (query !== prevQuery) {
-    setPrevQuery(query);
-    setActiveIdx(searchNavReset());
-  }
+  const activeIdx = navState.query === query ? navState.index : searchNavReset();
+
+  const setActiveIdx = useCallback(
+    (next: React.SetStateAction<number>): void => {
+      setNavState((prev) => {
+        const currentIdx = prev.query === query ? prev.index : searchNavReset();
+        const nextIdx = typeof next === 'function' ? next(currentIdx) : next;
+        if (prev.query === query && prev.index === nextIdx) {
+          return prev;
+        }
+        return { query, index: nextIdx };
+      });
+    },
+    [query]
+  );
+
+  const handleQueryChange = useCallback(
+    (nextQuery: string): void => {
+      const resetIdx = searchNavReset();
+      if (navState.index !== resetIdx) {
+        setNavState({ query: nextQuery, index: resetIdx });
+      }
+      onQueryChange(nextQuery);
+    },
+    [navState.index, onQueryChange]
+  );
 
   const setOpenState = useCallback(
     (nextOpen: boolean): void => {
@@ -137,14 +166,14 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
 
   const commitAnchor = (person: Person): void => {
     onSelectAnchor(person);
-    onQueryChange('');
+    handleQueryChange('');
     setOpenState(false);
     triggerRef.current?.focus();
   };
 
   const commitReset = (): void => {
     onResetAnchor();
-    onQueryChange('');
+    handleQueryChange('');
     setOpenState(false);
     triggerRef.current?.focus();
   };
@@ -157,7 +186,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
       query,
       setActiveIdx,
       commitAnchor,
-      onQueryChange,
+      onQueryChange: handleQueryChange,
       onCloseToTrigger: () => {
         setOpenState(false);
         triggerRef.current?.focus();
@@ -222,7 +251,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
           inputRef={inputRef}
           activeAnchor={activeAnchor}
           query={query}
-          onQueryChange={onQueryChange}
+          onQueryChange={handleQueryChange}
           onInputKeyDown={handleInputKeyDown}
           activeOptionId={activeOptionId}
           candidates={candidates}
