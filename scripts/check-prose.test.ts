@@ -163,16 +163,25 @@ describe('scripts/check-prose.mjs', () => {
     ]);
   });
 
-  it('allows double-tap on gestures while still flagging standalone tap on', () => {
+  it('allows double-tap on gestures while flagging double-click and standalone tap on', () => {
     const md = [
       '# Zoom a Scan',
-      'On single images, double-click (double-tap on phones) for 225%.',
-      'Do not tap on a button when select works everywhere.',
+      'On single images, use double-tap on phones for 225%.',
+      'Do not double-click or tap on a button when select works everywhere.',
     ].join('\n');
 
     const violations = lintMarkdownProse(md, 'docs/guide/zoom.md');
     expect(violations.map((v) => ({ rule: v.rule, line: v.line, match: v.match.toLowerCase() }))).toEqual([
       { rule: 'kinloom/input-neutral-ui', line: 3, match: 'tap on' },
+      { rule: 'kinloom/input-neutral-ui', line: 3, match: 'double-click' },
+    ]);
+
+    const uiViolations = lintUiSourceProse(
+      'export const Hint = () => <p>Double-click a wedge to center.</p>;',
+      'packages/ui/src/Hint.tsx'
+    );
+    expect(uiViolations.map((v) => ({ rule: v.rule, match: v.match.toLowerCase() }))).toEqual([
+      { rule: 'kinloom/input-neutral-ui', match: 'double-click' },
     ]);
   });
 
@@ -613,6 +622,7 @@ describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
     const originalYaml = fs.readFileSync(inputNeutralPath, 'utf8');
     expect(originalYaml).toContain('click to: select');
     expect(originalYaml).toContain('tap to: select');
+    expect(originalYaml).toContain('double-click: select');
     fs.writeFileSync(inputNeutralPath, `${originalYaml}\n# stale\n`, 'utf8');
 
     const afterDrift = checkValeSync(repoDir);

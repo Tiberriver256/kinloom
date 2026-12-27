@@ -39,7 +39,12 @@ export const TreeLoadingSkeleton: React.FC<TreeLoadingSkeletonProps> = ({ surfac
       aria-busy="true"
     >
       <h1 className={cx(canvasSurfaceStyles, 'canvas-sr-heading')}>
-        {formatTreeLabelWithSuffix(activeBranchLabel, KINLOOM_VOCABULARY.tree.pageTitleSuffix)}
+        {formatTreeLabelWithSuffix(
+          activeBranchLabel,
+          surface === 'fan'
+            ? KINLOOM_VOCABULARY.tree.fanPageTitleSuffix
+            : KINLOOM_VOCABULARY.tree.pageTitleSuffix
+        )}
       </h1>
       <output className={cx(canvasSurfaceStyles, 'canvas-sr-heading')} aria-live="polite">
         {KINLOOM_VOCABULARY.tree.loading}

@@ -2069,7 +2069,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     expect(connectedLiving.pageTitle).toBe(KINLOOM_VOCABULARY.kinship.heading);
     expect(connectedLiving.pageTitle).not.toContain('Sidney');
 
-    // /tree Fan Chart share context: deceased anchor, legacy view=fan, and living anchor/focus guards
+    // /tree Fan Chart share context: deceased anchor, legacy view=fan, default focal person, and living guards
     const deceasedFan = resolveSharePageContext(
       'page',
       '/tree',
@@ -2081,8 +2081,8 @@ describe('PersonPage biography narratives and plain-English copy', () => {
     );
     expect(deceasedFan).toEqual({
       targetPath: '/tree?surface=fan&anchor=elias-alder',
-      pageTitle: 'Elias Alder - Ancestor Fan Chart',
-      shareKind: 'tree',
+      pageTitle: 'Elias Alder — Ancestor Fan Chart',
+      shareKind: 'fan',
       isLiving: false,
     });
 
@@ -2096,7 +2096,8 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       connectedBundle
     );
     expect(legacyFan.isLiving).toBe(false);
-    expect(legacyFan.pageTitle).toBe('Elias Alder - Ancestor Fan Chart');
+    expect(legacyFan.shareKind).toBe('fan');
+    expect(legacyFan.pageTitle).toBe('Elias Alder — Ancestor Fan Chart');
 
     const livingFan = resolveSharePageContext(
       'page',
@@ -2108,9 +2109,116 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       connectedBundle
     );
     expect(livingFan.isLiving).toBe(true);
-    expect(livingFan.shareKind).toBe('tree');
+    expect(livingFan.shareKind).toBe('fan');
     expect(livingFan.pageTitle).toBe(KINLOOM_VOCABULARY.tree.fanPageTitleSuffix);
     expect(livingFan.pageTitle).not.toContain('Sidney');
+
+    // When anchor and focus are omitted, resolveDefaultFanFocalPerson picks Sidney (living) and redacts cleanly
+    const defaultLivingFan = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?surface=fan',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(defaultLivingFan).toEqual({
+      targetPath: '/tree?surface=fan',
+      pageTitle: KINLOOM_VOCABULARY.tree.fanPageTitleSuffix,
+      shareKind: 'fan',
+      isLiving: true,
+    });
+
+    // When anchor and focus are omitted and the default focal person is deceased, include their name with em-dash
+    const { bundle: deceasedFanBundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      people: [
+        {
+          id: 'per_elias',
+          slug: 'elias-alder',
+          full_name: 'Elias Alder',
+          given_name: 'Elias',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1840',
+          death_edtf: '1902',
+          portrait_url: null,
+        },
+        {
+          id: 'per_clara',
+          slug: 'clara-mercer',
+          full_name: 'Clara Mercer',
+          given_name: 'Clara',
+          surname: 'Mercer',
+          alt_names: [],
+          sex: 'F',
+          is_living: false,
+          lineage_group: 'descendant',
+          birth_edtf: '1865',
+          death_edtf: '1930',
+          portrait_url: null,
+        },
+      ],
+      places: [],
+      events: [],
+      sources: [],
+      kinship: [{ from: 'per_elias', to: 'per_clara', relation: 'parent' }],
+    });
+    const deceasedBySlug = new Map<string, Person>(deceasedFanBundle.people.map((p) => [p.slug, p]));
+    const deceasedById = new Map<string, Person>(deceasedFanBundle.people.map((p) => [p.id, p]));
+    const defaultDeceasedFan = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?surface=fan',
+      deceasedBySlug,
+      placesBySlug,
+      deceasedById,
+      deceasedFanBundle
+    );
+    expect(defaultDeceasedFan).toEqual({
+      targetPath: '/tree?surface=fan',
+      pageTitle: 'Clara Mercer — Ancestor Fan Chart',
+      shareKind: 'fan',
+      isLiving: false,
+    });
+
+    // When bundle is missing on a fan route without anchor/focus, fall back cleanly to fanPageTitleSuffix
+    const missingBundleFan = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?surface=fan',
+      deceasedBySlug,
+      placesBySlug,
+      deceasedById,
+      null
+    );
+    expect(missingBundleFan).toEqual({
+      targetPath: '/tree?surface=fan',
+      pageTitle: KINLOOM_VOCABULARY.tree.fanPageTitleSuffix,
+      shareKind: 'fan',
+      isLiving: false,
+    });
+
+    const deceasedFocusTree = resolveSharePageContext(
+      'page',
+      '/tree',
+      '?focus=elias-alder',
+      connectedBySlug,
+      placesBySlug,
+      connectedById,
+      connectedBundle
+    );
+    expect(deceasedFocusTree).toEqual({
+      targetPath: '/tree?focus=elias-alder',
+      pageTitle: 'Elias Alder — Family Tree',
+      shareKind: 'tree',
+      isLiving: false,
+    });
 
     const livingFocusTree = resolveSharePageContext(
       'page',

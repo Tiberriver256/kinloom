@@ -2156,6 +2156,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         allowReadingVerb: false,
       },
       {
+        kind: 'fan',
+        expectedTitle: 'Share ancestor fan chart',
+        expectedPublicAction: 'explore this ancestor fan chart',
+        allowReadingVerb: false,
+      },
+      {
         kind: 'book',
         expectedTitle: 'Share family book',
         expectedPublicAction: 'read this family book',
