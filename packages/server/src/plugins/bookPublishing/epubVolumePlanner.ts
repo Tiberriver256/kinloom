@@ -16,15 +16,17 @@ import {
   type EpubVolumeCrossRefTarget,
   type EpubVolumePlanEntry,
 } from '@kinloom/core';
+import { mapWithConcurrency } from '../../lib/concurrency.js';
 import {
   buildEpubBundleZip,
   type CompiledEpubBundleZip,
   type CompiledIrEpub,
+  DEFAULT_SVG_RASTERIZE_CONCURRENCY,
+  DEFAULT_ZIP_DEFLATE_CONCURRENCY,
   type EpubEmitOptions,
   type EpubResolvedMediaAsset,
   emitEpubFromBookIr,
-  emitEpubFromBookIrAsync,
-  mapWithConcurrency,
+  emitEpubFromBookIrAsyncWithConcurrency,
   sha256HexSync,
 } from './epubFromIr.js';
 
@@ -1295,18 +1297,22 @@ export async function emitMultiVolumeEpubSetAsync(
 ): Promise<CompiledMultiVolumeEpubSet> {
   const plan = planEpubVolumes(ir, options);
   const warnings = [...plan.warnings];
+  const volumeConcurrency = plan.volumes.length > 1 ? DEFAULT_MULTI_VOLUME_EMIT_CONCURRENCY : 1;
+  const innerConcurrency = {
+    zipDeflateConcurrency: Math.max(1, Math.floor(DEFAULT_ZIP_DEFLATE_CONCURRENCY / volumeConcurrency)),
+    svgRasterizeConcurrency: Math.max(1, Math.floor(DEFAULT_SVG_RASTERIZE_CONCURRENCY / volumeConcurrency)),
+  };
 
-  const volumes = await mapWithConcurrency(
-    plan.volumes,
-    DEFAULT_MULTI_VOLUME_EMIT_CONCURRENCY,
-    async (volEntry) => {
-      const volIr = sliceBookIrForEpubVolume(ir, plan, volEntry.volumeNumber);
-      const crossVolumeTargetByPersonId = buildCrossVolumeTargetMap(ir, plan, volEntry.volumeNumber);
-      const coverImage = options?.coverImageForVolume
-        ? await options.coverImageForVolume(volEntry.volumeNumber, plan.totalVolumes, volIr, volEntry)
-        : options?.coverImage;
+  const volumes = await mapWithConcurrency(plan.volumes, volumeConcurrency, async (volEntry) => {
+    const volIr = sliceBookIrForEpubVolume(ir, plan, volEntry.volumeNumber);
+    const crossVolumeTargetByPersonId = buildCrossVolumeTargetMap(ir, plan, volEntry.volumeNumber);
+    const coverImage = options?.coverImageForVolume
+      ? await options.coverImageForVolume(volEntry.volumeNumber, plan.totalVolumes, volIr, volEntry)
+      : options?.coverImage;
 
-      return emitEpubFromBookIrAsync(volIr, {
+    return emitEpubFromBookIrAsyncWithConcurrency(
+      volIr,
+      {
         ...options,
         coverImage,
         volumeContext:
@@ -1319,9 +1325,10 @@ export async function emitMultiVolumeEpubSetAsync(
                 crossVolumeTargetByPersonId,
               }
             : options?.volumeContext,
-      });
-    }
-  );
+      },
+      innerConcurrency
+    );
+  });
 
   for (const compiled of volumes) {
     if (compiled.warnings) warnings.push(...compiled.warnings);

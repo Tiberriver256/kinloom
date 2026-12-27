@@ -12,6 +12,7 @@ import {
   formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
+import { mapWithConcurrency } from '../../lib/concurrency.js';
 import { formatDisplayRegisterNumber } from './bookPersonFormatting.js';
 import { pluralize } from './bookTypography.js';
 import { resolvePedigreeSvgTokens, resolveVolumeDisplayTitle } from './typstEmitter.js';
@@ -763,43 +764,12 @@ function buildEpubZip(
   return assembleZipFromPreparedEntries(prepared);
 }
 
-const DEFAULT_ZIP_DEFLATE_CONCURRENCY = 8;
-const DEFAULT_SVG_RASTERIZE_CONCURRENCY = 4;
+export const DEFAULT_ZIP_DEFLATE_CONCURRENCY = 4;
+export const DEFAULT_SVG_RASTERIZE_CONCURRENCY = 4;
 
-/**
- * Maps `items` through an async `worker` using a per-invocation bounded worker pool,
- * preserving input order and stopping new item claims if any worker rejects.
- */
-export async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T, index: number) => Promise<R>
-): Promise<R[]> {
-  if (items.length === 0) {
-    return [];
-  }
-  if (items.length === 1) {
-    return [await worker(items[0] as T, 0)];
-  }
-  const workerCount = Math.max(1, Math.min(limit, items.length));
-  const out = new Array<R>(items.length);
-  let nextIndex = 0;
-  let failed = false;
-
-  const runners = Array.from({ length: workerCount }, async () => {
-    while (!failed && nextIndex < items.length) {
-      const current = nextIndex;
-      nextIndex += 1;
-      try {
-        out[current] = await worker(items[current] as T, current);
-      } catch (err) {
-        failed = true;
-        throw err;
-      }
-    }
-  });
-  await Promise.all(runners);
-  return out;
+export interface EpubAsyncConcurrencyLimits {
+  readonly zipDeflateConcurrency?: number | undefined;
+  readonly svgRasterizeConcurrency?: number | undefined;
 }
 
 async function buildEpubZipAsync(
@@ -3724,20 +3694,30 @@ export function emitEpubFromBookIr(
 }
 
 /**
- * Async variant of `emitEpubFromBookIr` that compresses text/XML/SVG entries using
- * Worker-compatible `CompressionStream('deflate-raw')` (or `options.deflateRawAsync`),
- * and awaits any async `options.rasterizeSvgPlate` hook.
+ * Package-internal variant of `emitEpubFromBookIrAsync` that lets multi-volume callers
+ * pass reduced inner concurrency limits so nested pools do not multiply memory pressure
+ * under Cloudflare Workers limits.
  */
-export async function emitEpubFromBookIrAsync(
+export async function emitEpubFromBookIrAsyncWithConcurrency(
   ir: BookIntermediateRepresentation,
-  options?: EpubEmitOptions
+  options?: EpubEmitOptions,
+  concurrency?: EpubAsyncConcurrencyLimits
 ): Promise<CompiledIrEpub> {
   const preRasterized = options?.rasterizeSvgPlate
-    ? await preRasterizeSvgPlatesAsync(ir, options.rasterizeSvgPlate)
+    ? await preRasterizeSvgPlatesAsync(
+        ir,
+        options.rasterizeSvgPlate,
+        concurrency?.svgRasterizeConcurrency ?? DEFAULT_SVG_RASTERIZE_CONCURRENCY
+      )
     : undefined;
   const pkg = buildEpubIrPackage(ir, options, preRasterized);
   return {
-    bytes: await buildEpubZipAsync(pkg.entries, options?.deflateRawAsync, options?.deflateRaw),
+    bytes: await buildEpubZipAsync(
+      pkg.entries,
+      options?.deflateRawAsync,
+      options?.deflateRaw,
+      concurrency?.zipDeflateConcurrency ?? DEFAULT_ZIP_DEFLATE_CONCURRENCY
+    ),
     filename: pkg.filename,
     chapterCount: pkg.chapterCount,
     embeddedImageCount: pkg.embeddedImageCount,
@@ -3746,4 +3726,16 @@ export async function emitEpubFromBookIrAsync(
     totalVolumes: pkg.totalVolumes,
     ...(pkg.warnings.length > 0 ? { warnings: pkg.warnings } : {}),
   };
+}
+
+/**
+ * Async variant of `emitEpubFromBookIr` that compresses text/XML/SVG entries using
+ * Worker-compatible `CompressionStream('deflate-raw')` (or `options.deflateRawAsync`),
+ * and awaits any async `options.rasterizeSvgPlate` hook.
+ */
+export async function emitEpubFromBookIrAsync(
+  ir: BookIntermediateRepresentation,
+  options?: EpubEmitOptions
+): Promise<CompiledIrEpub> {
+  return emitEpubFromBookIrAsyncWithConcurrency(ir, options);
 }

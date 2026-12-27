@@ -21,7 +21,6 @@ import {
   buildShelfCoverSvg,
   emitEpubFromBookIr,
   emitEpubFromBookIrAsync,
-  mapWithConcurrency,
 } from './epubFromIr.js';
 import { createBookPublishingServerPlugin } from './serverPlugin.js';
 import { BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE, BOOK_PUBLISHING_MEMBER_STATUS_ROUTE } from './types.js';
@@ -995,74 +994,7 @@ describe('Book IR EPUB raster covers & on-demand member compilation', () => {
     }
   });
 
-  it('mapWithConcurrency handles empty/single inputs, bounds in-flight workers, preserves order, and stops claiming on error', async () => {
-    const emptyWorker = vi.fn(async (n: number) => n * 2);
-    expect(await mapWithConcurrency([], 4, emptyWorker)).toEqual([]);
-    expect(emptyWorker).not.toHaveBeenCalled();
-
-    expect(await mapWithConcurrency([7], 4, async (n, idx) => `${idx}:${n * 2}`)).toEqual(['0:14']);
-
-    // Out-of-order completion with explicit deferred resolvers (no timers)
-    const deferreds: Array<{ readonly index: number; readonly resolve: (v: string) => void }> = [];
-    let inFlight = 0;
-    let maxInFlight = 0;
-
-    const mappedPromise = mapWithConcurrency(['a', 'b', 'c', 'd', 'e', 'f'], 3, (item, idx) => {
-      inFlight += 1;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      return new Promise<string>((resolve) => {
-        deferreds.push({
-          index: idx,
-          resolve: (val) => {
-            inFlight -= 1;
-            resolve(val);
-          },
-        });
-      }).then((v) => `${idx}:${item}:${v}`);
-    });
-
-    // Wait for initial batch of 3 to be claimed
-    await Promise.resolve();
-    expect(deferreds).toHaveLength(3);
-    expect(maxInFlight).toBe(3);
-
-    // Resolve out of order (index 2, then 0, then 1) and drain remaining items
-    while (deferreds.length > 0) {
-      const next = deferreds.pop();
-      next?.resolve(`ok-${next.index}`);
-      await Promise.resolve();
-    }
-
-    const mapped = await mappedPromise;
-    expect(mapped).toEqual(['0:a:ok-0', '1:b:ok-1', '2:c:ok-2', '3:d:ok-3', '4:e:ok-4', '5:f:ok-5']);
-    expect(maxInFlight).toBe(3);
-
-    // Error propagation: failing worker stops remaining items from being claimed
-    const claimed: number[] = [];
-    const errorDeferreds: Array<{
-      readonly resolve: () => void;
-      readonly reject: (err: Error) => void;
-    }> = [];
-    const failingPromise = mapWithConcurrency([0, 1, 2, 3, 4, 5], 2, (item) => {
-      claimed.push(item);
-      return new Promise<number>((resolve, reject) => {
-        errorDeferreds.push({
-          resolve: () => resolve(item),
-          reject,
-        });
-      });
-    });
-
-    await Promise.resolve();
-    expect(claimed).toEqual([0, 1]);
-    errorDeferreds[0]?.reject(new Error('worker boom'));
-    errorDeferreds[1]?.resolve();
-
-    await expect(failingPromise).rejects.toThrow('worker boom');
-    expect(claimed).toEqual([0, 1]);
-  });
-
-  it('bounds async ZIP deflation concurrency at 8 with byte-identical output and preserves CompressionStream fallback', async () => {
+  it('bounds async ZIP deflation concurrency at 4 with byte-identical output and preserves CompressionStream fallback', async () => {
     const siteConfig = makeSyntheticSiteConfig();
     const people = Array.from({ length: 12 }, (_, idx) => ({
       id: `p-conc-${idx}`,
@@ -1139,8 +1071,8 @@ describe('Book IR EPUB raster covers & on-demand member compilation', () => {
     }
 
     const concurrentEpub = await concurrentPromise;
-    expect(callCount).toBeGreaterThan(8);
-    expect(maxInFlight).toBe(8);
+    expect(callCount).toBeGreaterThan(4);
+    expect(maxInFlight).toBe(4);
     expect(concurrentEpub.contentHash).toBe(sequentialEpub.contentHash);
     expect(concurrentEpub.bytes).toEqual(sequentialEpub.bytes);
 

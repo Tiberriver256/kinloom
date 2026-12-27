@@ -1758,5 +1758,50 @@ describe('epubVolumePlanner: byte-budgeted multi-volume EPUB planning & emission
 
     await expect(failingPromise).rejects.toThrow('volume cover failed');
     expect(errClaimed).toEqual([1, 2]);
+
+    // Non-multiplicative nested concurrency: 2 concurrent volumes x 2 inner deflates <= 4 global in-flight
+    let deflateInFlight = 0;
+    let maxDeflateInFlight = 0;
+    let totalDeflateCalls = 0;
+    const deflatePending: Array<() => void> = [];
+
+    const nestedPromise = emitMultiVolumeEpubSetAsync(ir, {
+      mediaBytesByFile: syntheticSizes,
+      maxBytes: EPUB_DEFAULT_MAX_BYTES,
+      resolveMediaAsset,
+      deflateRawAsync: (raw) => {
+        totalDeflateCalls += 1;
+        deflateInFlight += 1;
+        maxDeflateInFlight = Math.max(maxDeflateInFlight, deflateInFlight);
+        return new Promise<Uint8Array>((resolve) => {
+          deflatePending.push(() => {
+            deflateInFlight -= 1;
+            resolve(syncDeflate(raw));
+          });
+        });
+      },
+    });
+
+    let nestedSettled = false;
+    void nestedPromise.finally(() => {
+      nestedSettled = true;
+    });
+
+    for (let spin = 0; spin < 500 && !nestedSettled; spin += 1) {
+      await Promise.resolve();
+      if (deflatePending.length === 0) {
+        continue;
+      }
+      const batch = deflatePending.splice(0, deflatePending.length).reverse();
+      for (const release of batch) {
+        release();
+      }
+    }
+
+    const nestedResult = await nestedPromise;
+    expect(totalDeflateCalls).toBeGreaterThan(8);
+    expect(maxDeflateInFlight).toBeLessThanOrEqual(4);
+    expect(maxDeflateInFlight).toBeGreaterThan(2);
+    expect(nestedResult.bundleZip?.bytes).toEqual(baselineSync.bundleZip?.bytes);
   });
 });
