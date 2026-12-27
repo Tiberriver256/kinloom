@@ -3165,11 +3165,86 @@ export function checkUiPluginSlotParity(
 
 const USER_ROLE_SCHEMA_SOURCE = 'packages/core/src/schemas/revisions.ts';
 const SECURITY_HEADERS_SOURCE = 'packages/server/src/http/securityHeaders.ts';
+const CORE_PACKAGE_JSON_SOURCE = 'packages/core/package.json';
+const SERVER_ROUTER_SOURCE = 'packages/server/src/http/router.ts';
 const USER_ROLE_PARITY_DOCS = ['docs/admin/access-and-privacy.md', 'SECURITY.md'];
 const OG_SVG_ROUTE_PARITY_DOCS = ['SECURITY.md', 'docs/observability.md', 'docs/admin/access-and-privacy.md'];
+const OG_PREVIEW_ENDPOINT_PARITY_DOCS = [
+  'SECURITY.md',
+  'docs/admin/access-and-privacy.md',
+  'docs/onboarding-ux.md',
+];
 const OG_SVG_ROUTE_RE = /\/og\/[^\s`'"),;]+\.svg\b/i;
+const OG_PREVIEW_ROUTE_RE = /\bGET\s+\/api\/og\/preview\b/;
 const LEGACY_OG_SVG_REDIRECT_RE = /\blegacy\b/i;
 const REDIRECT_QUALIFIER_RE = /\b(?:301|redirect(?:s|ed|ing)?)\b/i;
+
+export function collectCoreMajorVersion(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, CORE_PACKAGE_JSON_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(absPath, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed.version !== 'string') {
+    return null;
+  }
+  const match = /^(\d+)\.\d+\.\d+/.exec(parsed.version.trim());
+  if (!match) {
+    return null;
+  }
+  return Number.parseInt(match[1], 10);
+}
+
+export function hasOgPreviewRouteRegistered(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, SERVER_ROUTER_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return false;
+  }
+  const source = stripJsComments(fs.readFileSync(absPath, 'utf8'));
+  return /\bcreateOgPreviewRouteHandler\s*\(/.test(source);
+}
+
+function extractMarkdownSection(content, headingRe) {
+  const lines = content.split(/\r?\n/);
+  let activeFence = null;
+  let sectionStartLine = null;
+  const sectionLines = [];
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    if (activeFence) {
+      if (isFenceClose(line, activeFence)) {
+        activeFence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      activeFence = open;
+      continue;
+    }
+    if (sectionStartLine === null) {
+      if (headingRe.test(line)) {
+        sectionStartLine = idx + 1;
+      }
+      continue;
+    }
+    if (/^##\s+/.test(line)) {
+      break;
+    }
+    sectionLines.push({ lineNumber: idx + 1, text: line });
+  }
+
+  if (sectionStartLine === null) {
+    return null;
+  }
+  return { startLine: sectionStartLine, lines: sectionLines };
+}
 
 export function collectUserRoles(rootDir = DEFAULT_ROOT) {
   const absPath = path.join(rootDir, USER_ROLE_SCHEMA_SOURCE);
@@ -3301,7 +3376,10 @@ export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
   const violations = [];
   const roles = collectUserRoles(rootDir);
   const policies = collectSecurityHeaderPolicies(rootDir);
+  const coreMajor = collectCoreMajorVersion(rootDir);
+  const ogPreviewRegistered = hasOgPreviewRouteRegistered(rootDir);
   const contentCache = new Map();
+  const reportedMissingDocs = new Set();
 
   function readDoc(relFile) {
     if (!contentCache.has(relFile)) {
@@ -3315,6 +3393,7 @@ export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
     for (const relFile of USER_ROLE_PARITY_DOCS) {
       const content = readDoc(relFile);
       if (content === null) {
+        reportedMissingDocs.add(relFile);
         violations.push({
           rule: 'missing-security-doc',
           file: relFile,
@@ -3397,6 +3476,7 @@ export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
 
     const securityContent = readDoc('SECURITY.md');
     if (securityContent === null) {
+      reportedMissingDocs.add('SECURITY.md');
       violations.push({
         rule: 'missing-security-doc',
         file: 'SECURITY.md',
@@ -3470,6 +3550,132 @@ export function checkSecurityAndAccessDocsParity(rootDir = DEFAULT_ROOT) {
           file: 'SECURITY.md',
           line: 1,
           message: `SECURITY.md must document PDF framing header '${policies.pdfFrameOptions}' from ${SECURITY_HEADERS_SOURCE}.`,
+        });
+      }
+    }
+  }
+
+  if (coreMajor !== null) {
+    const securityContent = readDoc('SECURITY.md');
+    if (securityContent === null) {
+      if (!reportedMissingDocs.has('SECURITY.md')) {
+        reportedMissingDocs.add('SECURITY.md');
+        violations.push({
+          rule: 'missing-security-doc',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `Required security doc 'SECURITY.md' is missing for supported release-line parity verification (expected '${coreMajor}.x' from ${CORE_PACKAGE_JSON_SOURCE}).`,
+        });
+      }
+    } else {
+      const expectedReleaseLine = `${coreMajor}.x`;
+      const section = extractMarkdownSection(securityContent, /^##\s+Supported versions\b/i);
+      if (section === null) {
+        violations.push({
+          rule: 'stale-security-supported-version',
+          file: 'SECURITY.md',
+          line: 1,
+          message: `SECURITY.md must include a '## Supported versions' section documenting the current '${expectedReleaseLine}' release line from ${CORE_PACKAGE_JSON_SOURCE}.`,
+        });
+      } else {
+        const tableRows = [];
+        const proseLines = [];
+        for (const entry of section.lines) {
+          const trimmed = entry.text.trim();
+          if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+            const cells = trimmed
+              .slice(1, -1)
+              .split('|')
+              .map((cell) => cell.trim());
+            const isSeparator = cells.every((cell) => /^:?-{2,}:?$/.test(cell));
+            const isHeader =
+              cells.length >= 2 && /^version$/i.test(cells[0]) && /^supported$/i.test(cells[1]);
+            if (!isSeparator && !isHeader && cells.length >= 2) {
+              tableRows.push({
+                lineNumber: entry.lineNumber,
+                versionCell: cells[0],
+                supportedCell: cells[1],
+              });
+            }
+          } else if (trimmed.length > 0) {
+            proseLines.push(entry);
+          }
+        }
+
+        const expectedLineRe = new RegExp(`(?:^|[^0-9])${coreMajor}\\.x\\b`);
+        let hasSupportedExpectedLine = false;
+
+        if (tableRows.length > 0) {
+          for (const row of tableRows) {
+            if (/\byes\b/i.test(row.supportedCell)) {
+              if (expectedLineRe.test(row.versionCell)) {
+                hasSupportedExpectedLine = true;
+              } else {
+                const otherMatch = /(?:^|[^0-9])(\d+)\.x\b/.exec(row.versionCell);
+                if (otherMatch && Number.parseInt(otherMatch[1], 10) !== coreMajor) {
+                  violations.push({
+                    rule: 'stale-security-supported-version',
+                    file: 'SECURITY.md',
+                    line: row.lineNumber,
+                    message: `SECURITY.md marks '${otherMatch[1]}.x' as supported, but ${CORE_PACKAGE_JSON_SOURCE} is on the '${expectedReleaseLine}' release line.`,
+                  });
+                }
+              }
+            }
+          }
+        } else {
+          hasSupportedExpectedLine = proseLines.some((entry) => expectedLineRe.test(entry.text));
+        }
+
+        for (const entry of proseLines) {
+          const activeClaimRe = /\b(?:current|latest)\s+`?(\d+)\.x`?/gi;
+          let match;
+          while ((match = activeClaimRe.exec(entry.text)) !== null) {
+            const claimedMajor = Number.parseInt(match[1], 10);
+            if (claimedMajor !== coreMajor) {
+              violations.push({
+                rule: 'stale-security-supported-version',
+                file: 'SECURITY.md',
+                line: entry.lineNumber,
+                message: `SECURITY.md references '${claimedMajor}.x' as the active release line, but ${CORE_PACKAGE_JSON_SOURCE} is on '${expectedReleaseLine}'.`,
+              });
+            }
+          }
+        }
+
+        if (!hasSupportedExpectedLine) {
+          violations.push({
+            rule: 'stale-security-supported-version',
+            file: 'SECURITY.md',
+            line: section.startLine,
+            message: `SECURITY.md '## Supported versions' must mark '${expectedReleaseLine}' as supported to match ${CORE_PACKAGE_JSON_SOURCE}.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (ogPreviewRegistered) {
+    for (const relFile of OG_PREVIEW_ENDPOINT_PARITY_DOCS) {
+      const content = readDoc(relFile);
+      if (content === null) {
+        if (!reportedMissingDocs.has(relFile)) {
+          reportedMissingDocs.add(relFile);
+          violations.push({
+            rule: 'missing-security-doc',
+            file: relFile,
+            line: 1,
+            message: `Required doc '${relFile}' is missing for GET /api/og/preview parity verification (${SERVER_ROUTER_SOURCE} registers createOgPreviewRouteHandler).`,
+          });
+        }
+        continue;
+      }
+      if (!OG_PREVIEW_ROUTE_RE.test(content)) {
+        violations.push({
+          rule: 'missing-og-preview-doc',
+          file: relFile,
+          line: 1,
+          message: `Doc '${relFile}' must document 'GET /api/og/preview' while ${SERVER_ROUTER_SOURCE} registers createOgPreviewRouteHandler.`,
         });
       }
     }
