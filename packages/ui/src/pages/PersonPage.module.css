@@ -978,6 +978,16 @@
   outline-offset: 2px;
 }
 
+.person-family-disclosure-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .person-family-disclosure-title {
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
@@ -993,7 +1003,6 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: auto;
   max-width: 100%;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -1003,6 +1012,7 @@
 }
 
 .person-family-disclosure-chevron {
+  flex-shrink: 0;
   font-size: var(--text-2xs);
   line-height: 1;
 }
@@ -1506,23 +1516,20 @@
 
   .person-family-disclosure-toggle {
     min-height: var(--control-height-touch);
-    padding: 0;
+    padding: 6px 0;
     gap: 2px 6px;
-    flex-wrap: nowrap;
   }
 
   .person-family-disclosure-title {
     font-size: var(--text-2xs);
     letter-spacing: 0.04em;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
   }
 
   .person-family-disclosure-meta {
     font-size: var(--text-2xs);
     gap: 4px;
-    flex-shrink: 0;
+    white-space: normal;
   }
 
   .person-family-disclosure-panel,
