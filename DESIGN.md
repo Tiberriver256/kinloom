@@ -1,55 +1,64 @@
 # Kinloom Design System (Paper & Ink Edition)
 
-Kinloom uses an archival Paper and Ink design language built for long-form family history reading, primary-source verification, and quiet legibility. Canonical tokens live in `packages/tokens/tokens.json` and compile to CSS custom properties in `packages/tokens/kinloom.css`. Every foreground and background pairing is verified to WCAG 2.2 AA and AAA by `npm run check:contrast`.
+Kinloom uses an archival Paper and Ink design language built for long-form family history reading, original record verification, and quiet legibility. Canonical tokens live in `packages/tokens/tokens.json` and compile to CSS custom properties in `packages/tokens/kinloom.css`. Every foreground and background pairing is verified to WCAG 2.2 AA and AAA by `npm run check:contrast`.
 
 ## Visual Direction
 
 - **Materiality:** Unboxed cotton rag paper, hairline ink rules, matte archival photograph mats, and calm editorial hierarchy.
 - **Family-first framing:** Every archive leads with the family's own name in the top bar. Kinloom appears only as a quiet footer colophon (`Built with Kinloom`).
-- **Voice and vocabulary:** Reader copy follows `docs/ubiquitous-language.md` (Archive, Person Profile, Place Profile, Family Tree, Direct Line, Full Tree, List View, Chart View, Source Discrepancy, Evidence & Sources, Revision History, Research Batch).
+- **Voice and vocabulary:** Reader copy follows `docs/ubiquitous-language.md` (Archive, Person Profile, Place Profile, Family Tree, Tree, Fan, Source Discrepancy, Evidence & Sources, Revision History, Research Batch).
 
 ## Color Palette
 
-Cotton Rag `#F5EFE2` is Kinloom's intentional archival paper canvas, paired with high-contrast archival inks verified at 7:1+ (AAA) across body text, headings, badges, and diffs.
+Cotton Rag `#F5EFE2` is Kinloom's intentional archival paper canvas in light mode, paired with high-contrast archival inks verified at 7:1+ (AAA) across body text, headings, badges, and diffs. In dark mode (`@media (prefers-color-scheme: dark)` and `:root[data-theme='dark']`), Kinloom uses the Warm Slate `#171614` (`charcoal-folio`) canvas with warm parchment inks (`#E4DDD0`, `#D7CEC0`) verified to WCAG 2.2 AA/AAA and APCA thresholds.
 
 ### Surfaces
 
-| Token | Primitive | Hex | Role |
-| --- | --- | --- | --- |
-| `--surface-canvas` | `cotton-rag` | `#F5EFE2` | Primary page paper ground |
-| `--surface-card` | `rag-card` | `#FCF9F2` | Elevated archival cards, photo mats, inputs |
-| `--surface-linen` | `warm-linen` | `#EAE1CE` | Secondary bands, subtle washes, map ground |
-| `--surface-muted` | `muted-rag` | `#E5DAC5` | Muted controls, grid hairlines, disabled fills |
-| `--surface-header` | `archival-indigo` | `#1B2A41` | Headings, active navigation, dark header bands |
+| Token | Light Primitive | Light Hex | Dark Primitive | Dark Hex | Role |
+| --- | --- | --- | --- | --- | --- |
+| `--surface-canvas` | `cotton-rag` | `#F5EFE2` | `charcoal-folio` | `#171614` | Primary page paper ground |
+| `--surface-card` | `rag-card` | `#FCF9F2` | `slate-card` | `#1F1D1A` | Elevated archival cards, photo mats, inputs |
+| `--surface-subtle` | — | `#EFE8D8` | `slate-card` | `#1F1D1A` | Subtle tinted panels and secondary card surfaces |
+| `--surface-linen` | `warm-linen` | `#EAE1CE` | `smoked-linen` | `#2A2723` | Secondary bands, subtle washes, map ground |
+| `--surface-muted` | `warm-linen` | `#EAE1CE` | `smoked-linen` | `#2A2723` | Muted controls, grid hairlines, disabled fills |
+| `--surface-header` | `archival-indigo` | `#1B2A41` | `parchment-heading` | `#E4DDD0` | Headings, active navigation, dark header bands |
+| `--surface-chrome-bar` | `archival-indigo` | `#1B2A41` | `charcoal-folio` | `#171614` | Top bar and chrome band background |
+| `--surface-action-primary` | `archival-indigo` | `#1B2A41` | `warm-brass` | `#F6D191` | Primary action button fill |
+| `--surface-action-primary-hover` | `archival-indigo` | `#1B2A41` | `parchment-heading` | `#E4DDD0` | Primary action button hover fill |
 
 ### Ink, Accents, and Borders
 
-| Token | Primitive | Hex | Role |
-| --- | --- | --- | --- |
-| `--text-primary` | `iron-ink` | `#23272E` | Primary body copy |
-| `--text-secondary` | `warm-sepia` | `#4E4A42` | Metadata, captions, secondary labels |
-| `--text-inverse` | `rag-card` | `#FCF9F2` | Text on Archival Indigo and primary accent fills |
-| `--accent-primary` | `loom-ochre` | `#7A4612` | Primary warm accent, active routes, center pins |
-| — | `warm-brass` | `#D89C56` | Brand logomark accent on dark surfaces |
-| `--accent-secondary` | `pine-moss` | `#2F5245` | Secondary botanical accent, local survey radius |
-| `--action-focus` | `cobalt-ink` | `#1D4E89` | Keyboard `:focus-visible` outlines |
-| `--status-conflict` | `seal-crimson` | `#8F2D24` | Source discrepancies, latest migration leg, destructive accents |
-| `--border-strong` | `iron-ink` | `#23272E` | High-emphasis rules |
-| `--border-control` | `slate-taupe` | `#827A6A` | Interactive control and input borders |
-| `--border-decorative` | `parchment-hairline` | `#D6CEBE` | Subtle section dividers and hairlines |
+| Token | Light Primitive | Light Hex | Dark Primitive | Dark Hex | Role |
+| --- | --- | --- | --- | --- | --- |
+| `--text-primary` | `iron-ink` | `#23272E` | `parchment-heading` | `#E4DDD0` | Primary body copy |
+| `--text-secondary` | `warm-sepia` | `#4E4A42` | `warm-stone` | `#D7CEC0` | Metadata, captions, secondary labels |
+| `--text-inverse` | `rag-card` | `#FCF9F2` | `charcoal-folio` | `#171614` | Text on Archival Indigo and primary accent fills |
+| `--text-chrome-bar` | `rag-card` | `#FCF9F2` | `parchment-heading` | `#E4DDD0` | Text and icons on the top chrome bar |
+| `--text-on-action-primary` | `rag-card` | `#FCF9F2` | `charcoal-folio` | `#171614` | Label text on primary action buttons |
+| `--text-on-action-primary-muted` | `warm-linen` | `#EAE1CE` | `smoked-linen` | `#2A2723` | Secondary label text on primary action buttons |
+| `--accent-primary` | `loom-ochre` | `#562E07` | `warm-brass` | `#F6D191` | Primary warm accent, active routes, center pins |
+| — | `warm-brass` | `#F6D191` | `warm-brass` | `#F6D191` | UI `warm-brass` primitive in `tokens.json` (`brand/logo-mark-dark.svg` uses `#D89C56`) |
+| `--accent-secondary` | `pine-moss` | `#244A3C` | `verdigris-sage` | `#7CC2A6` | Secondary botanical accent, local survey radius |
+| `--action-focus` | `cobalt-ink` | `#1D4E89` | `archival-sky` | `#7DB6F2` | Keyboard `:focus-visible` outlines |
+| `--status-conflict` | `seal-crimson` | `#7F231B` | `vermilion-tint` | `#F39287` | Source discrepancies, latest migration leg, destructive accents |
+| `--jump-active-fg` | `loom-ochre` | `#562E07` | `warm-brass` | `#F6D191` | Active jump-nav and section indicator ink |
+| `--border-strong` | `iron-ink` | `#23272E` | `parchment-heading` | `#E4DDD0` | High-emphasis rules |
+| `--border-control` | `slate-taupe` | `#827A6A` | `pewter-taupe` | `#8E8577` | Interactive control and input borders |
+| `--border-decorative` | `warm-linen` | `#EAE1CE` | `smoked-linen` | `#2A2723` | Subtle section dividers and hairlines |
+| `--border-action-primary` | `archival-indigo` | `#1B2A41` | `warm-brass` | `#F6D191` | Primary action button border |
 
 ### Diffs and Provenance Badges
 
-| Token | Primitive | Hex | Role |
-| --- | --- | --- | --- |
-| `--diff-add-bg` | `sage-wash` | `#E2EFE7` | Revision addition and success background |
-| `--diff-add-fg` | `deep-pine` | `#1F4D3A` | Revision addition and success foreground |
-| `--diff-del-bg` | `rose-wash` | `#F6E2DF` | Revision deletion, error, and discrepancy pill background |
-| `--diff-del-fg` | `deep-crimson` | `#7F231B` | Revision deletion, error, and discrepancy pill foreground |
-| `--badge-memory-bg` | `amber-wash` | `#F3E4C8` | Family memory badge and transcript highlight background |
-| `--badge-memory-fg` | `deep-ochre` | `#6B3D0E` | Family memory badge foreground |
-| `--badge-cited-bg` | `pine-wash` | `#DFECE6` | Cited primary-source badge background |
-| `--badge-cited-fg` | `deep-moss` | `#244A3C` | Cited primary-source badge foreground |
+| Token | Light Primitive | Light Hex | Dark Primitive | Dark Hex | Role |
+| --- | --- | --- | --- | --- | --- |
+| `--diff-add-bg` | `sage-wash` | `#E2EFE7` | `slate-card` | `#1F1D1A` | Revision addition and success background |
+| `--diff-add-fg` | `pine-moss` | `#244A3C` | `verdigris-sage` | `#7CC2A6` | Revision addition and success foreground |
+| `--diff-del-bg` | `rose-wash` | `#F6E2DF` | `slate-card` | `#1F1D1A` | Revision deletion, error, and discrepancy pill background |
+| `--diff-del-fg` | `seal-crimson` | `#7F231B` | `vermilion-tint` | `#F39287` | Revision deletion, error, and discrepancy pill foreground |
+| `--badge-memory-bg` | `warm-linen` | `#EAE1CE` | `smoked-linen` | `#2A2723` | Family memory badge and transcript highlight background |
+| `--badge-memory-fg` | `loom-ochre` | `#562E07` | `warm-brass` | `#F6D191` | Family memory badge foreground |
+| `--badge-cited-bg` | `sage-wash` | `#E2EFE7` | `slate-card` | `#1F1D1A` | Cited original source badge background |
+| `--badge-cited-fg` | `pine-moss` | `#244A3C` | `verdigris-sage` | `#7CC2A6` | Cited original source badge foreground |
 
 ## Typography
 
@@ -76,7 +85,7 @@ Cotton Rag `#F5EFE2` is Kinloom's intentional archival paper canvas, paired with
   - `--shadow-print`: `0 2px 10px rgba(35, 39, 46, 0.14), 0 1px 2px rgba(35, 39, 46, 0.08)`
   - `--shadow-active`: `0 6px 22px rgba(35, 39, 46, 0.13)`
 - **Structural rules:**
-  - Differentiate Direct Line family units with a clean full-perimeter archival frame (`1.5px solid var(--surface-header)`) rather than a thick side-tab accent stripe.
+  - Differentiate active family units in the Family Tree with a clean full-perimeter archival frame (`1.5px solid var(--surface-header)`) rather than a thick side-tab accent stripe.
   - Keep secondary sub-bands (such as `Died young` strips inside a family unit) flat and hairline-separated rather than nested bordered cards.
 
 ## Accessibility and Motion

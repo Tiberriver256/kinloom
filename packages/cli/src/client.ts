@@ -256,7 +256,7 @@ export class KinloomApiClient {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     this.token = options.token?.trim() || undefined;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
-    this.userAgent = options.userAgent ?? 'kinloom-cli/1.2.1';
+    this.userAgent = options.userAgent ?? 'kinloom-cli/1.2.2';
   }
 
   private buildHeaders(extra?: Record<string, string>): Headers {

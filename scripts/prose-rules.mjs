@@ -107,13 +107,13 @@ export const PROSE_RULE_MANIFEST = {
     valeMessage: "Use GPS 3-layer source terminology ('%s') instead of '%s'.",
     swaps: [
       {
-        pattern: 'primary sources?',
+        pattern: 'primary[- ]sources?',
         replacement: 'original source (or primary information)',
         jsMessage: (match) =>
           `Use GPS 3-layer source terminology ('original source' or 'primary information') instead of '${match[0]}'.`,
       },
       {
-        pattern: 'secondary sources?',
+        pattern: 'secondary[- ]sources?',
         replacement: 'derivative source or authored work (or secondary information)',
         jsMessage: (match) =>
           `Use GPS 3-layer source terminology ('derivative source' or 'authored work') instead of '${match[0]}'.`,
