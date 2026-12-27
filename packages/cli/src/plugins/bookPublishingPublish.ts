@@ -1081,8 +1081,15 @@ async function fetchWithSingleRetry(
   return { error: new Error(`Failed to fetch ${url}`) };
 }
 
-function printStagedRelativePath(safeRel: string, stagedExt: string, formatNormalized: boolean): string {
-  return formatNormalized ? `${safeRel}${stagedExt}` : safeRel;
+export function printStagedRelativePath(
+  safeRel: string,
+  stagedExt: string,
+  formatNormalized: boolean
+): string {
+  const normalizedStagedExt = stagedExt.toLowerCase();
+  const safeRelExt = path.extname(safeRel).toLowerCase();
+  const extensionMismatch = normalizedStagedExt.length > 0 && safeRelExt !== normalizedStagedExt;
+  return formatNormalized || extensionMismatch ? `${safeRel}${normalizedStagedExt}` : safeRel;
 }
 
 function epubStagedRelativePath(safeRel: string, mediaType: string): string {
@@ -2204,7 +2211,13 @@ export async function runBookPublishSubcommand(
               }
               const cleanRef = stripQueryAndHash(fileRef);
               const safeRel = cleanRef.replace(/^\/+/, '');
-              const destRel = printStagedRelativePath(safeRel, resized.ext, resized.formatNormalized);
+              const extensionMismatch =
+                resized.ext.length > 0 && path.extname(safeRel).toLowerCase() !== resized.ext.toLowerCase();
+              const destRel = printStagedRelativePath(
+                safeRel,
+                resized.ext,
+                resized.formatNormalized || extensionMismatch
+              );
               const destAbs = path.join(volDir, destRel);
               await mkdir(path.dirname(destAbs), { recursive: true });
               await writeFile(destAbs, resized.bytes, { mode: 0o600 });

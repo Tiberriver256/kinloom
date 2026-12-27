@@ -36,6 +36,7 @@ import {
   PRINT_INLINE_EXHIBIT_MAX_EDGE_PX,
   PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX,
   planVolumeImagePixelBudget,
+  printStagedRelativePath,
   runBookPublishSubcommand,
   stageLocalArchiveMedia,
   stageOptimizedEpubMediaBytes,
@@ -4306,6 +4307,314 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
           expect(p.etag).toBe(`etag-${p.partNumber}`);
         }
       }
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes .jpg extensions in .typst-vol-media when Stage 2 downscales Stage 1 transcoded WebP and PNG files', async () => {
+    expect(printStagedRelativePath('media/records/portrait.webp', '.jpg', false)).toBe(
+      'media/records/portrait.webp.jpg'
+    );
+    expect(printStagedRelativePath('media/records/exhibit.png', '.jpg', false)).toBe(
+      'media/records/exhibit.png.jpg'
+    );
+    expect(printStagedRelativePath('media/records/clip.gif', '.jpg', false)).toBe(
+      'media/records/clip.gif.jpg'
+    );
+    expect(printStagedRelativePath('media/records/scan.avif', '.jpg', false)).toBe(
+      'media/records/scan.avif.jpg'
+    );
+    expect(printStagedRelativePath('media/records/plate.tiff', '.jpg', false)).toBe(
+      'media/records/plate.tiff.jpg'
+    );
+    expect(printStagedRelativePath('media/records/photo.jpg', '.jpg', false)).toBe('media/records/photo.jpg');
+    expect(printStagedRelativePath('media/records/photo.JPG', '.jpg', false)).toBe('media/records/photo.JPG');
+
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-vol-media-ext-'));
+    try {
+      const largeWebpPortrait = new Uint8Array(
+        await sharp({
+          create: { width: 1400, height: 1050, channels: 3, background: { r: 120, g: 95, b: 70 } },
+        })
+          .webp({ quality: 85 })
+          .toBuffer()
+      );
+      const largePngExhibit = new Uint8Array(
+        await sharp({
+          create: { width: 1400, height: 1050, channels: 4, background: { r: 80, g: 110, b: 135, alpha: 1 } },
+        })
+          .png()
+          .toBuffer()
+      );
+
+      const syntheticBundle = {
+        schemaVersion: 1,
+        generatedAt: '2026-12-27T00:00:00Z',
+        people: [
+          {
+            id: 'p_sidney',
+            slug: 'sidney-jones',
+            full_name: 'Sidney Jones',
+            given_name: 'Sidney',
+            surname: 'Jones',
+            alt_names: [],
+            sex: 'M' as const,
+            birth_edtf: '1852',
+            death_edtf: '1925',
+            is_living: false,
+            lineage_group: 'main',
+            portrait_url: '/media/records/sidney-portrait.webp',
+            primary_place_id: null,
+          },
+          {
+            id: 'p_alex',
+            slug: 'alex-garcia',
+            full_name: 'Alex Garcia',
+            given_name: 'Alex',
+            surname: 'Garcia',
+            alt_names: [],
+            sex: 'F' as const,
+            birth_edtf: '1856',
+            death_edtf: '1931',
+            is_living: false,
+            lineage_group: 'main',
+            portrait_url: '/media/records/alex-portrait.png',
+            primary_place_id: null,
+          },
+        ],
+        events: [],
+        places: [],
+        sources: [],
+        media: [],
+        narratives: [],
+        kinship: [],
+        residence_spans: [],
+      };
+
+      const siteConfig = parseKinloomConfig({
+        site: {
+          title: 'Jones Family Archive',
+          familyName: 'Jones',
+          description: 'Synthetic two-stage print media test archive',
+          gedcomSourceName: 'JONES_ARCHIVE',
+        },
+        branches: [{ id: 'main', label: 'Main Line' }],
+      });
+
+      type VolumeMediaInspection = {
+        readonly files: readonly string[];
+        readonly webpPortraitMeta: Awaited<ReturnType<ReturnType<typeof sharp>['metadata']>>;
+        readonly pngPortraitMeta: Awaited<ReturnType<ReturnType<typeof sharp>['metadata']>>;
+      };
+
+      const inspectVolumeMediaDir = async (outDir: string): Promise<VolumeMediaInspection> => {
+        const volRecordsDir = path.join(outDir, '.typst-vol-media', 'v1', 'media', 'records');
+        const files = fs.readdirSync(volRecordsDir).sort();
+        const webpPortraitPath = path.join(volRecordsDir, 'sidney-portrait.webp.jpg');
+        const pngPortraitPath = path.join(volRecordsDir, 'alex-portrait.png.jpg');
+        const webpPortraitBytes = fs.readFileSync(webpPortraitPath);
+        const pngPortraitBytes = fs.readFileSync(pngPortraitPath);
+        expect(webpPortraitBytes[0]).toBe(0xff);
+        expect(webpPortraitBytes[1]).toBe(0xd8);
+        expect(pngPortraitBytes[0]).toBe(0xff);
+        expect(pngPortraitBytes[1]).toBe(0xd8);
+        const webpPortraitMeta = await sharp(webpPortraitBytes).metadata();
+        const pngPortraitMeta = await sharp(pngPortraitBytes).metadata();
+        return { files, webpPortraitMeta, pngPortraitMeta };
+      };
+
+      const remoteOutDir = path.join(workDir, 'remote-out');
+      const remoteTypSources: string[] = [];
+      let remoteVolInspection: VolumeMediaInspection | undefined;
+
+      const remoteFetch = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              needsRebuild: true,
+              reason: 'no_published_release',
+              currentContentHash: 'sha256:twostageremote',
+              engineVersion: '2.0.0',
+              edition: 'public',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(
+            JSON.stringify({
+              edition: 'public',
+              bundle: syntheticBundle,
+              siteConfig,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.includes('/media/records/sidney-portrait.webp')) {
+          return new Response(largeWebpPortrait, {
+            status: 200,
+            headers: { 'content-type': 'image/webp' },
+          });
+        }
+        if (url.includes('/media/records/alex-portrait.png')) {
+          return new Response(largePngExhibit, {
+            status: 200,
+            headers: { 'content-type': 'image/png' },
+          });
+        }
+        if (
+          url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE) ||
+          url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)
+        ) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      const typstBin = findTypstBin();
+      const fakePdfBytes = Buffer.from(
+        '%PDF-1.4\n1 0 obj\n<< /Type /Page /Subtype /Image >>\nendobj\n%%EOF\n',
+        'utf8'
+      );
+
+      const remoteCode = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://archive.example.com',
+          '--token',
+          'ci-token',
+          '--out',
+          remoteOutDir,
+          '--formats',
+          'portrait-pdf',
+          ...(typstBin ? ['--typst-bin', typstBin] : []),
+          '--json',
+        ],
+        {
+          cwd: workDir,
+          io: { stdout: () => {}, stderr: () => {} },
+          fetchImpl: remoteFetch,
+        },
+        {
+          typstCompile: async ({ inputPath, outputPath, rootDir }) => {
+            const typSource = fs.readFileSync(inputPath, 'utf8');
+            remoteTypSources.push(typSource);
+            if (!inputPath.endsWith('-cover.typ') && remoteVolInspection === undefined) {
+              remoteVolInspection = await inspectVolumeMediaDir(remoteOutDir);
+            }
+            if (typstBin && rootDir) {
+              await runTypstAsync(typstBin, ['compile', '--root', rootDir, inputPath, outputPath], {
+                maxBuffer: 64 * 1024 * 1024,
+              });
+            } else {
+              await writeFile(outputPath, fakePdfBytes);
+            }
+          },
+        }
+      );
+
+      expect(remoteCode).toBe(EXIT_OK);
+      expect(remoteVolInspection?.files).toEqual(['alex-portrait.png.jpg', 'sidney-portrait.webp.jpg']);
+      expect(remoteVolInspection?.webpPortraitMeta.format).toBe('jpeg');
+      expect(remoteVolInspection?.webpPortraitMeta.width).toBeLessThanOrEqual(
+        PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX
+      );
+      expect(remoteVolInspection?.pngPortraitMeta.format).toBe('jpeg');
+      expect(remoteVolInspection?.pngPortraitMeta.width).toBeLessThanOrEqual(
+        PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX
+      );
+      const remoteInteriorTyp = remoteTypSources.find((src) => src.includes('.typst-vol-media')) ?? '';
+      expect(remoteInteriorTyp).toContain('/.typst-vol-media/v1/media/records/sidney-portrait.webp.jpg');
+      expect(remoteInteriorTyp).toContain('/.typst-vol-media/v1/media/records/alex-portrait.png.jpg');
+      expect(remoteInteriorTyp).not.toContain('/.typst-vol-media/v1/media/records/sidney-portrait.webp"');
+      expect(remoteInteriorTyp).not.toContain('/.typst-vol-media/v1/media/records/alex-portrait.png"');
+      if (typstBin) {
+        const compiledPdf = new Uint8Array(fs.readFileSync(path.join(remoteOutDir, 'book-portrait-v1.pdf')));
+        expect(inspectPdfPrepress(compiledPdf).embeddedImageCount).toBeGreaterThanOrEqual(2);
+      }
+
+      const repoDir = path.join(workDir, 'repo');
+      const dataDir = path.join(repoDir, 'data');
+      const recordsDir = path.join(repoDir, 'media', 'records');
+      const localOutDir = path.join(workDir, 'local-out');
+      await mkdir(dataDir, { recursive: true });
+      await mkdir(recordsDir, { recursive: true });
+      await writeFile(path.join(recordsDir, 'sidney-portrait.webp'), largeWebpPortrait);
+      await writeFile(path.join(recordsDir, 'alex-portrait.png'), largePngExhibit);
+      await writeFile(
+        path.join(repoDir, 'kinloom.config.yaml'),
+        [
+          'site:',
+          '  title: Jones Family Archive',
+          '  familyName: Jones',
+          '  description: Synthetic local two-stage print media archive',
+          '  gedcomSourceName: JONES_ARCHIVE',
+          'branches:',
+          '  - id: main',
+          '    label: Main Line',
+        ].join('\n'),
+        'utf8'
+      );
+      await writeFile(
+        path.join(dataDir, 'people.yaml'),
+        [
+          '- id: p_sidney',
+          '  slug: sidney-jones',
+          '  full_name: Sidney Jones',
+          '  given_name: Sidney',
+          '  surname: Jones',
+          '  sex: M',
+          '  birth_edtf: "1852"',
+          '  death_edtf: "1925"',
+          '  is_living: false',
+          '  lineage_group: main',
+          '  portrait_url: /media/records/sidney-portrait.webp',
+          '- id: p_alex',
+          '  slug: alex-garcia',
+          '  full_name: Alex Garcia',
+          '  given_name: Alex',
+          '  surname: Garcia',
+          '  sex: F',
+          '  birth_edtf: "1856"',
+          '  death_edtf: "1931"',
+          '  is_living: false',
+          '  lineage_group: main',
+          '  portrait_url: /media/records/alex-portrait.png',
+        ].join('\n'),
+        'utf8'
+      );
+
+      let localVolInspection: VolumeMediaInspection | undefined;
+      const localTypSources: string[] = [];
+
+      const localCode = await runBookPublishSubcommand(
+        ['--repo', repoDir, '--out', localOutDir, '--formats', 'portrait-pdf', '--json'],
+        {
+          cwd: repoDir,
+          io: { stdout: () => {}, stderr: () => {} },
+        },
+        {
+          typstCompile: async ({ inputPath, outputPath }) => {
+            localTypSources.push(fs.readFileSync(inputPath, 'utf8'));
+            if (!inputPath.endsWith('-cover.typ') && localVolInspection === undefined) {
+              localVolInspection = await inspectVolumeMediaDir(localOutDir);
+            }
+            await writeFile(outputPath, fakePdfBytes);
+          },
+        }
+      );
+
+      expect(localCode).toBe(EXIT_OK);
+      expect(localVolInspection?.files).toEqual(['alex-portrait.png.jpg', 'sidney-portrait.webp.jpg']);
+      expect(localVolInspection?.webpPortraitMeta.format).toBe('jpeg');
+      expect(localVolInspection?.pngPortraitMeta.format).toBe('jpeg');
+      const localInteriorTyp = localTypSources.find((src) => src.includes('.typst-vol-media')) ?? '';
+      expect(localInteriorTyp).toContain('/.typst-vol-media/v1/media/records/sidney-portrait.webp.jpg');
+      expect(localInteriorTyp).toContain('/.typst-vol-media/v1/media/records/alex-portrait.png.jpg');
+      expect(localInteriorTyp).not.toContain('/.typst-vol-media/v1/media/records/sidney-portrait.webp"');
+      expect(localInteriorTyp).not.toContain('/.typst-vol-media/v1/media/records/alex-portrait.png"');
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
