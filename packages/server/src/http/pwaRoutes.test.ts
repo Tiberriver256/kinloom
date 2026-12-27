@@ -1,7 +1,9 @@
 import { type AssetHandler, PUBLIC_PWA_STATIC_ASSET_PATHS, parseKinloomConfig } from '@kinloom/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInMemoryServerPorts } from '../adapters/inMemory.js';
+import type { OgImageCache, OgImageRasterizer } from './pluginLifecycle.js';
 import { createKinloomServer } from './router.js';
+import { createPublicPwaRouteHandler } from './routes/pwaRoutes.js';
 import { DEFAULT_CONTENT_SECURITY_POLICY } from './securityHeaders.js';
 
 function makePrivateSiteConfig() {
@@ -229,5 +231,171 @@ describe('unauthenticated private-mode PWA asset serving on createKinloomServer'
     expect(swText).toContain('Birch Family Archive');
     expect(swText).toContain('--accent:#1F4E5F}');
     expect(swText).toContain('--accent:#7CC6D9}}');
+  });
+
+  it('serves cached rasterized PNG and ICO icons when ASSETS misses and ogImageRasterizer is configured', async () => {
+    const siteConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+        footerCredit: 'Built with Kinloom',
+      },
+      brand: {
+        accent: '#2F5245',
+        surface: 'navy',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+      },
+    });
+
+    const ports = createInMemoryServerPorts(siteConfig);
+    ports.assetHandler = {
+      async fetch(): Promise<Response> {
+        return new Response('<!doctype html><html><body>SPA Fallback</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    };
+
+    const pngHeader = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const requestedWidths: number[] = [];
+    const rasterizeSvgToPng = vi.fn(async (_svg: string, opts?: { width?: number; height?: number }) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      requestedWidths.push(opts?.width ?? 0);
+      await Promise.resolve();
+      inFlight -= 1;
+      const sizeMarker = (opts?.width ?? 0) & 0xff;
+      return new Uint8Array([...pngHeader, sizeMarker]);
+    });
+    const cacheMap = new Map<string, Uint8Array>();
+    const ogImageCache: OgImageCache = {
+      get: vi.fn(async (key: string) => cacheMap.get(key) ?? null),
+      put: vi.fn(async (key: string, bytes: Uint8Array) => {
+        cacheMap.set(key, new Uint8Array(bytes));
+      }),
+    };
+    const ogImageRasterizer: OgImageRasterizer = { rasterizeSvgToPng };
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        ogImageRasterizer,
+        ogImageCache,
+      },
+      sessionSecret,
+      mode: 'private',
+    });
+
+    const pngChecks: Array<{ path: string; expectedSize: number }> = [
+      { path: '/icon-192.png', expectedSize: 192 },
+      { path: '/icon-512.png', expectedSize: 512 },
+      { path: '/icon-maskable-512.png', expectedSize: 512 },
+      { path: '/apple-touch-icon.png', expectedSize: 180 },
+    ];
+
+    for (const check of pngChecks) {
+      const res = await server.fetch(new Request(`${origin}${check.path}`));
+      expect(res.status, `Expected HTTP 200 for ${check.path}`).toBe(200);
+      expect(res.headers.get('content-type')).toBe('image/png');
+      expect(res.headers.get('cache-control')).toBe('public, max-age=86400');
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      expect(Array.from(bytes.subarray(0, 8))).toEqual(pngHeader);
+
+      // HEAD returns HTTP 200 with empty body and matching headers (served from cache).
+      const headRes = await server.fetch(new Request(`${origin}${check.path}`, { method: 'HEAD' }));
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get('content-type')).toBe('image/png');
+      expect(headRes.headers.get('cache-control')).toBe('public, max-age=86400');
+      expect(await headRes.text()).toBe('');
+    }
+
+    // Four PNG icons were rasterized once each; HEAD requests hit cache.
+    expect(rasterizeSvgToPng).toHaveBeenCalledTimes(4);
+    expect(rasterizeSvgToPng.mock.calls[0]?.[0]).toContain('#2F5245');
+    expect(rasterizeSvgToPng.mock.calls[0]?.[0]).toContain('#1B2A41');
+
+    // /favicon.ico rasterizes 16, 32, and 48 frames sequentially and packs a valid multi-size ICO.
+    requestedWidths.length = 0;
+    maxInFlight = 0;
+    const icoRes = await server.fetch(new Request(`${origin}/favicon.ico`));
+    expect(icoRes.status).toBe(200);
+    expect(icoRes.headers.get('content-type')).toBe('image/x-icon');
+    expect(icoRes.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(maxInFlight).toBe(1);
+    expect(requestedWidths).toEqual([16, 32, 48]);
+    const icoBytes = new Uint8Array(await icoRes.arrayBuffer());
+    const icoView = new DataView(icoBytes.buffer, icoBytes.byteOffset, icoBytes.byteLength);
+    expect(icoView.getUint16(0, true)).toBe(0);
+    expect(icoView.getUint16(2, true)).toBe(1);
+    expect(icoView.getUint16(4, true)).toBe(3);
+
+    // Second request + HEAD for /favicon.ico hit ogImageCache without additional rasterizer calls.
+    expect(rasterizeSvgToPng).toHaveBeenCalledTimes(7);
+    const icoHead = await server.fetch(new Request(`${origin}/favicon.ico`, { method: 'HEAD' }));
+    expect(icoHead.status).toBe(200);
+    expect(icoHead.headers.get('content-type')).toBe('image/x-icon');
+    expect(icoHead.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(await icoHead.text()).toBe('');
+    expect(rasterizeSvgToPng).toHaveBeenCalledTimes(7);
+
+    // Private API remains gated behind authentication.
+    const apiRes = await server.fetch(new Request(`${origin}/api/bundle`));
+    expect(apiRes.status).toBe(401);
+  });
+
+  it('prefers static ASSETS icons over ogImageRasterizer and returns 404 when rasterization fails or times out', async () => {
+    const siteConfig = makePrivateSiteConfig();
+    const customStaticPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad]);
+    const rasterizeSpy = vi.fn(async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+    const handler = createPublicPwaRouteHandler({
+      siteConfig,
+      assetHandler: {
+        async fetch(request: Request): Promise<Response> {
+          if (new URL(request.url).pathname === '/icon-192.png') {
+            return new Response(customStaticPng, {
+              status: 200,
+              headers: { 'content-type': 'image/png' },
+            });
+          }
+          return new Response('Not Found', { status: 404 });
+        },
+      },
+      ogImageRasterizer: { rasterizeSvgToPng: rasterizeSpy },
+    });
+
+    const staticRes = await handler({
+      request: new Request(`${origin}/icon-192.png`),
+      pathname: '/icon-192.png',
+      method: 'GET',
+    });
+    expect(staticRes?.status).toBe(200);
+    expect(new Uint8Array(await staticRes!.arrayBuffer())).toEqual(customStaticPng);
+    expect(rasterizeSpy).not.toHaveBeenCalled();
+
+    // Timeout falls back safely to 404 plain text.
+    const slowHandler = createPublicPwaRouteHandler({
+      siteConfig,
+      ogImageRasterizer: {
+        rasterizeSvgToPng: () => new Promise<Uint8Array>(() => undefined),
+      },
+      rasterizeTimeoutMs: 15,
+    });
+    const timedOut = await slowHandler({
+      request: new Request(`${origin}/icon-512.png`),
+      pathname: '/icon-512.png',
+      method: 'GET',
+    });
+    expect(timedOut?.status).toBe(404);
+    expect(timedOut?.headers.get('cache-control')).toBe('no-store');
   });
 });

@@ -269,6 +269,8 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const handlePublicPwaAsset = createPublicPwaRouteHandler({
     siteConfig: config.siteConfig,
     assetHandler: config.ports.assetHandler,
+    ogImageRasterizer: config.ports.ogImageRasterizer,
+    ogImageCache: config.ports.ogImageCache,
   });
 
   const resolveMcpCapability = createMcpCapabilityResolver({
@@ -413,7 +415,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       return publicSiteOgResponse;
     }
 
-    const publicPwaResponse = await handlePublicPwaAsset({ request, pathname, method });
+    const publicPwaResponse = await handlePublicPwaAsset({ request, pathname, method, waitUntil });
     if (publicPwaResponse !== null) {
       return publicPwaResponse;
     }
