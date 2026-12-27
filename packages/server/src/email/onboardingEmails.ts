@@ -1,4 +1,4 @@
-import type { UserRole } from '@kinloom/core';
+import type { InvitePreviewDestinationKind, UserRole } from '@kinloom/core';
 import {
   escapeHtml,
   renderArchivalCtaButtonHtml,
@@ -30,6 +30,52 @@ export interface RenderInviteEmailInput {
   readonly expiresAt?: string | null | undefined;
   readonly isGuestInvite?: boolean | undefined;
   readonly archiveMode?: 'private' | 'public' | undefined;
+  readonly previewImageUrl?: string | undefined;
+  readonly previewKind?: InvitePreviewDestinationKind | string | undefined;
+  readonly previewDescription?: string | undefined;
+}
+
+const PREVIEW_KIND_LABELS: Readonly<Record<InvitePreviewDestinationKind, string>> = {
+  person: 'Family Member',
+  place: 'Family Place',
+  tree: 'Family Tree',
+  map: 'Migration Map',
+  kinship: 'Family Relationships',
+  stories: 'Family Stories',
+  story: 'Family Story',
+  recipes: 'Family Recipes',
+  recipe: 'Family Recipe',
+  book: 'Family Book',
+  podcast: 'Family Podcast',
+  time: 'Historical Snapshot',
+  evidence: 'Archival Evidence',
+  places: 'Family Places',
+  media: 'Archival Artifact',
+};
+
+function formatPreviewKindLabel(rawKind?: InvitePreviewDestinationKind | string | undefined): string | null {
+  if (!rawKind) {
+    return null;
+  }
+  const normalized = sanitizeOnboardingHeaderText(rawKind);
+  if (!normalized) {
+    return null;
+  }
+  if (Object.hasOwn(PREVIEW_KIND_LABELS, normalized)) {
+    return PREVIEW_KIND_LABELS[normalized as InvitePreviewDestinationKind];
+  }
+  return normalized;
+}
+
+function sanitizePreviewImageUrl(rawUrl?: string | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  const cleaned = sanitizeOnboardingHeaderText(rawUrl);
+  if (!cleaned || (!cleaned.startsWith('https://') && !cleaned.startsWith('http://'))) {
+    return null;
+  }
+  return cleaned;
 }
 
 /**
@@ -196,6 +242,11 @@ export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboar
   const pageTitle = input.pageTitle ? sanitizeOnboardingHeaderText(input.pageTitle) || null : null;
   const inviteLabel = input.inviteLabel ? sanitizeOnboardingHeaderText(input.inviteLabel) || null : null;
   const personalNote = input.personalNote ? sanitizeMultilineBodyText(input.personalNote) || null : null;
+  const previewImageUrl = sanitizePreviewImageUrl(input.previewImageUrl);
+  const previewKindLabel = formatPreviewKindLabel(input.previewKind);
+  const previewDescription = input.previewDescription
+    ? sanitizeOnboardingHeaderText(input.previewDescription) || null
+    : null;
   const isGuestInvite = input.isGuestInvite !== false;
   const archiveMode = input.archiveMode ?? 'private';
 
@@ -213,11 +264,13 @@ export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboar
         : `Explore ${siteTitle} with your family invitation link.`
   );
 
-  const subtitleText = pageTitle
-    ? `Shared Archival Page · ${pageTitle}`
-    : inviteLabel
-      ? `Family Invitation · ${inviteLabel}`
-      : 'Family Archive Invitation';
+  const subtitleText = previewKindLabel
+    ? `Shared Archival Page · ${previewKindLabel}`
+    : pageTitle
+      ? `Shared Archival Page · ${pageTitle}`
+      : inviteLabel
+        ? `Family Invitation · ${inviteLabel}`
+        : 'Family Archive Invitation';
 
   const leadText = pageTitle
     ? senderName
@@ -226,6 +279,50 @@ export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboar
     : senderName
       ? `${senderName} invited you to explore ${siteTitle}.`
       : `You have been invited to explore ${siteTitle}.`;
+
+  const hasPreviewMetadata = Boolean(previewImageUrl || previewKindLabel || previewDescription);
+  const previewCardHtml = hasPreviewMetadata
+    ? (() => {
+        const previewAlt = pageTitle
+          ? previewKindLabel
+            ? `${pageTitle} (${previewKindLabel}) — ${siteTitle} archival preview`
+            : `${pageTitle} — ${siteTitle} archival preview`
+          : `${siteTitle} archival preview`;
+
+        const imageRowHtml = previewImageUrl
+          ? `<tr><td style="padding:0;line-height:0;font-size:0;"><a href="${escapeHtml(input.inviteUrl)}" style="display:block;text-decoration:none;"><img src="${escapeHtml(previewImageUrl)}" alt="${escapeHtml(previewAlt)}" width="532" style="display:block;width:100%;max-width:532px;height:auto;border:0;outline:none;text-decoration:none;"></a></td></tr>`
+          : '';
+
+        const captionParts: string[] = [];
+        if (previewKindLabel) {
+          captionParts.push(
+            `<p class="kl-muted" style="margin:0 0 ${pageTitle || previewDescription ? '4px' : '0'} 0;font-size:12px;line-height:1.4;mso-line-height-rule:exactly;letter-spacing:0.06em;text-transform:uppercase;font-weight:700;color:#4E4A42;">${escapeHtml(previewKindLabel)}</p>`
+          );
+        }
+        if (pageTitle) {
+          captionParts.push(
+            `<p class="kl-heading" style="margin:0 0 ${previewDescription ? '6px' : '0'} 0;font-family:Georgia,'Times New Roman',serif;font-size:18px;line-height:1.35;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">${escapeHtml(pageTitle)}</p>`
+          );
+        }
+        if (previewDescription) {
+          captionParts.push(
+            `<p class="kl-ink" style="margin:0;font-size:15px;line-height:1.6;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(previewDescription)}</p>`
+          );
+        }
+
+        const captionRowHtml =
+          captionParts.length > 0
+            ? `<tr><td class="kl-note"${previewImageUrl ? ' style="padding:14px 16px;background-color:#F5EFE2;border-top:1px solid #EAE1CE;"' : ' style="padding:14px 16px;background-color:#F5EFE2;"'}>${captionParts.join('')}</td></tr>`
+            : '';
+
+        return [
+          '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="kl-card kl-divider" style="width:100%;border-collapse:separate;margin:0 0 18px 0;border:1px solid #EAE1CE;border-radius:6px;overflow:hidden;">',
+          imageRowHtml,
+          captionRowHtml,
+          '</table>',
+        ].join('');
+      })()
+    : '';
 
   const personalNoteHtml = personalNote
     ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:0 0 18px 0;"><tr><td class="kl-note" style="padding:14px 16px;background-color:#F5EFE2;border-left:3px solid #1B2A41;border-radius:4px;font-size:16px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;white-space:pre-line;">${escapeHtml(personalNote)}</td></tr></table>`
@@ -247,6 +344,7 @@ export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboar
     `<h1 class="kl-heading" style="margin:0 0 6px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;mso-line-height-rule:exactly;font-weight:700;color:#1B2A41;">${escapeHtml(siteTitle)}</h1>`,
     `<p class="kl-muted" style="margin:0 0 22px 0;font-size:15px;line-height:1.5;mso-line-height-rule:exactly;color:#4E4A42;">${escapeHtml(subtitleText)}</p>`,
     `<p class="kl-ink" style="margin:0 0 18px 0;font-size:17px;line-height:1.65;mso-line-height-rule:exactly;color:#23272E;">${escapeHtml(leadText)}</p>`,
+    previewCardHtml,
     personalNoteHtml,
     renderArchivalCtaButtonHtml({
       url: input.inviteUrl,
@@ -270,6 +368,15 @@ export function renderInviteEmail(input: RenderInviteEmailInput): RenderedOnboar
   });
 
   const textLines: string[] = [`${siteTitle} — ${subtitleText}`, '', leadText, ''];
+  if (previewKindLabel || previewDescription) {
+    if (previewKindLabel) {
+      textLines.push(pageTitle ? `${previewKindLabel}: ${pageTitle}` : previewKindLabel);
+    }
+    if (previewDescription) {
+      textLines.push(previewDescription);
+    }
+    textLines.push('');
+  }
   if (personalNote) {
     textLines.push(`Note from ${senderName ?? 'sender'}:`, personalNote, '');
   }

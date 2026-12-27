@@ -170,4 +170,64 @@ describe('onboardingEmails', () => {
     expect(invite.text).toContain('Line one\nLine two');
     expect(hasControlChar(invite.text, true)).toBe(false);
   });
+
+  it('renders archival preview card image, destination kind, and summary in HTML and plain text', () => {
+    const rendered = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/person/arthur-alder?og=v1.signedkey',
+      senderName: 'Zhang Wei',
+      pageTitle: 'Arthur Alder (1882–1954)',
+      previewKind: 'person',
+      previewImageUrl: 'https://alder.example.com/og/person/p_arthur_alder.png?og=v1.signedkey',
+      previewDescription: 'Schoolteacher and keeper of the Alder family letters <1882–1954>.',
+      personalNote: 'Thought you would enjoy seeing this portrait.',
+      isGuestInvite: false,
+      archiveMode: 'private',
+    });
+
+    expect(rendered.html).toContain('Shared Archival Page · Family Member');
+    expect(rendered.html).toContain(
+      '<img src="https://alder.example.com/og/person/p_arthur_alder.png?og=v1.signedkey"'
+    );
+    expect(rendered.html).toContain(
+      'alt="Arthur Alder (1882–1954) (Family Member) — Alder Family Archive archival preview"'
+    );
+    expect(rendered.html).toContain('Family Member');
+    expect(rendered.html).toContain(
+      'Schoolteacher and keeper of the Alder family letters &lt;1882–1954&gt;.'
+    );
+    // Preview card appears before personal note and CTA button
+    expect(rendered.html.indexOf('/og/person/p_arthur_alder.png')).toBeLessThan(
+      rendered.html.indexOf('Thought you would enjoy seeing this portrait.')
+    );
+    expect(rendered.html.indexOf('Thought you would enjoy seeing this portrait.')).toBeLessThan(
+      rendered.html.indexOf('Open Shared Page')
+    );
+
+    expect(rendered.text).toContain('Shared Archival Page · Family Member');
+    expect(rendered.text).toContain('Family Member: Arthur Alder (1882–1954)');
+    expect(rendered.text).toContain('Schoolteacher and keeper of the Alder family letters <1882–1954>.');
+  });
+
+  it('omits preview card markup when preview metadata is absent and rejects non-http preview image URLs', () => {
+    const rootInvite = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/invite/inv_root',
+      senderName: 'Zhang Wei',
+    });
+    expect(rootInvite.html).not.toContain('<img');
+    expect(rootInvite.html).not.toContain('archival preview');
+
+    const unsafeImage = renderInviteEmail({
+      siteTitle: 'Alder Family Archive',
+      inviteUrl: 'https://alder.example.com/person/arthur-alder',
+      pageTitle: 'Arthur Alder',
+      previewImageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      previewKind: 'Custom Highlight',
+    });
+    expect(unsafeImage.html).not.toContain('<img');
+    expect(unsafeImage.html).not.toContain('data:image/png');
+    expect(unsafeImage.html).toContain('Custom Highlight');
+    expect(unsafeImage.text).toContain('Custom Highlight: Arthur Alder');
+  });
 });

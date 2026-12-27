@@ -214,6 +214,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     emailSender: config.ports.emailSender,
     siteConfig: config.siteConfig,
     mode,
+    sessionSecret: config.sessionSecret,
     resolveInviteDestination,
     plugins,
     pluginDatabaseFactory: config.ports.pluginDatabaseFactory,
