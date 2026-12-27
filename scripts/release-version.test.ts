@@ -18,6 +18,7 @@ import {
   classifyCommit,
   isReleasablePath,
   listPackageJsons,
+  listReleaseBumpFiles,
   parseCommitMessage,
   planRelease,
   renderNotes,
@@ -377,6 +378,124 @@ describe('version files', () => {
       expect(passed.stdout).toContain('versions match 0.2.1');
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+function parsePublishWorkflowGitAddPathspecs(workflowText: string): string[] {
+  const match = workflowText.match(/git add -u -- ([^\n]+)/);
+  if (!match?.[1]) {
+    throw new Error('Could not find "git add -u -- ..." in .github/workflows/publish.yml');
+  }
+  return match[1].trim().split(/\s+/);
+}
+
+function isPathCoveredByGitPathspec(filePath: string, pathspecs: string[]): boolean {
+  const normalizedFile = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
+  return pathspecs.some((rawSpec) => {
+    const spec = rawSpec.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
+    return normalizedFile === spec || normalizedFile.startsWith(`${spec}/`);
+  });
+}
+
+describe('publish workflow release staging parity', () => {
+  const workflowPath = path.join(repoRoot, '.github/workflows/publish.yml');
+  const workflowText = readFileSync(workflowPath, 'utf8');
+
+  it('covers every workspace package.json in listPackageJsons and every release-bump file in publish.yml git add', () => {
+    const rootPkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+      workspaces?: string[];
+    };
+    const workspacePkgJsons: string[] = [];
+    for (const pattern of rootPkg.workspaces ?? []) {
+      const baseDir = pattern.replace(/\/\*$/, '');
+      const fullBase = path.join(repoRoot, baseDir);
+      for (const entry of readdirSync(fullBase, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const rel = `${baseDir}/${entry.name}/package.json`;
+        if (existsSync(path.join(repoRoot, rel))) {
+          workspacePkgJsons.push(rel);
+        }
+      }
+    }
+
+    const listed = listPackageJsons(repoRoot);
+    for (const workspacePkg of workspacePkgJsons.sort()) {
+      expect(listed, `listPackageJsons must include workspace ${workspacePkg}`).toContain(workspacePkg);
+    }
+
+    const pathspecs = parsePublishWorkflowGitAddPathspecs(workflowText);
+    const bumpFiles = listReleaseBumpFiles(repoRoot);
+    expect(bumpFiles).toContain('apps/docs/package.json');
+    expect(bumpFiles).toContain('packages/core/src/changelogs/builtinModuleChangelogs.ts');
+    expect(bumpFiles).toContain('package-lock.json');
+
+    for (const filePath of bumpFiles) {
+      expect(
+        isPathCoveredByGitPathspec(filePath, pathspecs),
+        `publish.yml git add pathspecs (${pathspecs.join(' ')}) must cover ${filePath}`
+      ).toBe(true);
+    }
+  });
+
+  it('guards against unstaged tracked edits between git add and git commit in publish.yml', () => {
+    const gitAddIndex = workflowText.indexOf('git add -u -- ');
+    const unstagedGuardIndex = workflowText.indexOf('if ! git diff --quiet; then');
+    const gitCommitIndex = workflowText.indexOf('git commit -m "chore(release): ');
+    expect(gitAddIndex).toBeGreaterThan(-1);
+    expect(unstagedGuardIndex).toBeGreaterThan(gitAddIndex);
+    expect(gitCommitIndex).toBeGreaterThan(unstagedGuardIndex);
+  });
+
+  it('stages every file mutated by applyVersionFiles with zero unstaged tracked changes', () => {
+    const pathspecs = parsePublishWorkflowGitAddPathspecs(workflowText);
+    const files: Record<string, string> = {
+      'packages/tokens/package.json': '{\n  "name": "@kinloom/tokens",\n  "version": "0.2.0"\n}\n',
+      'examples/demo/package.json':
+        '{\n  "name": "@kinloom/demo",\n  "version": "0.2.0",\n  "dependencies": {\n    "@kinloom/tokens": "0.2.0"\n  }\n}\n',
+      'apps/docs/package.json':
+        '{\n  "name": "@kinloom/docs",\n  "version": "0.2.0",\n  "dependencies": {\n    "@kinloom/tokens": "0.2.0"\n  }\n}\n',
+      'templates/starter/package.json':
+        '{\n  "name": "kinloom-family-archive",\n  "version": "0.1.0",\n  "dependencies": {\n    "@kinloom/tokens": "^0.2.0"\n  }\n}\n',
+      'packages/core/src/version.ts': "export const KINLOOM_CORE_VERSION = '0.2.0';\n",
+      'packages/server/src/version.ts': "export const KINLOOM_SERVER_VERSION = '0.2.0';\n",
+      'packages/worker/src/index.ts': "export const KINLOOM_WORKER_VERSION = '0.2.0';\n",
+      'packages/ui/src/version.ts': "export const KINLOOM_UI_VERSION = '0.2.0';\n",
+      'packages/cli/src/client.ts': "this.userAgent = options.userAgent ?? 'kinloom-cli/0.2.0';\n",
+      'packages/book-backend-static/src/index.ts': "export const STATIC_BOOK_BACKEND_VERSION = '0.2.0';\n",
+      'packages/book-backend-github-actions/src/index.ts':
+        "export const GITHUB_ACTIONS_BOOK_BACKEND_VERSION = '0.2.0';\n",
+      'packages/book-backend-cloudflare-container/src/index.ts':
+        "export const CLOUDFLARE_CONTAINER_BOOK_BACKEND_VERSION = '0.2.0';\n",
+      'packages/core/src/changelogs/builtinModuleChangelogs.ts':
+        "export const BUILTIN_MODULE_CHANGELOGS = [\n  {\n    id: '@kinloom/core',\n    entries: [\n    ],\n  },\n];\n",
+      'package-lock.json': '{\n  "name": "kinloom-monorepo",\n  "lockfileVersion": 3\n}\n',
+    };
+    const cwd = initRepo('chore: seed release files', files);
+    try {
+      applyVersionFiles(cwd, '0.2.1');
+      writeFileSync(
+        path.join(cwd, 'package-lock.json'),
+        '{\n  "name": "kinloom-monorepo",\n  "lockfileVersion": 3,\n  "version": "0.2.1"\n}\n'
+      );
+      git(cwd, ['add', '-u', '--', ...pathspecs]);
+      const unstaged = execFileSync('git', ['diff', '--name-only'], {
+        cwd,
+        encoding: 'utf8',
+      }).trim();
+      expect(unstaged).toBe('');
+      const staged = execFileSync('git', ['diff', '--cached', '--name-only'], {
+        cwd,
+        encoding: 'utf8',
+      })
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean);
+      expect(staged).toContain('apps/docs/package.json');
+      expect(staged).toContain('packages/core/src/changelogs/builtinModuleChangelogs.ts');
+      expect(staged).toContain('package-lock.json');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
     }
   });
 });
