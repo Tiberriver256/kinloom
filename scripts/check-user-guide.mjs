@@ -14,7 +14,7 @@ import { remark } from 'remark';
 import remarkMdx from 'remark-mdx';
 import { ALLOWED_DOC_EMAIL_DOMAINS } from './check-docs.mjs';
 import { lintMarkdownProse, maskInlineCode, UI_ONLY_PROSE_RULES } from './check-prose.mjs';
-import { GENERIC_HEADINGS, USER_GUIDE_SHARED_PROSE_RULES } from './prose-rules.mjs';
+import { GENERIC_HEADINGS, splitSentences, USER_GUIDE_SHARED_PROSE_RULES } from './prose-rules.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -625,25 +625,6 @@ export function computeFleschKincaidGradeLevel(proseBlocks) {
     syllablesPerWord,
     gradeLevel,
   };
-}
-
-function splitSentences(text) {
-  const normalized = text
-    .replace(/\be\.g\./gi, 'eg')
-    .replace(/\bi\.e\./gi, 'ie')
-    .replace(/\bv\d+(?:\.\d+)*/gi, 'version')
-    .replace(/\b3\.0\b/g, '30')
-    .replace(/\b7\.0\b/g, '70')
-    .replace(/\.ics\b/gi, 'ics')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!normalized) {
-    return [];
-  }
-  return normalized
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'([])/)
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 function isSentenceCaseTitle(title) {
@@ -1469,23 +1450,26 @@ export function lintUserGuidePage({
 
   for (let idx = 0; idx < bodyLines.length; idx += 1) {
     const line = bodyLines[idx];
-    const lineNo = bodyLineOffset + idx + 1;
+    const bodyLineNo = idx + 1;
+    const lineNo = bodyLineOffset + bodyLineNo;
     const maskedLine = maskInlineCode(line).replace(/\]\([^)]*\)/g, ']()');
 
-    for (const ruleDef of USER_GUIDE_STRICT_PROSE_RULES) {
-      ruleDef.pattern.lastIndex = 0;
-      let match;
-      while ((match = ruleDef.pattern.exec(maskedLine)) !== null) {
-        add('error', ruleDef.rule, lineNo, ruleDef.message(match));
-      }
-    }
-
-    if (typeof part === 'number' && part <= 4) {
-      for (const ruleDef of UI_ONLY_PROSE_RULES) {
+    if (!disabledBodyLines.has(bodyLineNo)) {
+      for (const ruleDef of USER_GUIDE_STRICT_PROSE_RULES) {
         ruleDef.pattern.lastIndex = 0;
         let match;
         while ((match = ruleDef.pattern.exec(maskedLine)) !== null) {
-          add('error', ruleDef.rule, lineNo, ruleDef.formatMessage(match));
+          add('error', ruleDef.rule, lineNo, ruleDef.message(match));
+        }
+      }
+
+      if (typeof part === 'number' && part <= 4) {
+        for (const ruleDef of UI_ONLY_PROSE_RULES) {
+          ruleDef.pattern.lastIndex = 0;
+          let match;
+          while ((match = ruleDef.pattern.exec(maskedLine)) !== null) {
+            add('error', ruleDef.rule, lineNo, ruleDef.formatMessage(match));
+          }
         }
       }
     }

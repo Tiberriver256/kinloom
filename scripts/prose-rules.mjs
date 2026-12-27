@@ -127,6 +127,7 @@ export const PROSE_RULE_MANIFEST = {
     severity: 'warning',
     ignorecase: true,
     action: { name: 'replace' },
+    exceptions: ['double-tap'],
     valeMessage: "Use input-neutral UI phrasing ('%s') instead of '%s'.",
     swaps: [
       {
@@ -329,6 +330,13 @@ function renderValeRuleYaml(ruleDef) {
     lines.push('action:');
     lines.push(`  name: ${ruleDef.action.name}`);
   }
+  if (Array.isArray(ruleDef.exceptions) && ruleDef.exceptions.length > 0) {
+    lines.push('exceptions:');
+    for (const exception of ruleDef.exceptions) {
+      const needsQuotes = /[^A-Za-z0-9_-]/.test(exception);
+      lines.push(`  - ${needsQuotes ? escapeYamlSingleQuoted(exception) : exception}`);
+    }
+  }
 
   if (ruleDef.extends === 'substitution') {
     lines.push('swap:');
@@ -365,4 +373,31 @@ export function buildValeStyleFiles() {
     files.set(ruleDef.valeFile, renderValeRuleYaml(ruleDef));
   }
   return files;
+}
+
+/**
+ * Splits prose text into sentences while normalizing common abbreviations (`e.g.`, `i.e.`,
+ * `U.S.`, `Est.`, etc.), version strings, general decimals, file extensions, and numbered
+ * labels (`1.`, `2.`, `3.`) so they do not trigger false sentence boundaries.
+ */
+export function splitSentences(text) {
+  const normalized = text
+    .replace(/\be\.g\./gi, 'eg')
+    .replace(/\bi\.e\./gi, 'ie')
+    .replace(/\bU\.S\./g, 'US')
+    .replace(/\bU\.K\./g, 'UK')
+    .replace(/\b(?:Dr|Mr|Mrs|Ms|St|Jr|Sr|vs|etc|ca|approx|Est)\./gi, (m) => m.slice(0, -1))
+    .replace(/\bv\d+(?:\.\d+)*/gi, 'version')
+    .replace(/\b\d+\.\d+(?:\.\d+)*/g, 'num')
+    .replace(/(^|[\s(])(\d{1,2})\.(?=\s)/g, '$1$2')
+    .replace(/\.[a-z0-9]{2,4}\b/gi, 'ext')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) {
+    return [];
+  }
+  return normalized
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'([])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
 }

@@ -374,7 +374,9 @@ export function listPackageJsons(root) {
     .sort();
   const demo = 'examples/demo/package.json';
   if (!fs.existsSync(path.join(root, demo))) throw new Error(`missing ${demo}`);
-  return [...rels, demo];
+  const docs = 'apps/docs/package.json';
+  if (!fs.existsSync(path.join(root, docs))) throw new Error(`missing ${docs}`);
+  return [...rels, demo, docs];
 }
 
 export const SOURCE_PATHS = SOURCE_RULES.map((rule) => rule.path);

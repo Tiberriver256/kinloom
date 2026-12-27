@@ -290,17 +290,66 @@ function resolveArticleRoutes(distDir, canonicalParts) {
     { key: 'family-tree', rel: 'exploring/family-tree/' },
     { key: 'discussion-mode', rel: 'collaborating/discussion-mode/' },
   ];
+  const seenRels = new Set(routes.map((entry) => entry.rel));
+
+  const addIfPresent = (key, rel) => {
+    const normalized = withTrailingSlash(rel);
+    if (seenRels.has(normalized)) {
+      return false;
+    }
+    if (resolveDistFile(distDir, normalized)?.kind !== 'file') {
+      return false;
+    }
+    seenRels.add(normalized);
+    routes.push({ key, rel: normalized });
+    return true;
+  };
+
+  const partsByFolder = new Map(canonicalParts.map((part) => [part.folder, part]));
+  const pagesByFolderAndSlug = new Map(
+    canonicalParts.map((part) => [part.folder, new Map(part.pages.map((entry) => [entry.slug, entry]))])
+  );
 
   const adminCandidates = ['admin/members-and-roles/'];
-  const adminPart = canonicalParts.find((part) => part.folder === 'admin');
+  const adminPart = partsByFolder.get('admin');
   if (adminPart && adminPart.pages.length > 0) {
     adminCandidates.push(withTrailingSlash(adminPart.pages[0].route));
   }
   const matchedAdmin = adminCandidates.find((rel) => resolveDistFile(distDir, rel)?.kind === 'file');
-  if (matchedAdmin) {
-    routes.push({ key: 'admin', rel: matchedAdmin });
-  } else {
-    routes.push({ key: 'admin', rel: 'admin/members-and-roles/' });
+  const adminRel = matchedAdmin ?? 'admin/members-and-roles/';
+  seenRels.add(adminRel);
+  routes.push({ key: 'admin', rel: adminRel });
+
+  // Part 4 optional-features/* routes (exercises OptionalFeature callout layout)
+  const optionalPart = partsByFolder.get('optional-features');
+  const optionalPagesBySlug = pagesByFolderAndSlug.get('optional-features');
+  const preferredOptionalSlugs = ['family-recipe-box', 'ai-assistants', 'podcast-subscription'];
+  let addedOptionalCount = 0;
+  if (optionalPart) {
+    for (const slug of preferredOptionalSlugs) {
+      const page = optionalPagesBySlug?.get(slug);
+      if (page && addIfPresent(`optional-${slug}`, page.route)) {
+        addedOptionalCount += 1;
+      }
+    }
+    if (addedOptionalCount === 0 && optionalPart.pages.length > 0) {
+      const fallback = optionalPart.pages[0];
+      addIfPresent(`optional-${fallback.slug}`, fallback.route);
+    }
+  }
+
+  // Recent guide pages across Parts 2 and 5 from canonicalParts
+  const recentGuideTargets = [
+    { folder: 'exploring', slug: 'migration-map', key: 'migration-map' },
+    { folder: 'exploring', slug: 'share-and-invite', key: 'share-and-invite' },
+    { folder: 'exploring', slug: 'living-relatives-privacy', key: 'living-relatives-privacy' },
+    { folder: 'admin', slug: 'page-visit-stats', key: 'page-visit-stats' },
+  ];
+  for (const target of recentGuideTargets) {
+    const page = pagesByFolderAndSlug.get(target.folder)?.get(target.slug);
+    if (page) {
+      addIfPresent(target.key, page.route);
+    }
   }
 
   return routes;
@@ -1719,6 +1768,14 @@ async function run() {
     [
       'admin:desktop:light',
       { filename: 'article-admin-desktop-light.png', label: 'Admin · Desktop Light', kind: 'wide' },
+    ],
+    [
+      'optional-ai-assistants:desktop:light',
+      {
+        filename: 'article-optional-feature-desktop-light.png',
+        label: 'Optional Feature · Desktop Light',
+        kind: 'wide',
+      },
     ],
   ]);
 

@@ -303,7 +303,7 @@ describe('version files', () => {
     expect(rewriteSource(server, serverRule, '0.9.9')).toContain("KINLOOM_SERVER_VERSION = '0.9.9'");
   });
 
-  it('lists the workspace packages and the demo', () => {
+  it('lists the workspace packages, the demo, and docs', () => {
     expect(listPackageJsons(repoRoot)).toEqual([
       'packages/book-backend-cloudflare-container/package.json',
       'packages/book-backend-github-actions/package.json',
@@ -315,6 +315,7 @@ describe('version files', () => {
       'packages/ui/package.json',
       'packages/worker/package.json',
       'examples/demo/package.json',
+      'apps/docs/package.json',
     ]);
   });
 
@@ -325,6 +326,8 @@ describe('version files', () => {
         'packages/tokens/package.json': '{\n  "name": "@kinloom/tokens",\n  "version": "0.2.0"\n}\n',
         'examples/demo/package.json':
           '{\n  "name": "@kinloom/demo",\n  "version": "0.2.0",\n  "dependencies": {\n    "@kinloom/tokens": "0.2.0"\n  }\n}\n',
+        'apps/docs/package.json':
+          '{\n  "name": "@kinloom/docs",\n  "version": "0.2.0",\n  "dependencies": {\n    "@kinloom/tokens": "0.2.0"\n  }\n}\n',
         'templates/starter/package.json':
           '{\n  "name": "kinloom-family-archive",\n  "version": "0.1.0",\n  "dependencies": {\n    "@kinloom/tokens": "^0.2.0"\n  }\n}\n',
         'packages/core/src/version.ts': "export const KINLOOM_CORE_VERSION = '0.2.0';\n",
@@ -349,6 +352,12 @@ describe('version files', () => {
       expect(readFileSync(path.join(root, 'packages/cli/src/client.ts'), 'utf8')).toContain(
         'kinloom-cli/0.2.1'
       );
+      const bumpedDocs = JSON.parse(readFileSync(path.join(root, 'apps/docs/package.json'), 'utf8')) as {
+        version: string;
+        dependencies: Record<string, string>;
+      };
+      expect(bumpedDocs.version).toBe('0.2.1');
+      expect(bumpedDocs.dependencies['@kinloom/tokens']).toBe('0.2.1');
       const bumpedStarter = JSON.parse(
         readFileSync(path.join(root, 'templates/starter/package.json'), 'utf8')
       ) as { version: string; dependencies: Record<string, string> };

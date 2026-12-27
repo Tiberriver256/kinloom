@@ -854,4 +854,51 @@ Inspect multidimensional genealogical configurations.
     });
     expect(compliantPodcastIssues.filter((i) => i.rule === 'user-guide/podcast-route-missing')).toEqual([]);
   });
+
+  it('honors MDX disable regions for prose rules in Step 7 while still enforcing privacy checks', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const withDisabledRegion = VALID_PAGE.replace(
+      'Select any relative card to open the **Focus Drawer**.',
+      [
+        '{/* check-prose-disable */}',
+        'Simply click on this static archive button and email private.person@not-synthetic.invalid about SecretRelative.',
+        '{/* check-prose-enable */}',
+      ].join('\n')
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: withDisabledRegion,
+      rootDir: dir,
+      knownRoutes,
+      extraBlocklistTerms: ['SecretRelative'],
+    });
+
+    const rules = issues.map((i) => i.rule);
+    expect(rules).not.toContain('user-guide/minimizing-word');
+    expect(rules).not.toContain('user-guide/input-neutral-verb');
+    expect(rules).not.toContain('kinloom/ui-ubiquitous-language');
+    expect(rules).toContain('user-guide/non-synthetic-email');
+    expect(rules).toContain('user-guide/private-blocklist');
+  });
+
+  it('does not falsely split descriptions containing Est., U.S., decimals, or numbered labels', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const withAbbrevDesc = VALID_PAGE.replace(
+      'description: Switch tree layouts, trace a direct line, and inspect relatives in the Focus Drawer.',
+      'description: Compare Est. 1850 U.S. Census records with GEDCOM 7.0 exports and 1. Direct or 2. Indirect labels.'
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/exploring/family-tree.mdx',
+      rawSource: withAbbrevDesc,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(issues.filter((i) => i.rule === 'user-guide/description-single-sentence')).toEqual([]);
+  });
 });

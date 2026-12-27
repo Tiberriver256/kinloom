@@ -17,7 +17,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseSync } from 'vite';
 import { collectCheckedDocFiles } from './check-docs.mjs';
-import { GENERIC_HEADING_RE, PROSE_RULES } from './prose-rules.mjs';
+import { GENERIC_HEADING_RE, PROSE_RULES, splitSentences } from './prose-rules.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -209,7 +209,8 @@ export const UI_ONLY_PROSE_RULES = [
   {
     rule: 'kinloom/ui-ubiquitous-language',
     severity: 'warning',
-    pattern: /\b(server-hosted|static\s+sites?|static\s+archive\s+exports?|no\s+server\s+requests?)\b/gi,
+    pattern:
+      /\b(server-hosted|static\s+sites?|static\s+archives?(?:\s+exports?)?|no\s+server\s+requests?)\b/gi,
     formatMessage: (match) =>
       `Avoid hosting jargon '${match[0]}' in reader-facing UI copy; describe archive capabilities in plain language.`,
   },
@@ -218,8 +219,8 @@ export const UI_ONLY_PROSE_RULES = [
 const UI_PROSE_RULES = [...PROSE_RULES, ...UI_ONLY_PROSE_RULES];
 
 const TABLE_SEPARATOR_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
-const IGNORE_OFF_RE = /<!--\s*(?:vale\s+off|check-prose-disable)\s*-->/i;
-const IGNORE_ON_RE = /<!--\s*(?:vale\s+on|check-prose-enable)\s*-->/i;
+const IGNORE_OFF_RE = /(?:<!--|\{\s*\/\*)\s*(?:vale\s+off|check-prose-disable)\s*(?:-->|\*\/\s*\})/i;
+const IGNORE_ON_RE = /(?:<!--|\{\s*\/\*)\s*(?:vale\s+on|check-prose-enable)\s*(?:-->|\*\/\s*\})/i;
 
 function normalizePosix(relPath) {
   return relPath.replaceAll(path.sep, '/');
@@ -481,25 +482,6 @@ function stripMarkdownInlineForSentences(text) {
   return out.replace(/https?:\/\/\S+/gi, 'link').replace(/[*_~]+/g, '');
 }
 
-function splitGuideSentences(text) {
-  const normalized = text
-    .replace(/\be\.g\./gi, 'eg')
-    .replace(/\bi\.e\./gi, 'ie')
-    .replace(/\b(?:Dr|Mr|Mrs|Ms|St|Jr|Sr|vs|etc|ca|approx)\./gi, (m) => m.slice(0, -1))
-    .replace(/\bv\d+(?:\.\d+)*/gi, 'version')
-    .replace(/\b\d+\.\d+(?:\.\d+)*/g, 'num')
-    .replace(/\.[a-z0-9]{2,4}\b/gi, 'ext')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!normalized) {
-    return [];
-  }
-  return normalized
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'([])/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
 function countGuideWords(sentence) {
   return sentence
     .trim()
@@ -526,7 +508,7 @@ export function lintMarkdownProse(markdownText, relFile = '<input>') {
       return;
     }
     const cleaned = stripMarkdownInlineForSentences(proseBlock.join(' '));
-    for (const sentence of splitGuideSentences(cleaned)) {
+    for (const sentence of splitSentences(cleaned)) {
       const words = countGuideWords(sentence);
       if (words > FAMILY_GUIDE_MAX_SENTENCE_WORDS) {
         const snippet = sentence.length > 70 ? `${sentence.slice(0, 70)}...` : sentence;
