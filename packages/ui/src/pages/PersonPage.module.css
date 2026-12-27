@@ -1342,7 +1342,7 @@
     display: inline-flex;
     width: var(--control-height-touch);
     height: var(--control-height-touch);
-    margin: -11px -7px -11px 0;
+    margin: -7px -7px -11px 0;
   }
 
   .person-speaker-ring {

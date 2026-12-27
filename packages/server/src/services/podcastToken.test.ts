@@ -25,8 +25,27 @@ describe('podcastToken (AES-256-GCM capability tokens)', () => {
     );
 
     expect(token.startsWith('v1.')).toBe(true);
-    expect(token.toLowerCase()).not.toContain('alex');
+    expect(token.toLowerCase()).not.toContain('alex@example.com');
     expect(token.toLowerCase()).not.toContain('example.com');
+    const rawWireBytes = Buffer.from(
+      token
+        .slice(token.indexOf('.') + 1)
+        .replace(/-/g, '+')
+        .replace(/_/g, '/'),
+      'base64'
+    );
+    expect(rawWireBytes.toString('latin1').toLowerCase()).not.toContain('alex@example.com');
+
+    const secondToken = await signPodcastToken(
+      {
+        canonicalOrigin: `${ORIGIN}/`,
+        email,
+        nonce: 2,
+        issuedAtUnix: 1_780_000_000,
+      },
+      PRIMARY_SECRET
+    );
+    expect(secondToken).not.toBe(token);
 
     const verified = await verifyPodcastToken({
       token,

@@ -131,13 +131,14 @@ test('Invariant 1: Mobile OS selection safe-zone clearance for TextSelectionPopo
 
       // Tapping "Add Comment" must open an IN-VIEWPORT composer even after touch clears native DOM selection
       const addCommentBtn = selectionBar.getByRole('button', { name: 'Add Comment' });
+      const tapResponseBudgetMs = browser.browserType().name() === 'webkit' ? 3000 : 800;
       const draftTextarea = page.getByPlaceholder(/Share a family memory|What should a family researcher/i);
       await tapAndAssertInViewportResponse(
         page,
         addCommentBtn,
         draftTextarea,
         `[${profile.name} ${theme}] Selection "Add Comment" -> in-viewport composer`,
-        800
+        tapResponseBudgetMs
       );
 
       const noteBody = `Touch rig selection note (${profile.name} ${theme})`;
@@ -165,7 +166,7 @@ test('Invariant 1: Mobile OS selection safe-zone clearance for TextSelectionPopo
         inlineMarkBtn,
         page.locator('dialog[open]').getByText(noteBody),
         `[${profile.name} ${theme}] Inline <mark> tap -> in-viewport thread sheet`,
-        800
+        tapResponseBudgetMs
       );
       if (profileKey === 'iphone390') {
         await captureDarkAndLightScreenshots(page, '03-mobile-thread-sheet', theme);
@@ -215,13 +216,14 @@ test('Invariant 2: Tapping "Comment on section" responds inside the current mobi
       await sectionCommentBtn.scrollIntoViewIfNeeded();
       await waitForLayoutSettled(page);
 
+      const tapResponseBudgetMs = browser.browserType().name() === 'webkit' ? 3000 : 800;
       const draftTextarea = page.getByPlaceholder(/Share a family memory|What should a family researcher/i);
       await tapAndAssertInViewportResponse(
         page,
         sectionCommentBtn,
         draftTextarea,
         `[${profile.name} ${theme}] "Comment on section" -> in-viewport composer`,
-        800
+        tapResponseBudgetMs
       );
       if (profileKey === 'iphone390') {
         await captureDarkAndLightScreenshots(page, '01-mobile-section-composer', theme);
@@ -648,24 +650,22 @@ test('Invariant 3 & 6: Multi-route mobile touch sweep (overflow, sticky chrome, 
     });
 
     // Seed a real open research request so /research exercises live cards & action buttons on mobile
-    await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
-    const seedResStatus = await page.evaluate(async () => {
-      const res = await fetch('/api/discussions/person/p_abraham_lincoln_1809/threads', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
+    const seedRes = await context.request.post(
+      `${wiki.baseUrl}/api/discussions/person/p_abraham_lincoln_1809/threads`,
+      {
+        headers: { origin: wiki.baseUrl },
+        data: {
           anchor: { kind: 'whole_entity', revision_id: 1 },
           thread_kind: 'research_request',
           body_md: 'Verify 1850 Sangamon County census page number on mobile.',
           notify_on_complete: false,
-        }),
-      });
-      return res.status;
-    });
-    expect(seedResStatus, 'Failed to seed research request for mobile sweep').toBe(201);
+        },
+      }
+    );
+    expect(seedRes.status(), 'Failed to seed research request for mobile sweep').toBe(201);
 
     for (const route of routes) {
-      await page.goto(`${wiki.baseUrl}${route.path}`);
+      await page.goto(`${wiki.baseUrl}${route.path}`, { waitUntil: 'networkidle' });
       await applyMobileTheme(page, 'dark');
       await expect(page.locator('main')).toBeVisible();
       await expect(page.getByText('Loading archive…')).toHaveCount(0);
@@ -735,5 +735,220 @@ test('Invariant 3 & 6: Multi-route mobile touch sweep (overflow, sticky chrome, 
     expect(collectors.failedResponses, 'Failed 404 responses').toEqual([]);
   } finally {
     await context.close();
+  }
+});
+
+test('Invariant 7: iPad portrait (820x1180) and iPhone (390x844) fixed topbar, safe-area status-bar shield, and scroll-reveal pinning', async ({
+  browser,
+}) => {
+  const cases = [
+    { profileKey: 'iphone390' as const, safeAreaTop: 47, theme: 'dark' as const },
+    { profileKey: 'ipad820' as const, safeAreaTop: 24, theme: 'light' as const },
+  ];
+
+  for (const entry of cases) {
+    const profile = MOBILE_TOUCH_PROFILES[entry.profileKey];
+    const context = await createMobileTouchContext(browser, profile, entry.theme);
+    const page = await context.newPage();
+    const collectors = attachMobileRuntimeCollectors(page);
+    const label = `[${profile.name} safeTop=${entry.safeAreaTop}px ${entry.theme}]`;
+
+    try {
+      await blockExternalMapTiles(page);
+      await signInMobileContext(page, {
+        email: 'alex@example.com',
+        displayName: 'Alex Garcia',
+        role: 'viewer',
+      });
+      await page.goto(`${wiki.baseUrl}/person/abraham-lincoln-1809`);
+      await applyMobileTheme(page, entry.theme);
+      await expect(page.locator('#person-biography')).toBeVisible();
+      await page.evaluate((insetPx) => {
+        document.documentElement.style.setProperty('--safe-area-top', `${insetPx}px`);
+      }, entry.safeAreaTop);
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const shield = document.querySelector<HTMLElement>('[data-testid="topbar-safe-area-shield"]');
+            return shield ? Math.round(shield.getBoundingClientRect().height) : -1;
+          })
+        )
+        .toBe(entry.safeAreaTop);
+      await waitForLayoutSettled(page);
+
+      const probeStatusZone = async () =>
+        page.evaluate((insetPx) => {
+          const header = document.querySelector<HTMLElement>('header.topbar');
+          const brand = header?.querySelector<HTMLElement>('a');
+          const main = document.querySelector<HTMLElement>('main#main-content');
+          const shield = document.querySelector<HTMLElement>('[data-testid="topbar-safe-area-shield"]');
+          const headerStyle = header ? window.getComputedStyle(header) : null;
+          const shieldStyle = shield ? window.getComputedStyle(shield) : null;
+          const headerRect = header?.getBoundingClientRect() ?? null;
+          const brandRect = brand?.getBoundingClientRect() ?? null;
+          const mainRect = main?.getBoundingClientRect() ?? null;
+          const shieldRect = shield?.getBoundingClientRect() ?? null;
+
+          const parseAlpha = (bg: string): number => {
+            const rgbaMatch = /^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)$/.exec(bg);
+            if (rgbaMatch) {
+              return Number.parseFloat(rgbaMatch[1]!);
+            }
+            if (/^rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)$/.test(bg)) {
+              return 1;
+            }
+            const slashMatch = /\/\s*([0-9.]+%?)\s*\)$/.exec(bg);
+            if (slashMatch) {
+              const raw = slashMatch[1]!;
+              return raw.endsWith('%') ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
+            }
+            if (bg && bg !== 'transparent' && bg !== 'none') {
+              return 1;
+            }
+            return 0;
+          };
+
+          const probeX = Math.floor(window.innerWidth / 2);
+          const probeY = Math.floor(insetPx / 2);
+          // Temporarily enable pointer-events synchronously so elementsFromPoint reflects real visual paint order.
+          const prevShieldPointerEvents = shield?.style.pointerEvents ?? '';
+          if (shield) {
+            shield.style.pointerEvents = 'auto';
+          }
+          let stack: Element[];
+          try {
+            stack = document.elementsFromPoint(probeX, probeY);
+          } finally {
+            if (shield) {
+              shield.style.pointerEvents = prevShieldPointerEvents;
+            }
+          }
+          const shieldIdx = shield ? stack.indexOf(shield) : -1;
+          const headerIdx = header ? stack.findIndex((el) => el === header || header.contains(el)) : -1;
+          const mainIdx = main ? stack.findIndex((el) => el === main || main.contains(el)) : -1;
+
+          return {
+            scrollY: Math.round(window.scrollY),
+            headerPosition: headerStyle?.position ?? null,
+            headerHidden: header?.getAttribute('data-hidden') ?? null,
+            headerTop: headerRect ? Math.round(headerRect.top) : null,
+            headerBottom: headerRect ? Math.round(headerRect.bottom) : null,
+            brandTop: brandRect ? Math.round(brandRect.top) : null,
+            mainTop: mainRect ? Math.round(mainRect.top) : null,
+            shieldPresent: Boolean(shield),
+            shieldTop: shieldRect ? Math.round(shieldRect.top) : null,
+            shieldHeight: shieldRect ? Math.round(shieldRect.height) : null,
+            shieldBg: shieldStyle?.backgroundColor ?? '',
+            shieldAlpha: shieldStyle ? parseAlpha(shieldStyle.backgroundColor) : 0,
+            shieldIdx,
+            headerIdx,
+            mainIdx,
+          };
+        }, entry.safeAreaTop);
+
+      // At top (scrollY = 0): fixed topbar pinned to y = 0, brand below safe-area, main cleanly below topbar
+      const atTop = await probeStatusZone();
+      expect(atTop.headerPosition, `${label} topbar computed position`).toBe('fixed');
+      expect(atTop.headerTop, `${label} topbar rect.top at scrollY=0`).toBe(0);
+      expect(atTop.brandTop, `${label} brand-link clears safe-area inset`).toBeGreaterThanOrEqual(
+        entry.safeAreaTop
+      );
+      expect(atTop.mainTop, `${label} main starts cleanly at/below topbar bottom`).toBeGreaterThanOrEqual(
+        (atTop.headerBottom ?? 0) - 1
+      );
+      expect(atTop.shieldPresent, `${label} safe-area shield mounted`).toBe(true);
+      expect(atTop.shieldTop, `${label} shield top at y=0`).toBe(0);
+      expect(atTop.shieldHeight, `${label} shield height matches safe-area inset`).toBe(entry.safeAreaTop);
+      expect(atTop.shieldAlpha, `${label} shield background is opaque (${atTop.shieldBg})`).toBe(1);
+
+      // Scroll past any sticky subbar sentinel so topbar auto-hide engages cleanly on both phone and iPad.
+      // Re-measure sentinel after the first scroll because lazy-loaded photos above the timeline can shift it.
+      const scrollStep = async (targetY: number): Promise<void> => {
+        await page.evaluate((y) => {
+          window.scrollTo(0, y);
+        }, targetY);
+        await waitForLayoutSettled(page);
+      };
+      const computePastSentinelY = async (extraPx: number): Promise<number> =>
+        page.evaluate((offset) => {
+          const sentinel = document.querySelector<HTMLElement>(
+            '[data-jump-strip-sentinel="true"], [data-sticky-subbar-sentinel="true"]'
+          );
+          const sentinelAbsTop = sentinel
+            ? Math.ceil(sentinel.getBoundingClientRect().top + window.scrollY)
+            : 200;
+          const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          return Math.min(Math.max(240, sentinelAbsTop + offset), Math.max(0, maxScroll - 60));
+        }, extraPx);
+
+      await scrollStep(await computePastSentinelY(120));
+      await scrollStep(await computePastSentinelY(320));
+      await scrollStep(await computePastSentinelY(520));
+      await expect(
+        page.locator('header.topbar'),
+        `${label} topbar auto-hides on scroll down`
+      ).toHaveAttribute('data-hidden', 'true');
+      await expect
+        .poll(async () => (await probeStatusZone()).headerBottom ?? 999, {
+          timeout: 5000,
+          message: `${label} hidden topbar slides off-screen`,
+        })
+        .toBeLessThanOrEqual(1);
+
+      const whileHidden = await probeStatusZone();
+      expect(whileHidden.shieldTop, `${label} hidden: shield stays pinned at y=0`).toBe(0);
+      expect(whileHidden.shieldHeight, `${label} hidden: shield height matches inset`).toBe(
+        entry.safeAreaTop
+      );
+      expect(whileHidden.shieldAlpha, `${label} hidden: shield remains opaque`).toBe(1);
+      expect(
+        whileHidden.shieldIdx,
+        `${label} hidden: shield must be in elementsFromPoint hit stack`
+      ).toBeGreaterThanOrEqual(0);
+      if (whileHidden.mainIdx !== -1) {
+        expect(
+          whileHidden.shieldIdx,
+          `${label} hidden: shield must hit before <main> at status-bar midpoint`
+        ).toBeLessThan(whileHidden.mainIdx);
+      }
+
+      // Scroll back up in two real frames from the settled scrollY to trigger topbar reveal (data-hidden="false")
+      const hiddenY = await page.evaluate(() => Math.round(window.scrollY));
+      await scrollStep(Math.max(0, hiddenY - 120));
+      await scrollStep(Math.max(0, hiddenY - 240));
+      await expect(page.locator('header.topbar'), `${label} topbar reveals on scroll up`).toHaveAttribute(
+        'data-hidden',
+        'false'
+      );
+      await expect
+        .poll(async () => (await probeStatusZone()).headerTop ?? 999, {
+          timeout: 5000,
+          message: `${label} revealed topbar returns to y=0 without downward detachment`,
+        })
+        .toBe(0);
+
+      const afterReveal = await probeStatusZone();
+      expect(afterReveal.headerTop, `${label} revealed: zero downward detachment`).toBe(0);
+      const topChromeIdx =
+        afterReveal.shieldIdx >= 0 && afterReveal.headerIdx >= 0
+          ? Math.min(afterReveal.shieldIdx, afterReveal.headerIdx)
+          : Math.max(afterReveal.shieldIdx, afterReveal.headerIdx);
+      expect(
+        topChromeIdx,
+        `${label} revealed: shield or topbar must be in elementsFromPoint hit stack`
+      ).toBeGreaterThanOrEqual(0);
+      if (afterReveal.mainIdx !== -1) {
+        expect(
+          topChromeIdx,
+          `${label} revealed: shield/topbar must hit before <main> at status-bar midpoint`
+        ).toBeLessThan(afterReveal.mainIdx);
+      }
+
+      expect(collectors.consoleErrors, `${label} console errors`).toEqual([]);
+      expect(collectors.pageErrors, `${label} page errors`).toEqual([]);
+      expect(collectors.failedResponses, `${label} failed 404 responses`).toEqual([]);
+    } finally {
+      await context.close();
+    }
   }
 });

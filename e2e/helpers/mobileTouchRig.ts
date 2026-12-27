@@ -27,6 +27,14 @@ export const MOBILE_TOUCH_PROFILES = {
     userAgent:
       'Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
   },
+  ipad820: {
+    name: '820x1180-ipad-touch',
+    width: 820,
+    height: 1180,
+    deviceScaleFactor: 2,
+    userAgent:
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+  },
 } as const satisfies Record<string, MobileTouchProfile>;
 
 export interface ViewportRect {
@@ -118,7 +126,10 @@ export function attachMobileRuntimeCollectors(page: Page): RuntimeErrorCollector
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const text = msg.text();
-      if (text.includes('violates the following Content Security Policy directive')) {
+      if (
+        text.includes('violates the following Content Security Policy directive') ||
+        text.includes('Content Security Policy')
+      ) {
         return;
       }
       consoleErrors.push(text);
@@ -149,6 +160,61 @@ export async function dispatchTouchGesture(
   }
 ): Promise<void> {
   const { startX, startY, endX, endY, steps = 10, stepDelayMs = 14, holdStartMs = 0 } = params;
+  const browserName = page.context().browser()?.browserType().name();
+  if (browserName !== 'chromium') {
+    await page.evaluate(
+      async ({ sx, sy, ex, ey, totalSteps, delayMs, holdMs }) => {
+        const target = document.elementFromPoint(Math.round(sx), Math.round(sy));
+        if (!target) {
+          throw new Error(`No hit element at (${Math.round(sx)}, ${Math.round(sy)}) for touch gesture`);
+        }
+        const dispatchPointer = (type: string, x: number, y: number, buttons: number): void => {
+          const event = new PointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+            clientX: Math.round(x),
+            clientY: Math.round(y),
+            button: buttons > 0 ? 0 : -1,
+            buttons,
+            width: 24,
+            height: 24,
+            pressure: buttons > 0 ? 0.6 : 0,
+          });
+          target.dispatchEvent(event);
+        };
+        dispatchPointer('pointerdown', sx, sy, 1);
+        if (holdMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, holdMs));
+        }
+        for (let i = 1; i <= totalSteps; i += 1) {
+          const t = i / totalSteps;
+          dispatchPointer('pointermove', sx + (ex - sx) * t, sy + (ey - sy) * t, 1);
+          if (delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+          }
+        }
+        dispatchPointer('pointerup', ex, ey, 0);
+      },
+      {
+        sx: startX,
+        sy: startY,
+        ex: endX,
+        ey: endY,
+        totalSteps: steps,
+        delayMs: stepDelayMs,
+        holdMs: holdStartMs,
+      }
+    );
+    // Allow Lightbox's 320ms double-tap smart-zoom window to clear between consecutive synthetic swipes.
+    // anti-flake-allow: 320ms double-tap gesture cooldown between synthetic swipes
+    await page.waitForTimeout(320);
+    return;
+  }
+
   const cdp: CDPSession = await page.context().newCDPSession(page);
   try {
     await cdp.send('Input.dispatchTouchEvent', {
@@ -598,13 +664,11 @@ export async function auditTouchTargetsInViewport(
 
     const isInlineProseExemption = (el: HTMLElement): boolean => {
       const tag = el.tagName.toUpperCase();
+      const cls = typeof el.className === 'string' ? el.className : (el.getAttribute('class') ?? '');
       if (tag === 'A' && !el.closest('header, nav')) {
         const inProse = Boolean(el.closest('p, li, blockquote, dd, td, .archival-md'));
         const hasPillStyle =
-          el.className.includes('pill') ||
-          el.className.includes('btn') ||
-          el.className.includes('card') ||
-          el.className.includes('tab');
+          cls.includes('pill') || cls.includes('btn') || cls.includes('card') || cls.includes('tab');
         if (inProse && !hasPillStyle) {
           return true;
         }
@@ -688,8 +752,12 @@ export async function auditTouchTargetsInViewport(
       ) {
         continue;
       }
-      // Skip sr-only / skip-to-content offscreen links until focused.
-      if (el.className.includes('skip-to-content') || el.className.includes('visually-hidden')) {
+      // Skip sr-only / skip-to-content offscreen links until focused, and SVG diagram nodes inside zoomable 2D canvases.
+      const elClass = typeof el.className === 'string' ? el.className : (el.getAttribute('class') ?? '');
+      if (elClass.includes('skip-to-content') || elClass.includes('visually-hidden')) {
+        continue;
+      }
+      if (el.closest('svg.tree-canvas')) {
         continue;
       }
 

@@ -4,37 +4,21 @@ import { cx } from '../../lib/cx.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import { lazyImport } from '../lazyImport.js';
 import { CanvasRevealIcon } from './TopBarIcons.js';
+import type { TopBarModalsProps } from './TopBarModals.js';
 
 const LazyTopBarModals = lazyImport(async () => {
   const module = await import('./TopBarModals.js');
   return { default: module.TopBarModals };
 });
 
-export interface TopBarOverlaysAndModalsProps {
+export interface TopBarOverlaysAndModalsProps extends TopBarModalsProps {
   readonly canvasChromeCollapsible: boolean;
   readonly isMobileViewport: boolean;
   readonly effectiveHidden: boolean;
   readonly accountOpen: boolean;
   readonly accountMenuNode: React.ReactNode;
-  readonly isInviteViewer: boolean;
-  readonly signInOpen: boolean;
-  readonly inviteLabel: string | null | undefined;
-  readonly shareModalMode: 'archive' | 'page' | null;
-  readonly sharePathname: string;
-  readonly shareSearch: string;
-  readonly calendarModalOpen: boolean;
-  readonly podcastModalOpen: boolean;
-  readonly iosInstallGuideOpen: boolean;
-  readonly siteTitle: string;
   readonly onRevealNav: () => void;
   readonly onDismissScrim: () => void;
-  readonly onCloseSignIn: () => void;
-  readonly onCloseShare: () => void;
-  readonly onCloseCalendar: () => void;
-  readonly onClosePodcast: () => void;
-  readonly onCloseIosInstallGuide: () => void;
-  readonly onRequestCalendarSignIn?: (() => void) | undefined;
-  readonly onRequestPodcastSignIn?: (() => void) | undefined;
 }
 
 export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = ({
@@ -43,32 +27,16 @@ export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = (
   effectiveHidden,
   accountOpen,
   accountMenuNode,
-  isInviteViewer,
-  signInOpen,
-  inviteLabel,
-  shareModalMode,
-  sharePathname,
-  shareSearch,
-  calendarModalOpen,
-  podcastModalOpen,
-  iosInstallGuideOpen,
-  siteTitle,
   onRevealNav,
   onDismissScrim,
-  onCloseSignIn,
-  onCloseShare,
-  onCloseCalendar,
-  onClosePodcast,
-  onCloseIosInstallGuide,
-  onRequestCalendarSignIn,
-  onRequestPodcastSignIn,
+  ...modalProps
 }) => {
   const hasOpenModal =
-    (isInviteViewer && signInOpen) ||
-    shareModalMode !== null ||
-    calendarModalOpen ||
-    podcastModalOpen ||
-    iosInstallGuideOpen;
+    (modalProps.isInviteViewer && modalProps.signInOpen) ||
+    modalProps.shareModalMode !== null ||
+    modalProps.calendarModalOpen ||
+    modalProps.podcastModalOpen ||
+    modalProps.iosInstallGuideOpen;
 
   return (
     <>
@@ -99,25 +67,7 @@ export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = (
       {isMobileViewport && accountMenuNode}
       {hasOpenModal && (
         <Suspense fallback={null}>
-          <LazyTopBarModals
-            isInviteViewer={isInviteViewer}
-            signInOpen={signInOpen}
-            inviteLabel={inviteLabel}
-            shareModalMode={shareModalMode}
-            sharePathname={sharePathname}
-            shareSearch={shareSearch}
-            calendarModalOpen={calendarModalOpen}
-            podcastModalOpen={podcastModalOpen}
-            iosInstallGuideOpen={iosInstallGuideOpen}
-            siteTitle={siteTitle}
-            onCloseSignIn={onCloseSignIn}
-            onCloseShare={onCloseShare}
-            onCloseCalendar={onCloseCalendar}
-            onClosePodcast={onClosePodcast}
-            onCloseIosInstallGuide={onCloseIosInstallGuide}
-            onRequestCalendarSignIn={onRequestCalendarSignIn}
-            onRequestPodcastSignIn={onRequestPodcastSignIn}
-          />
+          <LazyTopBarModals {...modalProps} />
         </Suspense>
       )}
     </>

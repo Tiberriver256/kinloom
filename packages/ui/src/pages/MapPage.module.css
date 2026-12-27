@@ -53,7 +53,7 @@
   }
 
   .map-shell :global(.topbar-canvas-reveal-btn) {
-    top: calc(16px + env(safe-area-inset-top, 0px));
+    top: calc(16px + var(--safe-area-top, env(safe-area-inset-top, 0px)));
   }
 }
 

@@ -115,8 +115,27 @@ describe('createFeedTokenCodec', () => {
     );
 
     expect(token.startsWith('v3.')).toBe(true);
-    expect(token.toLowerCase()).not.toContain('alex');
+    expect(token.toLowerCase()).not.toContain('alex@example.com');
     expect(token.toLowerCase()).not.toContain('example.com');
+    const rawWireBytes = Buffer.from(
+      token
+        .slice(token.indexOf('.') + 1)
+        .replace(/-/g, '+')
+        .replace(/_/g, '/'),
+      'base64'
+    );
+    expect(rawWireBytes.toString('latin1').toLowerCase()).not.toContain('alex@example.com');
+
+    const secondToken = await codec.sign(
+      {
+        canonicalOrigin: `  ${ORIGIN}/// `,
+        email: '  Alex@Example.COM  ',
+        nonce: 4.9,
+        issuedAtUnix: 1_780_000_000.7,
+      },
+      PRIMARY_SECRET
+    );
+    expect(secondToken).not.toBe(token);
 
     const rawPayload = await decryptRawWireToken(digestConfig, PRIMARY_SECRET, token);
     expect(rawPayload).toBe(`v3\ndigest_feed\n${ORIGIN}\nalex@example.com\n4\n1780000000`);

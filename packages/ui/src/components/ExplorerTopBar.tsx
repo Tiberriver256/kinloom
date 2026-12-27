@@ -120,6 +120,11 @@ export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar(
   return (
     <>
       {!state.hasShellSkipLink && <SkipToContentLink />}
+      <div
+        aria-hidden="true"
+        data-testid="topbar-safe-area-shield"
+        className={cx(topBarStyles, 'topbar-safe-area-shield')}
+      />
       <header
         ref={chrome.headerRef}
         data-hidden={chrome.effectiveHidden ? 'true' : 'false'}
@@ -182,6 +187,7 @@ export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar(
 
         <PivotTrailStrip pivotTrail={uiState.pivotTrail} pathname={state.pathname} />
       </header>
+      {!canvasChromeCollapsible && <div aria-hidden="true" className={cx(topBarStyles, 'topbar-spacer')} />}
 
       <TopBarOverlaysAndModals
         canvasChromeCollapsible={canvasChromeCollapsible}

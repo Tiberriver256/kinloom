@@ -499,6 +499,17 @@
   background: var(--border-decorative);
 }
 
+@media (max-width: 1023px) {
+  .wiki-auth-banner,
+  .wiki-auth-notice-bar {
+    position: fixed;
+    top: var(--safe-area-top, env(safe-area-inset-top, 0px));
+    left: 0;
+    right: 0;
+    z-index: 41;
+  }
+}
+
 @media (max-width: 768px) {
   .wiki-signin-shell :global(.wiki-modal-header) {
     padding: 11px 16px 10px;

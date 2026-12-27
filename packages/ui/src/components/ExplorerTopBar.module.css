@@ -1,6 +1,21 @@
 /* ==========================================================================
    Global Unboxed Hairline Top Bar (Cotton Paper — Zero Dark Slab)
    ========================================================================== */
+.topbar-safe-area-shield {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--safe-area-top, env(safe-area-inset-top, 0px));
+  background: var(--surface-canvas);
+  z-index: 41;
+  pointer-events: none;
+}
+
+.topbar-spacer {
+  display: none;
+}
+
 .topbar {
   position: sticky;
   top: 0;
@@ -15,7 +30,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 18px;
-  padding: 8px 26px;
+  padding: calc(8px + var(--safe-area-top, env(safe-area-inset-top, 0px)))
+    calc(26px + env(safe-area-inset-right, 0px)) 8px calc(26px + env(safe-area-inset-left, 0px));
 }
 
 .topbar-left,
@@ -398,7 +414,8 @@
 
 @media (min-width: 1024px) and (max-width: 1380px) {
   .topbar {
-    padding: 8px 16px;
+    padding: calc(8px + var(--safe-area-top, env(safe-area-inset-top, 0px)))
+      calc(16px + env(safe-area-inset-right, 0px)) 8px calc(16px + env(safe-area-inset-left, 0px));
     gap: 8px 14px;
   }
 
@@ -436,7 +453,8 @@
 
 @media (min-width: 1024px) and (max-width: 1279px) {
   .topbar {
-    padding: 6px 14px;
+    padding: calc(6px + var(--safe-area-top, env(safe-area-inset-top, 0px)))
+      calc(14px + env(safe-area-inset-right, 0px)) 6px calc(14px + env(safe-area-inset-left, 0px));
     gap: 0 10px;
   }
 
@@ -489,8 +507,14 @@
 
 @media (max-width: 1023px) {
   .topbar {
+    position: fixed;
+    top: var(--auth-banner-height, 0px);
+    left: 0;
+    right: 0;
+    width: 100%;
     flex-wrap: wrap;
-    padding: 6px 12px 0;
+    padding: calc(6px + var(--safe-area-top, env(safe-area-inset-top, 0px)))
+      calc(12px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px));
     gap: 0 8px;
     min-height: 0;
     height: auto;
@@ -503,16 +527,22 @@
     will-change: transform;
   }
 
+  .topbar-spacer {
+    display: block;
+    height: var(--shell-chrome-offset, var(--topbar-height, 98px));
+    flex-shrink: 0;
+  }
+
   .topbar[data-hidden="true"] {
-    transform: translateY(-100%);
+    transform: translateY(calc(-100% - var(--auth-banner-height, 0px)));
     pointer-events: none;
   }
 
   .topbar-canvas-reveal-btn {
     position: fixed;
-    top: calc(6px + env(safe-area-inset-top, 0px));
+    top: calc(6px + var(--safe-area-top, env(safe-area-inset-top, 0px)));
     left: calc(8px + env(safe-area-inset-left, 0px));
-    z-index: 41;
+    z-index: 42;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -802,18 +832,6 @@
     display: flex;
   }
 
-  :global(html:has([data-testid="mobile-menu-scrim"]):not(:has([data-canvas-collapsible="true"]))) body {
-    padding-top: var(--topbar-height);
-  }
-
-  :global(html:has([data-testid="mobile-menu-scrim"])) .topbar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 40;
-  }
-
   .topbar-mobile-scrim {
     display: block;
     position: fixed;
@@ -852,7 +870,8 @@
 
 @media (max-width: 420px) {
   .topbar {
-    padding: 6px 10px 0;
+    padding: calc(6px + var(--safe-area-top, env(safe-area-inset-top, 0px)))
+      calc(10px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px));
     gap: 0 6px;
   }
 
@@ -898,22 +917,6 @@
   .topbar-menu-active-desktop::after {
     background: Highlight;
     forced-color-adjust: none;
-  }
-}
-
-@media (display-mode: standalone) {
-  .topbar {
-    padding-top: calc(8px + env(safe-area-inset-top, 0px));
-    padding-left: calc(26px + env(safe-area-inset-left, 0px));
-    padding-right: calc(26px + env(safe-area-inset-right, 0px));
-  }
-}
-
-@media (display-mode: standalone) and (max-width: 1023px) {
-  .topbar {
-    padding-top: calc(6px + env(safe-area-inset-top, 0px));
-    padding-left: calc(12px + env(safe-area-inset-left, 0px));
-    padding-right: calc(12px + env(safe-area-inset-right, 0px));
   }
 }
 

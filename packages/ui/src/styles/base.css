@@ -37,6 +37,7 @@
   color-scheme: light;
   --font-hand: var(--font-serif);
   --font-sans: var(--font-ui);
+  --safe-area-top: env(safe-area-inset-top, 0px);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 160ms;
 }

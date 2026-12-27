@@ -2417,4 +2417,67 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       privateNoInviteView.unmount();
     }
   });
+
+  it('pins mobile/tablet topbar with position: fixed, opaque safe-area shield, and unconditional safe-area padding', () => {
+    const bundle = buildTestBundle([]);
+    const defaultView = renderIntoDom(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <ExplorerTopBar />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      expect(defaultView.container.querySelector('[data-testid="topbar-safe-area-shield"]')).not.toBeNull();
+      expect(defaultView.container.querySelector('.topbar-spacer')).not.toBeNull();
+    } finally {
+      defaultView.unmount();
+    }
+
+    const canvasView = renderIntoDom(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <ExplorerTopBar canvasChromeCollapsible />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    try {
+      expect(canvasView.container.querySelector('[data-testid="topbar-safe-area-shield"]')).not.toBeNull();
+      expect(canvasView.container.querySelector('.topbar-spacer')).toBeNull();
+    } finally {
+      canvasView.unmount();
+    }
+
+    const here = dirname(fileURLToPath(import.meta.url));
+    const topBarCss = readFileSync(resolve(here, 'ExplorerTopBar.module.css'), 'utf8');
+    const baseCss = readFileSync(resolve(here, '../styles/base.css'), 'utf8');
+
+    expect(baseCss).toContain('--safe-area-top: env(safe-area-inset-top, 0px);');
+    expect(topBarCss).not.toMatch(/@media\s*\(\s*display-mode:\s*standalone\s*\)/);
+
+    const shieldMatch = /\.topbar-safe-area-shield\s*\{([^}]*)\}/.exec(topBarCss);
+    expect(shieldMatch).not.toBeNull();
+    expect(shieldMatch![1]).toContain('position: fixed;');
+    expect(shieldMatch![1]).toContain('var(--safe-area-top');
+    expect(shieldMatch![1]).toContain('background: var(--surface-canvas);');
+    expect(shieldMatch![1]).toContain('z-index: 41;');
+
+    const mobileBlockStart = topBarCss.indexOf('@media (max-width: 1023px)');
+    expect(mobileBlockStart).toBeGreaterThan(-1);
+    const mobileBlock = topBarCss.slice(mobileBlockStart);
+    const mobileTopBarMatch = /\.topbar\s*\{([^}]*)\}/.exec(mobileBlock);
+    expect(mobileTopBarMatch).not.toBeNull();
+    expect(mobileTopBarMatch![1]).toContain('position: fixed;');
+    expect(mobileTopBarMatch![1]).toContain('var(--safe-area-top');
+
+    const revealBtnMatch = /\.topbar-canvas-reveal-btn\s*\{([^}]*)\}/.exec(mobileBlock);
+    expect(revealBtnMatch).not.toBeNull();
+    expect(revealBtnMatch![1]).toContain('z-index: 42;');
+
+    const narrowBlockStart = topBarCss.indexOf('@media (max-width: 420px)');
+    expect(narrowBlockStart).toBeGreaterThan(-1);
+    const narrowTopBarMatch = /\.topbar\s*\{([^}]*)\}/.exec(topBarCss.slice(narrowBlockStart));
+    expect(narrowTopBarMatch).not.toBeNull();
+    expect(narrowTopBarMatch![1]).toContain('var(--safe-area-top');
+  });
 });

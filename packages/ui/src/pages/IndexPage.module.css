@@ -1356,6 +1356,7 @@
 
   .index-view-btn {
     min-height: var(--control-height-touch);
+    min-width: var(--control-height-touch);
     padding: 0 10px;
     font-size: var(--text-xs);
     justify-content: center;

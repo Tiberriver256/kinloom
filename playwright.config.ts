@@ -15,9 +15,27 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4173',
     ignoreHTTPSErrors: true,
-    ...devices['Desktop Chrome'],
-    viewport: { width: 1440, height: 900 },
   },
+  projects: [
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+      },
+    },
+    {
+      name: 'webkit-mobile',
+      testMatch: [
+        '**/mobile-touch-rig.spec.ts',
+        '**/above-the-fold-budget.spec.ts',
+        '**/tree-focus-drawer.spec.ts',
+      ],
+      use: {
+        ...devices['iPhone 14'],
+      },
+    },
+  ],
   webServer: {
     command: 'npm run preview --workspace=@kinloom/demo',
     url: 'http://127.0.0.1:4173',

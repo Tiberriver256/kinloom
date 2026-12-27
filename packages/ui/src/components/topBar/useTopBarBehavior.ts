@@ -112,7 +112,7 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
       };
     }
     const observer = new ResizeObserver(syncTopbarHeight);
-    observer.observe(headerEl);
+    observer.observe(headerEl, { box: 'border-box' });
     return (): void => {
       cancelled = true;
       observer.disconnect();
