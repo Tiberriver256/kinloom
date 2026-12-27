@@ -606,8 +606,8 @@ function computeNodeSpanAtPosNorm(
   return penalty;
 }
 
-const SIFT_BOUNDED_WINDOW_THRESHOLD = 80;
 const SIFT_FULL_MATRIX_EAGER_THRESHOLD = 24;
+const SIFT_BOUNDED_WINDOW_THRESHOLD = SIFT_FULL_MATRIX_EAGER_THRESHOLD;
 
 interface LayerSweepContext {
   readonly numLayers: number;
@@ -625,7 +625,6 @@ interface LayerSweepContext {
   readonly siftSnapshotBuf: Int32Array;
   readonly crossAtPosBuf: Int32Array;
   deltaMatrixBuf: Int32Array;
-  readonly matrixRowReadyBuf: Uint8Array;
   readonly nodeMinBuf: Float64Array;
   readonly nodeMaxBuf: Float64Array;
   readonly hasIncidentCrossingBuf: Uint8Array;
@@ -872,7 +871,6 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
     posInLayer,
     siftSnapshotBuf,
     crossAtPosBuf,
-    matrixRowReadyBuf,
     hasIncidentCrossingBuf,
     stats,
   } = ctx;
@@ -929,14 +927,17 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
     siftSnapshotBuf[r] = row[r] as number;
   }
 
-  // For wide layers (> 80 items), run bounded-window sifting (+-8 slots) without building the
-  // full O(k^2) delta matrix, skipping nodes with zero incident crossings and dynamically marking
-  // unmarked nodes that gain a crossing mid-pass.
+  // For medium and wide layers (> 24 items), run barycenter-anchored bounded-window sifting
+  // (+-8 slots around origPos, plus +-8 slots around the scaled neighbor barycenter when outside
+  // the local window) without allocating or populating deltaMatrixBuf, skipping nodes with zero
+  // incident crossings and dynamically marking unmarked nodes that gain a crossing mid-pass.
   if (curLen > SIFT_BOUNDED_WINDOW_THRESHOLD) {
     if (stats) {
       stats.siftBoundedWindowCalls += 1;
     }
     const windowRadius = 8;
+    const invUpDenom = upLen > 1 ? 1 / (upLen - 1) : 0;
+    const invDownDenom = downLen > 1 ? 1 / (downLen - 1) : 0;
     for (let lx = 0; lx < curLen; lx += 1) {
       const xUpStart = upOffsets[lx] as number;
       const xUpEnd = upOffsets[lx + 1] as number;
@@ -953,31 +954,115 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
       }
       const x = siftSnapshotBuf[lx] as number;
       const origPos = posInLayer[x] as number;
-      const winStart = Math.max(0, origPos - windowRadius);
-      const winEnd = Math.min(curLen - 1, origPos + windowRadius);
+      const localStart = Math.max(0, origPos - windowRadius);
+      const localEnd = Math.min(curDenom, origPos + windowRadius);
 
-      let bestPos = origPos;
+      let normSum = 0;
+      const upDeg = xUpEnd - xUpStart;
+      if (upDeg > 0) {
+        if (upLen <= 1) {
+          normSum += upDeg * 0.5;
+        } else {
+          for (let i = xUpStart; i < xUpEnd; i += 1) {
+            normSum += (upVals[i] as number) * invUpDenom;
+          }
+        }
+      }
+      const downDeg = xDownEnd - xDownStart;
+      if (downDeg > 0) {
+        if (downLen <= 1) {
+          normSum += downDeg * 0.5;
+        } else {
+          for (let i = xDownStart; i < xDownEnd; i += 1) {
+            normSum += (downVals[i] as number) * invDownDenom;
+          }
+        }
+      }
+      const normBary = normSum / (upDeg + downDeg);
+      const targetSlot = Math.max(0, Math.min(curDenom, Math.round(normBary * curDenom)));
+
+      let leftBound = localStart;
+      let rightBound = localEnd;
+      if (targetSlot < localStart) {
+        leftBound = Math.max(0, targetSlot - windowRadius);
+      } else if (targetSlot > localEnd) {
+        rightBound = Math.min(curDenom, targetSlot + windowRadius);
+      }
+
+      crossAtPosBuf[origPos] = 0;
       let bestDelta = 0;
+      let bestDeltaCount = 1;
+      let firstBestPos = origPos;
       let acc = 0;
-      // Sweep left from origPos to winStart.
-      for (let r = origPos - 1; r >= winStart; r -= 1) {
+      // Sweep left from origPos to leftBound.
+      for (let r = origPos - 1; r >= leftBound; r -= 1) {
         const ly = localIdxOfNode[row[r] as number] as number;
         acc -= pairDeltaByLocalIdxInContext(ctx, lx, ly);
+        crossAtPosBuf[r] = acc;
         if (acc < bestDelta) {
           bestDelta = acc;
-          bestPos = r;
+          bestDeltaCount = 1;
+          firstBestPos = r;
+        } else if (acc === bestDelta) {
+          bestDeltaCount += 1;
+          if (r < firstBestPos) {
+            firstBestPos = r;
+          }
         }
       }
-      // Sweep right from origPos to winEnd.
+      // Sweep right from origPos to rightBound.
       acc = 0;
-      for (let r = origPos + 1; r <= winEnd; r += 1) {
+      for (let r = origPos + 1; r <= rightBound; r += 1) {
         const ly = localIdxOfNode[row[r] as number] as number;
         acc += pairDeltaByLocalIdxInContext(ctx, lx, ly);
+        crossAtPosBuf[r] = acc;
         if (acc < bestDelta) {
           bestDelta = acc;
-          bestPos = r;
+          bestDeltaCount = 1;
+          firstBestPos = r;
+        } else if (acc === bestDelta) {
+          bestDeltaCount += 1;
         }
       }
+
+      let bestPos = firstBestPos;
+      if (bestDeltaCount > 1) {
+        bestPos = bestDelta === 0 ? origPos : firstBestPos;
+        let bestSpan = computeNodeSpanAtPosNorm(
+          bestPos,
+          curDenom,
+          upVals,
+          xUpStart,
+          xUpEnd,
+          upLen,
+          downVals,
+          xDownStart,
+          xDownEnd,
+          downLen
+        );
+        for (let candPos = leftBound; candPos <= rightBound; candPos += 1) {
+          if (candPos === bestPos || (crossAtPosBuf[candPos] as number) !== bestDelta) {
+            continue;
+          }
+          const candSpan = computeNodeSpanAtPosNorm(
+            candPos,
+            curDenom,
+            upVals,
+            xUpStart,
+            xUpEnd,
+            upLen,
+            downVals,
+            xDownStart,
+            xDownEnd,
+            downLen
+          );
+          if (candSpan < bestSpan - 1e-4) {
+            bestSpan = candSpan;
+            bestPos = candPos;
+          }
+        }
+      }
+
       if (bestPos !== origPos) {
         if (bestPos < origPos) {
           for (let r = origPos; r > bestPos; r -= 1) {
@@ -1021,62 +1106,57 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
     ctx.deltaMatrixBuf.fill(0, 0, matrixSize);
   }
   const deltaMatrixBuf = ctx.deltaMatrixBuf;
-  const eagerFullMatrix = curLen <= SIFT_FULL_MATRIX_EAGER_THRESHOLD;
 
-  if (eagerFullMatrix) {
-    // Populate the complete delta matrix for tiny layers (<= 24) so all rows are ready for
-    // dynamic mid-pass marking and span tie-breaking.
-    for (let i = 0; i < curLen; i += 1) {
-      const iUpStart = upOffsets[i] as number;
-      const iUpEnd = upOffsets[i + 1] as number;
-      const iDownStart = downOffsets[i] as number;
-      const iDownEnd = downOffsets[i + 1] as number;
-      const iUpLen = iUpEnd - iUpStart;
-      const iDownLen = iDownEnd - iDownStart;
-      if (iUpLen === 0 && iDownLen === 0) {
-        continue;
+  // Populate the complete delta matrix for tiny layers (<= 24) so all rows are ready for
+  // dynamic mid-pass marking and span tie-breaking.
+  for (let i = 0; i < curLen; i += 1) {
+    const iUpStart = upOffsets[i] as number;
+    const iUpEnd = upOffsets[i + 1] as number;
+    const iDownStart = downOffsets[i] as number;
+    const iDownEnd = downOffsets[i + 1] as number;
+    const iUpLen = iUpEnd - iUpStart;
+    const iDownLen = iDownEnd - iDownStart;
+    if (iUpLen === 0 && iDownLen === 0) {
+      continue;
+    }
+    const iUp0 = iUpLen === 1 ? (upVals[iUpStart] as number) : 0;
+    const iDown0 = iDownLen === 1 ? (downVals[iDownStart] as number) : 0;
+    const iRowBase = i * curLen;
+    for (let j = i + 1; j < curLen; j += 1) {
+      let d = 0;
+      if (iUpLen > 0) {
+        const jUpStart = upOffsets[j] as number;
+        const jUpEnd = upOffsets[j + 1] as number;
+        const jUpLen = jUpEnd - jUpStart;
+        if (jUpLen > 0) {
+          if (iUpLen === 1 && jUpLen === 1) {
+            const b0 = upVals[jUpStart] as number;
+            if (b0 > iUp0 + CROSSING_EPS) d += 1;
+            else if (iUp0 > b0 + CROSSING_EPS) d -= 1;
+          } else {
+            d += pairCrossingDeltaSorted(upVals, iUpStart, iUpEnd, jUpStart, jUpEnd);
+          }
+        }
       }
-      const iUp0 = iUpLen === 1 ? (upVals[iUpStart] as number) : 0;
-      const iDown0 = iDownLen === 1 ? (downVals[iDownStart] as number) : 0;
-      const iRowBase = i * curLen;
-      for (let j = i + 1; j < curLen; j += 1) {
-        let d = 0;
-        if (iUpLen > 0) {
-          const jUpStart = upOffsets[j] as number;
-          const jUpEnd = upOffsets[j + 1] as number;
-          const jUpLen = jUpEnd - jUpStart;
-          if (jUpLen > 0) {
-            if (iUpLen === 1 && jUpLen === 1) {
-              const b0 = upVals[jUpStart] as number;
-              if (b0 > iUp0 + CROSSING_EPS) d += 1;
-              else if (iUp0 > b0 + CROSSING_EPS) d -= 1;
-            } else {
-              d += pairCrossingDeltaSorted(upVals, iUpStart, iUpEnd, jUpStart, jUpEnd);
-            }
+      if (iDownLen > 0) {
+        const jDownStart = downOffsets[j] as number;
+        const jDownEnd = downOffsets[j + 1] as number;
+        const jDownLen = jDownEnd - jDownStart;
+        if (jDownLen > 0) {
+          if (iDownLen === 1 && jDownLen === 1) {
+            const b0 = downVals[jDownStart] as number;
+            if (b0 > iDown0 + CROSSING_EPS) d += 1;
+            else if (iDown0 > b0 + CROSSING_EPS) d -= 1;
+          } else {
+            d += pairCrossingDeltaSorted(downVals, iDownStart, iDownEnd, jDownStart, jDownEnd);
           }
         }
-        if (iDownLen > 0) {
-          const jDownStart = downOffsets[j] as number;
-          const jDownEnd = downOffsets[j + 1] as number;
-          const jDownLen = jDownEnd - jDownStart;
-          if (jDownLen > 0) {
-            if (iDownLen === 1 && jDownLen === 1) {
-              const b0 = downVals[jDownStart] as number;
-              if (b0 > iDown0 + CROSSING_EPS) d += 1;
-              else if (iDown0 > b0 + CROSSING_EPS) d -= 1;
-            } else {
-              d += pairCrossingDeltaSorted(downVals, iDownStart, iDownEnd, jDownStart, jDownEnd);
-            }
-          }
-        }
-        if (d !== 0) {
-          deltaMatrixBuf[iRowBase + j] = d;
-          deltaMatrixBuf[j * curLen + i] = -d;
-        }
+      }
+      if (d !== 0) {
+        deltaMatrixBuf[iRowBase + j] = d;
+        deltaMatrixBuf[j * curLen + i] = -d;
       }
     }
-  } else {
-    matrixRowReadyBuf.fill(0, 0, curLen);
   }
 
   for (let lx = 0; lx < curLen; lx += 1) {
@@ -1094,53 +1174,6 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
       continue;
     }
     const lxRowBase = lx * curLen;
-    if (!eagerFullMatrix && matrixRowReadyBuf[lx] === 0) {
-      // Lazily populate row lx symmetrically so each pair is computed at most once across
-      // initially marked and dynamically marked nodes in 25..80 width layers.
-      const xUpLen = xUpEnd - xUpStart;
-      const xDownLen = xDownEnd - xDownStart;
-      const xUp0 = xUpLen === 1 ? (upVals[xUpStart] as number) : 0;
-      const xDown0 = xDownLen === 1 ? (downVals[xDownStart] as number) : 0;
-      for (let j = 0; j < curLen; j += 1) {
-        if (j === lx || matrixRowReadyBuf[j] === 1) {
-          continue;
-        }
-        let d = 0;
-        if (xUpLen > 0) {
-          const jUpStart = upOffsets[j] as number;
-          const jUpEnd = upOffsets[j + 1] as number;
-          const jUpLen = jUpEnd - jUpStart;
-          if (jUpLen > 0) {
-            if (xUpLen === 1 && jUpLen === 1) {
-              const b0 = upVals[jUpStart] as number;
-              if (b0 > xUp0 + CROSSING_EPS) d += 1;
-              else if (xUp0 > b0 + CROSSING_EPS) d -= 1;
-            } else {
-              d += pairCrossingDeltaSorted(upVals, xUpStart, xUpEnd, jUpStart, jUpEnd);
-            }
-          }
-        }
-        if (xDownLen > 0) {
-          const jDownStart = downOffsets[j] as number;
-          const jDownEnd = downOffsets[j + 1] as number;
-          const jDownLen = jDownEnd - jDownStart;
-          if (jDownLen > 0) {
-            if (xDownLen === 1 && jDownLen === 1) {
-              const b0 = downVals[jDownStart] as number;
-              if (b0 > xDown0 + CROSSING_EPS) d += 1;
-              else if (xDown0 > b0 + CROSSING_EPS) d -= 1;
-            } else {
-              d += pairCrossingDeltaSorted(downVals, xDownStart, xDownEnd, jDownStart, jDownEnd);
-            }
-          }
-        }
-        if (d !== 0) {
-          deltaMatrixBuf[lxRowBase + j] = d;
-          deltaMatrixBuf[j * curLen + lx] = -d;
-        }
-      }
-      matrixRowReadyBuf[lx] = 1;
-    }
 
     const x = siftSnapshotBuf[lx] as number;
     const origPos = posInLayer[x] as number;
@@ -1348,7 +1381,6 @@ function optimizeLayeredCrossingsInternal(
     siftSnapshotBuf: new Int32Array(slotBufCap),
     crossAtPosBuf: new Int32Array(Math.max(64, maxLayerLen)),
     deltaMatrixBuf: new Int32Array(0),
-    matrixRowReadyBuf: new Uint8Array(slotBufCap),
     nodeMinBuf,
     nodeMaxBuf,
     hasIncidentCrossingBuf,
@@ -1952,43 +1984,9 @@ function optimizeLayeredCrossingsInternal(
 
     applySnapshot(targetSnapshot.rows, targetSnapshot.bandCrossings);
 
-    if (bestCrossings === 0) {
-      return {
-        crossings: 0,
-        span: computeTotalNormalizedEdgeSpan(),
-      };
-    }
-
-    siftDirty.fill(0);
-    for (let l = 0; l < numLayers; l += 1) {
-      if (siftLayerIncremental(l)) {
-        siftDirty[l] = 1;
-        if (l > 0) siftDirty[l - 1] = 1;
-        if (l + 1 < numLayers) siftDirty[l + 1] = 1;
-      }
-    }
-    if (totalItems <= 200) {
-      for (let l = numLayers - 1; l >= 0; l -= 1) {
-        if (siftDirty[l] === 0) continue;
-        if (siftLayerIncremental(l) && l > 0) {
-          siftDirty[l - 1] = 1;
-        }
-      }
-    }
-
-    const finalCrossings = computeTotalCrossings();
-    const finalSpan = computeTotalNormalizedEdgeSpan();
-    if (finalCrossings > bestCrossings) {
-      applySnapshot(targetSnapshot.rows, targetSnapshot.bandCrossings);
-      return {
-        crossings: bestCrossings,
-        span: computeTotalNormalizedEdgeSpan(),
-      };
-    }
-    copyCurrentToSnapshot(targetSnapshot);
     return {
-      crossings: finalCrossings,
-      span: finalSpan,
+      crossings: bestCrossings,
+      span: computeTotalNormalizedEdgeSpan(),
     };
   };
 
@@ -2081,7 +2079,7 @@ function optimizeLayeredCrossingsInternal(
               ['top-down', false],
               ['bottom-up', false],
             ]
-          : [['top-down', false]];
+          : [['bottom-up', false]];
     for (const [direction, reverseOrder] of seedSpecs) {
       const seed = buildSubtreeSeed(direction, reverseOrder);
       applySnapshot(seed);
@@ -2101,6 +2099,37 @@ function optimizeLayeredCrossingsInternal(
     }
   }
   applySnapshot(winnerBuf.rows, winnerBuf.bandCrossings);
+
+  // Run incremental sifting (and reverse sifting when totalItems <= 200) only on the winning restart.
+  if (winner.crossings > 0) {
+    siftDirty.fill(0);
+    for (let l = 0; l < numLayers; l += 1) {
+      if (siftLayerIncremental(l)) {
+        siftDirty[l] = 1;
+        if (l > 0) siftDirty[l - 1] = 1;
+        if (l + 1 < numLayers) siftDirty[l + 1] = 1;
+      }
+    }
+    if (totalItems <= 200) {
+      for (let l = numLayers - 1; l >= 0; l -= 1) {
+        if (siftDirty[l] === 0) continue;
+        if (siftLayerIncremental(l) && l > 0) {
+          siftDirty[l - 1] = 1;
+        }
+      }
+    }
+
+    const postSiftCrossings = computeTotalCrossings();
+    if (postSiftCrossings > winner.crossings) {
+      applySnapshot(winnerBuf.rows, winnerBuf.bandCrossings);
+    } else {
+      copyCurrentToSnapshot(winnerBuf);
+      winner = {
+        crossings: postSiftCrossings,
+        span: computeTotalNormalizedEdgeSpan(),
+      };
+    }
+  }
 
   // Run bounded joint parent + exclusive-leaf sifting at most once on the winning layout.
   if (winner.crossings > 0) {
@@ -2309,7 +2338,6 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
     siftSnapshotBuf: runSift ? new Int32Array(slotBufCap) : new Int32Array(0),
     crossAtPosBuf: runSift ? new Int32Array(Math.max(64, maxIndexedLayerLen)) : new Int32Array(0),
     deltaMatrixBuf: new Int32Array(0),
-    matrixRowReadyBuf: runSift ? new Uint8Array(slotBufCap) : new Uint8Array(0),
     nodeMinBuf: runSift ? new Float64Array(slotBufCap) : new Float64Array(0),
     nodeMaxBuf: runSift ? new Float64Array(slotBufCap) : new Float64Array(0),
     hasIncidentCrossingBuf: runSift ? new Uint8Array(slotBufCap) : new Uint8Array(0),
