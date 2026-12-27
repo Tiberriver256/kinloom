@@ -111,6 +111,10 @@ const ResearchQueuePage = lazyImport(async () => {
   const module = await import('./pages/research/ResearchQueuePage.js');
   return { default: module.ResearchQueuePage };
 });
+const ShareTargetPage = lazyImport(async () => {
+  const module = await import('./pages/ShareTargetPage.js');
+  return { default: module.ShareTargetPage };
+});
 const TimePage = lazyImport(async () => {
   const module = await import('./pages/TimePage.js');
   return { default: module.TimePage };
@@ -228,6 +232,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/ai-assistants', pageTitle: 'Use with an AI Assistant' },
   { path: '/podcast', pageTitle: 'Family Podcast' },
   { path: '/privacy', pageTitle: 'Privacy Policy' },
+  { path: '/share-target', pageTitle: 'Shared with Kinloom' },
 ];
 
 type ResolvedRouteTitle =
@@ -520,6 +525,7 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/ai-assistants" element={<AiAssistantsPage />} />
       <Route path="/podcast" element={<PodcastPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
+      <Route path="/share-target" element={<ShareTargetPage />} />
       {pluginRoutes.map((route) => {
         const PluginComponent = route.component;
         return (

@@ -1,0 +1,265 @@
+/* Compact archival intake modal for Web Share Target handoffs */
+
+.share-intake-card {
+  position: relative;
+  z-index: 2;
+  width: min(400px, calc(100vw - 2.5rem));
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-card, #ffffff);
+  border: var(--border-width-thin, 1px) solid var(--border-strong, #d8c3b3);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(36, 33, 30, 0.14);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.share-intake-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.share-intake-title {
+  margin: 0;
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: 1.25rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text-primary, #1d1c15);
+}
+
+.share-intake-close {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  margin-right: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-secondary, #524438);
+  cursor: pointer;
+}
+
+.share-intake-close:hover {
+  color: var(--text-primary, #1d1c15);
+}
+
+.share-intake-close:focus-visible {
+  outline: 2px solid var(--accent, #894d07);
+  outline-offset: 2px;
+}
+
+.share-intake-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  background: var(--surface-canvas, #f9f3e8);
+  border: var(--border-width-thin, 1px) solid var(--border-strong, #d8c3b3);
+  border-radius: 10px;
+}
+
+.share-intake-thumb {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: var(--border-width-thin, 1px) solid var(--border-strong, #d8c3b3);
+  background: var(--surface-muted, #f3ede2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.share-intake-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.share-intake-thumb-badge {
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary, #524438);
+  text-transform: uppercase;
+}
+
+.share-intake-file-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.share-intake-filename {
+  margin: 0;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--text-primary, #1d1c15);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-intake-file-sub {
+  margin: 2px 0 0;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: var(--text-secondary, #524438);
+}
+
+.share-intake-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.share-intake-label {
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary, #524438);
+}
+
+.share-intake-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  background: var(--surface-card, #ffffff);
+  border: var(--border-width-thin, 1px) solid var(--border-strong, #d8c3b3);
+  border-radius: 10px;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 1rem;
+  line-height: 1.4;
+  color: var(--text-primary, #1d1c15);
+}
+
+.share-intake-input:focus {
+  outline: none;
+  border-color: var(--accent, #894d07);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #894d07) 20%, transparent);
+}
+
+.share-intake-actions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.share-intake-prompt {
+  margin: 0;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary, #524438);
+}
+
+.share-intake-btn-primary,
+.share-intake-btn-secondary {
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.share-intake-btn-primary {
+  background: var(--accent, #894d07);
+  border: 1px solid var(--accent, #894d07);
+  color: #ffffff;
+}
+
+.share-intake-btn-primary:hover {
+  background: color-mix(in srgb, var(--accent, #894d07) 88%, #000000);
+}
+
+.share-intake-btn-secondary {
+  background: var(--surface-card, #ffffff);
+  border: var(--border-width-thin, 1px) solid var(--border-strong, #d8c3b3);
+  color: var(--text-primary, #1d1c15);
+}
+
+.share-intake-btn-secondary:hover {
+  background: var(--surface-canvas, #f9f3e8);
+}
+
+.share-intake-btn-primary:focus-visible,
+.share-intake-btn-secondary:focus-visible {
+  outline: 2px solid var(--accent, #894d07);
+  outline-offset: 2px;
+}
+
+.share-intake-btn-label {
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.9375rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.share-intake-btn-desc {
+  margin-top: 2px;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.share-intake-btn-primary .share-intake-btn-desc {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.share-intake-btn-secondary .share-intake-btn-desc {
+  color: var(--text-secondary, #524438);
+}
+
+.share-intake-status {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-canvas, #f9f3e8);
+  border: var(--border-width-thin, 1px) solid var(--border-strong, #d8c3b3);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--text-primary, #1d1c15);
+}
+
+.share-intake-footer {
+  margin: 0;
+  padding-top: 2px;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary, #524438);
+  text-align: center;
+}

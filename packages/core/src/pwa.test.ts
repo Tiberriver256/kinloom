@@ -318,4 +318,173 @@ describe('standalone PWA primitives and privacy-safe service worker', () => {
     expect(invalidHex).toContain('--accent:#7A4612}');
     expect(invalidHex).toContain('--accent:#D89C56}}');
   });
+
+  it('intercepts same-origin POST share-target into ephemeral IndexedDB, redirects 303, never touches Cache Storage, and clears on CLEAR_SHARE_INTAKE', async () => {
+    const records = new Map<string, Record<string, unknown>>();
+    const mockIndexedDb = {
+      open: vi.fn(() => {
+        const req: {
+          result?: unknown;
+          onupgradeneeded?: () => void;
+          onsuccess?: () => void;
+          onerror?: () => void;
+        } = {};
+        const db = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: vi.fn(),
+          close: vi.fn(),
+          transaction: () => {
+            const tx: {
+              objectStore: () => unknown;
+              oncomplete?: () => void;
+              onerror?: () => void;
+            } = {
+              objectStore: () => ({
+                openCursor: () => {
+                  const cursorReq: { result?: unknown; onsuccess?: () => void } = {};
+                  const entries = Array.from(records.entries());
+                  let idx = 0;
+                  const advance = () => {
+                    if (idx >= entries.length) {
+                      cursorReq.result = null;
+                      cursorReq.onsuccess?.();
+                      return;
+                    }
+                    const current = entries[idx++];
+                    if (!current) return;
+                    const [key, value] = current;
+                    cursorReq.result = {
+                      key,
+                      value,
+                      delete: () => {
+                        records.delete(key);
+                      },
+                      continue: () => {
+                        queueMicrotask(advance);
+                      },
+                    };
+                    cursorReq.onsuccess?.();
+                  };
+                  queueMicrotask(advance);
+                  return cursorReq;
+                },
+                add: (rec: Record<string, unknown>) => {
+                  records.set(String(rec['token']), rec);
+                  queueMicrotask(() => {
+                    tx.oncomplete?.();
+                  });
+                },
+                clear: () => {
+                  records.clear();
+                  queueMicrotask(() => {
+                    tx.oncomplete?.();
+                  });
+                },
+              }),
+            };
+            return tx;
+          },
+        };
+        req.result = db;
+        queueMicrotask(() => {
+          req.onupgradeneeded?.();
+          req.onsuccess?.();
+        });
+        return req;
+      }),
+    };
+
+    const script = renderPrivacySafeServiceWorkerScript({ baseUrl: '/kinloom/' });
+    const listeners = new Map<string, (event: unknown) => void>();
+    const forbiddenCaches = {
+      open: vi.fn(() => {
+        throw new Error('Privacy violation: Service Worker must never open Cache Storage');
+      }),
+    };
+    const selfObj = {
+      location: { origin: 'https://archive.example.test' },
+      skipWaiting: vi.fn(),
+      clients: { claim: vi.fn(() => Promise.resolve()) },
+      addEventListener: (type: string, handler: (event: unknown) => void) => {
+        listeners.set(type, handler);
+      },
+    };
+
+    vm.runInNewContext(script, {
+      self: selfObj,
+      fetch: vi.fn(),
+      caches: forbiddenCaches,
+      indexedDB: mockIndexedDb,
+      crypto: globalThis.crypto,
+      URL,
+      Response,
+    });
+
+    const fetchHandler = listeners.get('fetch');
+    const messageHandler = listeners.get('message');
+    expect(fetchHandler).toBeTypeOf('function');
+    expect(messageHandler).toBeTypeOf('function');
+
+    // Seed an expired entry to verify automatic pruning on write.
+    records.set('expired-token', { token: 'expired-token', createdAt: 1, expiresAt: 2 });
+
+    const photo = new File([new Uint8Array([1, 2, 3])], 'porch-1954.jpg', { type: 'image/jpeg' });
+    const formData = new FormData();
+    formData.set('title', 'Grandma on the porch');
+    formData.set('text', 'Summer 1954');
+    formData.append('media', photo);
+
+    const postEvent = {
+      request: {
+        url: 'https://archive.example.test/kinloom/share-target',
+        method: 'POST',
+        mode: 'navigate',
+        formData: async () => formData,
+      },
+      respondWith: vi.fn(),
+    };
+    fetchHandler?.(postEvent);
+    expect(postEvent.respondWith).toHaveBeenCalledTimes(1);
+    const redirectRes = (await postEvent.respondWith.mock.calls[0]?.[0]) as Response;
+    expect(redirectRes.status).toBe(303);
+    expect(redirectRes.headers.get('cache-control')).toBe('no-store');
+    const location = redirectRes.headers.get('location') ?? '';
+    expect(location.startsWith('/kinloom/share-target?handoff=')).toBe(true);
+    const token = decodeURIComponent(location.split('handoff=')[1] ?? '');
+    expect(token.length).toBeGreaterThan(8);
+    expect(records.has('expired-token')).toBe(false);
+    expect(records.has(token)).toBe(true);
+    const stored = records.get(token);
+    expect(stored?.['title']).toBe('Grandma on the porch');
+    expect(stored?.['text']).toBe('Summer 1954');
+    expect(Array.isArray(stored?.['files'])).toBe(true);
+    expect((stored?.['files'] as File[] | undefined)?.[0]?.name).toBe('porch-1954.jpg');
+    expect(forbiddenCaches.open).not.toHaveBeenCalled();
+
+    // Cross-origin POST share-target must be ignored.
+    const crossOriginPost = {
+      request: {
+        url: 'https://other.example.test/kinloom/share-target',
+        method: 'POST',
+        mode: 'navigate',
+      },
+      respondWith: vi.fn(),
+    };
+    fetchHandler?.(crossOriginPost);
+    expect(crossOriginPost.respondWith).not.toHaveBeenCalled();
+
+    // CLEAR_SHARE_INTAKE message purges all records and notifies port.
+    const portPostMessage = vi.fn();
+    let clearPromise: Promise<void> | undefined;
+    messageHandler?.({
+      data: { type: 'CLEAR_SHARE_INTAKE' },
+      ports: [{ postMessage: portPostMessage }],
+      waitUntil: (p: Promise<void>) => {
+        clearPromise = p;
+      },
+    });
+    await clearPromise;
+    expect(records.size).toBe(0);
+    expect(portPostMessage).toHaveBeenCalledWith({ ok: true });
+  });
 });

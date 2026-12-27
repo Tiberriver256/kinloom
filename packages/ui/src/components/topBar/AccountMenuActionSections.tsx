@@ -1,9 +1,11 @@
 import type React from 'react';
+import { clearShareIntakeStore } from '../../browser/shareIntakeStore.js';
 import type { ArchiveSession } from '../../context/ArchiveDataContext.js';
+import type { PwaInstallMode } from '../../hooks/usePwaInstallPrompt.js';
 import { cx } from '../../lib/cx.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
-import { CalendarIcon, PodcastIcon, ShareIcon } from './TopBarIcons.js';
+import { CalendarIcon, InstallAppIcon, PodcastIcon, ShareIcon } from './TopBarIcons.js';
 
 export const AccountMenuHeader: React.FC<{
   readonly isSignedInMember: boolean;
@@ -151,6 +153,33 @@ export const AccountSubscribeItems: React.FC<{
   </>
 );
 
+export const AccountInstallAppItem: React.FC<{
+  readonly installMode?: PwaInstallMode | undefined;
+  readonly onCloseAccount: () => void;
+  readonly onInstallApp?: (() => void) | undefined;
+}> = ({ installMode = 'hidden', onCloseAccount, onInstallApp }) => {
+  if (installMode === 'hidden' || !onInstallApp) {
+    return null;
+  }
+  const label = installMode === 'ios' ? 'Add to Home Screen' : 'Install App';
+  return (
+    <li>
+      <button
+        type="button"
+        className={cx(wikiChromeStyles, 'topbar-account-item')}
+        data-testid="account-menu-install-app"
+        onClick={() => {
+          onCloseAccount();
+          onInstallApp();
+        }}
+      >
+        <InstallAppIcon size={15} strokeWidth={1.6} />
+        <span>{label}</span>
+      </button>
+    </li>
+  );
+};
+
 export const AccountSignOutItem: React.FC<{
   readonly isSignedInMember: boolean;
   readonly hasLogout: boolean;
@@ -166,7 +195,10 @@ export const AccountSignOutItem: React.FC<{
         type="button"
         className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
         disabled={signingOut}
-        onClick={onLogout}
+        onClick={() => {
+          void clearShareIntakeStore();
+          onLogout();
+        }}
       >
         {signingOut ? 'Signing out…' : 'Sign Out'}
       </button>

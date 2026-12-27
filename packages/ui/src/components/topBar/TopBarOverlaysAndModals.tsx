@@ -21,6 +21,10 @@ const LazySignInModal = lazyImport(async () => {
   const module = await import('../wiki/SignInModal.js');
   return { default: module.SignInModal };
 });
+const LazyIosInstallGuideModal = lazyImport(async () => {
+  const module = await import('./IosInstallGuideModal.js');
+  return { default: module.IosInstallGuideModal };
+});
 
 export interface TopBarOverlaysAndModalsProps {
   readonly canvasChromeCollapsible: boolean;
@@ -36,12 +40,15 @@ export interface TopBarOverlaysAndModalsProps {
   readonly shareSearch: string;
   readonly calendarModalOpen: boolean;
   readonly podcastModalOpen: boolean;
+  readonly iosInstallGuideOpen: boolean;
+  readonly siteTitle: string;
   readonly onRevealNav: () => void;
   readonly onDismissScrim: () => void;
   readonly onCloseSignIn: () => void;
   readonly onCloseShare: () => void;
   readonly onCloseCalendar: () => void;
   readonly onClosePodcast: () => void;
+  readonly onCloseIosInstallGuide: () => void;
   readonly onRequestCalendarSignIn?: (() => void) | undefined;
   readonly onRequestPodcastSignIn?: (() => void) | undefined;
 }
@@ -60,12 +67,15 @@ export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = (
   shareSearch,
   calendarModalOpen,
   podcastModalOpen,
+  iosInstallGuideOpen,
+  siteTitle,
   onRevealNav,
   onDismissScrim,
   onCloseSignIn,
   onCloseShare,
   onCloseCalendar,
   onClosePodcast,
+  onCloseIosInstallGuide,
   onRequestCalendarSignIn,
   onRequestPodcastSignIn,
 }) => (
@@ -120,6 +130,9 @@ export const TopBarOverlaysAndModals: React.FC<TopBarOverlaysAndModalsProps> = (
           onClose={onClosePodcast}
           onRequestSignIn={isInviteViewer ? onRequestPodcastSignIn : undefined}
         />
+      )}
+      {iosInstallGuideOpen && (
+        <LazyIosInstallGuideModal open={true} siteTitle={siteTitle} onClose={onCloseIosInstallGuide} />
       )}
     </Suspense>
   </>

@@ -25,7 +25,18 @@ export interface ExplorerTopBarProps {
 
 export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
   const state = useExplorerTopBarState(canvasChromeCollapsible);
-  const { menus, uiState, uiActions, discussions, onboarding, theme, chrome, sessionState, actions } = state;
+  const {
+    menus,
+    uiState,
+    uiActions,
+    discussions,
+    onboarding,
+    theme,
+    pwaInstall,
+    chrome,
+    sessionState,
+    actions,
+  } = state;
 
   const accountMenuNode = menus.accountOpen ? (
     <Suspense fallback={null}>
@@ -71,6 +82,18 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         }
         onOpenPodcastModal={
           sessionState.supportsPodcastFeeds ? () => menus.setPodcastModalOpen(true) : undefined
+        }
+        pwaInstallMode={pwaInstall.installMode}
+        onInstallApp={
+          pwaInstall.installMode === 'native'
+            ? () => {
+                void pwaInstall.promptInstall();
+              }
+            : pwaInstall.installMode === 'ios'
+              ? () => {
+                  menus.setIosInstallGuideOpen(true);
+                }
+              : undefined
         }
         onTopBarShare={actions.handleTopBarShare}
         onOpenSignIn={() => {
@@ -195,12 +218,15 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         shareSearch={state.search}
         calendarModalOpen={menus.calendarModalOpen}
         podcastModalOpen={menus.podcastModalOpen}
+        iosInstallGuideOpen={menus.iosInstallGuideOpen}
+        siteTitle={state.siteTitle}
         onRevealNav={() => chrome.setTopbarHidden(false)}
         onDismissScrim={menus.dismissAccountOutside}
         onCloseSignIn={() => menus.setSignInOpen(false)}
         onCloseShare={() => menus.setShareModalMode(null)}
         onCloseCalendar={() => menus.setCalendarModalOpen(false)}
         onClosePodcast={() => menus.setPodcastModalOpen(false)}
+        onCloseIosInstallGuide={() => menus.setIosInstallGuideOpen(false)}
         onRequestCalendarSignIn={() => {
           menus.setCalendarModalOpen(false);
           menus.setSignInOpen(true);
