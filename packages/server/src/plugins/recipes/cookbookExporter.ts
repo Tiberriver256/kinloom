@@ -943,7 +943,12 @@ async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
         if (!firstPhoto) {
           continue;
         }
-        const prepared = await preparePdfImage(firstPhoto);
+        let prepared: PreparedPdfImage | null = null;
+        try {
+          prepared = await preparePdfImage(firstPhoto);
+        } catch {
+          prepared = null;
+        }
         if (!prepared) {
           unparseablePhotosCount += 1;
           continue;

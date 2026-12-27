@@ -22,22 +22,67 @@ export interface PreparedPdfImage {
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
-export async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
-  const stream = new CompressionStream('deflate');
+/** Hard upper bound on decoded PDF image edge length (matches MAX_COOKBOOK_PHOTO_EDGE_PX). */
+export const MAX_PDF_IMAGE_EDGE_PX = 1200 as const;
+/** Hard upper bound on decoded PNG pixel count to prevent 128 MiB Cloudflare Worker OOM. */
+export const MAX_PDF_IMAGE_PIXELS = MAX_PDF_IMAGE_EDGE_PX * MAX_PDF_IMAGE_EDGE_PX;
+/** Hard upper bound on inflated PNG scanline bytes (16-bit RGBA at MAX_PDF_IMAGE_PIXELS + filter bytes). */
+export const MAX_PNG_INFLATED_BYTES = MAX_PDF_IMAGE_PIXELS * 8 + MAX_PDF_IMAGE_EDGE_PX;
+
+async function runTransformStream(
+  stream: CompressionStream | DecompressionStream,
+  input: Uint8Array,
+  maxOutputBytes?: number
+): Promise<Uint8Array> {
   const writer = stream.writable.getWriter();
-  const writePromise = writer.write(new Uint8Array(input)).then(() => writer.close());
-  const chunks: Uint8Array[] = [];
   const reader = stream.readable.getReader();
+
+  // Attach a catch handler immediately so a corrupt stream or early abort
+  // never leaves an unhandled promise rejection on the writer side.
+  let writeError: unknown = null;
+  let hasWriteError = false;
+  const writeDone = writer
+    .write(new Uint8Array(input))
+    .then(() => writer.close())
+    .catch((err: unknown) => {
+      hasWriteError = true;
+      writeError = err;
+    });
+
+  const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      total += value.byteLength;
+      if (maxOutputBytes !== undefined && total > maxOutputBytes) {
+        throw new Error(`Stream output exceeded limit of ${maxOutputBytes} bytes`);
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
-    total += value.byteLength;
+  } catch (err) {
+    await reader.cancel(err).catch(() => undefined);
+    await writer.abort(err).catch(() => undefined);
+    await writeDone;
+    throw err;
+  } finally {
+    reader.releaseLock();
+    try {
+      writer.releaseLock();
+    } catch {
+      // Writer lock may already be released after abort/close.
+    }
   }
-  await writePromise;
+
+  await writeDone;
+  if (hasWriteError) {
+    throw writeError;
+  }
+
   const out = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
@@ -47,34 +92,22 @@ export async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
   return out;
 }
 
-export async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
-  const stream = new DecompressionStream('deflate');
-  const writer = stream.writable.getWriter();
-  const writePromise = writer.write(new Uint8Array(input)).then(() => writer.close());
-  const chunks: Uint8Array[] = [];
-  const reader = stream.readable.getReader();
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    chunks.push(value);
-    total += value.byteLength;
-  }
-  await writePromise;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
+export async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
+  return runTransformStream(new CompressionStream('deflate'), input);
+}
+
+export async function inflateBytes(input: Uint8Array, maxOutputBytes?: number): Promise<Uint8Array> {
+  return runTransformStream(new DecompressionStream('deflate'), input, maxOutputBytes);
 }
 
 function isSofMarker(marker: number): boolean {
+  // PDF 1.4 /DCTDecode supports 8-bit Huffman-coded DCT frames only (SOF0, SOF1, SOF2).
+  return marker === 0xc0 || marker === 0xc1 || marker === 0xc2;
+}
+
+function isUnsupportedSofMarker(marker: number): boolean {
   return (
-    (marker >= 0xc0 && marker <= 0xc3) ||
+    marker === 0xc3 ||
     (marker >= 0xc5 && marker <= 0xc7) ||
     (marker >= 0xc9 && marker <= 0xcb) ||
     (marker >= 0xcd && marker <= 0xcf)
@@ -119,15 +152,25 @@ export function parseJpegImage(bytes: Uint8Array): PreparedPdfImage | null {
       return null;
     }
 
+    if (isUnsupportedSofMarker(marker)) {
+      return null;
+    }
+
     if (isSofMarker(marker)) {
       if (segLen < 8) {
         return null;
       }
-      const bitsPerComponent = bytes[offset + 2] ?? 8;
+      const bitsPerComponent = bytes[offset + 2] ?? 0;
       const height = ((bytes[offset + 3] ?? 0) << 8) | (bytes[offset + 4] ?? 0);
       const width = ((bytes[offset + 5] ?? 0) << 8) | (bytes[offset + 6] ?? 0);
       const components = bytes[offset + 7] ?? 0;
-      if (width <= 0 || height <= 0 || (components !== 1 && components !== 3 && components !== 4)) {
+      if (
+        bitsPerComponent !== 8 ||
+        width <= 0 ||
+        height <= 0 ||
+        (components !== 1 && components !== 3 && components !== 4) ||
+        segLen < 8 + components * 3
+      ) {
         return null;
       }
       const colorSpace = components === 1 ? '/DeviceGray' : components === 4 ? '/DeviceCMYK' : '/DeviceRGB';
@@ -258,7 +301,16 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
       const compression = bytes[dataStart + 10] ?? 0;
       const filterMethod = bytes[dataStart + 11] ?? 0;
       interlace = bytes[dataStart + 12] ?? 0;
-      if (width <= 0 || height <= 0 || compression !== 0 || filterMethod !== 0 || interlace !== 0) {
+      if (
+        width <= 0 ||
+        height <= 0 ||
+        width > MAX_PDF_IMAGE_EDGE_PX ||
+        height > MAX_PDF_IMAGE_EDGE_PX ||
+        width * height > MAX_PDF_IMAGE_PIXELS ||
+        compression !== 0 ||
+        filterMethod !== 0 ||
+        interlace !== 0
+      ) {
         return null;
       }
       hasIhdr = true;
@@ -302,6 +354,17 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
     return null;
   }
 
+  const bitsPerPixel = channels * bitDepth;
+  const stride = Math.ceil((width * bitsPerPixel) / 8);
+  const expectedInflatedBytes = height * (stride + 1);
+  if (
+    !Number.isSafeInteger(expectedInflatedBytes) ||
+    expectedInflatedBytes <= 0 ||
+    expectedInflatedBytes > MAX_PNG_INFLATED_BYTES
+  ) {
+    return null;
+  }
+
   const idat = new Uint8Array(idatTotal);
   let idatPos = 0;
   for (const chunk of idatChunks) {
@@ -311,13 +374,11 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
 
   let inflated: Uint8Array;
   try {
-    inflated = await inflateBytes(idat);
+    inflated = await inflateBytes(idat, expectedInflatedBytes);
   } catch {
     return null;
   }
 
-  const bitsPerPixel = channels * bitDepth;
-  const stride = Math.ceil((width * bitsPerPixel) / 8);
   const bpp = Math.max(1, Math.ceil(bitsPerPixel / 8));
   const pixels = unfilterPngScanlines(inflated, height, stride, bpp);
   if (!pixels) {
