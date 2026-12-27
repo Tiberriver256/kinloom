@@ -1,4 +1,9 @@
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import {
@@ -85,10 +90,11 @@ export async function runCdm(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, CDM_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCdmHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, CDM_SPEC, renderCdmHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0];
   const alias = getStringOption(parsed, 'alias') ?? 'all';
   const field = getStringOption(parsed, 'field') ?? 'all';
@@ -142,10 +148,11 @@ export async function runCdmItem(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, CDM_ITEM_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCdmItemHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, CDM_ITEM_SPEC, renderCdmItemHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const [alias, itemId] = parsed.positionals;
   const asJson = getBooleanOption(parsed, 'asJson');
   const refresh = getBooleanOption(parsed, 'refresh');
@@ -197,10 +204,11 @@ export async function runCollections(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, COLLECTIONS_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCollectionsHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, COLLECTIONS_SPEC, renderCollectionsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const asJson = getBooleanOption(parsed, 'asJson');
   const refresh = getBooleanOption(parsed, 'refresh');
   const ttlHours = resolveKyTtl(getNumberOption(parsed, 'cacheTtlHours'), ctx);
@@ -246,10 +254,11 @@ export async function runCollections(
 }
 
 export function runCdmUrl(rest: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(rest, SINGLE_QUERY_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCdmUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, SINGLE_QUERY_SPEC, renderCdmUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0];
   return {
     exitCode: 0,
@@ -261,10 +270,11 @@ export async function runLand(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, LAND_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderLandHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, LAND_SPEC, renderLandHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const term = parsed.positionals[0];
   const by = getStringOption(parsed, 'by') ?? 'grantee';
   const limit = getStringOption(parsed, 'limit') ?? '10';
@@ -292,10 +302,11 @@ export async function runLandPatent(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, LAND_PATENT_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderLandPatentHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, LAND_PATENT_SPEC, renderLandPatentHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const number = parsed.positionals[0];
   const book = getStringOption(parsed, 'book');
   const page = getStringOption(parsed, 'page');
@@ -323,10 +334,11 @@ export async function runPreservica(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, PRESERVICA_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPreservicaHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, PRESERVICA_SPEC, renderPreservicaHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0];
   const limit = getNumberOption(parsed, 'limit') ?? 10;
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -374,10 +386,11 @@ export async function runPreservica(
 }
 
 export function runUrls(rest: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(rest, SINGLE_QUERY_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlsHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, SINGLE_QUERY_SPEC, renderUrlsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0];
   return { exitCode: 0, bytesOut: emitStdout(ctx.io, buildKyUrlsLines(query ?? '').join('\n')) };
 }

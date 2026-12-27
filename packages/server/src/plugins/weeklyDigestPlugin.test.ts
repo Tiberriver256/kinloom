@@ -2428,4 +2428,183 @@ describe('kinloom-weekly-digest server plugin (all 9 routes + lifecycle hooks)',
     expect(secondPreview.status).toBe(200);
     expect(loadByTypesSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('parallelizes loadSettings D1 reads and reuses loaded settings on send-test, send-now, and onScheduled', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'The Jones Family Archive',
+        familyName: 'Jones Family',
+        gedcomSourceName: 'JONES_PARALLEL_TEST',
+      },
+    });
+    const basePorts = createInMemoryServerPorts(siteConfig, {
+      initialIso: '2026-12-06T14:00:00.000Z',
+    });
+    const baseSettingsStore = basePorts.pluginSettingsStore!;
+    await baseSettingsStore.savePluginSettings({
+      pluginId: WEEKLY_DIGEST_PLUGIN_ID,
+      values: {
+        enabled: true,
+        delivery_provider: 'cloudflare_email',
+        schedule_timezone: 'America/New_York',
+        schedule_day_local: 'sunday',
+        schedule_hour_local: 9,
+        from_name: 'The Jones Family Archive',
+        from_email: 'updates@archive.example.org',
+      },
+      secretMutations: [
+        { key: 'resend_api_key', action: 'set', value: 're_parallel_123456' },
+        { key: 'resend_webhook_secret', action: 'set', value: WEBHOOK_SECRET },
+        { key: 'unsubscribe_hmac_secret', action: 'set', value: HMAC_SECRET },
+      ],
+      updatedBy: 'admin@archive.example.org',
+      updatedAt: basePorts.clock.nowIso(),
+    });
+
+    await basePorts.repository.upsertUser({
+      email: 'admin@archive.example.org',
+      display_name: 'Archive Admin',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: basePorts.clock.nowIso(),
+      last_login_at: null,
+    });
+
+    let activeReads = 0;
+    let maxActiveReads = 0;
+    let getSettingsCalls = 0;
+    let getSecretCalls = 0;
+    const resetCounters = () => {
+      activeReads = 0;
+      maxActiveReads = 0;
+      getSettingsCalls = 0;
+      getSecretCalls = 0;
+    };
+    const trackRead = async <T>(fn: () => Promise<T>): Promise<T> => {
+      activeReads += 1;
+      if (activeReads > maxActiveReads) maxActiveReads = activeReads;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      try {
+        return await fn();
+      } finally {
+        activeReads -= 1;
+      }
+    };
+    const instrumentedSettingsStore = {
+      adapterKind: baseSettingsStore.adapterKind,
+      getSettings: (pluginId: string) => {
+        getSettingsCalls += 1;
+        return trackRead(() => baseSettingsStore.getSettings(pluginId));
+      },
+      getSecretValue: (pluginId: string, key: string) => {
+        getSecretCalls += 1;
+        return trackRead(() => baseSettingsStore.getSecretValue!(pluginId, key));
+      },
+      getSecretMetadata: (pluginId: string) => baseSettingsStore.getSecretMetadata(pluginId),
+      savePluginSettings: (params: Parameters<typeof baseSettingsStore.savePluginSettings>[0]) =>
+        baseSettingsStore.savePluginSettings(params),
+    };
+
+    const store = new InMemoryWeeklyDigestStore();
+    const plugin = createWeeklyDigestPlugin({
+      siteOrigin: ORIGIN,
+      storeOverride: store,
+      sleepImpl: async () => {},
+    });
+    const emailSender: EmailSender = {
+      sendMagicLink: async () => {},
+      sendEmail: async () => ({ messageId: 'cf_parallel_1' }),
+    };
+    const ports = {
+      ...basePorts,
+      pluginSettingsStore: instrumentedSettingsStore,
+      emailSender,
+      plugins: [plugin],
+    };
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports,
+    });
+    const adminToken = await signSessionToken({
+      secret: SESSION_SECRET,
+      clock: basePorts.clock,
+      ttlSeconds: 3600,
+      payload: {
+        kind: 'user',
+        email: 'admin@archive.example.org',
+        display_name: 'Archive Admin',
+        role: 'admin',
+      },
+    });
+    const adminHeaders = {
+      cookie: `${getSessionCookieName(true)}=${adminToken}`,
+      origin: ORIGIN,
+    };
+
+    // 1. getStatus runs getSettings + all 4 getSecretValue calls in parallel (5 concurrent reads)
+    resetCounters();
+    const status = await plugin.getStatus?.({ ports, siteConfig, mode: 'private' });
+    expect(status?.status).toBe('active');
+    expect(getSettingsCalls).toBe(1);
+    expect(getSecretCalls).toBe(4);
+    expect(maxActiveReads).toBe(5);
+
+    // 2. POST /send-test loads settings once and reuses them inside compileLiveDigest
+    resetCounters();
+    const sendTestRes = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-test`, {
+        method: 'POST',
+        headers: adminHeaders,
+      })
+    );
+    expect(sendTestRes.status).toBe(200);
+    expect(getSettingsCalls).toBe(1);
+    expect(getSecretCalls).toBe(4);
+    expect(maxActiveReads).toBe(5);
+
+    // 3. POST /send-now loads settings once and reuses them inside compileLiveDigest
+    resetCounters();
+    const sendNowRes = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/send-now`, {
+        method: 'POST',
+        headers: { ...adminHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(sendNowRes.status).toBe(200);
+    expect(getSettingsCalls).toBe(1);
+    expect(getSecretCalls).toBe(4);
+    expect(maxActiveReads).toBe(5);
+
+    // 4. onScheduled loads settings once and reuses them inside compileLiveDigest
+    resetCounters();
+    const deriveKey = vi.fn(async () => 'derived-fallback-hmac-secret-at-least-32-chars');
+    await plugin.onScheduled?.({
+      scheduledTime: basePorts.clock.now().getTime(),
+      cron: '*/15 * * * *',
+      ports,
+      siteConfig,
+      mode: 'private',
+      siteOrigin: ORIGIN,
+      derivePluginSigningKey: deriveKey,
+    });
+    expect(getSettingsCalls).toBe(1);
+    expect(getSecretCalls).toBe(4);
+    expect(maxActiveReads).toBe(5);
+    expect(deriveKey).not.toHaveBeenCalled();
+
+    // 5. GET /preview still loads settings when compileLiveDigest is called without preloaded settings
+    resetCounters();
+    const previewRes = await server.fetch(
+      new Request(`${ORIGIN}/api/plugins/weekly-digest/preview`, {
+        headers: adminHeaders,
+      })
+    );
+    expect(previewRes.status).toBe(200);
+    expect(getSettingsCalls).toBe(1);
+    expect(getSecretCalls).toBe(4);
+    expect(maxActiveReads).toBe(5);
+  });
 });

@@ -4,7 +4,7 @@ import {
   getNumberOption,
   getStringOption,
   type ParsedCommandArgs,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import {
@@ -81,10 +81,11 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const limit = getNumberOption(parsed, 'limit') ?? 20;
   const offset = getNumberOption(parsed, 'offset') ?? 0;
   const yearMin = getNumberOption(parsed, 'yearMin');
@@ -146,10 +147,11 @@ export async function runBirths(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, BIRTHS_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderBirthsHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, BIRTHS_SPEC, renderBirthsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const limit = getNumberOption(parsed, 'limit') ?? 20;
   const offset = getNumberOption(parsed, 'offset') ?? 0;
   const yearMin = getNumberOption(parsed, 'yearMin');
@@ -215,10 +217,11 @@ export async function runMarriages(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MARRIAGES_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderMarriagesHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, MARRIAGES_SPEC, renderMarriagesHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const limit = getNumberOption(parsed, 'limit') ?? 20;
   const offset = getNumberOption(parsed, 'offset') ?? 0;
   const yearMin = getNumberOption(parsed, 'yearMin');
@@ -277,10 +280,11 @@ export async function runDeeds(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DEEDS_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDeedsHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DEEDS_SPEC, renderDeedsHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const limit = getNumberOption(parsed, 'limit') ?? 20;
   const offset = getNumberOption(parsed, 'offset') ?? 0;
   const yearMin = getNumberOption(parsed, 'yearMin');

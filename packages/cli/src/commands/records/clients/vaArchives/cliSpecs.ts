@@ -1,4 +1,10 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 import { CATALOG_FIELDS } from './domain.js';
 
 export const REFRESH_CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -72,7 +78,7 @@ export const CHANCERY_SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: '1',
     help: "Result pages to fetch: '1', '1-3', '1,3', or 'all'.",
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output compact structured JSON.' },
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
   ...REFRESH_CACHE_OPTIONS,
 ];
 
@@ -83,7 +89,7 @@ export const CHANCERY_CASE_OPTIONS: readonly OptionSpec[] = [
     flags: ['--images'],
     help: 'Also list the scanned page PDFs and ZIP URL.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output compact structured JSON.' },
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
   ...REFRESH_CACHE_OPTIONS,
 ];
 
@@ -119,7 +125,7 @@ export const CHANCERY_LOCALITIES_OPTIONS: readonly OptionSpec[] = [
     flags: ['--status'],
     help: 'Filter by viewing status substring, e.g. Scanned.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output a JSON list of locality rows.' },
+  jsonOptionSpec({ help: 'Output a JSON list of locality rows.' }),
   ...REFRESH_CACHE_OPTIONS,
 ];
 
@@ -132,14 +138,12 @@ export const CATALOG_OPTIONS: readonly OptionSpec[] = [
     default: 'any',
     help: 'PNXS search field (any, title, creator).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
-    default: 10,
+    max: undefined,
+    metavar: undefined,
     help: 'Results per page (PNXS limit).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -148,7 +152,7 @@ export const CATALOG_OPTIONS: readonly OptionSpec[] = [
     default: 0,
     help: 'Result offset (PNXS offset).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output compact structured JSON.' },
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
   ...REFRESH_CACHE_OPTIONS,
 ];
 
@@ -196,7 +200,7 @@ export const GRANT_TIF_OPTIONS: readonly OptionSpec[] = [
     metavar: 'FILE',
     help: 'Output file (.jpg/.jpeg converts; else raw).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...REFRESH_CACHE_OPTIONS,
 ];
 
@@ -215,7 +219,7 @@ export const DUNMORE_OPTIONS: readonly OptionSpec[] = [
     metavar: 'FILE',
     help: 'Save the selected page image (.jpg converts; else raw TIFF).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...REFRESH_CACHE_OPTIONS,
 ];
 
@@ -242,7 +246,7 @@ export const ROSETTA_OPTIONS: readonly OptionSpec[] = [
     metavar: 'FILE',
     help: 'Output file (default ./<IE>_<FL>.<ext>).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...REFRESH_CACHE_OPTIONS,
 ];
 

@@ -4,7 +4,7 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import {
@@ -51,10 +51,11 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_PARSE_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 10;
   const page = getNumberOption(parsed, 'page');
@@ -173,10 +174,11 @@ export async function runGet(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GET_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderGetHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, GET_PARSE_SPEC, renderGetHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const refresh = getBooleanOption(parsed, 'refresh');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -209,10 +211,11 @@ export async function runCemetery(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CEMETERY_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCemeteryHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CEMETERY_PARSE_SPEC, renderCemeteryHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 10;
   const offset = getNumberOption(parsed, 'offset') ?? 0;
@@ -278,10 +281,11 @@ export async function runPlace(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PLACE_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPlaceHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, PLACE_PARSE_SPEC, renderPlaceHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 10;
   const nameOpt = getStringOption(parsed, 'name');
@@ -323,10 +327,11 @@ export async function runPlace(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_PARSE_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const firstName = getStringOption(parsed, 'firstName');
   const lastName = getStringOption(parsed, 'lastName');

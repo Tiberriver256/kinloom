@@ -2,12 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringListOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { atomicWriteFileSync } from '../../runtime/cache.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
@@ -75,20 +74,20 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia search [QUERY...] [options]',
-          summary: 'Search items with a Lucene query.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_PARSE_SPEC,
+    {
+      usage: 'kinloom ia search [QUERY...] [options]',
+      summary: 'Search items with a Lucene query.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rows = getNumberOption(parsed, 'rows') ?? 10;
   const page = getNumberOption(parsed, 'page') ?? 1;
@@ -166,20 +165,20 @@ export async function runGet(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GET_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia get <IDENTIFIER> [options]',
-          summary: "Read an item's metadata and file list by identifier (aliases: metadata, show).",
-          options: GET_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GET_PARSE_SPEC,
+    {
+      usage: 'kinloom ia get <IDENTIFIER> [options]',
+      summary: "Read an item's metadata and file list by identifier (aliases: metadata, show).",
+      options: GET_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const identifier = validateIdentifier(parsed.positionals[0] ?? '');
   const timeout = validatePositiveTimeout(getNumberOption(parsed, 'timeout') ?? DEFAULT_TIMEOUT_SECONDS);
@@ -243,20 +242,20 @@ export async function runDownload(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia download <IDENTIFIER> [FILES...] [options]',
-          summary: 'Download files of an item, or list them with no FILE given.',
-          options: DOWNLOAD_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    DOWNLOAD_PARSE_SPEC,
+    {
+      usage: 'kinloom ia download <IDENTIFIER> [FILES...] [options]',
+      summary: 'Download files of an item, or list them with no FILE given.',
+      options: DOWNLOAD_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const identifier = validateIdentifier(parsed.positionals[0] ?? '');
   const requestedFiles = parsed.positionals.slice(1);
@@ -338,20 +337,20 @@ export async function runFulltext(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, FULLTEXT_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia fulltext [QUERY...] [options]',
-          summary: 'Search OCR full text across digitized books and periodicals.',
-          options: FULLTEXT_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    FULLTEXT_PARSE_SPEC,
+    {
+      usage: 'kinloom ia fulltext [QUERY...] [options]',
+      summary: 'Search OCR full text across digitized books and periodicals.',
+      options: FULLTEXT_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rows = getNumberOption(parsed, 'rows') ?? 10;
   const page = getNumberOption(parsed, 'page') ?? 1;
@@ -426,20 +425,20 @@ export async function runLookup(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, LOOKUP_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia lookup <IDENTIFIER> [options]',
-          summary: 'Resolve printed page <-> BookReader leaf <-> scandata leaf from cached page_index.json.',
-          options: LOOKUP_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    LOOKUP_PARSE_SPEC,
+    {
+      usage: 'kinloom ia lookup <IDENTIFIER> [options]',
+      summary: 'Resolve printed page <-> BookReader leaf <-> scandata leaf from cached page_index.json.',
+      options: LOOKUP_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const identifier = validateIdentifier(parsed.positionals[0] ?? '');
   const printedPage = getStringOption(parsed, 'printedPage');
@@ -501,20 +500,20 @@ export async function runLookup(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia url [QUERY...] [options]',
-          summary: 'Print the website advanced-search URL for a query.',
-          options: URL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    URL_PARSE_SPEC,
+    {
+      usage: 'kinloom ia url [QUERY...] [options]',
+      summary: 'Print the website advanced-search URL for a query.',
+      options: URL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const full = resolveSearchQuery(parsed.positionals, getStringOption(parsed, 'queryFlag'), {
     mediatype: getStringOption(parsed, 'mediatype'),
     collections: getStringListOption(parsed, 'collections'),

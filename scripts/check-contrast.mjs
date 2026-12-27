@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const TOKENS_PATH = path.resolve(import.meta.dirname, '../packages/tokens/tokens.json');
 const CSS_PATH = path.resolve(import.meta.dirname, '../packages/tokens/kinloom.css');
+const DESIGN_DOC_PATH = path.resolve(import.meta.dirname, '../DESIGN.md');
 const UI_SRC_DIR = path.resolve(import.meta.dirname, '../packages/ui/src');
 
 // Published APCA 0.0.98G-4g-base-W3 constants (synced with packages/cli/src/commands/ops/design-audit/apca.ts)
@@ -311,13 +312,144 @@ export function auditInteractiveFilterControlBorders({ uiSrcDir = UI_SRC_DIR } =
   return violations;
 }
 
+function parseMarkdownTableCells(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|')) {
+    return null;
+  }
+  const inner = trimmed.endsWith('|') ? trimmed.slice(1, -1) : trimmed.slice(1);
+  return inner.split('|').map((cell) => cell.trim());
+}
+
+function isMarkdownTableSeparator(cells) {
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function extractCssTokenName(cell) {
+  const unwrapped = cell.startsWith('`') && cell.endsWith('`') ? cell.slice(1, -1).trim() : cell;
+  const match = /^--([a-z0-9-]+)$/i.exec(unwrapped);
+  return match ? match[1] : null;
+}
+
+function extractHexValue(cell) {
+  const match = /#[0-9a-fA-F]{6}\b/.exec(cell);
+  return match ? match[0].toUpperCase() : null;
+}
+
+export function extractDesignDocHexTokens(designDocText) {
+  const light = new Map();
+  const dark = new Map();
+  const lines = designDocText.split(/\r?\n/);
+
+  let inFence = false;
+  let currentHeading = '';
+  let activeTable = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inFence = !inFence;
+      activeTable = null;
+      continue;
+    }
+    if (inFence) {
+      continue;
+    }
+    if (trimmed.startsWith('#')) {
+      currentHeading = trimmed.toLowerCase();
+      activeTable = null;
+      continue;
+    }
+
+    const cells = parseMarkdownTableCells(trimmed);
+    if (!cells) {
+      activeTable = null;
+      continue;
+    }
+
+    if (!activeTable) {
+      const nextCells = i + 1 < lines.length ? parseMarkdownTableCells(lines[i + 1]) : null;
+      if (nextCells && isMarkdownTableSeparator(nextCells)) {
+        const lowerHeaders = cells.map((h) => h.toLowerCase());
+        const tokenCol = lowerHeaders.findIndex((h) => h.includes('token'));
+        let lightHexCol = lowerHeaders.findIndex((h) => h.includes('light') && h.includes('hex'));
+        let darkHexCol = lowerHeaders.findIndex((h) => h.includes('dark') && h.includes('hex'));
+        if (lightHexCol === -1 && darkHexCol === -1) {
+          const genericHexCol = lowerHeaders.findIndex((h) => h === 'hex' || h.includes('hex'));
+          if (genericHexCol !== -1) {
+            if (currentHeading.includes('dark')) {
+              darkHexCol = genericHexCol;
+            } else {
+              lightHexCol = genericHexCol;
+            }
+          }
+        }
+        activeTable = { tokenCol, lightHexCol, darkHexCol };
+        i += 1;
+      }
+      continue;
+    }
+
+    if (activeTable.tokenCol === -1 || activeTable.tokenCol >= cells.length) {
+      continue;
+    }
+    const tokenName = extractCssTokenName(cells[activeTable.tokenCol]);
+    if (!tokenName) {
+      continue;
+    }
+    if (activeTable.lightHexCol !== -1 && activeTable.lightHexCol < cells.length) {
+      const hex = extractHexValue(cells[activeTable.lightHexCol]);
+      if (hex) {
+        light.set(tokenName, hex);
+      }
+    }
+    if (activeTable.darkHexCol !== -1 && activeTable.darkHexCol < cells.length) {
+      const hex = extractHexValue(cells[activeTable.darkHexCol]);
+      if (hex) {
+        dark.set(tokenName, hex);
+      }
+    }
+  }
+
+  return { light, dark };
+}
+
+export function auditDesignDocTokenParity(designDocText, tokens) {
+  const mismatches = [];
+  const { light, dark } = extractDesignDocHexTokens(designDocText);
+
+  const checks = [
+    { label: 'light', semantic: tokens.color.semantic, parsed: light },
+    { label: 'dark', semantic: tokens.color.semanticDark, parsed: dark },
+  ];
+
+  for (const { label, semantic, parsed } of checks) {
+    for (const [key, def] of Object.entries(semantic)) {
+      const expected = resolveTokenColor(def.$value, tokens).toUpperCase();
+      const actual = parsed.get(key);
+      if (actual !== expected) {
+        mismatches.push(`DESIGN.md (${label}) --${key}: expected ${expected}, found ${actual ?? 'missing'}`);
+      }
+    }
+    for (const [key, actual] of parsed.entries()) {
+      if (!(key in semantic)) {
+        mismatches.push(`DESIGN.md (${label}) --${key}: unexpected token (${actual}) not in tokens.json`);
+      }
+    }
+  }
+
+  return mismatches;
+}
+
 export function runContrastAudit({
   tokensPath = TOKENS_PATH,
   cssPath = CSS_PATH,
+  designDocPath = DESIGN_DOC_PATH,
   uiSrcDir = UI_SRC_DIR,
 } = {}) {
   const tokens = JSON.parse(fs.readFileSync(tokensPath, 'utf8'));
   const cssText = fs.readFileSync(cssPath, 'utf8');
+  const designDocText = fs.readFileSync(designDocPath, 'utf8');
 
   const modes = [
     { mode: 'light', semantic: tokens.color.semantic },
@@ -390,6 +522,7 @@ export function runContrastAudit({
     }
   }
 
+  const designDocMismatches = auditDesignDocTokenParity(designDocText, tokens);
   const filterBorderViolations = auditInteractiveFilterControlBorders({ uiSrcDir });
   const failedPairs = results.filter((item) => !item.ok);
   const failedApca = apcaResults.filter((item) => !item.ok);
@@ -398,12 +531,14 @@ export function runContrastAudit({
       failedPairs.length === 0 &&
       failedApca.length === 0 &&
       cssMismatches.length === 0 &&
+      designDocMismatches.length === 0 &&
       filterBorderViolations.length === 0,
     results,
     apcaResults,
     failedPairs,
     failedApca,
     cssMismatches,
+    designDocMismatches,
     filterBorderViolations,
   };
 }
@@ -424,6 +559,9 @@ function main() {
   for (const mismatch of audit.cssMismatches) {
     console.error(`FAIL [css-parity] ${mismatch}`);
   }
+  for (const mismatch of audit.designDocMismatches) {
+    console.error(`FAIL [design-doc-parity] ${mismatch}`);
+  }
   for (const violation of audit.filterBorderViolations) {
     console.error(`FAIL [filter-border] ${violation}`);
   }
@@ -431,7 +569,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    `All ${audit.results.length} Kinloom WCAG contrast checks (${CONTRAST_PAIRS.length} light + ${CONTRAST_PAIRS.length} dark), ${audit.apcaResults.length} APCA checks, kinloom.css parity checks, and interactive filter control border checks passed.`
+    `All ${audit.results.length} Kinloom WCAG contrast checks (${CONTRAST_PAIRS.length} light + ${CONTRAST_PAIRS.length} dark), ${audit.apcaResults.length} APCA checks, kinloom.css parity checks, DESIGN.md parity checks, and interactive filter control border checks passed.`
   );
 }
 

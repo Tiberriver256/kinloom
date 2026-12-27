@@ -382,11 +382,25 @@ export function createBookPublishingRuntimeContext(
       const secrets: Record<string, string | null> = {};
       if (ports.pluginSettingsStore) {
         try {
-          const stored = await ports.pluginSettingsStore.getSettings(BOOK_PUBLISHING_PLUGIN_ID);
+          const settingsStore = ports.pluginSettingsStore;
+          const secretKeys = ['book_ci_publish_token', 'github_token', 'container_auth_token'] as const;
+          const hasSecretReader = typeof settingsStore.getSecretValue === 'function';
+          const [stored, ...secretValues] = await Promise.all([
+            settingsStore.getSettings(BOOK_PUBLISHING_PLUGIN_ID),
+            ...(hasSecretReader
+              ? secretKeys.map(
+                  (key) =>
+                    settingsStore.getSecretValue?.(BOOK_PUBLISHING_PLUGIN_ID, key) ?? Promise.resolve(null)
+                )
+              : []),
+          ]);
           if (stored) settings = stored.values;
-          if (typeof ports.pluginSettingsStore.getSecretValue === 'function') {
-            for (const key of ['book_ci_publish_token', 'github_token', 'container_auth_token'] as const) {
-              secrets[key] = await ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, key);
+          if (hasSecretReader) {
+            for (let i = 0; i < secretKeys.length; i += 1) {
+              const key = secretKeys[i];
+              if (key !== undefined) {
+                secrets[key] = secretValues[i] ?? null;
+              }
             }
           }
         } catch {

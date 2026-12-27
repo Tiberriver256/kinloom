@@ -1,3 +1,4 @@
+import { compareArchiveEvents } from '../compile/enrichment.js';
 import { EVENT_HERO_MEDIA_KINDS } from '../compileArchive.js';
 import {
   compileLivingNameRegex,
@@ -17,8 +18,6 @@ import {
 import type { ArchiveEvent, Place, ResidenceSpan } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import { arraysEqualStrings, type PatchWorkingState, setTombstone, updateUncitedKey } from './patchState.js';
-
-const precomputedAnchorsByState = new WeakMap<PatchWorkingState, Map<string, ResidenceAnchor[]>>();
 
 export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
   if (state.newlyLivingPersonIds.size === 0) {
@@ -53,10 +52,12 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
     }
     if (!redacted) {
       state.ensureMutableEvents().splice(i, 1);
+      state.syncEventInPersonIndex(ev, null, false);
       updateUncitedKey(state.uncitedKeys, 'event', ev.id, undefined, true, state);
       state.invalidateEventsIndex();
     } else {
       state.ensureMutableEvents()[i] = redacted;
+      state.syncEventInPersonIndex(ev, redacted, compareArchiveEvents(ev, redacted) !== 0);
     }
   }
 
@@ -224,10 +225,12 @@ export function reconcilePlaceAncestorsAndSpans(state: PatchWorkingState): void 
   const proximityAffectedByPlaceId = new Map<string, boolean>();
   state.events.forEach((ev, i) => {
     if (ev.place_id && changedAncestorPlaceIds.has(ev.place_id)) {
-      state.ensureMutableEvents()[i] = {
+      const updated: ArchiveEvent = {
         ...ev,
         place_ancestors: [...(state.placeAncestors[ev.place_id] ?? [])],
       };
+      state.ensureMutableEvents()[i] = updated;
+      state.syncEventInPersonIndex(ev, updated, false);
     }
     if (ev.event_kind === 'residence_anchor' && ev.place_id) {
       let placeProximityAffected = proximityAffectedByPlaceId.get(ev.place_id);
@@ -264,77 +267,8 @@ function reconcileEventCounts(state: PatchWorkingState): void {
   }
 
   const { idxById } = state.ensurePeopleIndex();
-  const eventCounts = new Map<string, number>();
-  const placeCountsByPerson = new Map<string, Map<string, number>>();
-  for (const pid of affectedCounts) {
-    eventCounts.set(pid, 0);
-    placeCountsByPerson.set(pid, new Map<string, number>());
-  }
-
-  const anchorsByPerson = state.affectedSpanPersonIds.size > 0 ? new Map<string, ResidenceAnchor[]>() : null;
-  if (anchorsByPerson) {
-    precomputedAnchorsByState.set(state, anchorsByPerson);
-  }
-
-  for (const ev of state.events) {
-    const pts = ev.participants;
-    const [pt0, pt1] = pts;
-    if (!pt0) {
-      continue;
-    }
-
-    const isValidAnchor =
-      anchorsByPerson !== null &&
-      ev.event_kind === 'residence_anchor' &&
-      ev.time_min !== null &&
-      ev.time_max !== null &&
-      Boolean(ev.place_id);
-
-    if (!pt1) {
-      const pid = pt0.person_id;
-      if (affectedCounts.has(pid)) {
-        eventCounts.set(pid, (eventCounts.get(pid) ?? 0) + 1);
-        if (ev.place_id) {
-          placeCountsByPerson
-            .get(pid)
-            ?.set(ev.place_id, (placeCountsByPerson.get(pid)?.get(ev.place_id) ?? 0) + 1);
-        }
-      }
-      if (isValidAnchor && anchorsByPerson && state.affectedSpanPersonIds.has(pid)) {
-        let aList = anchorsByPerson.get(pid);
-        if (!aList) {
-          aList = [ev as ResidenceAnchor];
-          anchorsByPerson.set(pid, aList);
-        } else {
-          aList.push(ev as ResidenceAnchor);
-        }
-      }
-      continue;
-    }
-
-    const seenInEvent = new Set<string>();
-    for (const pt of pts) {
-      const pid = pt.person_id;
-      if (affectedCounts.has(pid) && !seenInEvent.has(pid)) {
-        seenInEvent.add(pid);
-        eventCounts.set(pid, (eventCounts.get(pid) ?? 0) + 1);
-        if (ev.place_id) {
-          placeCountsByPerson
-            .get(pid)
-            ?.set(ev.place_id, (placeCountsByPerson.get(pid)?.get(ev.place_id) ?? 0) + 1);
-        }
-      }
-      if (isValidAnchor && anchorsByPerson && state.affectedSpanPersonIds.has(pid)) {
-        let aList = anchorsByPerson.get(pid);
-        if (!aList) {
-          aList = [ev as ResidenceAnchor];
-          anchorsByPerson.set(pid, aList);
-        } else if (!aList.includes(ev as ResidenceAnchor)) {
-          aList.push(ev as ResidenceAnchor);
-        }
-      }
-    }
-  }
+  const eventsByPersonId = state.ensureEventsByPersonId();
+  const placeCounts = new Map<string, number>();
 
   for (const pid of affectedCounts) {
     const pIdx = idxById.get(pid);
@@ -342,18 +276,34 @@ function reconcileEventCounts(state: PatchWorkingState): void {
     if (pIdx === undefined || !prev) {
       continue;
     }
-    const pCounts = placeCountsByPerson.get(pid);
+    const pEvts = eventsByPersonId.get(pid);
     let primaryPlaceId: string | null = null;
-    let bestCount = -1;
-    if (pCounts) {
-      for (const [placeId, count] of pCounts.entries()) {
-        if (count > bestCount) {
-          bestCount = count;
-          primaryPlaceId = placeId;
+    let nextCount = 0;
+
+    if (pEvts && pEvts.length > 0) {
+      nextCount = pEvts.length;
+      const [ev0, ev1] = pEvts;
+      if (ev0 && !ev1) {
+        primaryPlaceId = ev0.place_id ?? null;
+      } else if (ev0 && ev1 && nextCount === 2) {
+        primaryPlaceId = ev0.place_id || ev1.place_id || null;
+      } else {
+        placeCounts.clear();
+        let bestCount = -1;
+        for (const pev of pEvts) {
+          const placeId = pev.place_id;
+          if (placeId) {
+            const count = (placeCounts.get(placeId) ?? 0) + 1;
+            placeCounts.set(placeId, count);
+            if (count > bestCount) {
+              bestCount = count;
+              primaryPlaceId = placeId;
+            }
+          }
         }
       }
     }
-    const nextCount = eventCounts.get(pid) ?? 0;
+
     if (prev.event_count !== nextCount || prev.primary_place_id !== primaryPlaceId) {
       state.ensureMutablePeople()[pIdx] = {
         ...prev,
@@ -452,6 +402,7 @@ function reconcileEventHeroPhotos(state: PatchWorkingState): void {
         const updated: ArchiveEvent = { ...prev };
         delete updated.photo_placeholder_caption;
         state.ensureMutableEvents()[eIdx] = updated;
+        state.syncEventInPersonIndex(prev, updated, false);
       }
       continue;
     }
@@ -483,6 +434,7 @@ function reconcileEventHeroPhotos(state: PatchWorkingState): void {
         delete updated.photo_placeholder_caption;
       }
       state.ensureMutableEvents()[eIdx] = updated;
+      state.syncEventInPersonIndex(prev, updated, false);
     }
   }
 }
@@ -500,11 +452,33 @@ export function reconcileResidenceSpans(state: PatchWorkingState): void {
   const { idxById } = state.ensurePeopleIndex();
   const pMap = state.ensurePlacesById();
 
-  let anchorsByPerson = precomputedAnchorsByState.get(state);
-  if (anchorsByPerson) {
-    precomputedAnchorsByState.delete(state);
+  const anchorsByPerson = new Map<string, ResidenceAnchor[]>();
+  if (state.hasWarmEventsByPersonId()) {
+    const eventsByPersonId = state.ensureEventsByPersonId();
+    for (const pid of state.affectedSpanPersonIds) {
+      const pEvents = eventsByPersonId.get(pid);
+      if (!pEvents) {
+        continue;
+      }
+      let list: ResidenceAnchor[] | undefined;
+      for (const ev of pEvents) {
+        if (
+          ev.event_kind !== 'residence_anchor' ||
+          ev.time_min === null ||
+          ev.time_max === null ||
+          !ev.place_id
+        ) {
+          continue;
+        }
+        if (!list) {
+          list = [ev as ResidenceAnchor];
+          anchorsByPerson.set(pid, list);
+        } else {
+          list.push(ev as ResidenceAnchor);
+        }
+      }
+    }
   } else {
-    anchorsByPerson = new Map<string, ResidenceAnchor[]>();
     for (const ev of state.events) {
       if (
         ev.event_kind !== 'residence_anchor' ||

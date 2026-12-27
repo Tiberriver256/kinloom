@@ -5,8 +5,10 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
   resolveSubcommandAlias,
   validateYearStringOption,
 } from '../runtime/args.js';
@@ -148,17 +150,8 @@ const COMMON_VITAL_OPTIONS: readonly OptionSpec[] = [
     flags: ['--similar'],
     help: 'Use phonetic/similar surname matching instead of exact.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 25,
-    metavar: 'N',
-    help: 'Maximum rows to return (1..100, default: 25).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 25, help: 'Maximum rows to return (1..100, default: 25).' }),
+  jsonOptionSpec(),
 ];
 
 const MARRIAGE_OPTIONS: readonly OptionSpec[] = [
@@ -392,24 +385,23 @@ async function runWvVitalSearch(
 ): Promise<RecordCommandOutcome> {
   const isMarriage = recordType === 'marriages';
   const spec = isMarriage ? MARRIAGE_SPEC : BIRTH_DEATH_SPEC;
-  const parsed = parseCommandArgs(argv, spec);
   const meta = WV_ENDPOINTS[recordType];
-
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: isMarriage
-            ? 'kinloom wv-archives marriages [SURNAME] [--surname NAME] [--given NAME] [--bride-surname NAME] [--bride-given NAME] [--county NAME] [--year YYYY] [--limit N] [--json]'
-            : `kinloom wv-archives ${recordType} [SURNAME] [--surname NAME] [--given NAME] [--county NAME] [--year YYYY] [--limit N] [--json]`,
-          summary: `Search ${meta.label} at West Virginia Vital Research Records (${WV_VRR_BASE}/${meta.searchPage}).`,
-          options: isMarriage ? MARRIAGE_OPTIONS : COMMON_VITAL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    spec,
+    {
+      usage: isMarriage
+        ? 'kinloom wv-archives marriages [SURNAME] [--surname NAME] [--given NAME] [--bride-surname NAME] [--bride-given NAME] [--county NAME] [--year YYYY] [--limit N] [--json]'
+        : `kinloom wv-archives ${recordType} [SURNAME] [--surname NAME] [--given NAME] [--county NAME] [--year YYYY] [--limit N] [--json]`,
+      summary: `Search ${meta.label} at West Virginia Vital Research Records (${WV_VRR_BASE}/${meta.searchPage}).`,
+      options: isMarriage ? MARRIAGE_OPTIONS : COMMON_VITAL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const positionalSurname =
     parsed.positionals

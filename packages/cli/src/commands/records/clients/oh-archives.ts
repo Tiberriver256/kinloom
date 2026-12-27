@@ -5,8 +5,12 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -91,7 +95,7 @@ export interface HayesObituaryParsedResult {
 }
 
 const MEMORY_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], metavar: 'QUERY', help: 'Search terms.' },
+  queryOptionSpec(),
   {
     key: 'collection',
     kind: 'string',
@@ -109,26 +113,9 @@ const MEMORY_OPTIONS: readonly OptionSpec[] = [
     metavar: 'MODE',
     help: 'Ohio Memory API endpoint mode: contentdm or dmwebservices (default: contentdm).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum records to return (1..100, default: 20).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 20, help: 'Maximum records to return (1..100, default: 20).' }),
+  pageOptionSpec(),
+  jsonOptionSpec(),
 ];
 
 const OBITUARIES_OPTIONS: readonly OptionSpec[] = [
@@ -160,17 +147,8 @@ const OBITUARIES_OPTIONS: readonly OptionSpec[] = [
     metavar: 'YYYY',
     help: 'Exact 4-digit year of death.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 25,
-    metavar: 'N',
-    help: 'Maximum obituary rows to return (1..100, default: 25).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 25, help: 'Maximum obituary rows to return (1..100, default: 25).' }),
+  jsonOptionSpec(),
 ];
 
 const MEMORY_SPEC: CommandParseSpec = {
@@ -608,10 +586,11 @@ async function runOhMemory(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MEMORY_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderOhMemoryHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, MEMORY_SPEC, renderOhMemoryHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const query = resolveMemoryQuery(parsed.positionals, getStringOption(parsed, 'queryOpt'));
   const collection = validateOhioCollectionAlias(getStringOption(parsed, 'collection'));
@@ -683,10 +662,11 @@ async function runOhObituaries(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, OBITUARIES_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderOhObituariesHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, OBITUARIES_SPEC, renderOhObituariesHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surnameOpt = getStringOption(parsed, 'surname')?.trim();
   const positionalSurname = parsed.positionals[0]?.trim();

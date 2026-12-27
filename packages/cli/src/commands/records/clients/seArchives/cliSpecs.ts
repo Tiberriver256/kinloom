@@ -1,8 +1,15 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 import { RECORD_TYPE_FACETS } from './domain.js';
 
 export const CACHE_AND_JSON_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -73,13 +80,14 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: 'relevance',
     help: 'Sort order (default: relevance).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Results per page, 1-100 (default: 20).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -125,13 +133,14 @@ export const BIRTHS_OPTIONS: readonly OptionSpec[] = [
     default: 'date',
     help: 'Sort order (default: date).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Results per page, 1-100 (default: 20).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -171,13 +180,14 @@ export const MARRIAGES_OPTIONS: readonly OptionSpec[] = [
     default: 'date',
     help: 'Sort order (default: date).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Results per page, 1-100 (default: 20).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -210,13 +220,14 @@ export const DEEDS_OPTIONS: readonly OptionSpec[] = [
     default: 'year',
     help: 'Sort order (default: year).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Results per page, 1-100 (default: 20).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',
@@ -228,23 +239,24 @@ export const DEEDS_OPTIONS: readonly OptionSpec[] = [
 ];
 
 export const MANIFEST_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 30,
+    metavar: undefined,
     help: 'Canvases to show in text output (default: 30).',
-  },
+  }),
   ...CACHE_AND_JSON_OPTIONS,
 ];
 
 export const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
+  pageOptionSpec({
+    min: undefined,
+    default: undefined,
+    metavar: undefined,
     help: '1-based page number when target is a volume bildid.',
-  },
+  }),
   {
     key: 'width',
     kind: 'integer',
@@ -266,7 +278,7 @@ export const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     help: 'Output JPEG file path or directory.',
   },
   { key: 'overwrite', kind: 'boolean', flags: ['--overwrite'], help: 'Overwrite an existing output file.' },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
 export const CENSUS_OPTIONS: readonly OptionSpec[] = [
@@ -280,7 +292,7 @@ export const CENSUS_OPTIONS: readonly OptionSpec[] = [
     flags: ['--year'],
     help: 'Census year (1860, 1870, 1880, 1890, 1900, 1910, 1930).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
 ];
 
 export const KB_NEWS_OPTIONS: readonly OptionSpec[] = [
@@ -344,13 +356,14 @@ export const KB_NEWS_OPTIONS: readonly OptionSpec[] = [
     default: 'relevance',
     help: 'Sort order: relevance, date-asc, date-desc, title-asc, or title-desc (default: relevance).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Maximum notices to return, 1-100 (default: 20).',
-  },
+  }),
   {
     key: 'offset',
     kind: 'integer',

@@ -1,7 +1,12 @@
 import { type AtomicMutationOp, getMediaPersonIds, safeParseEntityPayload } from '@kinloom/core';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
-import { setD1SchemaCapability } from './schemaCapabilities.js';
-import { chunkJsonArray, extractErrorMessages, prepareD1Statement } from './sqlHelpers.js';
+import {
+  collectFinalMutationOps,
+  isSoftDeleteMutationOp,
+  parseIndexMetaRow,
+  runEntityIndexBackfill,
+} from './indexBackfillHelpers.js';
+import { chunkJsonArray, prepareD1Statement } from './sqlHelpers.js';
 
 export interface PortraitMediaLinkRow {
   readonly person_id: string;
@@ -125,30 +130,22 @@ const UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL = `INSERT INTO portrait_m
      ELSE portrait_media_links_meta.entity_cursor_id
    END`;
 
-function isMissingEntityCursorColumnError(error: unknown): boolean {
-  return extractErrorMessages(error).some((text) => {
-    const lower = text.toLowerCase();
-    return (
-      (lower.includes('no such column') || lower.includes('has no column named')) &&
-      lower.includes('entity_cursor_id')
-    );
-  });
-}
+const PORTRAIT_MEDIA_LINKS_BACKFILL_PAGE_SQL = `SELECT entity_id, data_json, current_revision_id
+   FROM entities
+  WHERE entity_type = 'media'
+    AND deleted_at IS NULL
+    AND entity_id > ?
+  ORDER BY entity_id ASC
+  LIMIT ?`;
+
+const PORTRAIT_MEDIA_LINKS_CAPABILITY_KEYS = [
+  'portraitMediaLinks',
+  'portraitMediaLinksTable',
+  'portraitMediaLinksMetaSeeded',
+] as const;
 
 export function parsePortraitMediaLinksMetaRow(rawRow: unknown): PortraitMediaLinksMetaRow | null {
-  if (rawRow === null || rawRow === undefined || typeof rawRow !== 'object') {
-    return null;
-  }
-  const rec = rawRow as Record<string, unknown>;
-  const revId = Number(rec['backfilled_revision_id'] ?? 0);
-  const complete = Number(rec['backfill_complete'] ?? 0) === 1;
-  const rawCursor = rec['entity_cursor_id'];
-  const entityCursor = typeof rawCursor === 'string' && rawCursor.length > 0 ? rawCursor : undefined;
-  return {
-    backfilledRevisionId: Number.isFinite(revId) && revId > 0 ? Math.floor(revId) : 0,
-    backfillComplete: complete,
-    ...(entityCursor !== undefined ? { entityCursor } : {}),
-  };
+  return parseIndexMetaRow(rawRow, 'entityId');
 }
 
 /**
@@ -191,23 +188,20 @@ export function buildSyncPortraitMediaLinksStatements(
   db: D1Database,
   ops: readonly AtomicMutationOp[]
 ): D1PreparedStatement[] {
-  const finalMediaOpById = new Map<string, AtomicMutationOp>();
-  for (const op of ops) {
-    if (op.entity_type === 'media') {
-      finalMediaOpById.set(op.entity_id, op);
-    }
-  }
-  if (finalMediaOpById.size === 0) {
+  const finalMediaOps = collectFinalMutationOps(
+    ops,
+    (entityType): entityType is 'media' => entityType === 'media'
+  );
+  if (finalMediaOps.size === 0) {
     return [];
   }
 
   const mediaIdsToDelete: string[] = [];
   const rowsToInsert: PortraitMediaLinkRow[] = [];
-  for (const [mediaEntityId, op] of finalMediaOpById.entries()) {
-    mediaIdsToDelete.push(mediaEntityId);
-    const isSoftDelete = op.soft_delete === true || op.action === 'delete' || op.after_json === null;
-    if (!isSoftDelete && op.after_json !== null) {
-      rowsToInsert.push(...extractPortraitMediaLinkRows(mediaEntityId, op.after_json));
+  for (const op of finalMediaOps.values()) {
+    mediaIdsToDelete.push(op.entity_id);
+    if (!isSoftDeleteMutationOp(op) && op.after_json !== null) {
+      rowsToInsert.push(...extractPortraitMediaLinkRows(op.entity_id, op.after_json));
     }
   }
 
@@ -221,174 +215,27 @@ export function buildSyncPortraitMediaLinksStatements(
   return statements;
 }
 
-function parseJsonObject(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== 'string' || raw.length === 0) {
-    return null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Ignore malformed JSON payloads during backfill.
-  }
-  return null;
-}
-
 /**
  * One-time idempotent, watermark-resumable backfill populating `portrait_media_links` from
  * existing active `media` rows in `entities`. Safe to re-run at any time (`INSERT OR IGNORE`).
  */
-export async function backfillPortraitMediaLinks(
+export function backfillPortraitMediaLinks(
   db: D1Database,
   options?: BackfillPortraitMediaLinksOptions
 ): Promise<BackfillPortraitMediaLinksResult> {
-  const rawBatchSize = options?.batchSize ?? 200;
-  const batchSize = Number.isFinite(rawBatchSize)
-    ? Math.max(1, Math.min(1000, Math.floor(rawBatchSize)))
-    : 200;
-  const rawMaxBatches = options?.maxBatches;
-  const maxBatches =
-    rawMaxBatches === undefined
-      ? Number.POSITIVE_INFINITY
-      : Number.isFinite(rawMaxBatches) && rawMaxBatches >= 1
-        ? Math.floor(rawMaxBatches)
-        : 1;
-  const nowIso = options?.nowIso ?? new Date().toISOString();
-
-  let hasEntityCursorColumn = true;
-  let metaRaw: unknown;
-  try {
-    metaRaw = await prepareD1Statement(db, PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL).first<unknown>();
-  } catch (error) {
-    if (!isMissingEntityCursorColumnError(error)) {
-      throw error;
-    }
-    hasEntityCursorColumn = false;
-    metaRaw = await prepareD1Statement(db, PORTRAIT_MEDIA_LINKS_META_SQL).first<unknown>();
-  }
-  const meta = parsePortraitMediaLinksMetaRow(metaRaw);
-  if (meta?.backfillComplete) {
-    setD1SchemaCapability(db, 'portraitMediaLinks', true);
-    setD1SchemaCapability(db, 'portraitMediaLinksTable', true);
-    setD1SchemaCapability(db, 'portraitMediaLinksMetaSeeded', true);
-    return {
-      complete: true,
-      backfilledRevisionId: meta.backfilledRevisionId,
-      entitiesScanned: 0,
-      linksInserted: 0,
-    };
-  }
-
-  let watermarkRevId = meta?.backfilledRevisionId ?? 0;
-  let cursor = options?.entityCursor ?? meta?.entityCursor ?? '';
-  let entitiesScanned = 0;
-  let linksInserted = 0;
-  let batchesRun = 0;
-
-  while (batchesRun < maxBatches) {
-    const res = await prepareD1Statement(
-      db,
-      `SELECT entity_id, data_json, current_revision_id
-         FROM entities
-        WHERE entity_type = 'media'
-          AND deleted_at IS NULL
-          AND entity_id > ?
-        ORDER BY entity_id ASC
-        LIMIT ?`
-    )
-      .bind(cursor, batchSize)
-      .all<unknown>();
-
-    const rows = res.results;
-    if (rows.length === 0) {
-      break;
-    }
-
-    const extracted: PortraitMediaLinkRow[] = [];
-    for (const rawRow of rows) {
-      if (rawRow === null || typeof rawRow !== 'object') {
-        continue;
-      }
-      const rec = rawRow as Record<string, unknown>;
-      const entityId = rec['entity_id'];
-      const revId = Number(rec['current_revision_id'] ?? 0);
-      if (Number.isFinite(revId) && revId > watermarkRevId) {
-        watermarkRevId = revId;
-      }
-      if (typeof entityId !== 'string') {
-        continue;
-      }
-      cursor = entityId;
-      const obj = parseJsonObject(rec['data_json']);
-      if (obj !== null) {
-        extracted.push(...extractPortraitMediaLinkRows(entityId, obj));
-      }
-    }
-
-    const isFinalBatch = rows.length < batchSize;
-    const statements: D1PreparedStatement[] = [];
-    for (const rowsJson of chunkJsonArray(extracted)) {
-      statements.push(prepareD1Statement(db, INSERT_PORTRAIT_MEDIA_LINKS_BATCH_SQL).bind(rowsJson));
-    }
-    statements.push(
-      hasEntityCursorColumn
-        ? prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL).bind(
-            watermarkRevId,
-            isFinalBatch ? 1 : 0,
-            nowIso,
-            isFinalBatch ? null : cursor
-          )
-        : prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL).bind(
-            watermarkRevId,
-            isFinalBatch ? 1 : 0,
-            nowIso
-          )
-    );
-    await db.batch(statements);
-
-    entitiesScanned += rows.length;
-    linksInserted += extracted.length;
-    batchesRun += 1;
-
-    if (isFinalBatch) {
-      setD1SchemaCapability(db, 'portraitMediaLinks', true);
-      setD1SchemaCapability(db, 'portraitMediaLinksTable', true);
-      setD1SchemaCapability(db, 'portraitMediaLinksMetaSeeded', true);
-      return {
-        complete: true,
-        backfilledRevisionId: watermarkRevId,
-        entitiesScanned,
-        linksInserted,
-      };
-    }
-  }
-
-  if (batchesRun >= maxBatches) {
-    return {
-      complete: false,
-      backfilledRevisionId: watermarkRevId,
-      entitiesScanned,
-      linksInserted,
-      nextEntityCursor: cursor,
-    };
-  }
-
-  if (hasEntityCursorColumn) {
-    await prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL)
-      .bind(watermarkRevId, 1, nowIso, null)
-      .run();
-  } else {
-    await prepareD1Statement(db, UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL).bind(watermarkRevId, 1, nowIso).run();
-  }
-  setD1SchemaCapability(db, 'portraitMediaLinks', true);
-  setD1SchemaCapability(db, 'portraitMediaLinksTable', true);
-  setD1SchemaCapability(db, 'portraitMediaLinksMetaSeeded', true);
-  return {
-    complete: true,
-    backfilledRevisionId: watermarkRevId,
-    entitiesScanned,
-    linksInserted,
-  };
+  return runEntityIndexBackfill({
+    db,
+    options,
+    cursorMode: 'entityId',
+    metaWithCursorSql: PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL,
+    fallbackMetaSql: PORTRAIT_MEDIA_LINKS_META_SQL,
+    missingCursorColumnSubstring: 'entity_cursor_id',
+    pageQuerySql: PORTRAIT_MEDIA_LINKS_BACKFILL_PAGE_SQL,
+    insertBatchSql: INSERT_PORTRAIT_MEDIA_LINKS_BATCH_SQL,
+    upsertMetaWithCursorSql: UPSERT_PORTRAIT_MEDIA_LINKS_META_WITH_CURSOR_SQL,
+    upsertMetaFallbackSql: UPSERT_PORTRAIT_MEDIA_LINKS_META_SQL,
+    capabilityKeys: PORTRAIT_MEDIA_LINKS_CAPABILITY_KEYS,
+    extractRows: (entityId, payload) =>
+      payload !== null ? extractPortraitMediaLinkRows(entityId, payload) : [],
+  });
 }

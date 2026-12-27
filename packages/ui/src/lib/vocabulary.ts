@@ -53,9 +53,13 @@ export const KINLOOM_VOCABULARY = {
     recentChanges: 'Revision History',
     researchQueue: 'Research Queue',
     siteSettings: 'Site Administration',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     signOut: 'Sign Out',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     signingOut: 'Signing out…',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     archiveMenu: 'Archive menu',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     accountOptions: 'Account options',
   },
   onboarding: {
@@ -75,18 +79,25 @@ export const KINLOOM_VOCABULARY = {
     fanViewShort: 'Fan',
     chartCanvasSuffix: 'family tree chart',
     addPerson: '+ Add Person',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     findPersonPlaceholder: 'Find person…',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     findPersonMobilePlaceholder: 'Find person by name or year…',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     findPersonLabel: 'Find person in family tree',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     findPersonButtonAria: 'Find person in tree',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     noMatchingPeoplePrefix: 'No matching people for',
     moreSiblingsTag: 'Other children',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     otherChildrenAria: 'Other children',
     diedYoung: 'Died young',
     diedYoungTooltip: 'Children who died at age 5 or younger',
     marriageLabel: 'Marriage',
     livingBadge: 'Living',
     primaryPlaceLabel: 'Primary place:',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     unrecordedPlace: 'Unrecorded',
     openProfileCta: 'Open Profile →',
     clearFocus: 'Clear focus',
@@ -99,17 +110,24 @@ export const KINLOOM_VOCABULARY = {
     familyStoriesHeading: 'Family Stories',
     photosAndDocumentsHeading: 'Photos & Documents',
     photosAndDocumentsAria: 'Photos and documents',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     readFullBiography: 'Read full biography',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     showLess: 'Show less',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     readStory: 'Read story',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     hideStory: 'Hide story',
     lifeTimelineAria: 'Life timeline',
     emptyEventsPrefix: 'No dated events recorded yet for',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     exportGedcom: 'Export GEDCOM',
     addPronunciation: '+ Add pronunciation',
     editPronunciation: 'Edit',
     alsoRecordedAs: 'Also recorded as:',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     immediateFamilyAria: 'Immediate family connections',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     residencesAria: 'Documented residence spans',
     mediaLightboxAria: 'Photo and document lightbox',
   },
@@ -118,9 +136,13 @@ export const KINLOOM_VOCABULARY = {
     returnToPlaces: 'Return to places',
     placesFilterAll: 'All Places',
     placeProfileCta: 'Place Profile →',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     openMigrationMapCta: 'Open Migration Map →',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     migrationMapCta: 'Migration Map →',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     historicalProfileHeading: 'Historical Profile',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     whoPassedThroughHeading: 'Who Passed Through',
     localHistoryHeading: 'Local History',
     localHistoryEmpty: 'No archived local weather records or newspaper notices for this place and decade.',
@@ -134,28 +156,38 @@ export const KINLOOM_VOCABULARY = {
     unlocatedHeadingSuffix: 'Place Unrecorded',
     unlocatedAria: 'Relatives alive in this year without a documented place',
     emptyStatePrefix: 'No archived people have a documented place in',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     localHistoryHeading: 'Local weather and news',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     milestoneYearsTitle: 'Milestone years',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     widerWorldLabel: 'Wider world',
   },
   map: {
     title: 'Migration Map',
     loading: 'Loading migration map…',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     errorHeading: 'Unable to load migration map',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     filterByPersonAria: 'Trace: filter migration map by person',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     filterByEraAria: 'Stage: filter migration map by migration stage',
     allEras: 'All Stages',
     byPersonMode: 'By person',
     chronologicalMode: 'Chronological',
     historicalBorders: 'Historical borders',
     placeProfileCta: 'Place Profile →',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     playRoute: '▶ Play Route',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     pauseRoute: '❚❚ Pause',
   },
   kinship: {
     heading: 'Kinship Finder',
     lead: 'Trace documented kinship paths, lifespan overlap, and shared places.',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     familyTreeCta: 'Family Tree →',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     migrationMapCta: 'Migration Map →',
     shortestPathHint: 'Documented family line:',
     sharedPlacesHeading: 'SHARED PLACES:',
@@ -184,15 +216,21 @@ export const KINLOOM_VOCABULARY = {
     readerFallbackTitle: 'Source Reader',
     openReaderCta: 'Open Source Reader →',
     readSourceCta: 'Read Source →',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     inspectSourceCta: 'Inspect Source →',
     viewInEvidenceCta: 'View in Evidence & Sources →',
     previewScanCta: 'Preview Record Scan',
     hideScanCta: 'Hide Record Scan',
     viewRecordScanCta: 'View Record Scan ↗',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     copyCitationCta: 'Copy Citation',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     copiedCta: 'Copied',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     textMode: 'Text',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     splitMode: 'Side-by-Side',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     scanMode: 'Original Scan',
   },
   search: {
@@ -208,13 +246,20 @@ export const KINLOOM_VOCABULARY = {
     defaultSourceLabel: 'Source',
   },
   wiki: {
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     backToProfile: '← Back to Profile',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     editPage: 'Edit Page',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     addPhoto: 'Add Photo',
     familyNotes: 'Family Notes',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     history: 'History',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     citedBadge: 'Cited',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     familyMemoryBadge: 'Family memory',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     editConflictBadge: 'Conflict',
     livingPrivacyRuleTitle: 'Living Privacy Rule:',
     uploadDialogTitle: 'Add a Photo or Document',
@@ -222,8 +267,11 @@ export const KINLOOM_VOCABULARY = {
   },
   epistemic: {
     legendTitle: 'How we weigh evidence',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     citedLabel: 'Cited',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     inferredLabel: 'Family memory / Inferred',
+    /** @deprecated Unused internally in Kinloom UI; scheduled for removal in v2.0.0. */
     openQuestionLabel: 'Discrepancy / Open question',
     inspectRegistryCta: 'Inspect full Source Registry →',
   },

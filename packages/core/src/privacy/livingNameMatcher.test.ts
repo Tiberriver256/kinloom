@@ -290,4 +290,133 @@ describe('Unicode year-aware living-name matcher', () => {
     });
     expect(svg).toContain('Supercalifragilistic-');
   });
+
+  it('exempts living-name matches strictly inside deceased full or alt name spans while still flagging standalone occurrences and exact homonyms', () => {
+    const matcher = compileLivingNameMatcher(
+      [
+        {
+          full_name: 'Abraham Caleb Mercer',
+          given_name: 'Abraham Caleb',
+          surname: 'Mercer',
+          birth_edtf: '1988',
+        },
+        {
+          full_name: 'John Mercer',
+          given_name: 'John',
+          surname: 'Mercer',
+          birth_edtf: '1992',
+        },
+        {
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          birth_edtf: '1995',
+        },
+        {
+          full_name: 'John Paul Alder',
+          given_name: 'John Paul',
+          surname: 'Alder',
+          birth_edtf: '1991',
+        },
+        {
+          full_name: 'Paul Alder',
+          given_name: 'Paul',
+          surname: 'Alder',
+          birth_edtf: '1993',
+        },
+        {
+          full_name: 'Åke Öström',
+          given_name: 'Åke',
+          surname: 'Öström',
+          birth_edtf: '1994',
+        },
+      ],
+      [
+        {
+          full_name: 'Daniel Abraham Mercer',
+          given_name: 'Daniel Abraham',
+          surname: 'Mercer',
+          alt_names: ['Dan Abraham Mercer'],
+        },
+        {
+          full_name: 'Matthew John Mercer',
+          given_name: 'Matthew John',
+          surname: 'Mercer',
+        },
+        {
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+        },
+        {
+          full_name: 'John Paul Alder',
+          given_name: 'John Paul',
+          surname: 'Alder',
+        },
+        {
+          full_name: 'Daniel Åke Öström',
+          given_name: 'Daniel Åke',
+          surname: 'Öström',
+        },
+      ],
+      { referenceYear: 2026 }
+    );
+
+    expect(matcher.exactPattern?.source).not.toMatch(/\(\?<[=!]/);
+    for (const rule of matcher.derivedRules) {
+      expect(rule.pattern.source).not.toMatch(/\(\?<[=!]/);
+    }
+    expect(matcher.deceasedSupersetPattern).not.toBeNull();
+    expect(matcher.deceasedSupersetPattern?.source).not.toMatch(/\(\?<[=!]/);
+
+    const deceasedOnlyHits = collectLivingNameHitsWithMatcher(matcher, [
+      {
+        location: 'narrative:deceased_only:body',
+        text: "Daniel Abraham Mercer's homestead passed to Dan Abraham Mercer and Matthew John Mercer beside Daniel Åke Öström.",
+        maxYear: 2020,
+      },
+    ]);
+    expect(deceasedOnlyHits).toEqual([]);
+
+    const mixedHits = collectLivingNameHitsWithMatcher(matcher, [
+      {
+        location: 'narrative:mixed_after:body',
+        text: 'Daniel Abraham Mercer mentored Abraham Mercer, and Matthew John Mercer wrote to John Mercer.',
+        maxYear: 2020,
+      },
+      {
+        location: 'narrative:mixed_before:body',
+        text: 'Abraham Mercer visited Daniel Abraham Mercer,Abraham Mercer later.',
+        maxYear: 2020,
+      },
+    ]);
+    expect(mixedHits).toEqual([
+      { location: 'narrative:mixed_after:body', match: 'John Mercer' },
+      { location: 'narrative:mixed_after:body', match: 'Abraham Mercer' },
+      { location: 'narrative:mixed_before:body', match: 'Abraham Mercer' },
+      { location: 'narrative:mixed_before:body', match: 'Abraham Mercer' },
+    ]);
+
+    const exactHomonymHits = collectLivingNameHitsWithMatcher(matcher, [
+      {
+        location: 'narrative:homonym:body',
+        text: 'Sidney Jones met John Paul Alder in town.',
+        maxYear: 2020,
+      },
+    ]);
+    expect(exactHomonymHits).toEqual([
+      { location: 'narrative:homonym:body', match: 'Sidney Jones' },
+      { location: 'narrative:homonym:body', match: 'John Paul Alder' },
+    ]);
+
+    const repeatedDeceased = Array.from({ length: 60 }, () => 'Daniel Abraham Mercer').join('; ');
+    const uncappedRealHit = collectLivingNameHitsWithMatcher(matcher, [
+      {
+        location: 'narrative:cap_probe:body',
+        text: `${repeatedDeceased}; followed by standalone Abraham Mercer.`,
+        maxYear: 2020,
+      },
+    ]);
+    expect(uncappedRealHit).toEqual([{ location: 'narrative:cap_probe:body', match: 'Abraham Mercer' }]);
+  });
 });

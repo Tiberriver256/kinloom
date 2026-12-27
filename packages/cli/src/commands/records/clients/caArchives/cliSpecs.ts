@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 import { ALL_SOURCES, DEFAULT_SEARCH_TIMEOUT_SEC, MJC_COLLECTIONS, SEARCHABLE_SOURCES } from './domain.js';
 
 export const CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -28,14 +35,13 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SOURCE',
     help: 'Only search this source (repeatable). Default: all four.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
     min: 0,
-    default: 10,
+    max: undefined,
+    metavar: undefined,
     help: 'Results per source.',
-  },
+  }),
   {
     key: 'timeout',
     kind: 'number',
@@ -44,12 +50,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SECONDS',
     help: `Total timeout in seconds for browser-backed sources (default ${DEFAULT_SEARCH_TIMEOUT_SEC}).`,
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON instead of text.',
-  },
+  jsonOptionSpec({ help: 'Emit JSON instead of text.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -75,31 +76,9 @@ export const MJC_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COLLECTION',
     help: 'Filter MJC Digital Collections: all, yearbooks, collegian, pirates-log, or focus (default: all).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based results page (default: 1).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum items to return (1..50, default: 10).',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON instead of text.',
-  },
+  pageOptionSpec({ help: '1-based results page (default: 1).' }),
+  limitOptionSpec({ max: 50, help: 'Maximum items to return (1..50, default: 10).' }),
+  jsonOptionSpec({ help: 'Emit JSON instead of text.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -118,12 +97,7 @@ export const GET_OPTIONS: readonly OptionSpec[] = [
     metavar: 'ID',
     help: 'Exhibits item ID (from search results).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON instead of text.',
-  },
+  jsonOptionSpec({ help: 'Emit JSON instead of text.' }),
   ...CACHE_OPTIONS,
 ];
 

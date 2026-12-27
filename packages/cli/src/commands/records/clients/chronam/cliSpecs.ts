@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 import { DEFAULT_CACHE_TTL_HOURS, DEFAULT_TIMEOUT, DOWNLOAD_TIMEOUT } from './domain.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -74,24 +81,12 @@ const QUERY_OPTIONS: readonly OptionSpec[] = [
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
   ...QUERY_OPTIONS,
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit', '--per-page', '--rows', '-n'],
-    default: 10,
-    min: 1,
-    metavar: 'N',
+    max: undefined,
     help: 'Results per page (c=).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page', '-p'],
-    default: 1,
-    min: 1,
-    metavar: 'N',
-    help: 'Results page (sp=).',
-  },
+  }),
+  pageOptionSpec({ flags: ['--page', '-p'], help: 'Results page (sp=).' }),
   {
     key: 'timeout',
     kind: 'number',
@@ -102,12 +97,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     help: 'Request timeout budget in seconds (loc.gov search takes 20-45 s).',
   },
   ...CACHE_OPTIONS,
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON instead of compact text.',
-  },
+  jsonOptionSpec({ help: 'Emit JSON instead of compact text.' }),
 ];
 
 export const SEARCH_PARSE_SPEC: CommandParseSpec = {
@@ -156,12 +146,7 @@ const PAGE_OPTIONS: readonly OptionSpec[] = [
     help: 'Request timeout budget in seconds.',
   },
   ...CACHE_OPTIONS,
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit the item JSON with boolean cache_hit.',
-  },
+  jsonOptionSpec({ help: 'Emit the item JSON with boolean cache_hit.' }),
 ];
 
 export const PAGE_PARSE_SPEC: CommandParseSpec = {
@@ -259,12 +244,7 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     help: 'Download timeout in seconds.',
   },
   ...CACHE_OPTIONS,
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit structured JSON including boolean cache_hit.',
-  },
+  jsonOptionSpec({ help: 'Emit structured JSON including boolean cache_hit.' }),
 ];
 
 export const DOWNLOAD_PARSE_SPEC: CommandParseSpec = {

@@ -13,6 +13,7 @@ import {
   isSqliteConstraintError,
   isTransientD1Error,
   isTransientSqliteBusyError,
+  parseJsonObject,
   resolveSlugForOp,
   utf8ByteLength,
   withTransientD1Retry,
@@ -456,5 +457,39 @@ describe('d1 sqlHelpers seam', () => {
     const throwingPragmaDb = makeFakeDb({ prepareThrows: new Error('D1 unavailable') });
     expect(await ensureCachedAdditiveColumns(throwingPragmaDb.db, fatalCache, 'sample', specs)).toBe(false);
     expect(fatalCache.has(throwingPragmaDb.db)).toBe(false);
+  });
+
+  it('parses JSON object strings safely and rejects non-strings, arrays, primitives, and malformed JSON', () => {
+    expect(parseJsonObject('{"id":"med_1","kind":"portrait"}')).toEqual({
+      id: 'med_1',
+      kind: 'portrait',
+    });
+    expect(parseJsonObject('{}')).toEqual({});
+    expect(parseJsonObject('')).toBeNull();
+    expect(parseJsonObject(null)).toBeNull();
+    expect(parseJsonObject(undefined)).toBeNull();
+    expect(parseJsonObject(42)).toBeNull();
+    expect(parseJsonObject({ id: 'already-object' })).toBeNull();
+    expect(parseJsonObject('[1,2,3]')).toBeNull();
+    expect(parseJsonObject('"just-a-string"')).toBeNull();
+    expect(parseJsonObject('123')).toBeNull();
+    expect(parseJsonObject('null')).toBeNull();
+    expect(parseJsonObject('{not valid json')).toBeNull();
+  });
+
+  it('filters missing-column errors by optional columnSubstring case-insensitively across Error.cause chains', () => {
+    const cursorIdErr = new Error('D1_ERROR', {
+      cause: new Error('SQLITE_ERROR: table portrait_media_links_meta has no column named ENTITY_CURSOR_ID'),
+    });
+    expect(isMissingColumnError(cursorIdErr, 'entity_cursor_id')).toBe(true);
+    expect(isMissingColumnError(cursorIdErr, 'entity_cursor')).toBe(true);
+    expect(isMissingColumnError(cursorIdErr, 'other_column')).toBe(false);
+
+    const noSuchColErr = new Error('SQLITE_ERROR: no such column: entity_cursor_type');
+    expect(isMissingColumnError(noSuchColErr, 'entity_cursor')).toBe(true);
+    expect(isMissingColumnError(noSuchColErr, 'entity_cursor_id')).toBe(false);
+
+    const unrelatedErr = new Error('SQLITE_BUSY: entity_cursor_id');
+    expect(isMissingColumnError(unrelatedErr, 'entity_cursor_id')).toBe(false);
   });
 });

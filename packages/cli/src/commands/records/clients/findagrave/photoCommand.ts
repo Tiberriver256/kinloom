@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { atomicWriteFileSync, withAdvisoryLock } from '../../runtime/cache.js';
 import { atomicCopyFileSync, isPlainRecord, resolveSafeChildPath } from '../../runtime/primitives.js';
 import {
@@ -37,10 +42,11 @@ export async function runPhoto(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PHOTO_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPhotoHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, PHOTO_PARSE_SPEC, renderPhotoHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawOut = getStringOption(parsed, 'out') ?? '.';
   if (rawOut.includes('\0')) {

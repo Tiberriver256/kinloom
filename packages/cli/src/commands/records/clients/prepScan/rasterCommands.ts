@@ -7,7 +7,7 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { sha256Hex } from '../../runtime/cache.js';
 import { encodeCompactJpeg, orientedDimensions, type SavedImageInfo } from '../../runtime/image.js';
@@ -61,10 +61,16 @@ export async function cmdPreview(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), PREVIEW_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('preview')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    PREVIEW_PARSE_SPEC,
+    () => renderSubcommandHelp('preview'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const outDir = resolveUserPathFromContext(getStringOption(parsed, 'outDir') ?? '', ctx);
   const maxWidth = getNumberOption(parsed, 'maxWidth') ?? 1400;
@@ -132,10 +138,11 @@ export async function cmdCrop(
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
   const expanded = expandMultiBoxArgs(normalizePrepScanArgv(argv), new Set(['--redact', '--redact-orig']));
-  const parsed = parseCommandArgs(expanded, CROP_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCropHelp()) };
+  const argResult = parseCommandArgsOrHelp(expanded, CROP_PARSE_SPEC, renderCropHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const src = resolveUserPathFromContext(parsed.positionals[0] ?? '', ctx);
   const outPath = resolveOutputAlias('crop', parsed.positionals[1], getStringOption(parsed, 'outOpt'), ctx);
@@ -216,10 +223,16 @@ export async function cmdRotate(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), ROTATE_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('rotate')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    ROTATE_PARSE_SPEC,
+    () => renderSubcommandHelp('rotate'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const src = resolveUserPathFromContext(parsed.positionals[0] ?? '', ctx);
   const outPath = resolveOutputAlias('rotate', parsed.positionals[1], getStringOption(parsed, 'outOpt'), ctx);
@@ -269,10 +282,16 @@ export async function cmdGrid(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), GRID_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('grid')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    GRID_PARSE_SPEC,
+    () => renderSubcommandHelp('grid'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const src = resolveUserPathFromContext(parsed.positionals[0] ?? '', ctx);
   const outPath = resolveOutputAlias('grid', parsed.positionals[1], getStringOption(parsed, 'outOpt'), ctx);
@@ -316,10 +335,16 @@ export async function cmdInfo(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), INFO_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('info')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    INFO_PARSE_SPEC,
+    () => renderSubcommandHelp('info'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const asJson = getBooleanOption(parsed, 'json');
   interface InfoFileRecord {
@@ -382,10 +407,16 @@ export async function cmdJoin(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), JOIN_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('join')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    JOIN_PARSE_SPEC,
+    () => renderSubcommandHelp('join'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   if (parsed.positionals.length < 2) {
     throw new CliValidationError('join requires at least 2 images. Pass two or more paths and --out <file>.');

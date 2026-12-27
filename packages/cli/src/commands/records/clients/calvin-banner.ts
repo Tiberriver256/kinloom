@@ -5,8 +5,10 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { assertSafeUrl, DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -85,17 +87,8 @@ const INDEX_OPTIONS: readonly OptionSpec[] = [
     metavar: 'PREFIX',
     help: 'Filter PDFs overlapping a surname letter or prefix (e.g. H or Sch).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 200,
-    default: 50,
-    metavar: 'N',
-    help: 'Maximum PDF entries to return (1..200, default: 50).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 200, default: 50, help: 'Maximum PDF entries to return (1..200, default: 50).' }),
+  jsonOptionSpec(),
 ];
 
 const MATCH_PDFS_OPTIONS: readonly OptionSpec[] = [
@@ -127,17 +120,8 @@ const MATCH_PDFS_OPTIONS: readonly OptionSpec[] = [
     flags: ['--urls-only'],
     help: 'Print one matched PDF URL per line (ready to pipe into kinloom records pdf-grep).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 200,
-    default: 50,
-    metavar: 'N',
-    help: 'Maximum matched PDFs to return (1..200, default: 50).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 200, default: 50, help: 'Maximum matched PDFs to return (1..200, default: 50).' }),
+  jsonOptionSpec(),
 ];
 
 const INDEX_SPEC: CommandParseSpec = { options: INDEX_OPTIONS, allowPositionals: false };
@@ -439,21 +423,21 @@ async function runBannerIndex(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, INDEX_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom calvin-banner index [--year YYYY] [--from YYYY] [--to YYYY] [--surname NAME] [--letter PREFIX] [--limit N] [--json]',
-          summary: 'List and filter Calvin Heritage Hall "The Banner" indexed PDFs.',
-          options: INDEX_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    INDEX_SPEC,
+    {
+      usage:
+        'kinloom calvin-banner index [--year YYYY] [--from YYYY] [--to YYYY] [--surname NAME] [--letter PREFIX] [--limit N] [--json]',
+      summary: 'List and filter Calvin Heritage Hall "The Banner" indexed PDFs.',
+      options: INDEX_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const { fromYear, toYear } = resolveYearWindow({
     year: getStringOption(parsed, 'year'),
@@ -503,22 +487,22 @@ async function runBannerMatchPdfs(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MATCH_PDFS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom calvin-banner match-pdfs --surname <NAME> --year <YYYY> [--from YYYY] [--to YYYY] [--all-years] [--urls-only] [--json]',
-          summary:
-            'Deterministically select exact Banner index PDF URLs covering a surname and year for kinloom records pdf-grep.',
-          options: MATCH_PDFS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    MATCH_PDFS_SPEC,
+    {
+      usage:
+        'kinloom calvin-banner match-pdfs --surname <NAME> --year <YYYY> [--from YYYY] [--to YYYY] [--all-years] [--urls-only] [--json]',
+      summary:
+        'Deterministically select exact Banner index PDF URLs covering a surname and year for kinloom records pdf-grep.',
+      options: MATCH_PDFS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const rawSurname = getStringOption(parsed, 'surname') ?? parsed.positionals[0];
   const surname = validateSurnameInput(rawSurname, '--surname');

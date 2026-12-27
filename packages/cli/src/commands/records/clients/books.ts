@@ -5,8 +5,10 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { httpRequest } from '../runtime/http.js';
@@ -84,17 +86,8 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'YYYY',
     help: 'Filter by publication year (YYYY or YYYY-YYYY).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum number of books to return (1..100, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ help: 'Maximum number of books to return (1..100, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const SEARCH_SPEC: CommandParseSpec = {
@@ -103,17 +96,8 @@ const SEARCH_SPEC: CommandParseSpec = {
 };
 
 const SEARCH_INSIDE_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 100,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum matching snippets to return (1..100, default: 20).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ default: 20, help: 'Maximum matching snippets to return (1..100, default: 20).' }),
+  jsonOptionSpec(),
 ];
 
 const SEARCH_INSIDE_SPEC: CommandParseSpec = {
@@ -123,9 +107,7 @@ const SEARCH_INSIDE_SPEC: CommandParseSpec = {
   positionalLabel: '<ia-identifier> <query>',
 };
 
-const PAGE_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
-];
+const PAGE_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec()];
 
 const PAGE_SPEC: CommandParseSpec = {
   options: PAGE_OPTIONS,
@@ -356,20 +338,20 @@ async function runBooksSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom books search <query> [--creator NAME] [--year YYYY] [--limit N] [--json]',
-          summary: 'Search Internet Archive digitized books (mediatype:texts).',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage: 'kinloom books search <query> [--creator NAME] [--year YYYY] [--limit N] [--json]',
+      summary: 'Search Internet Archive digitized books (mediatype:texts).',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const rawQuery = parsed.positionals.join(' ').trim();
   const creator = getStringOption(parsed, 'creator');
   const year = getStringOption(parsed, 'year');
@@ -409,20 +391,20 @@ async function runBooksSearchInside(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_INSIDE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom books search-inside <ia-identifier> <query> [--limit N] [--json]',
-          summary: 'Resolve book host/dir via IA metadata and search OCR text via fulltext/inside.php.',
-          options: SEARCH_INSIDE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_INSIDE_SPEC,
+    {
+      usage: 'kinloom books search-inside <ia-identifier> <query> [--limit N] [--json]',
+      summary: 'Resolve book host/dir via IA metadata and search OCR text via fulltext/inside.php.',
+      options: SEARCH_INSIDE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const identifier = validateIdentifier(parsed.positionals[0] ?? '');
   const query = parsed.positionals.slice(1).join(' ').trim();
   if (!query) {
@@ -482,20 +464,20 @@ async function runBooksPage(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PAGE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom books page <ia-identifier> <leaf-number> [--json]',
-          summary: 'Fetch clean OCR text and page image URL for a specific Internet Archive book leaf.',
-          options: PAGE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    PAGE_SPEC,
+    {
+      usage: 'kinloom books page <ia-identifier> <leaf-number> [--json]',
+      summary: 'Fetch clean OCR text and page image URL for a specific Internet Archive book leaf.',
+      options: PAGE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const identifier = validateIdentifier(parsed.positionals[0] ?? '');
   const leaf = parseLeafInt(parsed.positionals[1] ?? '');
   if (leaf < 0) {
