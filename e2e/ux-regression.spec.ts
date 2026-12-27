@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 import { waitForLayoutSettled } from './helpers/deterministicWait.js';
+import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 import { type LiveWikiTestHarness, startLiveWikiTestServer } from './helpers/wikiTestServer.js';
 
 const VIEWPORTS = [
@@ -23,8 +24,7 @@ async function maybeScreenshot(page: Page, filename: string): Promise<void> {
 }
 
 async function blockExternalMapTiles(page: Page): Promise<void> {
-  await page.route('https://www.openhistoricalmap.org/**', (route) => route.abort());
-  await page.route('https://vtiles.openhistoricalmap.org/**', (route) => route.abort());
+  await stubExternalMapTiles(page, 'abort');
 }
 
 test.describe('Wave 50B UX regression suite', () => {

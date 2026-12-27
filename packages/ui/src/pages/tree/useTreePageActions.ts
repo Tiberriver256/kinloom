@@ -44,6 +44,7 @@ export function useTreePageActions({
     activeAnchorPerson,
     branchFilter,
     commitTreeSearchParams,
+    hasPendingSearchCommits,
     defaultBranchId,
     diagramLayout,
     expandedUnionIds,
@@ -65,23 +66,20 @@ export function useTreePageActions({
   const [drawerFocusRequestSeq, setDrawerFocusRequestSeq] = useState<number>(0);
 
   const appliedFocusSlugRef = useRef<string | null>(null);
-  const pendingUrlFocusClearRef = useRef<boolean>(false);
   const pendingFocusPersonIdRef = useRef<string | null>(null);
   const pendingAnimateRef = useRef<boolean>(false);
   const prevAnchorIdRef = useRef<string | null>(null);
   const lastFitKeyRef = useRef<string | null>(null);
   const lastFocusedNodeRef = useRef<Element | null>(null);
-  const searchParamsRef = useRef<URLSearchParams>(searchParams);
   const surfaceRef = useRef(surface);
   const expandedUnionIdsRef = useRef<ReadonlySet<string>>(expandedUnionIds);
   const onboardingRef = useRef<OnboardingContextValue | null>(onboarding);
 
   useLayoutEffect(() => {
-    searchParamsRef.current = searchParams;
     surfaceRef.current = surface;
     expandedUnionIdsRef.current = expandedUnionIds;
     onboardingRef.current = onboarding;
-  }, [searchParams, surface, expandedUnionIds, onboarding]);
+  }, [surface, expandedUnionIds, onboarding]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('tree-viewport-lock', surface === 'diagram');
@@ -92,7 +90,6 @@ export function useTreePageActions({
 
   const handleClearFocus = useCallback((): void => {
     appliedFocusSlugRef.current = null;
-    pendingUrlFocusClearRef.current = Boolean(searchParamsRef.current.get('focus')?.trim());
     setSelectedPersonId(null);
     commitTreeSearchParams({ focusSlug: null });
     setDrawerFocusRequestSeq(0);
@@ -138,12 +135,10 @@ export function useTreePageActions({
       }
       setSelectedPersonId(person.id);
       if (isUrlSerializableFocusPerson(person)) {
-        pendingUrlFocusClearRef.current = false;
         appliedFocusSlugRef.current = person.slug;
         commitTreeSearchParams({ focusSlug: person.slug });
       } else {
         appliedFocusSlugRef.current = null;
-        pendingUrlFocusClearRef.current = Boolean(searchParamsRef.current.get('focus')?.trim());
         commitTreeSearchParams({ focusSlug: null });
       }
       if (fromKeyboard) {
@@ -160,11 +155,9 @@ export function useTreePageActions({
   const handleFocusAndCenterPerson = useCallback(
     (person: Person): void => {
       if (isUrlSerializableFocusPerson(person)) {
-        pendingUrlFocusClearRef.current = false;
         appliedFocusSlugRef.current = person.slug;
       } else {
         appliedFocusSlugRef.current = null;
-        pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       }
       applyTreeFocusPlan({
         person,
@@ -185,7 +178,6 @@ export function useTreePageActions({
       setLiveAnnouncement(`Focused ${person.full_name} and centered them in the tree.`);
     },
     [
-      searchParams,
       model,
       branchFilter,
       defaultBranchId,
@@ -269,7 +261,6 @@ export function useTreePageActions({
         }
       }
       appliedFocusSlugRef.current = null;
-      pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       setBranchFilter(nextBranch);
       setSelectedPersonId(null);
       setDrawerFocusRequestSeq(0);
@@ -283,7 +274,6 @@ export function useTreePageActions({
     },
     [
       bundle,
-      searchParams,
       activeAnchorPerson,
       defaultBranchId,
       fullPeopleById,
@@ -311,7 +301,7 @@ export function useTreePageActions({
       expandedUnionIds,
       diagramLayout,
       appliedFocusSlugRef,
-      pendingUrlFocusClearRef,
+      hasPendingSearchCommits,
       pendingFocusPersonIdRef,
       pendingAnimateRef,
       prevAnchorIdRef,
@@ -344,6 +334,7 @@ export function useTreePageActions({
     focusRequestSeq,
     viewport.centerDiagramOnPerson,
     handleFocusAndCenterPerson,
+    hasPendingSearchCommits,
     viewport.applyInitialViewport,
   ]);
 
@@ -353,20 +344,11 @@ export function useTreePageActions({
     }
     return attachTreeBackgroundClickListener(containerRef.current, didDragMoveRef, () => {
       appliedFocusSlugRef.current = null;
-      pendingUrlFocusClearRef.current = Boolean(searchParams.get('focus')?.trim());
       setSelectedPersonId(null);
       commitTreeSearchParams({ focusSlug: null });
       setDrawerFocusRequestSeq(0);
     });
-  }, [
-    isReady,
-    searchParams,
-    surface,
-    setSelectedPersonId,
-    commitTreeSearchParams,
-    containerRef,
-    didDragMoveRef,
-  ]);
+  }, [isReady, surface, setSelectedPersonId, commitTreeSearchParams, containerRef, didDragMoveRef]);
 
   return {
     liveAnnouncement,

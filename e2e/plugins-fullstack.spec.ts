@@ -20,6 +20,7 @@ import {
   type MiniflarePluginHarness,
   startMiniflarePluginHarness,
 } from './helpers/miniflarePluginHarness.js';
+import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -785,20 +786,7 @@ test.describe('Full-stack Miniflare D1+R2 all-plugins E2E (ARCHIVE_MODE=public)'
     browser,
   }) => {
     const stubMapRequests = async (targetPage: import('@playwright/test').Page): Promise<void> => {
-      await targetPage.route('https://www.openhistoricalmap.org/map-styles/**', (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            version: 8,
-            sources: {},
-            layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#ece4d2' } }],
-          }),
-        })
-      );
-      await targetPage.route('https://vtiles.openhistoricalmap.org/**', (route) =>
-        route.fulfill({ status: 204, body: '' })
-      );
+      await stubExternalMapTiles(targetPage);
     };
 
     const verifyNavbarFlow = async (targetPage: import('@playwright/test').Page): Promise<void> => {

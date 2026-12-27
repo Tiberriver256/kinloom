@@ -42,7 +42,7 @@ interface OverflowAuditResult {
 
 async function blockExternalMapTiles(page: Page): Promise<void> {
   await page.route(
-    /^https?:\/\/(?:[^/]*openstreetmap\.org|[^/]*cartocdn\.com|[^/]*tile\.|fonts\.googleapis\.com|fonts\.gstatic\.com)/i,
+    /^https?:\/\/(?:[^/]*openstreetmap\.org|[^/]*openfreemap\.org|[^/]*openhistoricalmap\.org|[^/]*cartocdn\.com|[^/]*tiles?\.|fonts\.googleapis\.com|fonts\.gstatic\.com)/i,
     (route) => route.abort()
   );
 }

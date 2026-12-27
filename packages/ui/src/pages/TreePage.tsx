@@ -1,7 +1,7 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { Suspense, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { lazyImport } from '../components/lazyImport.js';
@@ -301,9 +301,19 @@ function TreeMainContent({
 export const TreePage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, placesById, capabilities, loading } = useArchiveData();
   const onboarding = useOptionalOnboarding();
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const state = useTreeDerivedModel({ bundle, siteConfig, placesById, searchParams, setSearchParams });
+  const state = useTreeDerivedModel({
+    bundle,
+    siteConfig,
+    placesById,
+    searchParams,
+    setSearchParams,
+    locationKey: location.key,
+    navigationType,
+  });
 
   const [createPersonOpen, setCreatePersonOpen] = useState<boolean>(false);
   const [wallPrintOpen, setWallPrintOpen] = useState<boolean>(false);

@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 
 const CORE_ROUTES: ReadonlyArray<{
   readonly path: string;
@@ -83,20 +84,7 @@ const CORE_ROUTES: ReadonlyArray<{
 ];
 
 async function stubMapTiles(page: Page): Promise<void> {
-  await page.route('https://www.openhistoricalmap.org/map-styles/**', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        version: 8,
-        sources: {},
-        layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#ece4d2' } }],
-      }),
-    })
-  );
-  await page.route('https://vtiles.openhistoricalmap.org/**', (route) =>
-    route.fulfill({ status: 204, body: '' })
-  );
+  await stubExternalMapTiles(page);
 }
 
 async function assertZeroLabelInNameViolations(page: Page, contextLabel: string): Promise<void> {

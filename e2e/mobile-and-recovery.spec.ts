@@ -1,5 +1,6 @@
 import type { Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 
 const MOBILE_ROUTES = [
   '/',
@@ -16,8 +17,7 @@ const MOBILE_ROUTES = [
 test('mobile viewports (390px and 360px) render every route without horizontal overflow', async ({
   page,
 }) => {
-  await page.route('https://www.openhistoricalmap.org/**', (route) => route.abort());
-  await page.route('https://vtiles.openhistoricalmap.org/**', (route) => route.abort());
+  await stubExternalMapTiles(page, 'abort');
 
   for (const width of [390, 360]) {
     await page.setViewportSize({ width, height: 844 });

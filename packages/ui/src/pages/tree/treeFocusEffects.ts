@@ -132,7 +132,7 @@ export interface ReconcileTreeViewportParams {
   readonly expandedUnionIds: ReadonlySet<string>;
   readonly diagramLayout: ArchivalDiagramLayout;
   readonly appliedFocusSlugRef: React.RefObject<string | null>;
-  readonly pendingUrlFocusClearRef: React.RefObject<boolean>;
+  readonly hasPendingSearchCommits: () => boolean;
   readonly pendingFocusPersonIdRef: React.RefObject<string | null>;
   readonly pendingAnimateRef: React.RefObject<boolean>;
   readonly prevAnchorIdRef: React.RefObject<string | null>;
@@ -169,25 +169,22 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
     }
   }
 
-  const focusSlug = p.searchParams.get('focus')?.trim() || null;
-  if (p.pendingUrlFocusClearRef.current) {
+  if (!p.hasPendingSearchCommits()) {
+    const focusSlug = p.searchParams.get('focus')?.trim() || null;
     if (!focusSlug) {
-      p.pendingUrlFocusClearRef.current = false;
-      p.appliedFocusSlugRef.current = null;
-    }
-  } else if (!focusSlug) {
-    if (p.appliedFocusSlugRef.current !== null) {
-      p.appliedFocusSlugRef.current = null;
-      p.setSelectedPersonId(null);
-    }
-  } else if (p.appliedFocusSlugRef.current !== focusSlug) {
-    const targetPerson = p.bundle.people.find(
-      (person) => person.slug === focusSlug && !isRedactedLivingPlaceholder(person)
-    );
-    if (targetPerson) {
-      p.appliedFocusSlugRef.current = focusSlug;
-      p.handleFocusAndCenterPerson(targetPerson);
-      return;
+      if (p.appliedFocusSlugRef.current !== null) {
+        p.appliedFocusSlugRef.current = null;
+        p.setSelectedPersonId(null);
+      }
+    } else if (p.appliedFocusSlugRef.current !== focusSlug) {
+      const targetPerson = p.bundle.people.find(
+        (person) => person.slug === focusSlug && !isRedactedLivingPlaceholder(person)
+      );
+      if (targetPerson) {
+        p.appliedFocusSlugRef.current = focusSlug;
+        p.handleFocusAndCenterPerson(targetPerson);
+        return;
+      }
     }
   }
 

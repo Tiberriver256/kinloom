@@ -1,7 +1,7 @@
 import type { ArchiveBundle, Person, Place } from '@kinloom/core';
 import { buildPersonThumbMap, resolveDefaultBranchId } from '@kinloom/core';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { SetURLSearchParams } from 'react-router-dom';
+import type { NavigationType, SetURLSearchParams } from 'react-router-dom';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import type { TreeLineageMode, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import {
@@ -25,6 +25,8 @@ export interface UseTreeDerivedModelParams {
   readonly placesById: ReadonlyMap<string, Place>;
   readonly searchParams: URLSearchParams;
   readonly setSearchParams: SetURLSearchParams;
+  readonly locationKey?: string | undefined;
+  readonly navigationType?: NavigationType | undefined;
 }
 
 export function useTreeDerivedModel({
@@ -33,6 +35,8 @@ export function useTreeDerivedModel({
   placesById,
   searchParams,
   setSearchParams,
+  locationKey = '',
+  navigationType,
 }: UseTreeDerivedModelParams) {
   const personThumbMap = useMemo(
     () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
@@ -48,21 +52,46 @@ export function useTreeDerivedModel({
   const branchFilter: string = initialPrefs.branchFilter;
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [expandedUnionIds, setExpandedUnionIds] = useState<ReadonlySet<string>>(() => new Set<string>());
-  const searchParamsRef = useRef<URLSearchParams>(searchParams);
+  const latestSearchParamsRef = useRef<URLSearchParams>(searchParams);
   const setSearchParamsRef = useRef<SetURLSearchParams>(setSearchParams);
+  const pendingSearchCommitsRef = useRef<string[]>([]);
 
   useLayoutEffect(() => {
-    searchParamsRef.current = searchParams;
     setSearchParamsRef.current = setSearchParams;
-  }, [searchParams, setSearchParams]);
+  }, [setSearchParams]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: locationKey ensures A -> B -> A coalesced pushes still drain pendingSearchCommitsRef
+  useLayoutEffect(() => {
+    const pending = pendingSearchCommitsRef.current;
+    if (navigationType === 'POP' || pending.length === 0) {
+      pending.length = 0;
+      latestSearchParamsRef.current = searchParams;
+      return;
+    }
+    const matchedIndex = pending.lastIndexOf(searchParams.toString());
+    if (matchedIndex !== -1) {
+      pending.splice(0, matchedIndex + 1);
+      if (pending.length === 0) {
+        latestSearchParamsRef.current = searchParams;
+      }
+      return;
+    }
+    pending.length = 0;
+    latestSearchParamsRef.current = searchParams;
+  }, [searchParams, locationKey, navigationType]);
 
   const commitTreeSearchParams = useCallback((patch: TreeSearchParamsPatch): void => {
-    const currentParams = searchParamsRef.current;
+    const currentParams = latestSearchParamsRef.current;
     const nextParams = buildNextTreeSearchParams(currentParams, patch);
-    if (nextParams.toString() !== currentParams.toString()) {
+    const nextSerialized = nextParams.toString();
+    if (nextSerialized !== currentParams.toString()) {
+      latestSearchParamsRef.current = nextParams;
+      pendingSearchCommitsRef.current.push(nextSerialized);
       setSearchParamsRef.current(nextParams);
     }
   }, []);
+
+  const hasPendingSearchCommits = useCallback((): boolean => pendingSearchCommitsRef.current.length > 0, []);
 
   const setSurface = useCallback(
     (nextSurface: TreeViewSurface): void => {
@@ -194,6 +223,7 @@ export function useTreeDerivedModel({
     expandedUnionIds,
     setExpandedUnionIds,
     commitTreeSearchParams,
+    hasPendingSearchCommits,
     fullPeopleById,
     activeAnchorPerson,
     fanFocalPerson,

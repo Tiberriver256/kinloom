@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 
 function mentionsOpenHistoricalMapUrl(text: string): boolean {
   const matches = text.match(/https?:\/\/[^\s"'<>)]+/gi) ?? [];
@@ -55,20 +56,7 @@ test('index route renders white-labeled header, footer credit, demo lineage, and
 
 test('all 9 archival routes render cleanly with zero console or page errors', async ({ page }) => {
   const errors = attachErrorCollector(page);
-  await page.route('https://www.openhistoricalmap.org/map-styles/**', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        version: 8,
-        sources: {},
-        layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#ece4d2' } }],
-      }),
-    })
-  );
-  await page.route('https://vtiles.openhistoricalmap.org/**', (route) =>
-    route.fulfill({ status: 204, body: '' })
-  );
+  await stubExternalMapTiles(page);
 
   const checks: { url: string; assertVisible: () => Promise<void> }[] = [
     {

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 
 test('map route filters by migration era, steps through journey stops, and handles offline tiles gracefully', async ({
   page,
@@ -6,9 +7,8 @@ test('map route filters by migration era, steps through journey stops, and handl
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
-  // Block external OpenHistoricalMap requests so headless runs verify offline paper fallback cleanly
-  await page.route('https://www.openhistoricalmap.org/**', (route) => route.abort());
-  await page.route('https://vtiles.openhistoricalmap.org/**', (route) => route.abort());
+  // Block external basemap tile/font requests so headless runs verify offline paper fallback cleanly
+  await stubExternalMapTiles(page, 'abort');
 
   await page.goto('/map');
   await expect(page.getByLabel('Trace:')).toContainText(/All People \(\d+\)/);
@@ -49,21 +49,7 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
     }
   });
 
-  await page.route('https://www.openhistoricalmap.org/**', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        version: 8,
-        name: 'offline-test-paper',
-        sources: {},
-        layers: [{ id: 'paper', type: 'background', paint: { 'background-color': '#F5EFE2' } }],
-      }),
-    })
-  );
-  await page.route('https://vtiles.openhistoricalmap.org/**', (route) =>
-    route.fulfill({ status: 204, body: '' })
-  );
+  await stubExternalMapTiles(page);
 
   for (const vp of [
     { width: 1440, height: 900 },

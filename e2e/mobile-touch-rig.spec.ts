@@ -18,6 +18,7 @@ import {
   tapPointRaw,
   tapVisibleCenterRaw,
 } from './helpers/mobileTouchRig.js';
+import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 import { type LiveWikiTestHarness, startLiveWikiTestServer } from './helpers/wikiTestServer.js';
 
 const SCREENSHOTS_DIR = process.env['KINLOOM_MOBILE_RIG_SCREENSHOTS_DIR']?.trim() || '';
@@ -81,12 +82,7 @@ async function signInMobileContext(
 }
 
 async function blockExternalMapTiles(page: Page): Promise<void> {
-  await page.route('https://www.openhistoricalmap.org/**', (route) =>
-    route.fulfill({ status: 204, body: '' })
-  );
-  await page.route('https://vtiles.openhistoricalmap.org/**', (route) =>
-    route.fulfill({ status: 204, body: '' })
-  );
+  await stubExternalMapTiles(page);
 }
 
 test('Invariant 1: Mobile OS selection safe-zone clearance for TextSelectionPopover (390x844 dark & 412x915 light)', async ({
