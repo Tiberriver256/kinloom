@@ -1,8 +1,10 @@
 import type { KinshipEdge, RawEvent, RawPerson } from '@kinloom/core';
 import { applyKinshipRemovals } from '../shared/integrateEngine/kinship.js';
 import type { RemoveKinshipEntry } from '../shared/integrateEngine/types.js';
-import { analyzeTreeHygiene, diffTreeHygieneWarnings, type TreeHygieneWarning } from '../tree-hygiene.js';
+import { analyzeTreeHygiene } from '../treeHygiene/checks.js';
 import { isMarriageEvent } from '../treeHygiene/classifiers.js';
+import { diffTreeHygieneWarnings } from '../treeHygiene/diff.js';
+import type { TreeHygieneWarning } from '../treeHygiene/types.js';
 import { asString, isPlainRecord, type LooseRecord, stringListField } from './types.js';
 
 function isKinshipRelation(value: string): value is KinshipEdge['relation'] {

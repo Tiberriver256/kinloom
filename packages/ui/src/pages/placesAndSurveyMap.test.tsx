@@ -1447,4 +1447,89 @@ describe('PlacePage inline utility Share, docked scope bar, compact pronunciatio
     expect(wikiBar).not.toBeNull();
     expect(wikiBar?.querySelector('[data-testid="share-page-btn"]')).not.toBeNull();
   });
+
+  it('stacks mobile .place-header-top into breadcrumb, lead, and left-aligned utility actions matching DOM order', () => {
+    const placePageCss = readFileSync(resolve(UI_SRC, 'pages/PlacePage.module.css'), 'utf8');
+    const mobileIdx = placePageCss.lastIndexOf('@media (max-width: 768px)');
+    expect(mobileIdx).toBeGreaterThan(-1);
+    const mobileCss = placePageCss.slice(mobileIdx);
+
+    const readRule = (source: string, selector: string): string => {
+      const start = source.indexOf(selector);
+      expect(start).toBeGreaterThan(-1);
+      const open = source.indexOf('{', start);
+      const close = source.indexOf('}', open);
+      expect(open).toBeGreaterThan(start);
+      expect(close).toBeGreaterThan(open);
+      return source.slice(open + 1, close);
+    };
+
+    const headerTopRule = readRule(mobileCss, '.place-header-top {');
+    expect(headerTopRule).toContain('grid-template-columns: minmax(0, 1fr);');
+    expect(headerTopRule).toMatch(/"breadcrumb"\s+"lead"\s+"actions"/);
+    expect(headerTopRule).toContain('align-items: start;');
+    expect(headerTopRule).toContain('gap: 4px 0;');
+
+    const utilityActionsRule = readRule(mobileCss, '.place-header-top .place-utility-actions {');
+    expect(utilityActionsRule).toContain('justify-self: stretch;');
+    expect(utilityActionsRule).toContain('justify-content: flex-start;');
+    expect(utilityActionsRule).toContain('flex-wrap: wrap;');
+    expect(utilityActionsRule).toContain('gap: 4px 12px;');
+
+    const utilityControlsRule = readRule(mobileCss, '.place-header-top .place-utility-actions a,');
+    expect(utilityControlsRule).toContain('min-height: var(--control-height-touch);');
+
+    // Verify rendered DOM order matches the stacked mobile visual order: breadcrumb -> lead -> actions
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Synthetic Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_TEST' },
+    });
+    const { bundle } = compileArchive({
+      siteConfig,
+      mode: 'public',
+      places: [
+        makePlace({
+          id: 'pl_longford',
+          slug: 'county-longford-ireland',
+          name: 'County Longford',
+          full_name: 'County Longford, Ireland',
+          lat: 53.7275,
+          lng: -7.7931,
+        }),
+      ],
+      sources: [],
+      people: [],
+      events: [],
+      kinship: [],
+    });
+
+    const pageEl = mountEl(
+      <MemoryRouter initialEntries={['/place/county-longford-ireland']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <Routes>
+            <Route path="/place/:slug" element={<PlacePage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const headerTop = pageEl.querySelector('[class*="place-header-top"]');
+    const breadcrumb = headerTop?.querySelector('nav[class*="place-breadcrumb"]');
+    const lead = headerTop?.querySelector('[class*="place-header-lead"]');
+    const utilityActions = headerTop?.querySelector('[class*="place-utility-actions"]');
+    expect(breadcrumb).not.toBeNull();
+    expect(lead).not.toBeNull();
+    expect(utilityActions).not.toBeNull();
+    expect(
+      Boolean(
+        breadcrumb && lead && breadcrumb.compareDocumentPosition(lead) & Node.DOCUMENT_POSITION_FOLLOWING
+      )
+    ).toBe(true);
+    expect(
+      Boolean(
+        lead &&
+          utilityActions &&
+          lead.compareDocumentPosition(utilityActions) & Node.DOCUMENT_POSITION_FOLLOWING
+      )
+    ).toBe(true);
+  });
 });

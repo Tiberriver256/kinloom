@@ -12,6 +12,7 @@ import {
   formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
+import { mapWithConcurrency } from '../../lib/concurrency.js';
 import { formatDisplayRegisterNumber } from './bookPersonFormatting.js';
 import { pluralize } from './bookTypography.js';
 import { resolvePedigreeSvgTokens, resolveVolumeDisplayTitle } from './typstEmitter.js';
@@ -763,36 +764,48 @@ function buildEpubZip(
   return assembleZipFromPreparedEntries(prepared);
 }
 
+export const DEFAULT_ZIP_DEFLATE_CONCURRENCY = 4;
+export const DEFAULT_SVG_RASTERIZE_CONCURRENCY = 4;
+
+export interface EpubAsyncConcurrencyLimits {
+  readonly zipDeflateConcurrency?: number | undefined;
+  readonly svgRasterizeConcurrency?: number | undefined;
+}
+
 async function buildEpubZipAsync(
   entries: readonly ZipEntry[],
   deflateRawAsync?: ((uncompressed: Uint8Array) => Promise<Uint8Array | null>) | undefined,
-  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined
+  deflateRaw?: ((uncompressed: Uint8Array) => Uint8Array | null) | undefined,
+  concurrency = DEFAULT_ZIP_DEFLATE_CONCURRENCY
 ): Promise<Uint8Array> {
-  const prepared: PreparedZipEntry[] = [];
-  for (const entry of entries) {
-    const nameBytes = UTF8_ENCODER.encode(entry.name);
-    const uncompressed = entry.data;
-    const crc = crc32(uncompressed);
+  const prepared = await mapWithConcurrency(
+    entries,
+    concurrency,
+    async (entry): Promise<PreparedZipEntry> => {
+      const nameBytes = UTF8_ENCODER.encode(entry.name);
+      const uncompressed = entry.data;
+      const crc = crc32(uncompressed);
 
-    let method = 0;
-    let payload = uncompressed;
-    if (!entry.storeOnly && uncompressed.byteLength > 64) {
-      let compressed: Uint8Array | null = null;
-      if (deflateRawAsync) {
-        compressed = await deflateRawAsync(uncompressed);
-      } else {
-        compressed = await compressWithWebStream(uncompressed, 'deflate-raw');
-        if (!compressed && deflateRaw) {
-          compressed = deflateRaw(uncompressed);
+      let method = 0;
+      let payload = uncompressed;
+      if (!entry.storeOnly && uncompressed.byteLength > 64) {
+        let compressed: Uint8Array | null = null;
+        if (deflateRawAsync) {
+          compressed = await deflateRawAsync(uncompressed);
+        } else {
+          compressed = await compressWithWebStream(uncompressed, 'deflate-raw');
+          if (!compressed && deflateRaw) {
+            compressed = deflateRaw(uncompressed);
+          }
+        }
+        if (compressed && compressed.byteLength < uncompressed.byteLength) {
+          method = 8;
+          payload = compressed;
         }
       }
-      if (compressed && compressed.byteLength < uncompressed.byteLength) {
-        method = 8;
-        payload = compressed;
-      }
+      return { nameBytes, uncompressed, payload, method, crc };
     }
-    prepared.push({ nameBytes, uncompressed, payload, method, crc });
-  }
+  );
   return assembleZipFromPreparedEntries(prepared);
 }
 
@@ -1454,9 +1467,9 @@ function buildCrestSvg(): string {
 
 async function preRasterizeSvgPlatesAsync(
   ir: BookIntermediateRepresentation,
-  rasterize: EpubSvgPlateRasterizer
+  rasterize: EpubSvgPlateRasterizer,
+  concurrency = DEFAULT_SVG_RASTERIZE_CONCURRENCY
 ): Promise<Map<string, EpubResolvedMediaAsset>> {
-  const rasterized = new Map<string, EpubResolvedMediaAsset>();
   const plates: Array<{ readonly slug: string; readonly svg: string }> = [
     { slug: 'kinloom-crest', svg: normalizeSvgForEpub(buildCrestSvg(), 'Kinloom Archival Press Crest') },
   ];
@@ -1482,12 +1495,18 @@ async function preRasterizeSvgPlatesAsync(
     });
   }
 
-  for (const item of plates) {
+  const results = await mapWithConcurrency(plates, concurrency, async (item) => {
     const { widthPx, heightPx } = resolveRasterPlateTargetSize(item.svg);
     const out = await rasterize(item.svg, widthPx, heightPx);
-    const normalized = normalizeRasterizedPlateResult(out);
-    if (normalized) {
-      rasterized.set(item.slug, normalized);
+    return normalizeRasterizedPlateResult(out);
+  });
+
+  const rasterized = new Map<string, EpubResolvedMediaAsset>();
+  for (let i = 0; i < plates.length; i += 1) {
+    const plate = plates[i];
+    const normalized = results[i];
+    if (plate && normalized) {
+      rasterized.set(plate.slug, normalized);
     }
   }
   return rasterized;
@@ -3675,20 +3694,30 @@ export function emitEpubFromBookIr(
 }
 
 /**
- * Async variant of `emitEpubFromBookIr` that compresses text/XML/SVG entries using
- * Worker-compatible `CompressionStream('deflate-raw')` (or `options.deflateRawAsync`),
- * and awaits any async `options.rasterizeSvgPlate` hook.
+ * Package-internal variant of `emitEpubFromBookIrAsync` that lets multi-volume callers
+ * pass reduced inner concurrency limits so nested pools do not multiply memory pressure
+ * under Cloudflare Workers limits.
  */
-export async function emitEpubFromBookIrAsync(
+export async function emitEpubFromBookIrAsyncWithConcurrency(
   ir: BookIntermediateRepresentation,
-  options?: EpubEmitOptions
+  options?: EpubEmitOptions,
+  concurrency?: EpubAsyncConcurrencyLimits
 ): Promise<CompiledIrEpub> {
   const preRasterized = options?.rasterizeSvgPlate
-    ? await preRasterizeSvgPlatesAsync(ir, options.rasterizeSvgPlate)
+    ? await preRasterizeSvgPlatesAsync(
+        ir,
+        options.rasterizeSvgPlate,
+        concurrency?.svgRasterizeConcurrency ?? DEFAULT_SVG_RASTERIZE_CONCURRENCY
+      )
     : undefined;
   const pkg = buildEpubIrPackage(ir, options, preRasterized);
   return {
-    bytes: await buildEpubZipAsync(pkg.entries, options?.deflateRawAsync, options?.deflateRaw),
+    bytes: await buildEpubZipAsync(
+      pkg.entries,
+      options?.deflateRawAsync,
+      options?.deflateRaw,
+      concurrency?.zipDeflateConcurrency ?? DEFAULT_ZIP_DEFLATE_CONCURRENCY
+    ),
     filename: pkg.filename,
     chapterCount: pkg.chapterCount,
     embeddedImageCount: pkg.embeddedImageCount,
@@ -3697,4 +3726,16 @@ export async function emitEpubFromBookIrAsync(
     totalVolumes: pkg.totalVolumes,
     ...(pkg.warnings.length > 0 ? { warnings: pkg.warnings } : {}),
   };
+}
+
+/**
+ * Async variant of `emitEpubFromBookIr` that compresses text/XML/SVG entries using
+ * Worker-compatible `CompressionStream('deflate-raw')` (or `options.deflateRawAsync`),
+ * and awaits any async `options.rasterizeSvgPlate` hook.
+ */
+export async function emitEpubFromBookIrAsync(
+  ir: BookIntermediateRepresentation,
+  options?: EpubEmitOptions
+): Promise<CompiledIrEpub> {
+  return emitEpubFromBookIrAsyncWithConcurrency(ir, options);
 }

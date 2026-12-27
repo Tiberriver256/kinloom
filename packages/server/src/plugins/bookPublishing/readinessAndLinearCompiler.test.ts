@@ -15,14 +15,14 @@ import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
 import type { FixedClock } from '../../adapters/systemClock.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
+import { compileArchivalBook } from './compiler.js';
+import { createDeterministicPdfRenderer } from './pdfEngine.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
 import {
   BOOK_PUBLISHING_COMPILE_ROUTE,
   BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
   BOOK_PUBLISHING_STATUS_ROUTE,
-  createBookPublishingServerPlugin,
-} from '../bookPublishing.js';
-import { compileArchivalBook } from './compiler.js';
-import { createDeterministicPdfRenderer } from './pdfEngine.js';
+} from './types.js';
 
 const SESSION_SECRET = 'test-readiness-linear-compiler-secret-32c!!';
 const ORIGIN = 'https://archive.example';

@@ -262,6 +262,29 @@ describe('records runtime args parser', () => {
       help: 'Emit offline results without making HTTP requests.',
     });
     expect(offlineOptionSpec({ help: 'Use offline fixtures.' }).help).toBe('Use offline fixtures.');
+
+    const strippedLimit = limitOptionSpec({
+      flags: ['--limit'],
+      min: undefined,
+      max: undefined,
+      default: undefined,
+      metavar: undefined,
+      help: 'Custom unbounded limit.',
+    });
+    expect(strippedLimit).toEqual({
+      key: 'limit',
+      kind: 'integer',
+      flags: ['--limit'],
+      help: 'Custom unbounded limit.',
+    });
+    expect('min' in strippedLimit).toBe(false);
+    expect('max' in strippedLimit).toBe(false);
+    expect('default' in strippedLimit).toBe(false);
+    expect('metavar' in strippedLimit).toBe(false);
+
+    const strippedPage = pageOptionSpec({ default: undefined, metavar: undefined });
+    expect('default' in strippedPage).toBe(false);
+    expect('metavar' in strippedPage).toBe(false);
   });
 
   it('parses args or emits formatted usage with exit code 0 when help is requested', () => {
@@ -290,6 +313,21 @@ describe('records runtime args parser', () => {
     }
     expect(stdout.join('\n')).toContain('Usage: kinloom demo search [QUERY]');
     expect(stdout.join('\n')).toContain('--limit, -n <N>');
+
+    let rendererCalls = 0;
+    const renderCustomHelp = () => {
+      rendererCalls += 1;
+      return 'Usage: custom help output';
+    };
+    const okWithRenderer = parseCommandArgsOrHelp(['Concord'], spec, renderCustomHelp, ctx);
+    expect(okWithRenderer.ok).toBe(true);
+    expect(rendererCalls).toBe(0);
+
+    stdout.length = 0;
+    const helpWithRenderer = parseCommandArgsOrHelp(['--help'], spec, renderCustomHelp, ctx);
+    expect(helpWithRenderer.ok).toBe(false);
+    expect(rendererCalls).toBe(1);
+    expect(stdout.join('\n')).toBe('Usage: custom help output');
 
     const okResult = parseCommandArgsOrHelp(
       ['Concord', '--limit', '5', '--json'],

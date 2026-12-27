@@ -6,7 +6,7 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { encodeCompactJpeg } from '../../runtime/image.js';
 import { resolveUserPathFromContext, runWithConcurrency } from '../../runtime/primitives.js';
@@ -47,10 +47,16 @@ export async function cmdSheetStrip(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(normalizePrepScanArgv(argv), SHEET_STRIP_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('sheet-strip')) };
+  const argResult = parseCommandArgsOrHelp(
+    normalizePrepScanArgv(argv),
+    SHEET_STRIP_PARSE_SPEC,
+    () => renderSubcommandHelp('sheet-strip'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const sources = parsed.positionals;
   const outPath = resolveUserPathFromContext(getStringOption(parsed, 'out') ?? '', ctx);
@@ -167,10 +173,16 @@ export async function cmdStitch(
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
   const expanded = expandMultiBoxArgs(normalizePrepScanArgv(argv), new Set(['--box', '--redact']));
-  const parsed = parseCommandArgs(expanded, STITCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSubcommandHelp('stitch')) };
+  const argResult = parseCommandArgsOrHelp(
+    expanded,
+    STITCH_PARSE_SPEC,
+    () => renderSubcommandHelp('stitch'),
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const src = resolveUserPathFromContext(parsed.positionals[0] ?? '', ctx);
   const outPath = resolveOutputAlias('stitch', parsed.positionals[1], getStringOption(parsed, 'outOpt'), ctx);

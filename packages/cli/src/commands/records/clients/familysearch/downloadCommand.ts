@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
@@ -16,10 +15,10 @@ import {
   type RecordCommandContext,
   type RecordCommandOutcome,
 } from '../../runtime/types.js';
-import { DOWNLOAD_OPTIONS, DOWNLOAD_SPEC, parseFamilySearchArgs } from './commandArgs.js';
+import { DOWNLOAD_SPEC, parseFamilySearchArgsOrHelp } from './commandArgs.js';
 import {
   isFatalDownloadBatchError,
-  resolveAuthenticatedTransport,
+  resolveAuthenticatedTransportFromArgs,
   withTransportSession,
 } from './commandRuntime.js';
 import {
@@ -39,7 +38,6 @@ import {
   FAMILYSEARCH_MAX_DOWNLOAD_BATCH_SIZE,
   FamilySearchError,
   type FamilySearchOverrides,
-  type FamilySearchResolveMode,
   type FamilySearchTransport,
   type FsDownloadBatchItem,
   type FsDownloadBatchResult,
@@ -424,45 +422,40 @@ export async function runDownloadSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch download [<TARGET...> | --ark <ARK_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] (--out <PATH> | --out-dir <DIR>) [--image N | --images SPEC] [--offset N] [--concurrency 1-4] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary:
-            'Download one or up to 25 memory artifacts, viewable historical record scans (ark:/61903/3:1:*), or DAS film frames from allowlisted FamilySearch hosts atomically.',
-          options: DOWNLOAD_OPTIONS,
-          notes: [
-            'Supported targets:',
-            '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:*, bare 3:2:*, or --ark <ARK_OR_URL>), and allowlisted artifact URLs.',
-            '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, https://www.familysearch.org/ark:/61903/3:1:*, or --ark <ARK_OR_URL>), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
-            '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or --dgs <DGS> --images <SPEC>, e.g. --dgs 009999999 --images 10,12,15-18 --out-dir ./frames or --dgs 009999999 --images 10..15 --out-dir ./frames) or DAS APIDs (TH-...) returned by `kinloom familysearch film`.',
-            '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a single 3:1 image ARK to resolve and download an adjacent frame on the same film.',
-            'Batch downloads (2..25 targets):',
-            '  Supply multiple positional targets or `--dgs <DGS> --images <SPEC>` with `--out-dir <DIR>` (created recursively if needed). Writes deterministic, collision-free filenames (`dgs-<DGS>-img-<NNNN>.<ext>`, `ark-<id>.<ext>`, `memory-<id>.<ext>`), shares one transport session with bounded concurrency (`--concurrency 1-4`, default 2), and aborts immediately on SESSION_EXPIRED, ANTI_BOT_CHALLENGE, or BROWSER_UNAVAILABLE.',
-            'JSON output shapes (--json):',
-            '  Single target (1 target, --out or --out-dir): includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url, extension_mismatch, suggested_extension, warning?, and transport. Note: the DGS field is named dgs_number (not dgs) and the 1-indexed frame field is image_number; for raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK.',
-            '  Batch mode (2..25 targets, --out-dir): { ok, batch: true, out_dir, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
-          ],
-        })
-      ),
-    };
+  const parsedResult = parseFamilySearchArgsOrHelp(
+    argv,
+    DOWNLOAD_SPEC,
+    {
+      usage:
+        'kinloom familysearch download [<TARGET...> | --ark <ARK_OR_URL> | --memory <ID_OR_URL> | --dgs <DGS>] (--out <PATH> | --out-dir <DIR>) [--image N | --images SPEC] [--offset N] [--concurrency 1-4] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+      summary:
+        'Download one or up to 25 memory artifacts, viewable historical record scans (ark:/61903/3:1:*), or DAS film frames from allowlisted FamilySearch hosts atomically.',
+      notes: [
+        'Supported targets:',
+        '  Memory IDs (e.g. 123456789, memory:123456789, or --memory 123456789), /memories/memory/<ID> or /platform/memories/memories/<ID> URLs (positional or via --memory <URL>), memory ARKs (ark:/61903/3:2:*, bare 3:2:*, or --ark <ARK_OR_URL>), and allowlisted artifact URLs.',
+        '  Viewable historical record image ARKs (ark:/61903/3:1:*, bare 3:1:*, https://www.familysearch.org/ark:/61903/3:1:*, or --ark <ARK_OR_URL>), verified against FamilySearch accessControl rights; partner-restricted or non-downloadable scans fail cleanly with IMAGE_RESTRICTED or IMAGE_UNAVAILABLE.',
+        '  DAS film frame locators (dgs:<DGS>.<FRAME>, dgs:<DGS>:<FRAME>, bare dgs:<DGS> --image <N>, --dgs <DGS> --image <N>, or --dgs <DGS> --images <SPEC>, e.g. --dgs 009999999 --images 10,12,15-18 --out-dir ./frames or --dgs 009999999 --images 10..15 --out-dir ./frames) or DAS APIDs (TH-...) returned by `kinloom familysearch film`.',
+        '  Pass --offset <±N> (for example, --offset 1 for a facing ledger page or --offset -1 for the preceding page) with a single 3:1 image ARK to resolve and download an adjacent frame on the same film.',
+        'Batch downloads (2..25 targets):',
+        '  Supply multiple positional targets or `--dgs <DGS> --images <SPEC>` with `--out-dir <DIR>` (created recursively if needed). Writes deterministic, collision-free filenames (`dgs-<DGS>-img-<NNNN>.<ext>`, `ark-<id>.<ext>`, `memory-<id>.<ext>`), shares one transport session with bounded concurrency (`--concurrency 1-4`, default 2), and aborts immediately on SESSION_EXPIRED, ANTI_BOT_CHALLENGE, or BROWSER_UNAVAILABLE.',
+        'JSON output shapes (--json):',
+        '  Single target (1 target, --out or --out-dir): includes resolved path (and output_path), bytes, sha256, content_type, source_url, ark, dgs_number, image_number, viewer_url, extension_mismatch, suggested_extension, warning?, and transport. Note: the DGS field is named dgs_number (not dgs) and the 1-indexed frame field is image_number; for raw DGS/APID downloads, ark is null when FamilySearch /das/v2/ frame metadata omits a 3:1:* ARK.',
+        '  Batch mode (2..25 targets, --out-dir): { ok, batch: true, out_dir, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
+      ],
+    },
+    ctx
+  );
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
+  const { parsed } = parsedResult;
 
   const { targets, offset } = resolveDownloadRequestTargets(parsed);
   const destination = resolveDownloadDestination(parsed, targets.length, ctx);
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
   const concurrency = getNumberOption(parsed, 'concurrency') as number;
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,

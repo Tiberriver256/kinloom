@@ -546,7 +546,22 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     ports?: Pick<KinloomServerPorts, 'pluginSettingsStore'>,
     derivePluginSigningKey?: ((purpose?: string) => Promise<string>) | undefined
   ) {
-    const stored = await ports?.pluginSettingsStore?.getSettings(WEEKLY_DIGEST_PLUGIN_ID);
+    const settingsStore = ports?.pluginSettingsStore;
+    const readSecret =
+      settingsStore && typeof settingsStore.getSecretValue === 'function'
+        ? (key: string) =>
+            settingsStore.getSecretValue?.(WEEKLY_DIGEST_PLUGIN_ID, key) ?? Promise.resolve(null)
+        : null;
+
+    const [stored, storedApiKey, storedWebhook, rawHmacPrimary, rawHmacPrev] = await Promise.all([
+      settingsStore ? settingsStore.getSettings(WEEKLY_DIGEST_PLUGIN_ID) : Promise.resolve(null),
+      !options.resendApiKey && readSecret ? readSecret('resend_api_key') : Promise.resolve(null),
+      !options.resendWebhookSecret && readSecret
+        ? readSecret('resend_webhook_secret')
+        : Promise.resolve(null),
+      readSecret ? readSecret('unsubscribe_hmac_secret') : Promise.resolve(null),
+      readSecret ? readSecret('unsubscribe_hmac_secret_prev') : Promise.resolve(null),
+    ]);
     const values = stored?.values ?? {};
     const enabled = values['enabled'] === true;
     const scheduleTimezone =
@@ -576,32 +591,15 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const agentBatchPolicy: 'require_review' | 'include_all' =
       values['agent_batch_policy'] === 'include_all' ? 'include_all' : 'require_review';
 
-    const secretApiKey =
-      options.resendApiKey ||
-      (await ports?.pluginSettingsStore?.getSecretValue?.(WEEKLY_DIGEST_PLUGIN_ID, 'resend_api_key')) ||
-      null;
-    const secretWebhook =
-      options.resendWebhookSecret ||
-      (await ports?.pluginSettingsStore?.getSecretValue?.(
-        WEEKLY_DIGEST_PLUGIN_ID,
-        'resend_webhook_secret'
-      )) ||
-      null;
-    const storedHmacPrimary =
-      (await ports?.pluginSettingsStore?.getSecretValue?.(
-        WEEKLY_DIGEST_PLUGIN_ID,
-        'unsubscribe_hmac_secret'
-      )) || null;
+    const secretApiKey = options.resendApiKey || storedApiKey || null;
+    const secretWebhook = options.resendWebhookSecret || storedWebhook || null;
+    const storedHmacPrimary = rawHmacPrimary || null;
     const derivedHmacPrimary =
       !storedHmacPrimary && typeof derivePluginSigningKey === 'function'
         ? (await derivePluginSigningKey('kinloom-weekly-digest-unsub-v1')) || null
         : null;
     const hmacPrimary = storedHmacPrimary || derivedHmacPrimary;
-    const hmacPrev =
-      (await ports?.pluginSettingsStore?.getSecretValue?.(
-        WEEKLY_DIGEST_PLUGIN_ID,
-        'unsubscribe_hmac_secret_prev'
-      )) || null;
+    const hmacPrev = rawHmacPrev || null;
 
     return {
       enabled,
@@ -846,9 +844,10 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       readonly windowEnd: string;
       readonly triggerKind: 'scheduled' | 'manual' | 'manual_force';
       readonly skipCompileWhenNoRevisions?: boolean;
+      readonly settings?: Awaited<ReturnType<typeof loadSettings>>;
     }
   ) {
-    const settings = await loadSettings(ports);
+    const settings = params.settings ?? (await loadSettings(ports));
     const listed = await ports.repository.listRevisions({
       from: params.windowStart,
       to: params.windowEnd,
@@ -1103,6 +1102,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
           windowEnd: nowIso,
           triggerKind: 'scheduled',
           skipCompileWhenNoRevisions: true,
+          settings,
         }
       );
 
@@ -1265,6 +1265,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               windowStart,
               windowEnd: nowIso,
               triggerKind: 'manual',
+              settings,
             }
           );
 
@@ -1404,6 +1405,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
               windowEnd: nowIso,
               triggerKind,
               skipCompileWhenNoRevisions: true,
+              settings,
             }
           );
 

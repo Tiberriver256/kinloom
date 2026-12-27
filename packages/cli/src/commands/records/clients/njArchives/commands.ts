@@ -1,5 +1,10 @@
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import {
   emitJsonStdout,
@@ -84,10 +89,11 @@ export async function runDatabases(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, DATABASES_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDatabasesHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, DATABASES_SPEC, renderDatabasesHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const live = await listPortalDatabases(ctx);
   if (getBooleanOption(parsed, 'asJson')) {
     return { exitCode: 0, bytesOut: emitJsonStdout(ctx.io, live) };
@@ -109,10 +115,11 @@ export async function runSearch(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, SEARCH_SPEC, renderSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const database = resolveDatabase(parsed.positionals[0] ?? '');
   if (database === 'monmouth') {
     throw new CliValidationError(
@@ -193,10 +200,11 @@ export async function runMonmouth(
   rest: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(rest, MONMOUTH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderMonmouthHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, MONMOUTH_SPEC, renderMonmouthHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const surname = getStringOption(parsed, 'surname') ?? '';
   const town = getStringOption(parsed, 'town') ?? 'ALL';
   const category = getStringOption(parsed, 'category') ?? 'ALL';
@@ -232,10 +240,11 @@ export async function runMonmouth(
 }
 
 export function runUrl(rest: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(rest, URL_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(rest, URL_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const rawDb = parsed.positionals[0];
   if (!rawDb) {
     return {

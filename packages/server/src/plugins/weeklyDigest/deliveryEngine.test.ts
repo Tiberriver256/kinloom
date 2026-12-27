@@ -1,6 +1,7 @@
 import type { EmailSender } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CLOUDFLARE_SEND_CONCURRENCY,
   computeLocalIsoWeekKey,
   type FrozenDigestSnapshot,
   isDueForScheduledDigest,
@@ -496,5 +497,169 @@ describe('processDigestRunChunk', () => {
     expect(sentPayloads[0]?.html).toContain(
       'https://archive.example.org/api/plugins/weekly-digest/unsubscribe?token='
     );
+  });
+
+  it('sends cloudflare_email chunk with bounded concurrency and isolates per-recipient errors', async () => {
+    const store = new InMemoryWeeklyDigestStore();
+    const recipients = Array.from({ length: 10 }, (_, i) => `member${i}@example.com`);
+    const run = makeRun({ run_id: 'run_cf_concurrent', recipient_count: recipients.length });
+    await store.createRunWithDeliveries({
+      run,
+      recipientEmails: recipients,
+    });
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const emailSender: EmailSender = {
+      sendMagicLink: async () => {},
+      sendEmail: async (msg) => {
+        inFlight += 1;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        try {
+          if (msg.to === 'member2@example.com') {
+            throw new Error('E_RECIPIENT_INVALID: mailbox does not exist');
+          }
+          if (msg.to === 'member5@example.com') {
+            throw new Error('temporary upstream timeout');
+          }
+          return { messageId: `cf_${msg.to}` };
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    };
+
+    const res = await processDigestRunChunk({
+      store,
+      run,
+      provider: 'cloudflare_email',
+      fromEmail: 'updates@archive.example.org',
+      fromName: 'Archive Updates',
+      siteOrigin: SITE_ORIGIN,
+      hmacSecret: HMAC_SECRET,
+      emailSender,
+      leaseOwner: 'cron-cf-concurrent',
+      nowDate: new Date('2026-12-06T14:01:00.000Z'),
+    });
+
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(CLOUDFLARE_SEND_CONCURRENCY);
+    expect(res.status).toBe('partial');
+    expect(res.sentCount).toBe(8);
+    expect(res.failedCount).toBe(1);
+
+    const deliveries = await store.listDeliveriesForRun('run_cf_concurrent');
+    expect(deliveries.find((d) => d.email === 'member2@example.com')?.status).toBe('failed_permanent');
+    expect(deliveries.find((d) => d.email === 'member5@example.com')?.status).toBe('failed_transient');
+    expect(deliveries.filter((d) => d.status === 'sent')).toHaveLength(8);
+  });
+
+  it('defers excess recipients under WALL_CLOCK_BUDGET and flushes overlapping in-flight sends in finally', async () => {
+    // 1. Concurrent budget deferral
+    const budgetStore = new InMemoryWeeklyDigestStore();
+    const budgetRecipients = Array.from({ length: 6 }, (_, i) => `budget${i}@example.com`);
+    const budgetRun = makeRun({
+      run_id: 'run_cf_concurrent_budget',
+      recipient_count: budgetRecipients.length,
+    });
+    await budgetStore.createRunWithDeliveries({
+      run: budgetRun,
+      recipientEmails: budgetRecipients,
+    });
+
+    const nowDate = new Date('2026-12-06T14:01:00.000Z');
+    let budgetCalls = 0;
+    const budgetClock = () => {
+      budgetCalls += 1;
+      // 1st call: startWallMs, 2nd & 3rd calls: first 2 concurrent sends under budget, 4th+: over budget
+      return budgetCalls <= 3 ? 1_000 : 25_000;
+    };
+    let budgetInFlight = 0;
+    let budgetMaxInFlight = 0;
+    const budgetRes = await processDigestRunChunk({
+      store: budgetStore,
+      run: budgetRun,
+      provider: 'cloudflare_email',
+      fromEmail: 'updates@archive.example.org',
+      fromName: 'Archive Updates',
+      siteOrigin: SITE_ORIGIN,
+      hmacSecret: HMAC_SECRET,
+      emailSender: {
+        sendMagicLink: async () => {},
+        sendEmail: async () => {
+          budgetInFlight += 1;
+          if (budgetInFlight > budgetMaxInFlight) budgetMaxInFlight = budgetInFlight;
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          budgetInFlight -= 1;
+          return { messageId: 'cf_budget' };
+        },
+      },
+      leaseOwner: 'cron-cf-budget-concurrent',
+      nowDate,
+      wallClockBudgetMs: 20_000,
+      nowMsImpl: budgetClock,
+      cloudflareSendConcurrency: 2,
+    });
+
+    expect(budgetMaxInFlight).toBe(2);
+    expect(budgetRes.status).toBe('partial');
+    expect(budgetRes.sentCount).toBe(2);
+    const budgetDeliveries = await budgetStore.listDeliveriesForRun('run_cf_concurrent_budget');
+    const deferred = budgetDeliveries.filter((d) => d.error_code === 'WALL_CLOCK_BUDGET');
+    expect(deferred).toHaveLength(4);
+    for (const row of deferred) {
+      expect(row.status).toBe('failed_transient');
+      expect(row.next_retry_at).toBe(nowDate.toISOString());
+    }
+
+    // 2. Unexpected clock error while another send is still in flight flushes completed in-flight send via finally
+    const finallyStore = new InMemoryWeeklyDigestStore();
+    const finallyRun = makeRun({ run_id: 'run_cf_overlap_finally', recipient_count: 3 });
+    await finallyStore.createRunWithDeliveries({
+      run: finallyRun,
+      recipientEmails: ['slow@example.com', 'fast@example.com', 'boom@example.com'],
+    });
+
+    let overlapCalls = 0;
+    const overlapClock = () => {
+      overlapCalls += 1;
+      // 1st: startWallMs, 2nd: slow@example.com, 3rd: fast@example.com, 4th: boom@example.com throws
+      if (overlapCalls === 4) {
+        throw new Error('overlapping clock failure');
+      }
+      return 1_000;
+    };
+    const overlapSender: EmailSender = {
+      sendMagicLink: async () => {},
+      sendEmail: async (msg) => {
+        if (msg.to === 'slow@example.com') {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        return { messageId: `cf_${msg.to}` };
+      },
+    };
+
+    await expect(
+      processDigestRunChunk({
+        store: finallyStore,
+        run: finallyRun,
+        provider: 'cloudflare_email',
+        fromEmail: 'updates@archive.example.org',
+        fromName: 'Archive Updates',
+        siteOrigin: SITE_ORIGIN,
+        hmacSecret: HMAC_SECRET,
+        emailSender: overlapSender,
+        leaseOwner: 'cron-cf-overlap-finally',
+        nowDate,
+        nowMsImpl: overlapClock,
+        cloudflareSendConcurrency: 2,
+      })
+    ).rejects.toThrow('overlapping clock failure');
+
+    const overlapDeliveries = await finallyStore.listDeliveriesForRun('run_cf_overlap_finally');
+    expect(overlapDeliveries.find((d) => d.email === 'slow@example.com')?.status).toBe('sent');
+    expect(overlapDeliveries.find((d) => d.email === 'fast@example.com')?.status).toBe('sent');
+    expect(overlapDeliveries.find((d) => d.email === 'boom@example.com')?.status).toBe('sending');
   });
 });

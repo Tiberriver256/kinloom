@@ -1,11 +1,12 @@
 # Third-Party Notices and Font Licenses
 
-Kinloom bundles subsetted WOFF2 font payloads inside `@kinloom/ui` (`packages/ui/src/components/wallPrint/wallPrintFontData.ts`) so exported archival wall prints (SVG, PNG, and PDF) render offline without external font requests. Both bundled typefaces are distributed under the SIL Open Font License, Version 1.1 (OFL-1.1).
+Kinloom bundles subsetted WOFF2 font payloads inside `@kinloom/ui` (`packages/ui/src/components/wallPrint/wallPrintFontData.ts`) so exported archival wall prints (SVG, PNG, and PDF) render offline without external font requests, and subsetted TrueType font payloads inside `@kinloom/server` (`packages/server/src/plugins/recipes/cookbookFontData.ts`) for portable Unicode Family Cookbook PDF exports. All bundled typefaces are distributed under the SIL Open Font License, Version 1.1 (OFL-1.1).
 
 ## Bundled Typeface Attributions
 
 - **Newsreader** — Copyright 2020 The Newsreader Project Authors (<https://github.com/productiontype/Newsreader>). Licensed under the SIL Open Font License, Version 1.1.
 - **IBM Plex Mono** — Copyright © 2017 IBM Corp. with Reserved Font Name "Plex" (<https://github.com/IBM/plex>). Licensed under the SIL Open Font License, Version 1.1.
+- **Liberation Serif** — Copyright © 2012 Red Hat, Inc. / Liberation Fonts Project (<https://github.com/liberationfonts/liberation-fonts>). Licensed under the SIL Open Font License, Version 1.1.
 
 ## SIL Open Font License, Version 1.1
 

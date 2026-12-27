@@ -153,8 +153,8 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
     const gedcomText = await capturedBlobs[0]!.text();
     const parsed = parseGedcomText(gedcomText);
     expect(parsed.snotes.size).toBe(2);
-    expect(gedcomText).toContain('0 @N1@ SNOTE William Alder Biography');
-    expect(gedcomText).toContain('0 @N2@ SNOTE The Alder Mill Years');
+    expect(gedcomText).toContain('0 @N1@ SNOTE The Alder Mill Years');
+    expect(gedcomText).toContain('0 @N2@ SNOTE William Alder Biography');
     expect(gedcomText).toContain('1 SOUR @S1@');
   });
 

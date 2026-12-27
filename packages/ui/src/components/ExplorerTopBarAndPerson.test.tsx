@@ -1354,6 +1354,17 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       expect(toggle?.getAttribute('aria-expanded')).toBe('false');
       expect(toggle?.textContent).toContain('Family & Residences');
       expect(toggle?.textContent).toContain('1 relative · 1 place');
+      const disclosureContent = toggle?.querySelector(':scope > .person-family-disclosure-content');
+      const disclosureChevron = toggle?.querySelector(':scope > .person-family-disclosure-chevron');
+      expect(disclosureContent).not.toBeNull();
+      expect(disclosureContent?.querySelector('.person-family-disclosure-title')?.textContent).toBe(
+        'Family & Residences'
+      );
+      expect(disclosureContent?.querySelector('.person-family-disclosure-meta')?.textContent).toContain(
+        '1 relative · 1 place'
+      );
+      expect(disclosureChevron).not.toBeNull();
+      expect(disclosureContent?.querySelector('.person-family-disclosure-chevron')).toBeNull();
 
       const panelId = toggle?.getAttribute('aria-controls');
       const panel = panelId ? mobileView.container.querySelector(`#${CSS.escape(panelId)}`) : null;

@@ -2,11 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { atomicWriteFileSync } from '../../runtime/cache.js';
 import { runWithConcurrency } from '../../runtime/primitives.js';
@@ -57,20 +56,20 @@ export async function runPage(
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
   const t0 = ctx.nowMs();
-  const parsed = parseCommandArgs(argv, PAGE_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia page <IDENTIFIER> [LEAF] [options]',
-          summary: 'Download one or more rendered page JPEGs by printed page number or BookReader leaf.',
-          options: PAGE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    PAGE_PARSE_SPEC,
+    {
+      usage: 'kinloom ia page <IDENTIFIER> [LEAF] [options]',
+      summary: 'Download one or more rendered page JPEGs by printed page number or BookReader leaf.',
+      options: PAGE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const identifier = validateIdentifier(parsed.positionals[0] ?? '');
   const leafPosRaw = parsed.positionals.length > 1 ? parsed.positionals[1] : undefined;
@@ -272,21 +271,20 @@ export async function runText(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, TEXT_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia text [IDENTIFIER] [PAGE] [options]',
-          summary:
-            'Print cached OCR text for a printed page, leaf, or printed-page range (no JPEG download).',
-          options: TEXT_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    TEXT_PARSE_SPEC,
+    {
+      usage: 'kinloom ia text [IDENTIFIER] [PAGE] [options]',
+      summary: 'Print cached OCR text for a printed page, leaf, or printed-page range (no JPEG download).',
+      options: TEXT_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const itemFlag = getStringOption(parsed, 'itemFlag');
   const posId = parsed.positionals[0];

@@ -1,4 +1,4 @@
-import type { AdminDataSource } from '@kinloom/core';
+import { type AdminDataSource, isInviteActive } from '@kinloom/core';
 import type React from 'react';
 import { useState } from 'react';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -28,7 +28,7 @@ export interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettingsPanels }) => {
-  const { session, dataSource, adminDataSource, capabilities, authProviders } = useArchiveData();
+  const { baseUrl, session, dataSource, adminDataSource, capabilities, authProviders } = useArchiveData();
   const onboarding = useOptionalOnboarding();
   const recordOnboardingSignal = onboarding?.recordSignal;
   const client: AdminDataSource | null = adminClient ?? adminDataSource ?? dataSource.admin ?? null;
@@ -41,6 +41,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
     client,
     canManageSite: capabilities.canManageSite,
     activeTab: nav.activeTab,
+    baseUrl,
     emailConfigured,
     recordOnboardingSignal,
   });
@@ -65,7 +66,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
 
   const adminCount = access.users.filter((u) => u.role === 'admin').length;
   const currentAdminEmail = session?.email?.toLowerCase() ?? null;
-  const activeInviteCount = access.invites.filter((i) => !i.revoked_at).length;
+  const nowIso = new Date().toISOString();
+  const activeInviteCount = access.invites.filter((i) => isInviteActive(i, nowIso)).length;
   const activeTokenCount = access.tokens.filter((t) => !t.revoked_at).length;
 
   return (
@@ -136,6 +138,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ adminClient, extraSettings
 
           <InvitesSection
             invites={access.invites}
+            baseUrl={baseUrl}
             inviteLabel={access.inviteLabel}
             inviteDays={access.inviteDays}
             inviteRecipientEmail={access.inviteRecipientEmail}

@@ -1,11 +1,10 @@
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { withAdvisoryLock } from '../../runtime/cache.js';
 import { HttpStatusError } from '../../runtime/http.js';
@@ -101,20 +100,20 @@ export async function runCensus1950(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CENSUS1950_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nara census1950 [NAME...] [options]',
-          summary: 'Search 1950 Census population schedules on 1950census.archives.gov.',
-          options: CENSUS1950_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    CENSUS1950_PARSE_SPEC,
+    {
+      usage: 'kinloom nara census1950 [NAME...] [options]',
+      summary: 'Search 1950 Census population schedules on 1950census.archives.gov.',
+      options: CENSUS1950_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const posName = parsed.positionals
     .map((p) => p.trim())
@@ -178,20 +177,20 @@ export async function runCensus1950Image(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, CENSUS1950_IMAGE_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nara census1950-image <IMAGE_OR_URL...> [options]',
-          summary: 'Download one or more 1950 Census schedule JPEGs from the NARA IIIF server.',
-          options: CENSUS1950_IMAGE_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    CENSUS1950_IMAGE_PARSE_SPEC,
+    {
+      usage: 'kinloom nara census1950-image <IMAGE_OR_URL...> [options]',
+      summary: 'Download one or more 1950 Census schedule JPEGs from the NARA IIIF server.',
+      options: CENSUS1950_IMAGE_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const imageOrUrls = parsed.positionals;
   const outPath = getStringOption(parsed, 'outPath') ?? '.';

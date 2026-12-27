@@ -1,4 +1,10 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 import { MATCH_CHOICES, PRE1910_TYPE_CHOICES, ROLE_CHOICES } from './domain.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -61,14 +67,15 @@ const DEATH_OPTIONS: readonly OptionSpec[] = [
     default: 0,
     help: '1-12, 0 = all months.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 50,
+    metavar: undefined,
     help: 'Max records (50 per page).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  }),
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   {
     key: 'downloadDir',
     kind: 'string',
@@ -102,19 +109,20 @@ const PRE1910_OPTIONS: readonly OptionSpec[] = [
     default: '',
     help: 'County as spelled on the site; default all counties.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
+    min: undefined,
+    max: undefined,
     default: 50,
+    metavar: undefined,
     help: 'Max records (50 per page).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  }),
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
 const DETAIL_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Output structured JSON.' },
+  jsonOptionSpec({ help: 'Output structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 

@@ -1,5 +1,10 @@
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { cachedJsonCall } from '../../runtime/cache.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import {
@@ -74,10 +79,11 @@ export async function runTnaSearch(
   ctx: RecordCommandContext,
   groupName: string
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, TNA_SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderTnaSearchHelp(groupName)) };
+  const argResult = parseCommandArgsOrHelp(argv, TNA_SEARCH_SPEC, () => renderTnaSearchHelp(groupName), ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const resolvedQuery = parsed.positionals[0] ?? getStringOption(parsed, 'queryOpt');
   if (!resolvedQuery?.trim()) {
@@ -181,10 +187,11 @@ export async function runTnaGet(
   ctx: RecordCommandContext,
   groupName: string
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, TNA_GET_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderTnaGetHelp(groupName)) };
+  const argResult = parseCommandArgsOrHelp(argv, TNA_GET_SPEC, () => renderTnaGetHelp(groupName), ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const iaid = validateIaid(parsed.positionals[0] ?? '');
   const asJson = getBooleanOption(parsed, 'asJson');
@@ -233,10 +240,11 @@ export async function runFreeregSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, FREEREG_SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFreeregSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, FREEREG_SEARCH_SPEC, renderFreeregSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surname = getStringOption(parsed, 'surname') ?? '';
   const given = getStringOption(parsed, 'given');
@@ -341,10 +349,11 @@ export async function runFreebmdSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, FREEBMD_SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderFreebmdSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, FREEBMD_SEARCH_SPEC, renderFreebmdSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surname = (getStringOption(parsed, 'surname') ?? '').trim();
   if (!surname) {
@@ -431,10 +440,11 @@ export async function runNroSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, NRO_SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderNroSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, NRO_SEARCH_SPEC, renderNroSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const resolvedQuery = (parsed.positionals[0] ?? getStringOption(parsed, 'queryOpt') ?? '').trim();
   if (!resolvedQuery) {
@@ -519,10 +529,11 @@ export async function runLincolnshireSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, LINCOLNSHIRE_SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderLincolnshireSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, LINCOLNSHIRE_SEARCH_SPEC, renderLincolnshireSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const resolvedQuery = (parsed.positionals[0] ?? getStringOption(parsed, 'queryOpt') ?? '').trim();
   if (!resolvedQuery) {
@@ -586,10 +597,11 @@ export async function runLincolnshireSearch(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderUrlHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, URL_SPEC, renderUrlHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const discoveryQuery = getStringOption(parsed, 'discoveryQuery');
   const freereg = getBooleanOption(parsed, 'freereg');

@@ -1,6 +1,7 @@
 import type React from 'react';
-import { Suspense, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import type { UiCookbookExportFilters } from '../../adapters/recipesClient.js';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import {
   ArchivalCardGrid,
@@ -12,6 +13,7 @@ import {
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
 import {
   CATALOG_PAGE_SIZE,
@@ -72,20 +74,28 @@ const RecipeCatalogBody: React.FC<{
   }
   if (cat.recipes.length === 0) {
     return (
-      <RecipeCatalogEmptyState
-        activeTab={cat.activeTab}
-        hasActiveFilters={cat.hasActiveFilters}
-        canCreate={cat.canCreate}
-        canPromptSignIn={cat.canPromptSignIn}
-        basePath={cat.basePath}
-        onClearFilters={cat.handleClearFilters}
-        onOpenSignIn={onOpenSignIn}
-      />
+      <div aria-busy={cat.refreshing || undefined}>
+        <output aria-live="polite" aria-atomic="true" className="visually-hidden">
+          {cat.refreshing ? 'Updating family recipes…' : ''}
+        </output>
+        <RecipeCatalogEmptyState
+          activeTab={cat.activeTab}
+          hasActiveFilters={cat.hasActiveFilters}
+          canCreate={cat.canCreate}
+          canPromptSignIn={cat.canPromptSignIn}
+          basePath={cat.basePath}
+          onClearFilters={cat.handleClearFilters}
+          onOpenSignIn={onOpenSignIn}
+        />
+      </div>
     );
   }
   return (
-    <>
-      <ArchivalCardGrid>
+    <div aria-busy={cat.refreshing || undefined}>
+      <output aria-live="polite" aria-atomic="true" className="visually-hidden">
+        {cat.refreshing ? 'Updating family recipes…' : ''}
+      </output>
+      <ArchivalCardGrid className={cat.refreshing ? cx(recipeStyles, 'recipe-grid-refreshing') : undefined}>
         {cat.recipes.map((recipe) => (
           <RecipeCatalogCard
             key={recipe.id}
@@ -113,17 +123,25 @@ const RecipeCatalogBody: React.FC<{
           onNext={() => cat.setOffset((prev) => prev + CATALOG_PAGE_SIZE)}
         />
       )}
-    </>
+    </div>
   );
 };
 
-function buildCookbookFilters(cat: ReturnType<typeof useRecipeCatalog>) {
+function buildCookbookFilters(
+  debouncedQuery: string,
+  course: string,
+  era: string,
+  tag: string,
+  ancestorId: string
+): UiCookbookExportFilters {
+  const trimmedQuery = debouncedQuery.trim();
+  const trimmedEra = era.trim();
   return {
-    ...(cat.query.trim() ? { q: cat.query.trim() } : {}),
-    ...(cat.course ? { course: cat.course } : {}),
-    ...(cat.era.trim() ? { era: cat.era.trim() } : {}),
-    ...(cat.tag ? { tag: cat.tag } : {}),
-    ...(cat.ancestorId ? { attributed_person_id: cat.ancestorId } : {}),
+    ...(trimmedQuery ? { q: trimmedQuery } : {}),
+    ...(course ? { course } : {}),
+    ...(trimmedEra ? { era: trimmedEra } : {}),
+    ...(tag ? { tag } : {}),
+    ...(ancestorId ? { attributed_person_id: ancestorId } : {}),
   };
 }
 
@@ -187,8 +205,17 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     cat.archiveData?.siteConfig.site.familyName?.trim() ||
     cat.archiveData?.siteConfig.site.title?.trim() ||
     'Family';
+  const headingTitle = cat.activeTab === 'favorites' ? 'Favorite Recipes' : cat.pageTitle;
 
-  const currentFilters = buildCookbookFilters(cat);
+  useDocumentTitle(headingTitle, {
+    siteTitle: cat.archiveData?.siteConfig.site.title,
+  });
+
+  const currentFilters = useMemo(
+    () => buildCookbookFilters(cat.debouncedQuery, cat.course, cat.era, cat.tag, cat.ancestorId),
+    [cat.debouncedQuery, cat.course, cat.era, cat.tag, cat.ancestorId]
+  );
+  const hasCookbookActiveFilters = Object.keys(currentFilters).length > 0;
 
   const handleTagSelect = (nextTag: string): void => {
     cat.setTag(nextTag);
@@ -202,7 +229,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
       <ArchivalPageShell variant="wide" className={cx(recipeStyles, 'recipe-catalog-shell')}>
         <ArchivalBanner className={cx(recipeStyles, 'recipe-catalog-banner')}>
           <div>
-            <h1>{cat.pageTitle}</h1>
+            <h1>{headingTitle}</h1>
             <p>{cat.pageDescription}</p>
           </div>
           <RecipeCatalogBannerActions
@@ -244,11 +271,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
             eraOptions={cat.eraOptions}
             tagOptions={cat.tagOptions}
             deceasedPeople={cat.deceasedPeople}
-            onQueryChange={(next) => {
-              cat.setQuery(next);
-              cat.setOffset(0);
-              cat.syncCatalogParams({ q: next });
-            }}
+            onQueryChange={cat.handleQueryChange}
             onCourseChange={(next) => {
               cat.setCourse(next);
               cat.setOffset(0);
@@ -310,7 +333,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
               onClose={() => setCookbookOpen(false)}
               familyName={familyName}
               activeTab={cat.activeTab}
-              hasActiveFilters={cat.hasActiveFilters}
+              hasActiveFilters={hasCookbookActiveFilters}
               currentFilters={currentFilters}
               currentTotal={cat.total}
               sampleRecipes={cat.recipes}

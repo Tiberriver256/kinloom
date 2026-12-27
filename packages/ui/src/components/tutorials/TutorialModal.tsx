@@ -9,18 +9,22 @@ import { cx } from '../../lib/cx.js';
 import type { TutorialMediaDisplayMode } from '../../lib/tutorialModel.js';
 import styles from './TutorialModal.module.css';
 import {
-  findNextIncompleteChapterId,
-  focusOnboardingChecklistLater,
-  handleTutorialRailKeyDown,
-  resolveTutorialModalDerivedState,
   TutorialChapterRail,
   TutorialModalFooter,
   TutorialModalHeader,
   TutorialStepStage,
+} from './TutorialModalViews.js';
+import {
+  findNextIncompleteChapterId,
+  handleTutorialRailKeyDown,
+  resolveTutorialModalDerivedState,
+} from './tutorialModalState.js';
+import {
+  focusOnboardingChecklistLater,
   useTutorialDialogListeners,
   useTutorialModalSessionState,
   useTutorialViewportContext,
-} from './TutorialModalParts.js';
+} from './useTutorialModalHooks.js';
 
 export interface TutorialModalProps {
   readonly reducedMotionOverride?: boolean;

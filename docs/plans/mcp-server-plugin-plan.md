@@ -22,7 +22,7 @@
 
 ## 1. Executive Summary & Architectural Thesis
 
-Kinloom is a family-archive and genealogy wiki platform whose core trust contract is **living-person privacy**, **primary-source provenance**, and **steward-reviewed mutability**. Exposing an archive to external AI agents (Claude Desktop, Cursor, VS Code, local research scripts, and remote agent hosts) can dramatically accelerate transcription, source cross-referencing, conflict detection, and biographical drafting—*if and only if* the protocol boundary enforces Kinloom's archival invariants with zero shortcuts.
+Kinloom is a family-archive and genealogy wiki platform whose core trust contract is **living-person privacy**, **original-source provenance**, and **steward-reviewed mutability**. Exposing an archive to external AI agents (Claude Desktop, Cursor, VS Code, local research scripts, and remote agent hosts) can dramatically accelerate transcription, source cross-referencing, conflict detection, and biographical drafting—*if and only if* the protocol boundary enforces Kinloom's archival invariants with zero shortcuts.
 
 This plan specifies **`kinloom-mcp-server`**, a first-class built-in `KinloomServerPlugin` that:
 
@@ -304,7 +304,7 @@ All tools declare explicit MCP annotations (`readOnlyHint`, `destructiveHint`, `
   - `verify_person_citations` — Guided workflow to audit a deceased ancestor's events against original sources and flag conflicts.
   - `draft_biography_from_sources` — Synthesize a cited biographical draft strictly from `get_person` + `search_sources` outputs.
   - `resolve_fact_conflict` — Compare conflicting dates/places across sources and prepare a `validate_batch` proposal.
-  - `prepare_research_batch` — Step-by-step checklist for formatting a clean, primary-source-backed `propose_batch` payload.
+  - `prepare_research_batch` — Step-by-step checklist for formatting a clean, original-source-backed `propose_batch` payload.
 
 ---
 

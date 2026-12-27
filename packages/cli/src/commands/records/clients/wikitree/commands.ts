@@ -1,10 +1,9 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import {
@@ -40,20 +39,20 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wikitree search [NAME...] [options]',
-          summary: 'Search person profiles, e.g. search --first Abraham --last Lincoln.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage: 'kinloom wikitree search [NAME...] [options]',
+      summary: 'Search person profiles, e.g. search --first Abraham --last Lincoln.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const limit = getNumberOption(parsed, 'limit') ?? 10;
   const start = getNumberOption(parsed, 'start');
@@ -125,21 +124,21 @@ export async function runPerson(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, PERSON_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wikitree person <KEY> [options]',
-          summary:
-            'Fetch one person by WikiTree ID (e.g. <Surname>-<Number>), numeric Id, or URL (aliases: get, show, profile).',
-          options: PERSON_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    PERSON_SPEC,
+    {
+      usage: 'kinloom wikitree person <KEY> [options]',
+      summary:
+        'Fetch one person by WikiTree ID (e.g. <Surname>-<Number>), numeric Id, or URL (aliases: get, show, profile).',
+      options: PERSON_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const key = normalizeProfileKey(parsed.positionals[0] ?? '');
   let fields = getStringOption(parsed, 'fields') ?? DEFAULT_FIELDS;
@@ -188,20 +187,20 @@ export async function runAncestors(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, ANCESTORS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wikitree ancestors <KEY> [options]',
-          summary: 'Fetch ancestors of KEY, following father and mother.',
-          options: ANCESTORS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    ANCESTORS_SPEC,
+    {
+      usage: 'kinloom wikitree ancestors <KEY> [options]',
+      summary: 'Fetch ancestors of KEY, following father and mother.',
+      options: ANCESTORS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const key = normalizeProfileKey(parsed.positionals[0] ?? '');
   const depth = getNumberOption(parsed, 'depth') ?? 4;
@@ -239,20 +238,20 @@ export async function runBio(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, BIO_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom wikitree bio <KEY> [options]',
-          summary: 'Fetch the biography text of KEY (default wiki markup).',
-          options: BIO_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    BIO_SPEC,
+    {
+      usage: 'kinloom wikitree bio <KEY> [options]',
+      summary: 'Fetch the biography text of KEY (default wiki markup).',
+      options: BIO_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const key = normalizeProfileKey(parsed.positionals[0] ?? '');
   const bioFormat = getStringOption(parsed, 'bioFormat') ?? 'wiki';

@@ -1,13 +1,18 @@
 import { CliValidationError } from '../../../errors.js';
 import {
   type CommandParseSpec,
+  endYearOptionSpec,
   formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  pageOptionSpec,
+  parseCommandArgsOrHelp,
   resolveSubcommandAlias,
+  startYearOptionSpec,
 } from '../runtime/args.js';
 import {
   AntiBotChallengeError,
@@ -170,40 +175,11 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COLLECTION',
     help: 'Record series: deaths, births, marriages, census, naturalization, land (default: deaths).',
   },
-  {
-    key: 'startYear',
-    kind: 'string',
-    flags: ['--start-year'],
-    metavar: 'YYYY',
-    help: 'Start year (4 digits, 1700..2100).',
-  },
-  {
-    key: 'endYear',
-    kind: 'string',
-    flags: ['--end-year'],
-    metavar: 'YYYY',
-    help: 'End year (4 digits, 1700..2100).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 200,
-    default: 20,
-    metavar: 'N',
-    help: 'Maximum records to return (1..200, default: 20).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    default: 1,
-    metavar: 'N',
-    help: '1-based results page number (default: 1).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  startYearOptionSpec({ flags: ['--start-year'], help: 'Start year (4 digits, 1700..2100).' }),
+  endYearOptionSpec({ flags: ['--end-year'], help: 'End year (4 digits, 1700..2100).' }),
+  limitOptionSpec({ max: 200, default: 20, help: 'Maximum records to return (1..200, default: 20).' }),
+  pageOptionSpec({ help: '1-based results page number (default: 1).' }),
+  jsonOptionSpec(),
 ];
 
 const SEARCH_SPEC: CommandParseSpec = {
@@ -524,10 +500,11 @@ async function runWaSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderWaSearchHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, SEARCH_SPEC, renderWaSearchHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surnameOpt = getStringOption(parsed, 'surname')?.trim();
   const positionalSurname = parsed.positionals[0]?.trim();

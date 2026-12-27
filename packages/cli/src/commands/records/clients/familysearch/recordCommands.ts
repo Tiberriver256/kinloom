@@ -1,10 +1,5 @@
 import { CliValidationError } from '../../../../errors.js';
-import {
-  formatCommandUsage,
-  getBooleanOption,
-  getNumberOption,
-  getStringOption,
-} from '../../runtime/args.js';
+import { getBooleanOption, getNumberOption, getStringOption } from '../../runtime/args.js';
 import {
   emitJsonStdout,
   emitStdout,
@@ -13,17 +8,18 @@ import {
 } from '../../runtime/types.js';
 import {
   buildUnknownOptionError,
-  CATALOG_OPTIONS,
   CATALOG_SPEC,
-  FILM_OPTIONS,
   FILM_SPEC,
-  parseFamilySearchArgs,
-  RECORD_OPTIONS,
+  parseFamilySearchArgsOrHelp,
   RECORD_SPEC,
-  SEARCH_OPTIONS,
   SEARCH_SPEC,
 } from './commandArgs.js';
-import { parseOptionalYear, resolveAuthenticatedTransport, runFamilySearchBatch } from './commandRuntime.js';
+import {
+  parseOptionalYear,
+  readFamilySearchRuntimeOptions,
+  resolveAuthenticatedTransportFromArgs,
+  runFamilySearchBatch,
+} from './commandRuntime.js';
 import { parseFilmTarget } from './dasFilm.js';
 import { parseArkOrUrl, parseRecordTarget } from './identifiers.js';
 import { parseCatalogIdTarget } from './marcCatalog.js';
@@ -41,7 +37,6 @@ import {
   FamilySearchError,
   type FamilySearchErrorCode,
   type FamilySearchOverrides,
-  type FamilySearchResolveMode,
   type FamilySearchSearchScope,
   type FamilySearchTransport,
   type FsCatalogDetailResult,
@@ -93,39 +88,38 @@ export async function runFilmSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, FILM_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch film [<DGS_OR_3_1_ARK_OR_TH_APID> | --dgs <DGS> | --ark <ARK_OR_URL>] [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary:
-            'List digitized frames on a FamilySearch DGS film, resolve a DAS APID (TH-... or rmsId=TH-... URL), or inspect adjacent prev/next frames around a 3:1 image ARK.',
-          options: FILM_OPTIONS,
-          notes: [
-            'Supported targets:',
-            '  DGS film numbers (for example, 007621645, dgs:007621645, --dgs 007621645, compound waypoint-qualified 005165796_002_M9SC-D2K or --dgs 005165796_002_M9SC-D2K, or /en/records/images/search-results?imageGroupNumbers=007621645).',
-            '  Digitized record image ARKs (ark:/61903/3:1:..., bare 3:1:..., full URL, or --ark <ARK_OR_URL>), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
-            '  DAS APIDs (TH-... or /records/images/image-details?rmsId=TH-... URLs), resolving the DAS film container or parent DGS film directly via /das/v2/.',
-            '  Pass returned frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>) or APIDs (TH-...) to `kinloom familysearch download`.',
-            'Failure classification (--json error_code and actionable hint):',
-            '  IMAGE_RESTRICTED: HTTP 403, DAS permission restriction (ThemisPrmAffiliate/ThemisPrmFhlc/ThemisPrmNoAccess), or accessControl restriction (FamilySearch Center, affiliate library, or partner authorization required).',
-            '  NOT_FOUND: HTTP 404/410 (DGS film or image not found or not digitized online) or --start past total_images.',
-            '  IMAGE_UNAVAILABLE: empty DAS manifest, 0 digitized frames, or non-standard DAS error payload.',
-            'Frame-level restriction notice:',
-            '  When a film resolves with readable frames (or explicit unrestricted permission or access-control metadata such as ThemisPrmAnyone, authorized=true, or restricted=false) and zero restriction signals, film sets restricted: false on the film result (individual frame restricted flags remain null when frame metadata omits explicit authorization). When the film or frames carry restricted accessControl, authorized=false, restricted=true, permission restrictions, or rights flags, film sets restricted: true and populates warnings[] because raw DGS frame downloads may still fail with IMAGE_RESTRICTED (HTTP 403). When only image templates or stream links exist without explicit authorization metadata and no frames are returned, restricted remains null.',
-            '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization on raw DAS frames.',
-            'JSON output shape (--json):',
-            '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, restricted, warnings, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url, restricted }], url, transport }',
-            '  Note: the DGS field is named dgs_number (not dgs). When queried with <DGS> or --dgs <DGS>, dgs_number is always populated with the normalized 9-digit DGS number.',
-          ],
-        })
-      ),
-    };
+  const parsedResult = parseFamilySearchArgsOrHelp(
+    argv,
+    FILM_SPEC,
+    {
+      usage:
+        'kinloom familysearch film [<DGS_OR_3_1_ARK_OR_TH_APID> | --dgs <DGS> | --ark <ARK_OR_URL>] [--start N] [--limit N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+      summary:
+        'List digitized frames on a FamilySearch DGS film, resolve a DAS APID (TH-... or rmsId=TH-... URL), or inspect adjacent prev/next frames around a 3:1 image ARK.',
+      notes: [
+        'Supported targets:',
+        '  DGS film numbers (for example, 007621645, dgs:007621645, --dgs 007621645, compound waypoint-qualified 005165796_002_M9SC-D2K or --dgs 005165796_002_M9SC-D2K, or /en/records/images/search-results?imageGroupNumbers=007621645).',
+        '  Digitized record image ARKs (ark:/61903/3:1:..., bare 3:1:..., full URL, or --ark <ARK_OR_URL>), resolving the parent DGS film plus prev_image_ark/next_image_ark (when exposed by FamilySearch) and prev_frame/next_frame locators.',
+        '  DAS APIDs (TH-... or /records/images/image-details?rmsId=TH-... URLs), resolving the DAS film container or parent DGS film directly via /das/v2/.',
+        '  Pass returned frame locators (dgs:<DGS>.<FRAME> or dgs:<DGS>:<FRAME>) or APIDs (TH-...) to `kinloom familysearch download`.',
+        'Failure classification (--json error_code and actionable hint):',
+        '  IMAGE_RESTRICTED: HTTP 403, DAS permission restriction (ThemisPrmAffiliate/ThemisPrmFhlc/ThemisPrmNoAccess), or accessControl restriction (FamilySearch Center, affiliate library, or partner authorization required).',
+        '  NOT_FOUND: HTTP 404/410 (DGS film or image not found or not digitized online) or --start past total_images.',
+        '  IMAGE_UNAVAILABLE: empty DAS manifest, 0 digitized frames, or non-standard DAS error payload.',
+        'Frame-level restriction notice:',
+        '  When a film resolves with readable frames (or explicit unrestricted permission or access-control metadata such as ThemisPrmAnyone, authorized=true, or restricted=false) and zero restriction signals, film sets restricted: false on the film result (individual frame restricted flags remain null when frame metadata omits explicit authorization). When the film or frames carry restricted accessControl, authorized=false, restricted=true, permission restrictions, or rights flags, film sets restricted: true and populates warnings[] because raw DGS frame downloads may still fail with IMAGE_RESTRICTED (HTTP 403). When only image templates or stream links exist without explicit authorization metadata and no frames are returned, restricted remains null.',
+        '  Catalog available_online: true or digital_film_rights "UNREST" indicates online digitization in FamilySearch Catalog and can still require FamilySearch Center, affiliate library, or partner authorization on raw DAS frames.',
+        'JSON output shape (--json):',
+        '  { ok: true, dgs_number, film_apid, total_images, start, limit, returned, truncated, restricted, warnings, current_image_number, current_image_ark, prev_image_ark, next_image_ark, prev_frame, next_frame, waypoint_image_index, waypoint_image_count, frames: [{ image_number, name, apid, locator, ark, viewer_url, restricted }], url, transport }',
+        '  Note: the DGS field is named dgs_number (not dgs). When queried with <DGS> or --dgs <DGS>, dgs_number is always populated with the normalized 9-digit DGS number.',
+      ],
+    },
+    ctx
+  );
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
+  const { parsed } = parsedResult;
 
   const arkRaw = getStringOption(parsed, 'ark');
   const arkFlag = arkRaw?.trim() || undefined;
@@ -190,12 +184,8 @@ export async function runFilmSubcommand(
   }
   const start = getNumberOption(parsed, 'start');
   const limit = getNumberOption(parsed, 'limit') as number;
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -214,37 +204,36 @@ export async function runSearchSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-type|--record-type TYPE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--exact-relatives] [--collection ID] [--film-number FILM] [--dgs DGS] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary: 'Search FamilySearch historical records or Tree profiles.',
-          options: SEARCH_OPTIONS,
-          notes: [
-            'Records scope (--scope records) filter behavior:',
-            '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, --exact-place, and/or --exact-relatives instead to enforce exact surname, date, place, or parent/spouse matching while keeping middle-name variations.',
-            '  --exact-place requires matching the exact indexed locality string in FamilySearch (for example, "Springfield Township" vs "Springfield" can return 0 hits under --exact-place); omit --exact-place when township or county wording varies.',
-            '  --given (--given-name) without --exact can match single-letter middle initials in noisy collections; combine with --exact-relatives or filter returned hits client-side when needed.',
-            '  --event-type (--record-type) filters --scope records by f.recordType (Birth, Marriage, Death, Census, Migration, Military, Probate, or Other; also accepts numeric codes 0-7 and aliases like Immigration, MilitaryDraftRegistration, MilitaryService, Burial, Christening, or Obituary).',
-            '  --event-year sends q.anyDate.from/to (or q.residenceLikeDate for --event-type Census, q.marriageLikeDate for Marriage, q.otherLikeDate for Migration and Military, q.birthLikeDate for Birth when --birth-year is unset, and q.deathLikeDate for Death when --death-year is unset) with .require=on on records search; --birth-year and --death-year likewise send q.birthLikeDate.require=on and q.deathLikeDate.require=on on records search. Because FamilySearch evaluates q.anyDate.require=on with a fuzzy multi-year window across all person dates when --event-type and --exact-year are omitted, add --exact-year (or --exact) for strict exact-year filtering.',
-            '  --place (--event-place) sends q.anyPlace (or q.residenceLikePlace for --event-type Census when --residence-place is unset, q.marriageLikePlace for Marriage, q.birthLikePlace for Birth when --birth-place is unset, and q.deathLikePlace for Death when --death-place is unset) with .require=on on records search; add --exact or --exact-place for .exact=on.',
-            '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
-            '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
-            '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
-            '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros. When combined with relative name filters (--father-*, --mother-*, --spouse-*) without --exact-relatives, FamilySearch ranks rather than hard-filters relative names on the reel and warnings[] emits a reminder.',
-            '  Free-text --query is not supported alongside structured name fields on --scope records.',
-            'JSON output shape (--json):',
-            '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, returned, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, hint?, web_url, transport }',
-          ],
-        })
-      ),
-    };
+  const parsedResult = parseFamilySearchArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage:
+        'kinloom familysearch search [--scope records|tree] [--name NAME] [--given|--given-name NAME] [--surname NAME] [--place|--event-place PLACE] [--event-type|--record-type TYPE] [--event-year YYYY[-YYYY]] [--residence-place PLACE] [--birth-place PLACE] [--birth-year YYYY[-YYYY]] [--death-place PLACE] [--death-year YYYY[-YYYY]] [--father-given|--father-given-name NAME] [--father-surname NAME] [--mother-given|--mother-given-name NAME] [--mother-surname NAME] [--spouse-given|--spouse-given-name NAME] [--spouse-surname NAME] [--exact] [--exact-surname] [--exact-year] [--exact-place] [--exact-relatives] [--collection ID] [--film-number FILM] [--dgs DGS] [--country COUNTRY] [--query TEXT] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+      summary: 'Search FamilySearch historical records or Tree profiles.',
+      notes: [
+        'Records scope (--scope records) filter behavior:',
+        '  --exact sets .exact=on on active filters and m.queryRequireDefault=on so given-name, surname, date, place, and relationship filters act as strict required matches. Because q.givenName.exact=on drops middle names and initials, use --exact-surname, --exact-year, --exact-place, and/or --exact-relatives instead to enforce exact surname, date, place, or parent/spouse matching while keeping middle-name variations.',
+        '  --exact-place requires matching the exact indexed locality string in FamilySearch (for example, "Springfield Township" vs "Springfield" can return 0 hits under --exact-place); omit --exact-place when township or county wording varies.',
+        '  --given (--given-name) without --exact can match single-letter middle initials in noisy collections; combine with --exact-relatives or filter returned hits client-side when needed.',
+        '  --event-type (--record-type) filters --scope records by f.recordType (Birth, Marriage, Death, Census, Migration, Military, Probate, or Other; also accepts numeric codes 0-7 and aliases like Immigration, MilitaryDraftRegistration, MilitaryService, Burial, Christening, or Obituary).',
+        '  --event-year sends q.anyDate.from/to (or q.residenceLikeDate for --event-type Census, q.marriageLikeDate for Marriage, q.otherLikeDate for Migration and Military, q.birthLikeDate for Birth when --birth-year is unset, and q.deathLikeDate for Death when --death-year is unset) with .require=on on records search; --birth-year and --death-year likewise send q.birthLikeDate.require=on and q.deathLikeDate.require=on on records search. Because FamilySearch evaluates q.anyDate.require=on with a fuzzy multi-year window across all person dates when --event-type and --exact-year are omitted, add --exact-year (or --exact) for strict exact-year filtering.',
+        '  --place (--event-place) sends q.anyPlace (or q.residenceLikePlace for --event-type Census when --residence-place is unset, q.marriageLikePlace for Marriage, q.birthLikePlace for Birth when --birth-place is unset, and q.deathLikePlace for Death when --death-place is unset) with .require=on on records search; add --exact or --exact-place for .exact=on.',
+        '  --father-given (--father-given-name), --father-surname, --mother-given (--mother-given-name), --mother-surname, --spouse-given (--spouse-given-name), and --spouse-surname map to q.fatherGivenName, q.fatherSurname, q.motherGivenName, q.motherSurname, q.spouseGivenName, and q.spouseSurname.',
+        '  --collection (f.collectionId in web_url, q.collectionId on API) and --country (f.recordCountry) hard-filter the corpus; inspect hit.collection_title to verify the matched collection. Partner-restricted collections may limit search hits even when direct record <ARK> lookup succeeds.',
+        '  Some collections (for example, 1675357) omit 3:1 DigitalArtifact image_ark values from hr/v2/personas search hits; run `record <1:1:ARK>` to inspect the full record image_ark and film metadata.',
+        '  --film-number and --dgs both map to q.filmNumber with q.filmNumber.require=on on records search (hr/v2/personas accepts both legacy FHL microfilm numbers and 9-digit DGS numbers on q.filmNumber and rejects q.digitalFilmNumber). --dgs normalizes 1-to-9-digit values with leading zeros. When combined with relative name filters (--father-*, --mother-*, --spouse-*) without --exact-relatives, FamilySearch ranks rather than hard-filters relative names on the reel and warnings[] emits a reminder.',
+        '  Free-text --query is not supported alongside structured name fields on --scope records.',
+        'JSON output shape (--json):',
+        '  Returns hits[] (unlike catalog, which returns items[]): { ok: true, scope, query_summary, total, returned, hits: [{ id, pid, living, title, citation, score, confidence, name, lifespan, parents, spouses, birth, death, birth_date, birth_place, death_date, death_place, event_type, event_date, event_place, collection_id, collection_title, ark, image_ark, url, snippet }], warnings, hint?, web_url, transport }',
+      ],
+    },
+    ctx
+  );
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
+  const { parsed } = parsedResult;
 
   for (const positional of parsed.positionals) {
     const trimmed = positional.trim();
@@ -324,12 +313,8 @@ export async function runSearchSubcommand(
 
   assertValidRecordsSearchParams(params);
 
-  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -435,29 +420,28 @@ export async function runRecordSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, RECORD_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch record <ID_OR_ARK_OR_URL> [ID_OR_ARK_OR_URL2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary:
-            'Inspect one FamilySearch historical record or a batch of up to 50 records by bare record ID (for example, ABCD-1234), ARK, or URL.',
-          options: RECORD_OPTIONS,
-          notes: [
-            'Supported targets:',
-            '  Bare short record IDs returned by search --scope records (for example, ABCD-123 or ABCD-1234; normalized to ark:/61903/1:1:<ID>), full persona/record ARKs (ark:/61903/1:1:... or ark:/61903/1:2:...), or FamilySearch ARK URLs.',
-            'JSON output shapes (--json):',
-            '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal_name, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, dgs_number, film_number, fhl_film_number, digital_film_number, image_number, image_number_note?, privacy_warning, image_ark, image_url, url, transport }',
-            '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
-          ],
-        })
-      ),
-    };
+  const parsedResult = parseFamilySearchArgsOrHelp(
+    argv,
+    RECORD_SPEC,
+    {
+      usage:
+        'kinloom familysearch record <ID_OR_ARK_OR_URL> [ID_OR_ARK_OR_URL2 ...] [--continue-on-error|--no-continue-on-error] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+      summary:
+        'Inspect one FamilySearch historical record or a batch of up to 50 records by bare record ID (for example, ABCD-1234), ARK, or URL.',
+      notes: [
+        'Supported targets:',
+        '  Bare short record IDs returned by search --scope records (for example, ABCD-123 or ABCD-1234; normalized to ark:/61903/1:1:<ID>), full persona/record ARKs (ark:/61903/1:1:... or ark:/61903/1:2:...), or FamilySearch ARK URLs.',
+        'JSON output shapes (--json):',
+        '  Single target (1 arg): { ok: true, ark, record_ark, title, collection_id, collection_title, event_type, event_date, event_place, citation, principal_name, principal, queried_person, persons: [{ id, ark, name, role, gender, age, birth_date, facts, indexed_fields }], relationships, relationship_facts, record_fields, dgs_number, film_number, fhl_film_number, digital_film_number, image_number, image_number_note?, privacy_warning, image_ark, image_url, url, transport }',
+        '  Batch mode (2..50 args): { ok, batch: true, requested, succeeded, failed, results: [{ target, ok: true, result } | { target, ok: false, error_code, message }] }',
+      ],
+    },
+    ctx
+  );
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
+  const { parsed } = parsedResult;
 
   if (parsed.positionals.length > FAMILYSEARCH_MAX_BATCH_SIZE) {
     throw new FamilySearchError(
@@ -468,15 +452,11 @@ export async function runRecordSubcommand(
   }
 
   const continueOnError = getBooleanOption(parsed, 'continueOnError');
-  const mode = getStringOption(parsed, 'mode') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
 
   if (parsed.positionals.length === 1) {
     const singleTarget = parseRecordTarget(parsed.positionals[0] as string);
-    const transport = resolveAuthenticatedTransport({
-      requestedMode: mode,
-      cdpUrl,
+    const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+      parsed,
       ctx,
       overrides,
       trackSecret,
@@ -520,9 +500,8 @@ export async function runRecordSubcommand(
     }
   }
 
-  const transport = resolveAuthenticatedTransport({
-    requestedMode: mode,
-    cdpUrl,
+  const { transport, asJson } = resolveAuthenticatedTransportFromArgs({
+    parsed,
     ctx,
     overrides,
     trackSecret,
@@ -585,37 +564,36 @@ export async function runCatalogSubcommand(
   overrides: FamilySearchOverrides | undefined,
   trackSecret: (secret: string | undefined) => void
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseFamilySearchArgs(argv, CATALOG_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage:
-            'kinloom familysearch catalog [<ID>] [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--film-number FILM] [--dgs DGS] [--wiki] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
-          summary:
-            'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id (or a bare numeric catalog ID).',
-          options: CATALOG_OPTIONS,
-          notes: [
-            'Query, title, subject, film/DGS reverse lookup, pagination, and online-availability notes:',
-            '  --title filters Catalog v2 by title (+title:"...", for example, --place "Sangamon, Illinois" --title "History") and handles leading English articles such as "The ..." without zero-hit keyword tokenization.',
-            '  --subject filters Catalog v2 by subject heading (+subject:"...", for example, --place "Sangamon, Illinois" --subject "Land and property") and can be combined with --title and --query / --keyword (+keywords:"...").',
-            '  --film-number and --dgs reverse-lookup catalog items by legacy FHL microfilm number or digital film (DGS) number via +film_number:"..." in Catalog v2 (for example, --film-number 803226 or --dgs 005165796). --dgs normalizes leading zeros and strips compound waypoint suffixes.',
-            '  --offset <N> paginates Catalog v2 (offset=<N>) and Research Wiki (--wiki, sroffset=<N>) search results.',
-            '  Catalog v2 tokenizes leading English articles (The, A, An) in --query as required keywords and does not stem singular keywords in --query or --title (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit searches emit retry hints in warnings[] (including plural --title and --subject suggestions).',
-            '  Catalog --place matches strict place authority headings and --title matches strict catalog title phrases (which often insert bracketed locality qualifiers); 0-hit catalog searches with --place or --title emit an actionable hint advising a broader place name, a single broad word in --title, or switching to --keyword.',
-            '  Catalog search resolves available_online from explicit availability fields, film/DGS metadata, or repositoryCalls ("Online" -> true; physical repositories without "Online" -> false; absent -> null).',
-            '  Catalog --id exposes online_urls[] extracted from digital-book RSLINK/note links and URL metadata, returns available_online: false for CD-Rom or physical-only items with zero online_urls and zero digital films when notes indicate on-site Family History Library access only, and never downgrades a film note with a valid DGS number to available_online: false without an explicit film-level offline/microfilm-only marker (conflicting item-level "N" + DGS resolves to null).',
-            '  Catalog available_online: true only indicates digital images exist in FamilySearch Catalog; /service/search/catalog/item/<ID> frequently omits per-user film viewing rights (returning digital_film_rights: null or "UNREST" even on FamilySearch Center, affiliate library, or partner-restricted reels). Verify viewing rights with `kinloom familysearch film --dgs <DGS>` before downloading raw DAS frames.',
-            'JSON output shapes (--json):',
-            '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, offset, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, inclusive_dates, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, hint?, web_url, transport }',
-            '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, online_urls, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
-          ],
-        })
-      ),
-    };
+  const parsedResult = parseFamilySearchArgsOrHelp(
+    argv,
+    CATALOG_SPEC,
+    {
+      usage:
+        'kinloom familysearch catalog [<ID>] [--id ID_OR_URL] [--query|--keyword TEXT] [--title TITLE] [--subject SUBJECT] [--place PLACE] [--surname NAME] [--author NAME] [--film-number FILM] [--dgs DGS] [--wiki] [--limit N] [--offset N] [--mode auto|oauth|browser] [--cdp-url URL|auto] [--json]',
+      summary:
+        'Search the FamilySearch Catalog or Research Wiki (--wiki), or inspect one catalog item by --id (or a bare numeric catalog ID).',
+      notes: [
+        'Query, title, subject, film/DGS reverse lookup, pagination, and online-availability notes:',
+        '  --title filters Catalog v2 by title (+title:"...", for example, --place "Sangamon, Illinois" --title "History") and handles leading English articles such as "The ..." without zero-hit keyword tokenization.',
+        '  --subject filters Catalog v2 by subject heading (+subject:"...", for example, --place "Sangamon, Illinois" --subject "Land and property") and can be combined with --title and --query / --keyword (+keywords:"...").',
+        '  --film-number and --dgs reverse-lookup catalog items by legacy FHL microfilm number or digital film (DGS) number via +film_number:"..." in Catalog v2 (for example, --film-number 803226 or --dgs 005165796). --dgs normalizes leading zeros and strips compound waypoint suffixes.',
+        '  --offset <N> paginates Catalog v2 (offset=<N>) and Research Wiki (--wiki, sroffset=<N>) search results.',
+        '  Catalog v2 tokenizes leading English articles (The, A, An) in --query as required keywords and does not stem singular keywords in --query or --title (for example, "will" vs "wills" or "obituary" vs "obituaries"); 0-hit searches emit retry hints in warnings[] (including plural --title and --subject suggestions).',
+        '  Catalog --place matches strict place authority headings and --title matches strict catalog title phrases (which often insert bracketed locality qualifiers); 0-hit catalog searches with --place or --title emit an actionable hint advising a broader place name, a single broad word in --title, or switching to --keyword.',
+        '  Catalog search resolves available_online from explicit availability fields, film/DGS metadata, or repositoryCalls ("Online" -> true; physical repositories without "Online" -> false; absent -> null).',
+        '  Catalog --id exposes online_urls[] extracted from digital-book RSLINK/note links and URL metadata, returns available_online: false for CD-Rom or physical-only items with zero online_urls and zero digital films when notes indicate on-site Family History Library access only, and never downgrades a film note with a valid DGS number to available_online: false without an explicit film-level offline/microfilm-only marker (conflicting item-level "N" + DGS resolves to null).',
+        '  Catalog available_online: true only indicates digital images exist in FamilySearch Catalog; /service/search/catalog/item/<ID> frequently omits per-user film viewing rights (returning digital_film_rights: null or "UNREST" even on FamilySearch Center, affiliate library, or partner-restricted reels). Verify viewing rights with `kinloom familysearch film --dgs <DGS>` before downloading raw DAS frames.',
+        'JSON output shapes (--json):',
+        '  Search mode (default or --wiki; returns items[], unlike search which returns hits[]): { ok: true, mode, query_summary, total, offset, returned, total_is_corpus_estimate, items: [{ id, kind, title, author, place, inclusive_dates, url, summary, available_online, repositories, dgs_numbers, film_numbers, score }], warnings, hint?, web_url, transport }',
+        '  Detail mode (--id <ID>): { ok: true, mode: "catalog_item", id, title, author, format, inclusive_dates, available_online, online_urls, subjects, notes, repositories, dgs_numbers, film_numbers, films: [{ dgs_number, film_number, note, items, volume, inclusive_dates, digital_film_rights, available_online, location }], url, transport }',
+      ],
+    },
+    ctx
+  );
+  if (!parsedResult.ok) {
+    return parsedResult.outcome;
   }
+  const { parsed } = parsedResult;
 
   const queryFlag = getStringOption(parsed, 'query')?.trim();
   const keywordAlias = getStringOption(parsed, 'keyword')?.trim();
@@ -656,9 +634,7 @@ export async function runCatalogSubcommand(
   const catalogIdRaw =
     getStringOption(parsed, 'id')?.trim() ||
     (!hasCatalogSearchFilters ? singleBareNumericPositional : undefined);
-  const mode = (getStringOption(parsed, 'mode') ?? 'auto') as FamilySearchResolveMode;
-  const cdpUrl = getStringOption(parsed, 'cdpUrl');
-  const asJson = getBooleanOption(parsed, 'asJson');
+  const { mode, cdpUrl, asJson } = readFamilySearchRuntimeOptions(parsed);
   const hasExplicitCdp = Boolean(cdpUrl?.trim() || ctx.env['KINLOOM_FAMILYSEARCH_CDP_URL']?.trim());
   const hasSessionOrToken =
     Boolean(ctx.env['KINLOOM_FAMILYSEARCH_ACCESS_TOKEN']?.trim()) ||
@@ -681,9 +657,8 @@ export async function runCatalogSubcommand(
       const env = resolveFamilySearchEnv(undefined, ctx.env);
       detail = await runPublicCatalogItemFetch(safeId, env, ctx, overrides?.random);
     } else {
-      const transport = resolveAuthenticatedTransport({
-        requestedMode: mode,
-        cdpUrl,
+      const { transport } = resolveAuthenticatedTransportFromArgs({
+        parsed,
         ctx,
         overrides,
         trackSecret,
@@ -740,9 +715,8 @@ export async function runCatalogSubcommand(
     const env = resolveFamilySearchEnv(undefined, ctx.env);
     result = await runPublicCatalogFetch(params, env, ctx, overrides?.random);
   } else {
-    const transport = resolveAuthenticatedTransport({
-      requestedMode: mode,
-      cdpUrl,
+    const { transport } = resolveAuthenticatedTransportFromArgs({
+      parsed,
       ctx,
       overrides,
       trackSecret,

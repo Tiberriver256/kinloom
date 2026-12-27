@@ -428,17 +428,17 @@ export const PersonHeaderFamilyResidenceDisclosure: React.FC<{
           setToggleState({ personId: person.id, expanded: !isExpanded });
         }}
       >
-        <span className={cx(personStyles, 'person-family-disclosure-title')}>Family &amp; Residences</span>
-        <span className={cx(personStyles, 'person-family-disclosure-meta')}>
+        <span className={cx(personStyles, 'person-family-disclosure-content')}>
+          <span className={cx(personStyles, 'person-family-disclosure-title')}>Family &amp; Residences</span>
           {summaryText && (
-            <>
+            <span className={cx(personStyles, 'person-family-disclosure-meta')}>
               <span className={cx(personStyles, 'visually-hidden')}> · </span>
               <span className={cx(personStyles, 'person-family-disclosure-summary')}>{summaryText}</span>
-            </>
+            </span>
           )}
-          <span className={cx(personStyles, 'person-family-disclosure-chevron')} aria-hidden="true">
-            {isExpanded ? '▾' : '▸'}
-          </span>
+        </span>
+        <span className={cx(personStyles, 'person-family-disclosure-chevron')} aria-hidden="true">
+          {isExpanded ? '▾' : '▸'}
         </span>
       </button>
 

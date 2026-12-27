@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringListOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { runWithConcurrency } from '../../runtime/primitives.js';
 import {
@@ -35,20 +34,20 @@ export async function runGrep(
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
   const t0 = ctx.nowMs();
-  const parsed = parseCommandArgs(argv, GREP_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom ia grep [IDENTIFIERS...] [options]',
-          summary: 'Search cached full-text OCR inside one or more items with exact page mapping.',
-          options: GREP_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GREP_PARSE_SPEC,
+    {
+      usage: 'kinloom ia grep [IDENTIFIERS...] [options]',
+      summary: 'Search cached full-text OCR inside one or more items with exact page mapping.',
+      options: GREP_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const contextChars = getNumberOption(parsed, 'context') ?? 240;
   const limit = getNumberOption(parsed, 'limit') ?? 25;

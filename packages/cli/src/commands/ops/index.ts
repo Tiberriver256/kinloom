@@ -129,32 +129,7 @@ export {
   type YearsMonthsDays,
 } from './dates.js';
 export * from './design-audit.js';
-export { MIGRATE_HELP, PRONOUNCE_HELP } from './help.js';
-export {
-  applyKinshipRemovals,
-  auditBundlePrivacy,
-  buildIntegrationReceiptForPackage,
-  computePackageFingerprints,
-  doesReceiptMatchPackage,
-  expandRemoveKinshipTargets,
-  getReciprocalKinshipRelation,
-  INTEGRATE_HELP,
-  INTEGRATION_RECEIPT_FILENAME,
-  type IntegrateCommandOptions,
-  type IntegrateCommandResult,
-  type IntegrationReceipt,
-  type IntegrationReceiptEntityIds,
-  type PackageFingerprints,
-  parseRemoveKinshipEntries,
-  type RemovedKinshipEdge,
-  type RemoveKinshipEntry,
-  type RemoveKinshipTarget,
-  readIntegrationReceipt,
-  runIntegrateCommand,
-  type StagedScanReportItem,
-  type UpsertCounts,
-  writeIntegrationReceipt,
-} from './integrate.js';
+export { INTEGRATE_HELP, MIGRATE_HELP, PRONOUNCE_HELP } from './help.js';
 export {
   type ClassifiedStagedPackages,
   classifyStagedPackages,
@@ -419,6 +394,7 @@ export {
   validateTargetBaseUrl,
   withTimeout,
 } from './screenshots.js';
+export { auditBundlePrivacy } from './shared/bundlePrivacy.js';
 export {
   buildBackupTokenCountSql,
   buildEphemeralAuthCleanupSql,
@@ -457,6 +433,33 @@ export {
   type WithEphemeralD1AuthOptions,
   withEphemeralD1Auth,
 } from './shared/ephemeralAuth.js';
+export { runIntegrateCommand } from './shared/integrateEngine/execute.js';
+export {
+  applyKinshipRemovals,
+  expandRemoveKinshipTargets,
+  getReciprocalKinshipRelation,
+  parseRemoveKinshipEntries,
+} from './shared/integrateEngine/kinship.js';
+export {
+  buildIntegrationReceiptForPackage,
+  computePackageFingerprints,
+  doesReceiptMatchPackage,
+  readIntegrationReceipt,
+  writeIntegrationReceipt,
+} from './shared/integrateEngine/receipts.js';
+export {
+  INTEGRATION_RECEIPT_FILENAME,
+  type IntegrateCommandOptions,
+  type IntegrateCommandResult,
+  type IntegrationReceipt,
+  type IntegrationReceiptEntityIds,
+  type PackageFingerprints,
+  type RemovedKinshipEdge,
+  type RemoveKinshipEntry,
+  type RemoveKinshipTarget,
+  type StagedScanReportItem,
+  type UpsertCounts,
+} from './shared/integrateEngine/types.js';
 export {
   analyzePortraitMediaHygiene,
   classifyNonPersonMediaSubject,

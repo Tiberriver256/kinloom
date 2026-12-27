@@ -3,7 +3,7 @@ import { ZodError } from 'zod';
 import { CliValidationError } from '../../../errors.js';
 import type { ExecutedPluginCheckResult } from '../../../plugins.js';
 import { ArchiveLoadError, type ArchiveLoadIssue } from '../../dataFiles.js';
-import { TREE_HYGIENE_CATEGORIES, type TreeHygieneSummary } from '../tree-hygiene.js';
+import { TREE_HYGIENE_CATEGORIES, type TreeHygieneSummary } from '../treeHygiene/types.js';
 import { formatUnknownYamlKeyError } from './checks.js';
 import type {
   VerifyBrandkitManifestResult,

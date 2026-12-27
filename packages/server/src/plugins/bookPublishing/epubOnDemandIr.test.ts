@@ -993,4 +993,259 @@ describe('Book IR EPUB raster covers & on-demand member compilation', () => {
       expectValidPng(fallbackCover.data, 600, 900);
     }
   });
+
+  it('bounds async ZIP deflation concurrency at 4 with byte-identical output and preserves CompressionStream fallback', async () => {
+    const siteConfig = makeSyntheticSiteConfig();
+    const people = Array.from({ length: 12 }, (_, idx) => ({
+      id: `p-conc-${idx}`,
+      slug: `conc-person-${idx}`,
+      full_name: `Sidney Alder ${idx + 1}`,
+      given_name: 'Sidney',
+      surname: `Alder ${idx + 1}`,
+      alt_names: [],
+      sex: idx % 2 === 0 ? ('M' as const) : ('F' as const),
+      is_living: false,
+      lineage_group: 'direct',
+      branch: 'alder',
+      birth_edtf: `${1850 + idx}`,
+      death_edtf: `${1920 + idx}`,
+      portrait_url: null,
+    }));
+
+    const { bundle } = compileArchive({
+      siteConfig,
+      people,
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      narratives: [],
+      media: [],
+      mode: 'public',
+      referenceYear: 2026,
+    });
+    const ir = await compileBookIr({
+      bundle,
+      siteConfig,
+      options: { edition: 'public', generatedAtIso: '2026-12-10T12:00:00.000Z', referenceYear: 2026 },
+    });
+
+    const syncDeflate = (raw: Uint8Array): Uint8Array => new Uint8Array(zlib.deflateRawSync(raw));
+    const sequentialEpub = emitEpubFromBookIr(ir, { deflateRaw: syncDeflate });
+
+    // Async deflation with controlled out-of-order completion
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let callCount = 0;
+    const pending: Array<() => void> = [];
+
+    const concurrentPromise = emitEpubFromBookIrAsync(ir, {
+      deflateRawAsync: (raw) => {
+        callCount += 1;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        return new Promise<Uint8Array>((resolve) => {
+          pending.push(() => {
+            inFlight -= 1;
+            resolve(syncDeflate(raw));
+          });
+        });
+      },
+    });
+
+    let settled = false;
+    void concurrentPromise.finally(() => {
+      settled = true;
+    });
+
+    // Drain in LIFO order to exercise out-of-order completion without timers
+    for (let spin = 0; spin < 500 && !settled; spin += 1) {
+      await Promise.resolve();
+      if (pending.length === 0) {
+        continue;
+      }
+      const batch = pending.splice(0, pending.length).reverse();
+      for (const release of batch) {
+        release();
+      }
+    }
+
+    const concurrentEpub = await concurrentPromise;
+    expect(callCount).toBeGreaterThan(4);
+    expect(maxInFlight).toBe(4);
+    expect(concurrentEpub.contentHash).toBe(sequentialEpub.contentHash);
+    expect(concurrentEpub.bytes).toEqual(sequentialEpub.bytes);
+
+    // Fallback when CompressionStream is absent
+    const originalCompressionStream = globalThis.CompressionStream;
+    try {
+      Object.defineProperty(globalThis, 'CompressionStream', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      const fallbackCompressed = await emitEpubFromBookIrAsync(ir, { deflateRaw: syncDeflate });
+      expect(fallbackCompressed.bytes).toEqual(sequentialEpub.bytes);
+
+      const fallbackStored = await emitEpubFromBookIrAsync(ir);
+      const storedEntries = readZipEntries(fallbackStored.bytes);
+      expect(storedEntries.get('mimetype')?.method).toBe(0);
+      expect(storedEntries.get('OEBPS/content.opf')?.method).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, 'CompressionStream', {
+        value: originalCompressionStream,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it('bounds async SVG plate rasterization concurrency at 4, keeps deterministic output, and propagates errors', async () => {
+    const siteConfig = makeSyntheticSiteConfig();
+    const { bundle } = compileArchive({
+      siteConfig,
+      people: [
+        {
+          id: 'p-svg-1',
+          slug: 'svg-sidney',
+          full_name: 'Sidney Alder',
+          given_name: 'Sidney',
+          surname: 'Alder',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'direct',
+          branch: 'alder',
+          birth_edtf: '1860',
+          death_edtf: '1930',
+          portrait_url: null,
+        },
+      ],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      narratives: [],
+      media: [],
+      mode: 'public',
+      referenceYear: 2026,
+    });
+    const baseIr = await compileBookIr({
+      bundle,
+      siteConfig,
+      options: { edition: 'public', generatedAtIso: '2026-12-10T12:00:00.000Z', referenceYear: 2026 },
+    });
+
+    // Attach 5 pedigree plates + synoptic timeline + migration atlas so total plates = 8 (> 4)
+    const sampleSvg = (label: string): string =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240"><text x="10" y="20">${label}</text></svg>`;
+    const richIr: typeof baseIr = {
+      ...baseIr,
+      overview: baseIr.overview
+        ? {
+            ...baseIr.overview,
+            timelineSvgByTrim: {
+              ...baseIr.overview.timelineSvgByTrim,
+              'trade-6x9': sampleSvg('Timeline'),
+            },
+          }
+        : undefined,
+      pedigreePlatesByTrim: {
+        'trade-6x9': Array.from({ length: 5 }, (_, idx) => ({
+          plateId: `pedigree-plate-${idx + 1}`,
+          heading: `Pedigree Plate ${idx + 1}`,
+          subtitle: `Synthetic pedigree ${idx + 1}`,
+          chartCodes: [`C${idx + 1}`],
+          svg: sampleSvg(`Pedigree ${idx + 1}`),
+        })),
+      },
+      migrationAtlasByTrim: {
+        'trade-6x9': {
+          heading: 'Migration Atlas',
+          subtitle: 'Synthetic atlas',
+          stopCount: 2,
+          geolocatedPlaceCount: 2,
+          segmentCount: 1,
+          svg: sampleSvg('Atlas'),
+          stopNumberByPlaceId: {},
+          stopColorByPlaceId: {},
+        },
+      },
+    };
+
+    const validPng = buildFallbackEpubCoverPng();
+    const syncDeflate = (raw: Uint8Array): Uint8Array => new Uint8Array(zlib.deflateRawSync(raw));
+
+    const sequentialEpub = await emitEpubFromBookIrAsync(richIr, {
+      deflateRaw: syncDeflate,
+      deflateRawAsync: async (raw) => syncDeflate(raw),
+      rasterizeSvgPlate: async () => ({ bytes: validPng, mediaType: 'image/png' }),
+    });
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let rasterCalls = 0;
+    const pending: Array<() => void> = [];
+
+    const concurrentPromise = emitEpubFromBookIrAsync(richIr, {
+      deflateRawAsync: async (raw) => syncDeflate(raw),
+      rasterizeSvgPlate: () => {
+        rasterCalls += 1;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        return new Promise((resolve) => {
+          pending.push(() => {
+            inFlight -= 1;
+            resolve({ bytes: validPng, mediaType: 'image/png' });
+          });
+        });
+      },
+    });
+
+    let rasterSettled = false;
+    void concurrentPromise.finally(() => {
+      rasterSettled = true;
+    });
+
+    for (let spin = 0; spin < 500 && !rasterSettled; spin += 1) {
+      await Promise.resolve();
+      if (pending.length === 0) {
+        continue;
+      }
+      const batch = pending.splice(0, pending.length).reverse();
+      for (const release of batch) {
+        release();
+      }
+    }
+
+    const concurrentEpub = await concurrentPromise;
+    expect(rasterCalls).toBeGreaterThanOrEqual(7);
+    expect(maxInFlight).toBe(4);
+    expect(concurrentEpub.bytes).toEqual(sequentialEpub.bytes);
+
+    // Rasterizer error propagation stops remaining plates from being claimed
+    let errorClaims = 0;
+    const errPending: Array<{ readonly resolve: () => void; readonly reject: (e: Error) => void }> = [];
+    const failedRasterPromise = emitEpubFromBookIrAsync(richIr, {
+      rasterizeSvgPlate: () => {
+        errorClaims += 1;
+        return new Promise((resolve, reject) => {
+          errPending.push({
+            resolve: () => resolve({ bytes: validPng, mediaType: 'image/png' }),
+            reject,
+          });
+        });
+      },
+    });
+
+    await Promise.resolve();
+    expect(errorClaims).toBe(4);
+    errPending[0]?.reject(new Error('svg raster failed'));
+    for (let i = 1; i < errPending.length; i += 1) {
+      errPending[i]?.resolve();
+    }
+
+    await expect(failedRasterPromise).rejects.toThrow('svg raster failed');
+    expect(errorClaims).toBe(4);
+  });
 });

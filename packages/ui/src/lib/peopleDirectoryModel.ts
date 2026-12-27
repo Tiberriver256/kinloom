@@ -60,10 +60,24 @@ export interface PeopleDirectoryFilterState {
   readonly query: string;
 }
 
+export interface PeopleDirectoryIndexedPerson {
+  readonly person: Person;
+  readonly branchId: string;
+  readonly hasPhoto: boolean;
+  readonly alphabetBucket: string;
+  readonly genIndex: number;
+  readonly searchFullName: string;
+  readonly searchSurname: string;
+  readonly searchAltNames: readonly string[];
+  readonly searchPlaceFullName: string;
+}
+
 export interface PeopleDirectoryArchiveBase {
   readonly publicPeople: readonly Person[];
+  readonly indexedPeople: readonly PeopleDirectoryIndexedPerson[];
   readonly defaultBranchId: string;
   readonly branchCounts: Readonly<Record<string, number>>;
+  readonly branchWithPhotosCounts: Readonly<Record<string, number>>;
   readonly populatedBranches: readonly BranchConfig[];
   readonly storyHooks: ReadonlyMap<string, string>;
   readonly genByPersonId: ReadonlyMap<string, number>;
@@ -432,25 +446,22 @@ export function computeDirectoryBranchCounts(
   return counts;
 }
 
-function matchesSearchQuery(
-  person: Person,
-  normalizedQuery: string,
-  placesById: ReadonlyMap<string, Place>
-): boolean {
+function matchesIndexedSearchQuery(entry: PeopleDirectoryIndexedPerson, normalizedQuery: string): boolean {
   if (!normalizedQuery) {
     return true;
   }
-  if (person.full_name.toLowerCase().includes(normalizedQuery)) {
+  if (entry.searchFullName.includes(normalizedQuery)) {
     return true;
   }
-  if (person.surname.toLowerCase().includes(normalizedQuery)) {
+  if (entry.searchSurname.includes(normalizedQuery)) {
     return true;
   }
-  if (person.alt_names.some((alt) => alt.toLowerCase().includes(normalizedQuery))) {
-    return true;
+  for (const alt of entry.searchAltNames) {
+    if (alt.includes(normalizedQuery)) {
+      return true;
+    }
   }
-  const placeName = person.primary_place_id ? (placesById.get(person.primary_place_id)?.full_name ?? '') : '';
-  return placeName.toLowerCase().includes(normalizedQuery);
+  return entry.searchPlaceFullName.includes(normalizedQuery);
 }
 
 /**
@@ -495,16 +506,51 @@ export function buildPeopleDirectoryArchiveBase(params: {
   readonly placesById: ReadonlyMap<string, Place>;
 }): PeopleDirectoryArchiveBase {
   const { bundle, siteConfig, placesById } = params;
-  const publicPeople = bundle ? bundle.people.filter((p) => !isRedactedLivingPerson(p)) : [];
+  const publicPeople = bundle
+    ? bundle.people.filter((p) => !isRedactedLivingPerson(p)).toSorted(compareBySurnameThenGiven)
+    : [];
   const defaultBranchId = resolveDefaultBranchId(siteConfig);
-  const branchCounts = computeDirectoryBranchCounts(publicPeople, defaultBranchId);
-  const populatedBranches = siteConfig.branches.filter((b) => (branchCounts[b.id] || 0) > 0);
   const storyHooks = buildPersonStoryHookMap(bundle, placesById);
   const genByPersonId = computeDirectoryGenerations(bundle);
+
+  const branchCounts: Record<string, number> = { all: publicPeople.length };
+  const branchPhotoTallies: Record<string, number> = {};
+  const indexedPeople: PeopleDirectoryIndexedPerson[] = [];
+  let totalWithPhotos = 0;
+
+  for (const person of publicPeople) {
+    const branchId = person.branch || defaultBranchId;
+    branchCounts[branchId] = (branchCounts[branchId] ?? 0) + 1;
+    const hasPhoto = hasPersonPhotoOrMedia(person);
+    if (hasPhoto) {
+      totalWithPhotos += 1;
+      branchPhotoTallies[branchId] = (branchPhotoTallies[branchId] ?? 0) + 1;
+    }
+    const placeFullName = person.primary_place_id
+      ? (placesById.get(person.primary_place_id)?.full_name ?? '')
+      : '';
+    indexedPeople.push({
+      person,
+      branchId,
+      hasPhoto,
+      alphabetBucket: extractAlphabetBucket(person),
+      genIndex: genByPersonId.get(person.id) ?? 0,
+      searchFullName: person.full_name.toLowerCase(),
+      searchSurname: person.surname.toLowerCase(),
+      searchAltNames: person.alt_names.map((alt) => alt.toLowerCase()),
+      searchPlaceFullName: placeFullName.toLowerCase(),
+    });
+  }
+
+  const branchWithPhotosCounts: Record<string, number> = { all: totalWithPhotos, ...branchPhotoTallies };
+  const populatedBranches = siteConfig.branches.filter((b) => (branchCounts[b.id] || 0) > 0);
+
   return {
     publicPeople,
+    indexedPeople,
     defaultBranchId,
     branchCounts,
+    branchWithPhotosCounts,
     populatedBranches,
     storyHooks,
     genByPersonId,
@@ -525,42 +571,41 @@ export function buildPeopleDirectoryModel(params: {
   readonly archiveBase?: PeopleDirectoryArchiveBase | undefined;
 }): PeopleDirectoryModel {
   const { bundle, siteConfig, placesById, filter, archiveBase } = params;
-  const { publicPeople, defaultBranchId, branchCounts, populatedBranches, storyHooks, genByPersonId } =
+  const { publicPeople, indexedPeople, branchCounts, branchWithPhotosCounts, populatedBranches, storyHooks } =
     archiveBase ?? buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
 
   const activeBranch =
     filter.branch !== 'all' && populatedBranches.some((b) => b.id === filter.branch) ? filter.branch : 'all';
 
-  const branchScopedPeople =
-    activeBranch === 'all'
-      ? publicPeople
-      : publicPeople.filter((p) => (p.branch || defaultBranchId) === activeBranch);
-
-  const withPhotosCount = branchScopedPeople.filter(hasPersonPhotoOrMedia).length;
-  const photoFilterSaturated = isPhotoFilterSaturated(withPhotosCount, branchScopedPeople.length);
+  const branchScopedCount = branchCounts[activeBranch] ?? 0;
+  const withPhotosCount = branchWithPhotosCounts[activeBranch] ?? 0;
+  const photoFilterSaturated = isPhotoFilterSaturated(withPhotosCount, branchScopedCount);
   const activeFilterCount = countActiveDirectoryFilters({
     query: filter.query,
     branch: activeBranch,
     onlyWithPhotos: filter.onlyWithPhotos,
   });
   const normalizedQuery = filter.query.trim().toLowerCase();
-
-  const filteredPeople = branchScopedPeople.filter((person) => {
-    if (filter.onlyWithPhotos && !hasPersonPhotoOrMedia(person)) {
-      return false;
-    }
-    return matchesSearchQuery(person, normalizedQuery, placesById);
-  });
+  const filteredPeople: Person[] = [];
 
   if (filter.view === 'az') {
     const byLetter = new Map<string, Person[]>();
-    for (const person of filteredPeople) {
-      const bucket = extractAlphabetBucket(person);
-      const list = byLetter.get(bucket);
+    for (const entry of indexedPeople) {
+      if (activeBranch !== 'all' && entry.branchId !== activeBranch) {
+        continue;
+      }
+      if (filter.onlyWithPhotos && !entry.hasPhoto) {
+        continue;
+      }
+      if (!matchesIndexedSearchQuery(entry, normalizedQuery)) {
+        continue;
+      }
+      filteredPeople.push(entry.person);
+      const list = byLetter.get(entry.alphabetBucket);
       if (list) {
-        list.push(person);
+        list.push(entry.person);
       } else {
-        byLetter.set(bucket, [person]);
+        byLetter.set(entry.alphabetBucket, [entry.person]);
       }
     }
 
@@ -575,7 +620,7 @@ export function buildPeopleDirectoryModel(params: {
     });
 
     const sections: AlphabeticalDirectorySection[] = sortedLetters.map((letter) => {
-      const people = (byLetter.get(letter) ?? []).toSorted(compareBySurnameThenGiven);
+      const people = byLetter.get(letter) ?? [];
       const sectionKey = letter === '#' ? 'other' : letter.toLowerCase();
       return {
         kind: 'az',
@@ -612,19 +657,28 @@ export function buildPeopleDirectoryModel(params: {
   }
 
   const buckets = new Map<number, Person[]>();
-  const livingRaw: Person[] = [];
+  const livingPeople: Person[] = [];
 
-  for (const person of filteredPeople) {
-    if (person.is_living) {
-      livingRaw.push(person);
+  for (const entry of indexedPeople) {
+    if (activeBranch !== 'all' && entry.branchId !== activeBranch) {
       continue;
     }
-    const genIndex = genByPersonId.get(person.id) ?? 0;
-    const list = buckets.get(genIndex);
+    if (filter.onlyWithPhotos && !entry.hasPhoto) {
+      continue;
+    }
+    if (!matchesIndexedSearchQuery(entry, normalizedQuery)) {
+      continue;
+    }
+    filteredPeople.push(entry.person);
+    if (entry.person.is_living) {
+      livingPeople.push(entry.person);
+      continue;
+    }
+    const list = buckets.get(entry.genIndex);
     if (list) {
-      list.push(person);
+      list.push(entry.person);
     } else {
-      buckets.set(genIndex, [person]);
+      buckets.set(entry.genIndex, [entry.person]);
     }
   }
 
@@ -645,11 +699,10 @@ export function buildPeopleDirectoryModel(params: {
       shortLabel: `Gen ${numeral}`,
       subtitle,
       snapshotYear,
-      people: matched.toSorted(compareBySurnameThenGiven),
+      people: matched,
     });
   }
 
-  const livingPeople = livingRaw.toSorted(compareBySurnameThenGiven);
   const autoCollapseLiving =
     livingPeople.length > LIVING_AUTO_COLLAPSE_THRESHOLD && normalizedQuery.length === 0;
 
@@ -690,13 +743,13 @@ export function buildPeopleDirectoryModel(params: {
 export function computeVisibleSectionPeople(params: {
   readonly people: readonly Person[];
   readonly isExpanded: boolean;
-  readonly hasActiveQuery: boolean;
+  readonly hasActiveQuery?: boolean;
 }): {
   readonly visible: readonly Person[];
   readonly hiddenCount: number;
 } {
-  const { people, isExpanded, hasActiveQuery } = params;
-  if (people.length > DIRECTORY_SECTION_CAP_TRIGGER && !isExpanded && !hasActiveQuery) {
+  const { people, isExpanded } = params;
+  if (people.length > DIRECTORY_SECTION_CAP_TRIGGER && !isExpanded) {
     return {
       visible: people.slice(0, DIRECTORY_SECTION_INITIAL_VISIBLE),
       hiddenCount: people.length - DIRECTORY_SECTION_INITIAL_VISIBLE,

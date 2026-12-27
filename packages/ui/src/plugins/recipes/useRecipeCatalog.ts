@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { computeOptimisticStarState } from '../../lib/recipes/apiParsers.js';
@@ -14,6 +14,7 @@ import {
   applyOptimisticStarUpdate,
   CATALOG_ERA_FETCH_LIMIT,
   CATALOG_PAGE_SIZE,
+  CATALOG_SEARCH_DEBOUNCE_MS,
   type CatalogParamUpdates,
   countSecondaryFilters,
   filterRecipesByEra,
@@ -36,6 +37,7 @@ function computeCatalogUiFlags(
   activeTab: 'all' | 'favorites',
   disabledOnServer: boolean,
   hasActiveFilters: boolean,
+  refreshing: boolean,
   recipesLength: number,
   canCreate: boolean,
   archiveData: ReturnType<typeof useOptionalArchiveData>,
@@ -45,7 +47,7 @@ function computeCatalogUiFlags(
       : null
     : null
 ) {
-  const showFilterBar = !disabledOnServer && (hasActiveFilters || recipesLength > 0);
+  const showFilterBar = !disabledOnServer && (hasActiveFilters || refreshing || recipesLength > 0);
   const canPromptSignIn = Boolean(
     !canCreate &&
       archiveData &&
@@ -72,6 +74,8 @@ function useRecipeCatalogFilters(initialTab: 'all' | 'favorites', basePath: stri
   const [prevTabSyncKey, setPrevTabSyncKey] = useState<string>(tabSyncKey);
   const [activeTab, setActiveTab] = useState<'all' | 'favorites'>(derivedTab);
   const [query, setQuery] = useState<string>(() => searchParams.get('q') ?? '');
+  const [debouncedQuery, setDebouncedQuery] = useState<string>(() => searchParams.get('q') ?? '');
+  const debounceTimerRef = useRef<number | null>(null);
   const [course, setCourse] = useState<UiRecipeCourse | ''>(() =>
     parseInitialCourse(searchParams.get('course'))
   );
@@ -92,15 +96,52 @@ function useRecipeCatalogFilters(initialTab: 'all' | 'favorites', basePath: stri
     setOffset(0);
   }
 
+  const clearQueryDebounce = useCallback((): void => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearQueryDebounce, [clearQueryDebounce]);
+
   const syncCatalogParams = useCallback(
     (updates: CatalogParamUpdates) => {
-      setSearchParams(applyCatalogParamUpdates(searchParams, updates), { replace: true });
+      setSearchParams(
+        (prev) => {
+          const next = applyCatalogParamUpdates(prev, updates);
+          return next.toString() === prev.toString() ? prev : next;
+        },
+        { replace: true }
+      );
     },
-    [searchParams, setSearchParams]
+    [setSearchParams]
+  );
+
+  const handleQueryChange = useCallback(
+    (next: string): void => {
+      setQuery(next);
+      clearQueryDebounce();
+      if (next.trim() === '') {
+        setDebouncedQuery('');
+        setOffset(0);
+        syncCatalogParams({ q: '' });
+        return;
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        setDebouncedQuery(next);
+        setOffset(0);
+        syncCatalogParams({ q: next });
+      }, CATALOG_SEARCH_DEBOUNCE_MS);
+    },
+    [clearQueryDebounce, syncCatalogParams]
   );
 
   const handleClearFilters = (): void => {
+    clearQueryDebounce();
     setQuery('');
+    setDebouncedQuery('');
     setCourse('');
     setEra('');
     setTag('');
@@ -126,6 +167,7 @@ function useRecipeCatalogFilters(initialTab: 'all' | 'favorites', basePath: stri
   return {
     activeTab,
     query,
+    debouncedQuery,
     course,
     era,
     tag,
@@ -145,6 +187,7 @@ function useRecipeCatalogFilters(initialTab: 'all' | 'favorites', basePath: stri
     setMobileFiltersOpen,
     setOffset,
     syncCatalogParams,
+    handleQueryChange,
     handleClearFilters,
     handleSelectTab,
   };
@@ -163,13 +206,16 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
   const [data, setData] = useState<UiRecipeListResponse | null>(null);
   const [knownEras, setKnownEras] = useState<readonly string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [starError, setStarError] = useState<string | null>(null);
   const [pendingStarIds, setPendingStarIds] = useState<ReadonlySet<string>>(() => new Set());
   const [disabledOnServer, setDisabledOnServer] = useState<boolean>(false);
+  const hasLoadedDataRef = useRef<boolean>(false);
 
   const deceasedPeople = useMemo(() => searchDeceasedPeople('', 100), [searchDeceasedPeople]);
   const hasEraFilter = filters.era.trim().length > 0;
+  const trimmedDebouncedQuery = filters.debouncedQuery.trim();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick triggers explicit retry
   useEffect(() => {
@@ -177,20 +223,26 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
       return undefined;
     }
     if (hasSessionLoader && session?.principal_kind === 'anonymous' && canReadArchive === false) {
+      hasLoadedDataRef.current = false;
       setData(null);
       setError(null);
       setLoading(false);
+      setRefreshing(false);
       return undefined;
     }
     const controller = new AbortController();
     let cancelled = false;
-    setLoading(true);
+    if (hasLoadedDataRef.current) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
 
     void client
       .listRecipes(
         {
-          q: filters.query.trim() || undefined,
+          q: trimmedDebouncedQuery || undefined,
           course: filters.course || undefined,
           tag: filters.tag || undefined,
           attributed_person_id: filters.ancestorId || undefined,
@@ -205,12 +257,14 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
         if (cancelled) {
           return;
         }
+        hasLoadedDataRef.current = res !== null;
         setDisabledOnServer(res === null);
         setData(res);
         if (res !== null) {
           setKnownEras((prev) => mergeKnownEras(prev, res.recipes));
         }
         setLoading(false);
+        setRefreshing(false);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -221,6 +275,7 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
             )
           );
           setLoading(false);
+          setRefreshing(false);
         }
       });
 
@@ -230,7 +285,7 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
     };
   }, [
     client,
-    filters.query,
+    trimmedDebouncedQuery,
     filters.course,
     hasEraFilter,
     filters.tag,
@@ -270,6 +325,7 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
     filters.activeTab,
     disabledOnServer,
     filters.hasActiveFilters,
+    refreshing,
     recipes.length,
     canCreate,
     archiveData,
@@ -321,6 +377,7 @@ export function useRecipeCatalog(initialTab: 'all' | 'favorites') {
     deceasedPeople,
     data,
     loading,
+    refreshing,
     error,
     starError,
     pendingStarIds,

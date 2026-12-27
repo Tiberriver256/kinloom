@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard } from '../../components/shareHelpers.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import type { AdminSectionTabId } from './AdminSettingsShell.js';
-import type { AdminConfirmState } from './adminHelpers.js';
+import { type AdminConfirmState, buildInviteUrl } from './adminHelpers.js';
 
 export interface AdminEmailNotice {
   readonly tone: 'success' | 'warning';
@@ -23,6 +23,7 @@ export interface UseAdminAccessDataOptions {
   readonly client: AdminDataSource | null;
   readonly canManageSite: boolean;
   readonly activeTab: AdminSectionTabId;
+  readonly baseUrl?: string | undefined;
   readonly emailConfigured?: boolean | undefined;
   readonly recordOnboardingSignal: OnboardingContextValue['recordSignal'] | undefined;
 }
@@ -62,6 +63,7 @@ export function useAdminAccessData({
   client,
   canManageSite,
   activeTab,
+  baseUrl,
   emailConfigured = false,
   recordOnboardingSignal,
 }: UseAdminAccessDataOptions) {
@@ -347,7 +349,7 @@ export function useAdminAccessData({
         ...(Number.isFinite(parsedDays) && parsedDays > 0 ? { expires_in_days: parsedDays } : {}),
         ...(trimmedRecipient ? { recipient_email: trimmedRecipient } : {}),
       });
-      setCreatedInviteUrl(res.invite_url);
+      setCreatedInviteUrl(buildInviteUrl(res.invite.token, baseUrl));
       setInviteLabel('');
       setInviteRecipientEmail('');
       setSnapshot((prev) =>

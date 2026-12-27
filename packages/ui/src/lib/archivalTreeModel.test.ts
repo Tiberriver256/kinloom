@@ -517,6 +517,115 @@ describe('archivalTreeModel', () => {
     });
     expect(vancePlan.nextBranchFilter).toBe('all');
   });
+
+  it('produces identical top-k ordering to full ranking across limits, ties, and ranking modes', () => {
+    const people: Person[] = [
+      makePerson({
+        id: 'p_tie_1',
+        slug: 'alex-hale-1',
+        full_name: 'Alex Hale',
+        given_name: 'Alex',
+        surname: 'Hale',
+        birth_year: 1850,
+        death_year: 1920,
+        event_count: 3,
+      }),
+      makePerson({
+        id: 'p_tie_2',
+        slug: 'alex-hale-2',
+        full_name: 'Alex Hale',
+        given_name: 'Alex',
+        surname: 'Hale',
+        birth_year: 1850,
+        death_year: 1922,
+        event_count: 3,
+      }),
+      ...Array.from({ length: 24 }, (_, idx) =>
+        makePerson({
+          id: `p_bulk_${idx}`,
+          slug: `relative-${idx}`,
+          full_name: idx % 3 === 0 ? `Clara Hale ${idx}` : `Henry Mercer ${idx}`,
+          given_name: idx % 3 === 0 ? 'Clara' : 'Henry',
+          surname: idx % 3 === 0 ? `Hale ${idx}` : `Mercer ${idx}`,
+          birth_year: 1800 + (idx % 7) * 10,
+          death_year: 1870 + (idx % 7) * 10,
+          branch: idx % 2 === 0 ? 'hale_line' : 'vance_line',
+          lineage_group: idx === 0 ? 'pivot_ancestor' : idx % 4 === 0 ? 'ancestor' : 'collateral',
+          event_count: idx % 9,
+        })
+      ),
+    ];
+
+    const model = buildArchivalTreeModel({
+      people,
+      kinship: [],
+      branchFilter: null,
+      defaultBranchId: 'hale_line',
+      mode: 'full',
+    });
+    const branchLabelsById = new Map([
+      ['hale_line', 'Hale Line'],
+      ['vance_line', 'Vance Line'],
+    ]);
+
+    expect(
+      searchTreePeople({
+        query: '',
+        people,
+        buildMode: 'private',
+        model,
+        branchFilter: 'all',
+        defaultBranchId: 'hale_line',
+        branchLabelsById,
+        limit: 0,
+      })
+    ).toEqual([]);
+
+    for (const rankingMode of ['focus', 'anchor'] as const) {
+      for (const query of ['', 'hale', 'clara', 'alex hale', '1820']) {
+        for (const branchFilter of ['all', 'hale_line']) {
+          const full = searchTreePeople({
+            query,
+            people,
+            buildMode: 'private',
+            model,
+            branchFilter,
+            defaultBranchId: 'hale_line',
+            branchLabelsById,
+            limit: people.length,
+            rankingMode,
+          });
+          for (const limit of [1, 3, 10, 12]) {
+            const topK = searchTreePeople({
+              query,
+              people,
+              buildMode: 'private',
+              model,
+              branchFilter,
+              defaultBranchId: 'hale_line',
+              branchLabelsById,
+              limit,
+              rankingMode,
+            });
+            expect(topK).toEqual(full.slice(0, limit));
+          }
+        }
+      }
+    }
+
+    // Exact score + birth_year + full_name tie preserves input order stability
+    const tied = searchTreePeople({
+      query: 'alex hale',
+      people,
+      buildMode: 'private',
+      model,
+      branchFilter: 'all',
+      defaultBranchId: 'hale_line',
+      branchLabelsById,
+      limit: 1,
+    });
+    expect(tied.map((c) => c.person.id)).toEqual(['p_tie_1']);
+  });
 });
 
 describe('Multi-component generation alignment and orthogonal obstacle detour routing', () => {

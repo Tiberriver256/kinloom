@@ -841,4 +841,152 @@ describe('bookPublishingPublish branch, validation, media, and upload edge cases
     expect(plan.budgetScale).toBe(1);
     expect(plan.initialPixels).toBeGreaterThan(3000 * 2000);
   });
+
+  it('stops dispatching remaining artifacts on 404/405 legacy inline fallback and settles in-flight multipart parts before aborting on fatal error', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-book-upload-branches-'));
+    try {
+      const tinyPdf = Buffer.from('%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+      const baseCompile = async ({ outputPath }: { readonly outputPath: string }): Promise<void> => {
+        await writeFile(outputPath, tinyPdf);
+      };
+
+      // Case 1: 405 legacy inline fallback across multiple compiled artifacts stops dispatching remaining artifacts
+      // and preserves compiledArtifacts order in the inline /artifacts/publish manifest.
+      let uploadPutCount = 0;
+      let publishedArtifactIds: string[] = [];
+      let allInline = false;
+      const legacy405Fetch: typeof fetch = vi.fn(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) return makeBuildCheckResponse();
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeSinglePersonBundle()), { status: 200 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE)) {
+          uploadPutCount += 1;
+          return new Response('Method Not Allowed', { status: 405 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE)) {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+            readonly artifacts: Array<{ readonly artifactId: string; readonly contentBase64?: string }>;
+          };
+          publishedArtifactIds = parsed.artifacts.map((a) => a.artifactId);
+          allInline = parsed.artifacts.every(
+            (a) => typeof a.contentBase64 === 'string' && a.contentBase64.length > 0
+          );
+          return new Response(JSON.stringify({ ok: true }), { status: 201 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      const fallbackCode = await runBookPublishSubcommand(
+        [
+          '--site-url',
+          'https://archive.example.com',
+          '--token',
+          'tok',
+          '--formats',
+          'portrait-pdf,landscape-pdf,epub',
+          '--out',
+          path.join(workDir, 'legacy-405'),
+        ],
+        { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: legacy405Fetch },
+        {
+          typstCompile: baseCompile,
+          uploadConcurrency: 1,
+          multipartThresholdBytes: BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES,
+        }
+      );
+      expect(fallbackCode).toBe(EXIT_OK);
+      // With uploadConcurrency=1 and 5 artifacts (portrait interior+cover, landscape interior+cover, epub),
+      // stopping dispatch on first 405 avoids uploading the remaining 4 artifacts.
+      expect(uploadPutCount).toBe(1);
+      expect(publishedArtifactIds.length).toBeGreaterThanOrEqual(3);
+      expect(allInline).toBe(true);
+
+      // Case 2: Multipart fatal error stops scheduling remaining parts and waits for in-flight part before calling abort.
+      let part1SettledBeforeAbort = false;
+      let abortCalled = false;
+      const startedParts: number[] = [];
+      let enteredParts = 0;
+      let bothPartsEnteredResolve: (() => void) | undefined;
+      const bothPartsEntered = new Promise<void>((resolve) => {
+        bothPartsEnteredResolve = resolve;
+      });
+      const waitForBothPartsInFlight = async (): Promise<void> => {
+        enteredParts += 1;
+        if (enteredParts >= 2) {
+          bothPartsEnteredResolve?.();
+        }
+        await bothPartsEntered;
+      };
+
+      const multipartAbortFetch: typeof fetch = vi.fn(async (input) => {
+        const url = String(input);
+        if (url.endsWith(BOOK_PUBLISHING_BUILD_CHECK_ROUTE)) return makeBuildCheckResponse();
+        if (url.endsWith(BOOK_PUBLISHING_BUNDLE_ROUTE)) {
+          return new Response(JSON.stringify(makeSinglePersonBundle()), { status: 200 });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE)) {
+          return new Response(JSON.stringify({ ok: true, uploadId: 'mpu_settle_1' }), { status: 201 });
+        }
+        if (url.includes(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE)) {
+          const partNumber = Number(new URL(url).searchParams.get('partNumber'));
+          startedParts.push(partNumber);
+          if (partNumber === 1) {
+            await waitForBothPartsInFlight();
+            // Yield a microtask turn so part 2's 400 response is processed while part 1 is still in flight
+            await new Promise<void>((resolve) => {
+              queueMicrotask(() => {
+                part1SettledBeforeAbort = !abortCalled;
+                resolve();
+              });
+            });
+            return new Response(JSON.stringify({ ok: true, partNumber: 1, etag: 'etag-1' }), { status: 200 });
+          }
+          if (partNumber === 2) {
+            await waitForBothPartsInFlight();
+            return new Response('Fatal 400 Part Error', { status: 400 });
+          }
+          return new Response(JSON.stringify({ ok: true, partNumber, etag: `etag-${partNumber}` }), {
+            status: 200,
+          });
+        }
+        if (url.endsWith(BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE)) {
+          abortCalled = true;
+          return new Response(JSON.stringify({ ok: true, aborted: true }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof fetch;
+
+      await expect(
+        runBookPublishSubcommand(
+          [
+            '--site-url',
+            'https://archive.example.com',
+            '--token',
+            'tok',
+            '--formats',
+            'epub',
+            '--out',
+            path.join(workDir, 'mp-settle-abort'),
+          ],
+          { cwd: workDir, io: { stdout: () => {}, stderr: () => {} }, fetchImpl: multipartAbortFetch },
+          {
+            multipartThresholdBytes: 256,
+            multipartChunkBytes: 256,
+            uploadConcurrency: 2,
+            uploadMaxAttempts: 1,
+            sleepFn: async () => {},
+          }
+        )
+      ).rejects.toThrow(/Artifact upload failed with HTTP 400 on multipart part 2/);
+
+      expect(abortCalled).toBe(true);
+      expect(part1SettledBeforeAbort).toBe(true);
+      // Only the 2 initial in-flight workers should have dispatched parts; remaining chunks were never scheduled.
+      expect(startedParts.slice().sort((a, b) => a - b)).toEqual([1, 2]);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });

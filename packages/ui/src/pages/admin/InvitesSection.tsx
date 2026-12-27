@@ -1,4 +1,4 @@
-import type { InviteRecord } from '@kinloom/core';
+import { evaluateInviteStatus, type InviteRecord } from '@kinloom/core';
 import type React from 'react';
 import { useState } from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
@@ -26,6 +26,7 @@ import type { AdminEmailNotice } from './useAdminAccessData.js';
 
 export interface InvitesSectionProps {
   readonly invites: readonly InviteRecord[];
+  readonly baseUrl?: string | undefined;
   readonly inviteLabel: string;
   readonly inviteDays: string;
   readonly inviteRecipientEmail?: string | undefined;
@@ -47,14 +48,6 @@ export interface InvitesSectionProps {
   readonly onCopyText: (key: string, text: string) => void;
   readonly onSetPendingConfirm: (next: AdminConfirmState | null) => void;
   readonly onRevokeInvite: (token: string) => Promise<void>;
-}
-
-function isInviteExpired(inv: InviteRecord): boolean {
-  if (!inv.expires_at) {
-    return false;
-  }
-  const parsed = Date.parse(inv.expires_at);
-  return Number.isFinite(parsed) && parsed <= Date.now();
 }
 
 const InviteRowEmailForm: React.FC<{
@@ -125,6 +118,8 @@ const InviteRowEmailForm: React.FC<{
 
 const InviteRowActionButtons: React.FC<{
   readonly inv: InviteRecord;
+  readonly baseUrl?: string | undefined;
+  readonly isExpired: boolean;
   readonly canSendEmail: boolean;
   readonly isCopied: boolean;
   readonly isRowBusy: boolean;
@@ -132,16 +127,27 @@ const InviteRowActionButtons: React.FC<{
   readonly onOpenRowEmail: (token: string) => void;
   readonly onCopyText: (key: string, text: string) => void;
   readonly onSetPendingConfirm: (next: AdminConfirmState | null) => void;
-}> = ({ inv, canSendEmail, isCopied, isRowBusy, busy, onOpenRowEmail, onCopyText, onSetPendingConfirm }) => (
+}> = ({
+  inv,
+  baseUrl,
+  isExpired,
+  canSendEmail,
+  isCopied,
+  isRowBusy,
+  busy,
+  onOpenRowEmail,
+  onCopyText,
+  onSetPendingConfirm,
+}) => (
   <div className={cx(navStyles, 'admin-action-cluster')}>
-    {canUseNativeShare() && (
+    {!isExpired && canUseNativeShare() && (
       <button
         type="button"
         className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
         onClick={() => {
           void triggerNativeShare({
             title: inv.label,
-            url: buildInviteUrl(inv.token),
+            url: buildInviteUrl(inv.token, baseUrl),
           });
         }}
       >
@@ -160,19 +166,21 @@ const InviteRowActionButtons: React.FC<{
         Send Email
       </button>
     )}
-    <button
-      type="button"
-      className={joinClasses(
-        cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm'),
-        cx(navStyles, 'admin-copy-btn')
-      )}
-      onClick={() => {
-        onCopyText(`invite:${inv.token}`, buildInviteUrl(inv.token));
-      }}
-    >
-      <CopyStateIcon copied={isCopied} />
-      <span>{isCopied ? 'Copied' : 'Copy Link'}</span>
-    </button>
+    {!isExpired && (
+      <button
+        type="button"
+        className={joinClasses(
+          cx(wikiChromeStyles, 'wiki-btn-secondary wiki-btn-sm'),
+          cx(navStyles, 'admin-copy-btn')
+        )}
+        onClick={() => {
+          onCopyText(`invite:${inv.token}`, buildInviteUrl(inv.token, baseUrl));
+        }}
+      >
+        <CopyStateIcon copied={isCopied} />
+        <span>{isCopied ? 'Copied' : 'Copy Link'}</span>
+      </button>
+    )}
     <button
       type="button"
       className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
@@ -188,6 +196,7 @@ const InviteRowActionButtons: React.FC<{
 
 const InviteTableRow: React.FC<{
   readonly inv: InviteRecord;
+  readonly baseUrl?: string | undefined;
   readonly emailConfigured: boolean;
   readonly busyKey: string | null;
   readonly copiedKey: string | null;
@@ -208,6 +217,7 @@ const InviteTableRow: React.FC<{
   readonly onRevokeInvite: (token: string) => Promise<void>;
 }> = ({
   inv,
+  baseUrl,
   emailConfigured,
   busyKey,
   copiedKey,
@@ -229,9 +239,10 @@ const InviteTableRow: React.FC<{
   const isRowBusy = busyKey === `revoke_invite:${inv.token}`;
   const isSendingRow = busyKey === `send_invite:${inv.token}`;
   const isEmailingRow = emailingToken === inv.token;
-  const canSendEmail = Boolean(
-    emailConfigured && onSendInviteEmail && !inv.revoked_at && !isInviteExpired(inv)
-  );
+  const inviteStatus = evaluateInviteStatus(inv, new Date().toISOString());
+  const isRevoked = inviteStatus === 'revoked';
+  const isExpired = inviteStatus === 'expired';
+  const canSendEmail = Boolean(emailConfigured && onSendInviteEmail && inviteStatus === 'active');
   const isCopied = copiedKey === `invite:${inv.token}`;
 
   return (
@@ -243,7 +254,7 @@ const InviteTableRow: React.FC<{
         </span>
       </td>
       <td>
-        <RevocableStatusBadge revoked={Boolean(inv.revoked_at)} />
+        <RevocableStatusBadge revoked={isRevoked} expired={isExpired} />
       </td>
       <td data-label="Uses" className={cx(navStyles, 'is-num')} translate="no">
         {inv.uses.toLocaleString('en-US')}
@@ -258,7 +269,7 @@ const InviteTableRow: React.FC<{
         )}
       </td>
       <td className={cx(navStyles, 'is-actions')}>
-        {!inv.revoked_at &&
+        {!isRevoked &&
           (confirmingRevoke ? (
             <AdminConfirmStack
               consequence="Immediately blocks archive access for anyone using this invite link."
@@ -287,6 +298,8 @@ const InviteTableRow: React.FC<{
           ) : (
             <InviteRowActionButtons
               inv={inv}
+              baseUrl={baseUrl}
+              isExpired={isExpired}
               canSendEmail={canSendEmail}
               isCopied={isCopied}
               isRowBusy={isRowBusy}
@@ -303,6 +316,7 @@ const InviteTableRow: React.FC<{
 
 export const InvitesSection: React.FC<InvitesSectionProps> = ({
   invites,
+  baseUrl,
   inviteLabel,
   inviteDays,
   inviteRecipientEmail = '',
@@ -500,6 +514,7 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
               <InviteTableRow
                 key={inv.token}
                 inv={inv}
+                baseUrl={baseUrl}
                 emailConfigured={emailConfigured}
                 busyKey={busyKey}
                 copiedKey={copiedKey}
