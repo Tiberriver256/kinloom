@@ -1,3 +1,4 @@
+import { isAudioEpisodeOgRoutePath } from '@kinloom/core';
 import type React from 'react';
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,6 +10,7 @@ import styles from './ShareInviteModal.module.css';
 import {
   buildOgCardAltText,
   buildOgCardDownloadFilename,
+  hasPrerenderedStaticOgSignal,
   resolveOgCardImagePath,
 } from './share/ogCardHelpers.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
@@ -156,6 +158,7 @@ const ShareInviteLinkDetails: React.FC<{
 function deriveShareInviteCapabilities(params: {
   readonly mode: 'archive' | 'page';
   readonly targetPath?: string | undefined;
+  readonly baseUrl?: string | undefined;
   readonly isLiving: boolean;
   readonly buildMode?: string | undefined;
   readonly session?:
@@ -187,7 +190,7 @@ function deriveShareInviteCapabilities(params: {
       params.mode === 'page' &&
       params.session?.authenticated &&
       params.hasMintOgPreviewKey &&
-      isOgPreviewablePath(effectiveTargetPath)
+      isOgPreviewablePath(effectiveTargetPath, params.baseUrl)
   );
   return { isPrivate, effectiveTargetPath, canMintInvite, canMintOgPreviewKey };
 }
@@ -357,6 +360,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     deriveShareInviteCapabilities({
       mode,
       targetPath: toggledTargetPath,
+      baseUrl,
       isLiving,
       buildMode: bundle?.meta.build_mode,
       session,
@@ -384,13 +388,22 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     ogKeySettled: state.ogKeySettled,
     ogPreviewKey: state.ogPreviewKey,
   });
+  const prerenderedStaticOg = hasPrerenderedStaticOgSignal();
   const ogImagePath = resolveOgCardImagePath({
     mode: previewCardMode,
     targetPath: effectiveTargetPath,
     baseUrl,
     dynamicOg: siteConfig.brand?.dynamicOg,
+    prerenderedStaticOg,
     isLiving,
   });
+  const showEpisodePreviewCardHint = Boolean(
+    !isLiving &&
+      (canMintOgPreviewKey ||
+        (Boolean(siteConfig.brand?.dynamicOg) &&
+          ogImagePath !== null &&
+          isAudioEpisodeOgRoutePath(effectiveTargetPath, baseUrl)))
+  );
   const cardPreview = useShareCardPreview({ open, ogImagePath });
 
   const vm = deriveShareModalFlags({
@@ -496,7 +509,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           <ShareTimestampToggleRow
             timestampSeconds={timestampSeconds}
             includeTimestamp={includeTimestamp}
-            showPreviewCardHint={!isLiving && canMintOgPreviewKey}
+            showPreviewCardHint={showEpisodePreviewCardHint}
             onToggle={setIncludeTimestamp}
           />
         )}

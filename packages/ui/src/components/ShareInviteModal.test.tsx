@@ -1932,6 +1932,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(isOgPreviewablePath('/podcast')).toBe(true);
     expect(isOgPreviewablePath('/podcast?audio=clara-alder-biography&t=134')).toBe(true);
     expect(isOgPreviewablePath('/person/clara-alder?audio=clara-alder-biography&t=134')).toBe(true);
+    expect(isOgPreviewablePath('/kinloom/person/clara-alder', '/kinloom/')).toBe(true);
 
     const mintOgPreviewKey = vi.fn(async (input: { path: string }) => ({
       key: input.path.includes('t=134') ? 'og_with_ts' : 'og_no_ts',
