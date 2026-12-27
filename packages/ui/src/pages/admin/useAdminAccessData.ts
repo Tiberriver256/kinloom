@@ -23,6 +23,7 @@ export interface UseAdminAccessDataOptions {
   readonly client: AdminDataSource | null;
   readonly canManageSite: boolean;
   readonly activeTab: AdminSectionTabId;
+  readonly baseUrl?: string | undefined;
   readonly emailConfigured?: boolean | undefined;
   readonly recordOnboardingSignal: OnboardingContextValue['recordSignal'] | undefined;
 }
@@ -62,6 +63,7 @@ export function useAdminAccessData({
   client,
   canManageSite,
   activeTab,
+  baseUrl,
   emailConfigured = false,
   recordOnboardingSignal,
 }: UseAdminAccessDataOptions) {
@@ -347,7 +349,7 @@ export function useAdminAccessData({
         ...(Number.isFinite(parsedDays) && parsedDays > 0 ? { expires_in_days: parsedDays } : {}),
         ...(trimmedRecipient ? { recipient_email: trimmedRecipient } : {}),
       });
-      setCreatedInviteUrl(buildInviteUrl(res.invite.token));
+      setCreatedInviteUrl(buildInviteUrl(res.invite.token, baseUrl));
       setInviteLabel('');
       setInviteRecipientEmail('');
       setSnapshot((prev) =>

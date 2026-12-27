@@ -70,8 +70,15 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     expect(middleTruncateIdentifier('short_tok')).toBe('short_tok');
     expect(middleTruncateIdentifier('very_long_opaque_identifier_123456')).toBe('very_long_op\u2026123456');
     expect(buildInviteUrl('tok_1')).toContain('/invite/tok_1');
+    expect(buildInviteUrl('tok_1', '/archive/')).toBe(`${window.location.origin}/archive/invite/tok_1`);
+    expect(buildInviteUrl('tok/a+b c', '/archive')).toBe(
+      `${window.location.origin}/archive/invite/tok%2Fa%2Bb%20c`
+    );
     vi.stubGlobal('window', undefined);
     expect(buildInviteUrl('tok_ssr')).toBe('/invite/tok_ssr');
+    expect(buildInviteUrl('tok_ssr', '/')).toBe('/invite/tok_ssr');
+    expect(buildInviteUrl('tok_ssr', '/archive/')).toBe('/archive/invite/tok_ssr');
+    expect(buildInviteUrl('tok/a+b', '/archive/')).toBe('/archive/invite/tok%2Fa%2Bb');
     vi.unstubAllGlobals();
 
     const users: UserRecord[] = [
@@ -985,5 +992,135 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
       await Promise.resolve();
     });
     expect(writeText).toHaveBeenCalledWith(expectedUrl);
+  });
+
+  it('excludes expired non-revoked invites from AdminBanner active count and preserves subpath baseUrl in invite URLs', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      writable: true,
+      value: { writeText },
+    });
+
+    const expiredInvite: InviteRecord = {
+      token: 'inv_expired_banner_test',
+      label: 'Past Reunion Link',
+      created_by: 'admin@example.com',
+      expires_at: '2020-01-01T00:00:00Z',
+      revoked_at: null,
+      uses: 3,
+      last_used_at: null,
+      created_at: '2019-12-01T00:00:00Z',
+    };
+    const invites: InviteRecord[] = [expiredInvite];
+    const createdToken = 'inv_subpath_token_123456';
+
+    const adminClient: AdminDataSource = {
+      listUsers: async () => [
+        {
+          email: 'admin@example.com',
+          display_name: 'Site Admin',
+          role: 'admin',
+          added_by: 'system',
+          added_at: '2026-01-01T00:00:00Z',
+          last_login_at: '2026-06-01T00:00:00Z',
+        },
+      ],
+      updateUserRole: async () => {
+        throw new Error('unused');
+      },
+      listInvites: async () => [...invites],
+      createInvite: async (input) => {
+        const rec: InviteRecord = {
+          token: createdToken,
+          label: input.label,
+          created_by: 'admin@example.com',
+          expires_at: '2099-12-31T00:00:00Z',
+          revoked_at: null,
+          uses: 0,
+          last_used_at: null,
+          created_at: '2026-06-03T00:00:00Z',
+        };
+        invites.unshift(rec);
+        return {
+          invite: rec,
+          invite_url: `https://archive.example.test/api/auth/invite/${createdToken}`,
+        };
+      },
+      revokeInvite: async () => {},
+      listAgentTokens: async () => [],
+      createAgentToken: async () => {
+        throw new Error('unused');
+      },
+      revokeAgentToken: async () => {},
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            baseUrl="/archive/"
+            initialBundle={testBundle}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'admin@example.com',
+              displayName: 'Site Admin',
+              role: 'admin',
+            }}
+            capabilities={{ canEdit: true, canManageSite: true, canUploadMedia: true }}
+          >
+            <AdminPage adminClient={adminClient} />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Expired non-revoked invite must not be counted as active in AdminBanner
+    expect(container.textContent).toContain('0 active invites');
+    expect(container.textContent).not.toContain('1 active invite');
+    expect(container.querySelector('#invites tbody')?.textContent).toContain('Expired');
+
+    // Creating a new active invite under baseUrl="/archive/" updates banner count and preserves subpath
+    const inviteInput = container.querySelector<HTMLInputElement>('#invites input[type="text"]');
+    const inviteForm = container.querySelector<HTMLFormElement>('#invites form');
+    act(() => {
+      if (inviteInput) {
+        setNativeValue(inviteInput, 'Subpath Family Link');
+      }
+    });
+    await act(async () => {
+      inviteForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('1 active invite');
+    const expectedSubpathUrl = buildInviteUrl(createdToken, '/archive/');
+    expect(expectedSubpathUrl).toContain('/archive/invite/inv_subpath_token_123456');
+
+    const bannerCode = container.querySelector<HTMLElement>('#invites output code');
+    expect(bannerCode?.getAttribute('title')).toBe(expectedSubpathUrl);
+
+    const copyRowBtn = [...container.querySelectorAll<HTMLButtonElement>('#invites tbody button')].find(
+      (b) => b.textContent?.trim() === 'Copy Link'
+    );
+    expect(copyRowBtn).toBeDefined();
+    await act(async () => {
+      copyRowBtn?.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(expectedSubpathUrl);
   });
 });
