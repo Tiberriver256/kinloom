@@ -10,7 +10,6 @@ import {
   computeLineageSpotlight,
   EMPTY_DIAGRAM_LAYOUT,
   isTreeSearchEligible,
-  searchTreePeople,
 } from '../../lib/archivalTreeModel.js';
 import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanChartLayout.js';
 import {
@@ -49,8 +48,6 @@ export function useTreeDerivedModel({
   const branchFilter: string = initialPrefs.branchFilter;
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [expandedUnionIds, setExpandedUnionIds] = useState<ReadonlySet<string>>(() => new Set<string>());
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [anchorQuery, setAnchorQuery] = useState<string>('');
   const searchParamsRef = useRef<URLSearchParams>(searchParams);
   const setSearchParamsRef = useRef<SetURLSearchParams>(setSearchParams);
 
@@ -180,39 +177,6 @@ export function useTreeDerivedModel({
         : null,
     [selectedPerson, model, bundle, placesById]
   );
-  const searchCandidates = useMemo(
-    () =>
-      bundle
-        ? searchTreePeople({
-            query: searchQuery,
-            people: bundle.people,
-            buildMode: bundle.meta.build_mode,
-            model,
-            branchFilter,
-            defaultBranchId,
-            branchLabelsById,
-            limit: 10,
-          })
-        : [],
-    [bundle, searchQuery, model, branchFilter, defaultBranchId, branchLabelsById]
-  );
-  const anchorCandidates = useMemo(
-    () =>
-      bundle
-        ? searchTreePeople({
-            query: anchorQuery,
-            people: bundle.people,
-            buildMode: bundle.meta.build_mode,
-            model,
-            branchFilter: 'all',
-            defaultBranchId,
-            branchLabelsById,
-            limit: 12,
-            rankingMode: 'anchor',
-          })
-        : [],
-    [bundle, anchorQuery, model, defaultBranchId, branchLabelsById]
-  );
 
   return {
     personThumbMap,
@@ -229,10 +193,6 @@ export function useTreeDerivedModel({
     setSelectedPersonId,
     expandedUnionIds,
     setExpandedUnionIds,
-    searchQuery,
-    setSearchQuery,
-    anchorQuery,
-    setAnchorQuery,
     commitTreeSearchParams,
     fullPeopleById,
     activeAnchorPerson,
@@ -245,7 +205,5 @@ export function useTreeDerivedModel({
     diagramLayout,
     selectedPerson,
     spotlight,
-    searchCandidates,
-    anchorCandidates,
   };
 }

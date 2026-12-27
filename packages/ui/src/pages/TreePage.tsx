@@ -174,6 +174,16 @@ function TreeMainContent({
   });
   const isFanSurface = state.surface === 'fan';
   const showBranchLabels = state.branchFilter === 'all' && state.populatedBranches.length > 1;
+  const searchContext = useMemo(
+    () => ({
+      people: bundle.people,
+      buildMode: bundle.meta.build_mode,
+      model: state.model,
+      defaultBranchId: state.defaultBranchId,
+      branchLabelsById: state.branchLabelsById,
+    }),
+    [bundle.people, bundle.meta.build_mode, state.model, state.defaultBranchId, state.branchLabelsById]
+  );
 
   const handleSurfaceChange = (nextSurface: typeof state.surface) => {
     const patch = computeTreeSurfaceChangePatch({
@@ -215,9 +225,7 @@ function TreeMainContent({
         onBranchFilterChange={actions.handleBranchFilterChange}
         surface={state.surface}
         onSurfaceChange={handleSurfaceChange}
-        searchQuery={state.searchQuery}
-        onSearchQueryChange={state.setSearchQuery}
-        searchCandidates={state.searchCandidates}
+        searchContext={searchContext}
         onSelectSearchPerson={actions.handleFocusAndCenterPerson}
         mobileSearchOpen={mobileSearchOpen}
         onMobileSearchOpenChange={setMobileSearchOpen}
@@ -225,9 +233,6 @@ function TreeMainContent({
         onAddPerson={onOpenCreatePerson}
         onOpenWallPrint={onOpenWallPrint}
         activeAnchor={state.fanFocalPerson}
-        anchorQuery={state.anchorQuery}
-        onAnchorQueryChange={state.setAnchorQuery}
-        anchorCandidates={state.anchorCandidates}
         onSelectAnchor={actions.handleSelectAnchorPerson}
         onResetAnchor={actions.handleResetAnchor}
         sharePageTitle={shareMeta.pageTitle}
