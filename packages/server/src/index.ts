@@ -471,6 +471,11 @@ export {
   verifyLuluWebhookHmac,
 } from './plugins/bookPublishing/publishers.js';
 export {
+  type BookPublishingRuntimeConfig,
+  type BookPublishingServerPluginOptions,
+  createBookPublishingServerPlugin,
+} from './plugins/bookPublishing/serverPlugin.js';
+export {
   BOOK_PUBLISHING_HASH_CACHE_MIGRATION,
   BOOK_PUBLISHING_HASH_CACHE_MIGRATION_SQL,
   BOOK_PUBLISHING_STATE_MIGRATION,
@@ -493,6 +498,14 @@ export {
   BOOK_PRINT_JOB_STATUSES,
   BOOK_PUBLISHER_ENVIRONMENTS,
   BOOK_PUBLISHER_PROVIDER_IDS,
+  BOOK_PUBLISHING_ARTIFACTS_ROUTE,
+  BOOK_PUBLISHING_COMPILE_ROUTE,
+  BOOK_PUBLISHING_ESTIMATE_ROUTE,
+  BOOK_PUBLISHING_JOBS_ROUTE,
+  BOOK_PUBLISHING_PLUGIN_ID,
+  BOOK_PUBLISHING_ROUTE_PREFIX,
+  BOOK_PUBLISHING_STATUS_ROUTE,
+  BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
   BOOK_SHIPPING_LEVELS,
   BOOK_TRIM_PRESET_IDS,
   type BookBindingStyle,
@@ -576,19 +589,6 @@ export {
   sortPeopleOldestToYoungest,
   TARGET_VOLUME_MEDIA_BYTES,
 } from './plugins/bookPublishing/volumePlanner.js';
-export {
-  BOOK_PUBLISHING_ARTIFACTS_ROUTE,
-  BOOK_PUBLISHING_COMPILE_ROUTE,
-  BOOK_PUBLISHING_ESTIMATE_ROUTE,
-  BOOK_PUBLISHING_JOBS_ROUTE,
-  BOOK_PUBLISHING_PLUGIN_ID,
-  BOOK_PUBLISHING_ROUTE_PREFIX,
-  BOOK_PUBLISHING_STATUS_ROUTE,
-  BOOK_PUBLISHING_WEBHOOK_LULU_ROUTE,
-  type BookPublishingRuntimeConfig,
-  type BookPublishingServerPluginOptions,
-  createBookPublishingServerPlugin,
-} from './plugins/bookPublishing.js';
 export {
   createMcpServerPlugin,
   MCP_SERVER_PLUGIN_ID,

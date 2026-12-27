@@ -14,12 +14,6 @@ import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
 import { createKinloomServer } from '../../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../../http/session.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
-import {
-  BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
-  BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
-  BOOK_PUBLISHING_STATUS_ROUTE,
-  createBookPublishingServerPlugin,
-} from '../bookPublishing.js';
 import { loadArchiveBundleFastForStatus } from './archiveReadiness.js';
 import {
   type ArtifactHeadExistsCache,
@@ -42,7 +36,15 @@ import {
 import { computeCoverDimensionsOffline, computeInteriorGeometry } from './geometry.js';
 import { createMemberStatusRoute } from './memberStatusRoute.js';
 import { createBookPublishingRuntimeContext } from './runtimeContext.js';
-import type { BookBuildReport, BookDownloadFormat, BookPhysicalSpec } from './types.js';
+import { createBookPublishingServerPlugin } from './serverPlugin.js';
+import {
+  BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
+  BOOK_PUBLISHING_MEMBER_STATUS_ROUTE,
+  BOOK_PUBLISHING_STATUS_ROUTE,
+  type BookBuildReport,
+  type BookDownloadFormat,
+  type BookPhysicalSpec,
+} from './types.js';
 import { filterBundleForBookVolume, planArchivalBookVolumes } from './volumePlanner.js';
 
 const SESSION_SECRET = 'test-member-status-digest-cache-secret!!';

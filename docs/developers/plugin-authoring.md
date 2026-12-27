@@ -777,7 +777,7 @@ Inspect these shipped, off-by-default plugins as working examples of every contr
 
 - **Observability and Page Visit Stats:** `packages/server/src/plugins/workersObservability.ts`, `packages/server/src/plugins/pageVisitStats.ts`, `packages/ui/src/plugins/observabilityStatsPlugin.tsx`, and `packages/cli/src/plugins/syntheticProbe.ts` ([Observability guide](../observability.md)).
 - **Open Finance and Donations:** `packages/server/src/plugins/openFinance.ts` and `packages/ui/src/plugins/openFinancePlugin.tsx` ([Open Finance guide](../open-finance.md)).
-- **Archival Book Publishing:** `packages/server/src/plugins/bookPublishing.ts`, `packages/ui/src/plugins/bookPublishingPlugin.tsx`, and `packages/cli/src/plugins/bookPublishing.ts` ([Book Publishing guide](../book-publishing.md)).
+- **Archival Book Publishing:** `packages/server/src/plugins/bookPublishing/serverPlugin.ts`, `packages/ui/src/plugins/bookPublishingPlugin.tsx`, and `packages/cli/src/plugins/bookPublishing.ts` ([Book Publishing guide](../book-publishing.md)).
 - **Family Recipes (database-backed):** `packages/server/src/plugins/recipes/` and `packages/ui/src/plugins/recipesPlugin.tsx`.
 
 ## Related topics
