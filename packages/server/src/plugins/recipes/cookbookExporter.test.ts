@@ -950,4 +950,337 @@ describe('cookbookExporter', () => {
     expect(anonFav.status).toBe(200);
     expect(anonFav.headers.get('x-kinloom-cookbook-recipe-count')).toBe('0');
   });
+
+  it('fetches cookbook photos with bounded concurrency (<= 6), deterministic order, and missing-key fallback', async () => {
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    // Empty EPUB export exercises runWithConcurrency empty-input guard with 0 mediaStore.get calls.
+    const emptyMediaGetSpy = vi.spyOn(ports.mediaStore, 'get');
+    const emptyServer = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo })],
+      },
+    });
+    const emptyEpubRes = await emptyServer.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=epub&include_photos=true&include_stories=false'
+      )
+    );
+    expect(emptyEpubRes.status).toBe(200);
+    expect(emptyEpubRes.headers.get('x-kinloom-cookbook-recipe-count')).toBe('0');
+    expect(emptyMediaGetSpy).toHaveBeenCalledTimes(0);
+    emptyMediaGetSpy.mockRestore();
+
+    const recipeCount = 12;
+    for (let i = 1; i <= recipeCount; i += 1) {
+      const padded = String(i).padStart(2, '0');
+      const recId = `rec_conc_${padded}`;
+      await repo.createRecipe({
+        id: recId,
+        data: {
+          title: `Concurrent Loaf ${padded}`,
+          summary: `Summary ${padded}`,
+          story_md: '',
+          prep_minutes: 10,
+          cook_minutes: 20,
+          servings: '4',
+          course: 'bread',
+          source_era: '1940s',
+          provenance_note: '',
+          attributed_person_id: null,
+          tags: [],
+          ingredients: [
+            { id: `ing_${padded}`, quantity: '1', unit: 'cup', item: 'flour', note: '', group: '' },
+          ],
+          steps: [{ id: `stp_${padded}`, instruction: 'Bake.', note: '' }],
+        },
+        actor: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+
+      if (i === 3) {
+        // First photo record points to a missing R2 object; worker must fall back to the second photo.
+        await repo.addPhoto({
+          id: `pho_${recId}_missing`,
+          recipe_id: recId,
+          r2_key: `plugins/recipes/photos/${recId}_missing.jpg`,
+          mime_type: 'image/jpeg',
+          size_bytes: 64,
+          sha256: 'c'.repeat(64),
+          width: 400,
+          height: 300,
+          orientation: 1,
+          caption: 'Missing primary photo',
+          card_side: 'front',
+          uploaded_by: { id: 'usr_1', name: 'Steward' },
+          nowIso: '2026-04-01T12:00:00Z',
+        });
+      }
+
+      const key = `plugins/recipes/photos/${recId}_ok.jpg`;
+      const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, i, 0xff, 0xd9]);
+      const photoSha = await sha256Hex(jpgBytes);
+      await ports.mediaStore.put({
+        key,
+        body: jpgBytes.buffer,
+        contentType: 'image/jpeg',
+        sha256: photoSha,
+      });
+      await repo.addPhoto({
+        id: `pho_${recId}_ok`,
+        recipe_id: recId,
+        r2_key: key,
+        mime_type: 'image/jpeg',
+        size_bytes: jpgBytes.byteLength,
+        sha256: photoSha,
+        width: 400,
+        height: 300,
+        orientation: 1,
+        caption: `Photo ${padded}`,
+        card_side: 'front',
+        uploaded_by: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:01:00Z',
+      });
+    }
+
+    // Intercept mediaStore.get with deferred gates that release batches in reverse order.
+    const originalGet = ports.mediaStore.get.bind(ports.mediaStore);
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const pendingReleases: Array<() => void> = [];
+    const mediaGetSpy = vi.spyOn(ports.mediaStore, 'get').mockImplementation(async (key: string) => {
+      inFlight += 1;
+      if (inFlight > peakInFlight) {
+        peakInFlight = inFlight;
+      }
+      await new Promise<void>((resolve) => {
+        pendingReleases.push(resolve);
+      });
+      try {
+        return await originalGet(key);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo })],
+      },
+    });
+
+    let requestSettled = false;
+    const epubPromise = server
+      .fetch(
+        new Request(
+          'https://archive.example.org/api/plugins/recipes/export/cookbook?format=epub&include_photos=true&include_stories=false'
+        )
+      )
+      .finally(() => {
+        requestSettled = true;
+      });
+
+    while (!requestSettled) {
+      if (pendingReleases.length > 0) {
+        const batch = pendingReleases.splice(0, pendingReleases.length).reverse();
+        for (const release of batch) {
+          release();
+        }
+      }
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+
+    const epubRes = await epubPromise;
+    expect(epubRes.status).toBe(200);
+    expect(epubRes.headers.get('content-type')).toBe('application/epub+zip');
+    expect(epubRes.headers.get('x-kinloom-cookbook-recipe-count')).toBe(String(recipeCount));
+    expect(peakInFlight).toBeGreaterThan(1);
+    expect(peakInFlight).toBeLessThanOrEqual(6);
+    expect(peakInFlight).toBe(6);
+    // 12 recipes + 1 missing primary photo for recipe 03 that fell back to its second photo
+    expect(mediaGetSpy).toHaveBeenCalledTimes(recipeCount + 1);
+
+    // EPUB ZIP entries are stored uncompressed (STORE); verify deterministic recipe order and fallback photo.
+    const epubText = new TextDecoder('latin1').decode(new Uint8Array(await epubRes.arrayBuffer()));
+    expect(epubText).toContain('pho_rec_conc_03_ok.jpg');
+    expect(epubText).not.toContain('pho_rec_conc_03_missing.jpg');
+
+    let previousOffset = -1;
+    for (let i = 1; i <= recipeCount; i += 1) {
+      const title = `Concurrent Loaf ${String(i).padStart(2, '0')}`;
+      const offset = epubText.indexOf(title);
+      expect(offset).toBeGreaterThan(previousOffset);
+      previousOffset = offset;
+    }
+  });
+
+  it('strictly enforces MAX_COOKBOOK_TOTAL_PHOTO_BYTES under concurrent R2 photo fetches', async () => {
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    // Each photo is 1,500,000 bytes (< MAX_COOKBOOK_PHOTO_BYTES = 1,572,864).
+    // 10 photos = 15,000,000 bytes (<= 15 MiB = 15,728,640); 11 photos = 16,500,000 bytes (> 15 MiB).
+    const photoSize = 1_500_000;
+    expect(photoSize).toBeLessThanOrEqual(MAX_COOKBOOK_PHOTO_BYTES);
+    const maxFittingPhotos = Math.floor(MAX_COOKBOOK_TOTAL_PHOTO_BYTES / photoSize);
+    expect(maxFittingPhotos).toBe(10);
+
+    const payloadBytes = new Uint8Array(photoSize);
+    payloadBytes[0] = 0xff;
+    payloadBytes[1] = 0xd8;
+    payloadBytes[photoSize - 2] = 0xff;
+    payloadBytes[photoSize - 1] = 0xd9;
+    const payloadSha = await sha256Hex(payloadBytes);
+
+    const recipeCount = 12;
+    for (let i = 1; i <= recipeCount; i += 1) {
+      const padded = String(i).padStart(2, '0');
+      const recId = `rec_cap_${padded}`;
+      await repo.createRecipe({
+        id: recId,
+        data: {
+          title: `Budget Bread ${padded}`,
+          summary: '',
+          story_md: '',
+          prep_minutes: 5,
+          cook_minutes: 15,
+          servings: '2',
+          course: 'bread',
+          source_era: '1950s',
+          provenance_note: '',
+          attributed_person_id: null,
+          tags: [],
+          ingredients: [
+            { id: `ing_cap_${padded}`, quantity: '1', unit: 'cup', item: 'oats', note: '', group: '' },
+          ],
+          steps: [{ id: `stp_cap_${padded}`, instruction: 'Bake.', note: '' }],
+        },
+        actor: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+      const key = `plugins/recipes/photos/${recId}.jpg`;
+      await ports.mediaStore.put({
+        key,
+        body: payloadBytes.buffer,
+        contentType: 'image/jpeg',
+        sha256: payloadSha,
+      });
+      await repo.addPhoto({
+        id: `pho_${recId}`,
+        recipe_id: recId,
+        r2_key: key,
+        mime_type: 'image/jpeg',
+        size_bytes: photoSize,
+        sha256: payloadSha,
+        width: 800,
+        height: 600,
+        orientation: 1,
+        caption: `Budget photo ${padded}`,
+        card_side: 'front',
+        uploaded_by: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+    }
+
+    const originalGet = ports.mediaStore.get.bind(ports.mediaStore);
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const pendingReleases: Array<() => void> = [];
+    vi.spyOn(ports.mediaStore, 'get').mockImplementation(async (key: string) => {
+      inFlight += 1;
+      if (inFlight > peakInFlight) {
+        peakInFlight = inFlight;
+      }
+      await new Promise<void>((resolve) => {
+        pendingReleases.push(resolve);
+      });
+      try {
+        return await originalGet(key);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    let capturedAssets: ReadonlyMap<string, Uint8Array> | null = null;
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [
+          createRecipesServerPlugin({
+            enabled: true,
+            repository: repo,
+            compileTypstPdf: async (_source, assets) => {
+              capturedAssets = assets;
+              return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+            },
+          }),
+        ],
+      },
+    });
+
+    let requestSettled = false;
+    const pdfPromise = server
+      .fetch(
+        new Request(
+          'https://archive.example.org/api/plugins/recipes/export/cookbook?format=pdf&include_photos=true&include_stories=false'
+        )
+      )
+      .finally(() => {
+        requestSettled = true;
+      });
+
+    while (!requestSettled) {
+      if (pendingReleases.length > 0) {
+        const batch = pendingReleases.splice(0, pendingReleases.length).reverse();
+        for (const release of batch) {
+          release();
+        }
+      }
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+
+    const pdfRes = await pdfPromise;
+    expect(pdfRes.status).toBe(200);
+    expect(peakInFlight).toBeGreaterThan(1);
+    expect(peakInFlight).toBeLessThanOrEqual(6);
+    expect(capturedAssets).not.toBeNull();
+
+    let totalEmbeddedBytes = 0;
+    for (const assetBytes of (capturedAssets ?? new Map<string, Uint8Array>()).values()) {
+      totalEmbeddedBytes += assetBytes.byteLength;
+    }
+    expect((capturedAssets ?? new Map()).size).toBe(maxFittingPhotos);
+    expect(totalEmbeddedBytes).toBe(maxFittingPhotos * photoSize);
+    expect(totalEmbeddedBytes).toBeLessThanOrEqual(MAX_COOKBOOK_TOTAL_PHOTO_BYTES);
+  });
 });

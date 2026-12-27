@@ -72,6 +72,31 @@ import {
   UpdateRecipePhotoInputSchema,
 } from './schemas.js';
 
+const COOKBOOK_PHOTO_CONCURRENCY = 6;
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) {
+    return;
+  }
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      const item = items[current];
+      if (item !== undefined) {
+        await worker(item, current);
+      }
+    }
+  });
+  await Promise.all(runners);
+}
+
 export function splitRecipesRouteSegments(pathname: string): readonly string[] {
   const clean = pathname.replace(/\/+$/, '') || '/';
   const rest = clean === RECIPES_API_PREFIX ? '' : clean.slice(RECIPES_API_PREFIX.length + 1);
@@ -287,31 +312,16 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
 
     let totalPhotoBytes = 0;
     let skippedPhotosCount = 0;
-    const redactedRecipes: CookbookExportRecipe[] = [];
+    const embeddedPhotosByRecipeIndex: Array<CookbookExportPhotoAsset | undefined> = willEmbedPhotoBytes
+      ? new Array(collected.length)
+      : [];
 
-    for (const recipe of collected) {
-      const comments = requestInput.include_stories ? (commentsByRecipeId.get(recipe.id) ?? []) : [];
-      const photos: CookbookExportPhotoAsset[] = [];
-
-      if (willIncludePhotoMetadata) {
+    if (willEmbedPhotoBytes) {
+      await runWithConcurrency(collected, COOKBOOK_PHOTO_CONCURRENCY, async (recipe, index) => {
         const photoRecords = photosByRecipeId.get(recipe.id) ?? [];
         for (const photo of photoRecords) {
           if (!isPhotoEligibleForCookbook(photo, totalPhotoBytes)) {
             skippedPhotosCount += 1;
-            continue;
-          }
-          const mimeType = photo.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
-          const ext = mimeType === 'image/png' ? 'png' : 'jpg';
-          if (!willEmbedPhotoBytes) {
-            photos.push({
-              id: photo.id,
-              filename: `${photo.id}.${ext}`,
-              mimeType,
-              bytes: new Uint8Array(0),
-              width: photo.width,
-              height: photo.height,
-              caption: photo.caption,
-            });
             continue;
           }
           const mediaObj = await ctx.ports.mediaStore.get(photo.r2_key);
@@ -325,7 +335,9 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
             continue;
           }
           totalPhotoBytes += bytes.byteLength;
-          photos.push({
+          const mimeType = photo.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
+          const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+          embeddedPhotosByRecipeIndex[index] = {
             id: photo.id,
             filename: `${photo.id}.${ext}`,
             mimeType,
@@ -333,9 +345,42 @@ export function createRecipesHttpRoutes(runtime: RecipesRuntimeContext): readonl
             width: photo.width,
             height: photo.height,
             caption: photo.caption,
-          });
+          };
           // EPUB and Typst cookbook emitters only embed the primary (first eligible) photo per recipe.
           break;
+        }
+      });
+    }
+
+    const redactedRecipes: CookbookExportRecipe[] = [];
+
+    for (const [index, recipe] of collected.entries()) {
+      const comments = requestInput.include_stories ? (commentsByRecipeId.get(recipe.id) ?? []) : [];
+      const photos: CookbookExportPhotoAsset[] = [];
+
+      if (willEmbedPhotoBytes) {
+        const embeddedPhoto = embeddedPhotosByRecipeIndex[index];
+        if (embeddedPhoto) {
+          photos.push(embeddedPhoto);
+        }
+      } else if (willIncludePhotoMetadata) {
+        const photoRecords = photosByRecipeId.get(recipe.id) ?? [];
+        for (const photo of photoRecords) {
+          if (!isPhotoEligibleForCookbook(photo, totalPhotoBytes)) {
+            skippedPhotosCount += 1;
+            continue;
+          }
+          const mimeType = photo.mime_type === 'image/png' ? 'image/png' : 'image/jpeg';
+          const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+          photos.push({
+            id: photo.id,
+            filename: `${photo.id}.${ext}`,
+            mimeType,
+            bytes: new Uint8Array(0),
+            width: photo.width,
+            height: photo.height,
+            caption: photo.caption,
+          });
         }
       }
 
