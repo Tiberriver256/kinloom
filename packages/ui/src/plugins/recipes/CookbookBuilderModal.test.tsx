@@ -443,4 +443,139 @@ describe('CookbookBuilderModal', () => {
     createObjectUrlSpy.mockRestore();
     revokeObjectUrlSpy.mockRestore();
   });
+
+  it('omits facets on count queries, skips scopes known from currentTotal, and ignores unchanged filter object re-renders', async () => {
+    const recipes = [
+      makeUiRecipe({ id: 'rec_1', title: 'Oatmeal Hearth Bread', course: 'bread', viewer_has_starred: true }),
+      makeUiRecipe({ id: 'rec_2', title: 'Autumn Apple Pie', course: 'dessert', viewer_has_starred: false }),
+    ];
+    const baseClient = createStaticRecipesClient({ recipes });
+    const listSpy = vi.fn(baseClient.listRecipes.bind(baseClient));
+    const client: RecipesClient = {
+      ...baseClient,
+      listRecipes: listSpy,
+    };
+
+    activeContainer = document.createElement('div');
+    document.body.append(activeContainer);
+    activeRoot = createRoot(activeContainer);
+
+    // 1. Open on All Recipes with no filters: `all` and `filtered` are known from currentTotal -> only fetch favorites with include_facets: false
+    await act(async () => {
+      activeRoot?.render(
+        <RecipesPluginProvider
+          client={client}
+          basePath="/recipes"
+          showIndexWidget
+          pageTitle="Family Recipes"
+          pageDescription="Heirloom recipes"
+        >
+          <CookbookBuilderModal
+            open
+            onClose={vi.fn()}
+            familyName="Alder"
+            activeTab="all"
+            hasActiveFilters={false}
+            currentFilters={{}}
+            currentTotal={2}
+            sampleRecipes={recipes}
+          />
+        </RecipesPluginProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenCalledWith(
+      { favorites: true, include_facets: false, limit: 1, offset: 0 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+
+    // 2. Re-render with a new currentFilters object identity containing the same empty primitives -> 0 additional calls
+    await act(async () => {
+      activeRoot?.render(
+        <RecipesPluginProvider
+          client={client}
+          basePath="/recipes"
+          showIndexWidget
+          pageTitle="Family Recipes"
+          pageDescription="Heirloom recipes"
+        >
+          <CookbookBuilderModal
+            open
+            onClose={vi.fn()}
+            familyName="Alder"
+            activeTab="all"
+            hasActiveFilters={false}
+            currentFilters={{}}
+            currentTotal={2}
+            sampleRecipes={recipes}
+          />
+        </RecipesPluginProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Open with active filters on All Recipes: `filtered` is known from currentTotal -> only fetch `all` and `favorites` with include_facets: false
+    listSpy.mockClear();
+    await act(async () => {
+      activeRoot?.render(
+        <RecipesPluginProvider
+          client={client}
+          basePath="/recipes"
+          showIndexWidget
+          pageTitle="Family Recipes"
+          pageDescription="Heirloom recipes"
+        >
+          <CookbookBuilderModal
+            open
+            onClose={vi.fn()}
+            familyName="Alder"
+            activeTab="all"
+            hasActiveFilters
+            currentFilters={{ q: 'bread', course: 'bread' }}
+            currentTotal={1}
+            sampleRecipes={recipes}
+          />
+        </RecipesPluginProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(listSpy).toHaveBeenCalledTimes(2);
+    for (const [params] of listSpy.mock.calls) {
+      expect(params?.include_facets).toBe(false);
+    }
+
+    // 4. Re-render with a new currentFilters object identity containing identical primitives -> 0 additional calls
+    await act(async () => {
+      activeRoot?.render(
+        <RecipesPluginProvider
+          client={client}
+          basePath="/recipes"
+          showIndexWidget
+          pageTitle="Family Recipes"
+          pageDescription="Heirloom recipes"
+        >
+          <CookbookBuilderModal
+            open
+            onClose={vi.fn()}
+            familyName="Alder"
+            activeTab="all"
+            hasActiveFilters
+            currentFilters={{ q: 'bread', course: 'bread' }}
+            currentTotal={1}
+            sampleRecipes={recipes}
+          />
+        </RecipesPluginProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listSpy).toHaveBeenCalledTimes(2);
+  });
 });
