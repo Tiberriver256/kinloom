@@ -23,16 +23,23 @@ import {
 } from '../email/onboardingEmails.js';
 import { KinloomHttpError } from '../errors.js';
 import type { ResolvedInvitePreviewDestination } from '../http/invitePreviewDestination.js';
-import { appendOgPreviewKeyToUrl, signOgPreviewKey } from '../http/ogPreviewKey.js';
+import { appendOgPreviewKeyToUrl, OG_PREVIEW_QUERY_PARAM, signOgPreviewKey } from '../http/ogPreviewKey.js';
 import { type KinloomServerPlugin, runPluginUserDeletedHooks } from '../http/pluginLifecycle.js';
 import { sanitizeNextPath } from './authService.js';
 
 function appendOgKeyPreservingHash(url: string, key: string): string {
-  const hashIndex = url.indexOf('#');
-  if (hashIndex === -1) {
-    return appendOgPreviewKeyToUrl(url, key);
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete(OG_PREVIEW_QUERY_PARAM);
+    parsed.searchParams.set(OG_PREVIEW_QUERY_PARAM, key);
+    return parsed.toString();
+  } catch {
+    const hashIndex = url.indexOf('#');
+    if (hashIndex === -1) {
+      return appendOgPreviewKeyToUrl(url, key);
+    }
+    return `${appendOgPreviewKeyToUrl(url.slice(0, hashIndex), key)}${url.slice(hashIndex)}`;
   }
-  return `${appendOgPreviewKeyToUrl(url.slice(0, hashIndex), key)}${url.slice(hashIndex)}`;
 }
 
 const SingleLineTextSchema = z.string().transform(sanitizeOnboardingHeaderText);

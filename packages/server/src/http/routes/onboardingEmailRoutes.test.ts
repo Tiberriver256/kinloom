@@ -542,9 +542,29 @@ describe('Direct server-side welcome & invite email delivery', () => {
     );
     expect(privateNoInviteMail.html).toContain('enrolled family account');
 
+    // 4c. Stale ?og= query parameter in next is replaced instead of duplicated
+    const staleOgRes = await server.fetch(
+      new Request(`${ORIGIN}/api/invites/personal/send-email`, {
+        method: 'POST',
+        headers: { cookie: editorCookie, origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          recipient_email: 'aunt.sue@alder.example.com',
+          next: '/person/arthur-alder?og=v1.stale_key&tab=bio#timeline',
+          include_invite: false,
+        }),
+      })
+    );
+    expect(staleOgRes.status).toBe(200);
+    const staleOgJson = (await staleOgRes.json()) as { share_url: string };
+    const staleParsedUrl = new URL(staleOgJson.share_url);
+    expect(staleParsedUrl.searchParams.getAll('og')).toHaveLength(1);
+    expect(staleParsedUrl.searchParams.get('og')).toBe(ogKeyParam);
+    expect(staleParsedUrl.searchParams.get('tab')).toBe('bio');
+    expect(staleParsedUrl.hash).toBe('#timeline');
+
     // 5. Rate limit enforcement persists across fresh createKinloomServer instances (Cloudflare Workers parity):
-    // 3 already sent above, 7 more succeed (total 10), 11th returns 429 on a fresh server instance
-    for (let i = 0; i < 7; i += 1) {
+    // 4 already sent above, 6 more succeed (total 10), 11th returns 429 on a fresh server instance
+    for (let i = 0; i < 6; i += 1) {
       const freshServer = makeServer();
       const res = await freshServer.fetch(
         new Request(`${ORIGIN}/api/invites/personal/send-email`, {
