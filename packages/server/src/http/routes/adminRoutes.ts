@@ -13,6 +13,13 @@ import { timeSpan } from '../pluginLifecycle.js';
 const CreateInviteBodySchema = z.object({
   label: z.string(),
   expires_in_days: z.number().int().positive().optional(),
+  recipient_email: z.string().optional(),
+  personal_note: z.string().max(1000).optional(),
+});
+
+const SendInviteEmailBodySchema = z.object({
+  recipient_email: z.string(),
+  personal_note: z.string().max(1000).optional(),
 });
 
 const CreateAgentTokenBodySchema = z.object({
@@ -24,6 +31,7 @@ const CreateUserBodySchema = z.object({
   email: z.string(),
   display_name: z.string(),
   role: UserRoleSchema,
+  send_welcome_email: z.boolean().optional(),
 });
 
 const UpdateUserBodySchema = z.object({
@@ -68,6 +76,7 @@ export function createAdminRouteHandler(
       bearerRejected: auth.bearerRejected,
     });
     const adminEmail = auth.principal.kind === 'user' ? auth.principal.email : 'admin';
+    const adminDisplayName = auth.principal.kind === 'user' ? auth.principal.display_name : undefined;
 
     if (segments[2] === 'updates' && siteUpdateService) {
       if (method === 'GET' && segments.length === 3) {
@@ -139,10 +148,26 @@ export function createAdminRouteHandler(
             label: body.label,
             expires_in_days: body.expires_in_days,
             createdBy: adminEmail,
+            senderName: adminDisplayName,
             origin: url.origin,
+            recipient_email: body.recipient_email,
+            personal_note: body.personal_note,
           })
         );
         return jsonResponse(created, 201);
+      }
+      if (method === 'POST' && segments.length === 5 && segments[4] === 'send') {
+        const body = SendInviteEmailBodySchema.parse(await readJsonBody(request));
+        const result = await timeSpan(telemetry, 'd1', () =>
+          adminService.sendInviteEmail({
+            token: decodeSegment(segments[3]),
+            recipient_email: body.recipient_email,
+            personal_note: body.personal_note,
+            senderName: adminDisplayName,
+            origin: url.origin,
+          })
+        );
+        return jsonResponse(result, 200);
       }
       if (method === 'DELETE' && segments.length === 4) {
         await timeSpan(telemetry, 'd1', () =>
@@ -183,15 +208,25 @@ export function createAdminRouteHandler(
       }
       if (method === 'POST' && segments.length === 3) {
         const body = CreateUserBodySchema.parse(await readJsonBody(request));
-        const user = await timeSpan(telemetry, 'd1', () =>
-          adminService.createUser({
+        const result = await timeSpan(telemetry, 'd1', () =>
+          adminService.createUserWithDelivery({
             email: body.email,
             display_name: body.display_name,
             role: body.role,
             addedBy: adminEmail,
+            addedByName: adminDisplayName,
+            origin: url.origin,
+            send_welcome_email: body.send_welcome_email,
           })
         );
-        return jsonResponse({ user }, 201);
+        return jsonResponse(
+          {
+            user: result.user,
+            email_sent: result.email_sent,
+            ...(result.email_error ? { email_error: result.email_error } : {}),
+          },
+          201
+        );
       }
       if (method === 'PATCH' && segments.length === 4) {
         const body = UpdateUserBodySchema.parse(await readJsonBody(request));

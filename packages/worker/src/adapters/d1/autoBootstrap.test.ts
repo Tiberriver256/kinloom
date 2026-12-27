@@ -80,6 +80,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(tableNames.has('portrait_media_links_meta')).toBe(true);
     expect(tableNames.has('reading_source_links')).toBe(true);
     expect(tableNames.has('reading_source_links_meta')).toBe(true);
+    expect(tableNames.has('personal_share_email_log')).toBe(true);
     expect(indexNames.has('idx_entities_active_slug')).toBe(true);
     expect(indexNames.has('idx_revisions_entity_history')).toBe(true);
     expect(indexNames.has('idx_kinship_active_edge')).toBe(true);
@@ -97,6 +98,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_portrait_media_links_media')).toBe(true);
     expect(indexNames.has('idx_reading_source_links_entity')).toBe(true);
     expect(indexNames.has('idx_discussion_comments_author_created')).toBe(true);
+    expect(indexNames.has('idx_personal_share_email_log_sender_sent_at')).toBe(true);
 
     // Fresh bootstrap must seed media_url_references_meta and portrait_media_links_meta with backfill_complete = 1
     const seededMeta = await db

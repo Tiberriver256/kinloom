@@ -124,7 +124,9 @@
 .share-btn-primary:focus-visible,
 .share-btn-secondary:focus-visible,
 .share-segment-btn:focus-visible,
-.share-manual-input:focus-visible {
+.share-manual-input:focus-visible,
+.share-email-input:focus-visible,
+.share-email-textarea:focus-visible {
   outline: var(--border-width-emphasis) solid var(--action-focus);
   outline-offset: 2px;
 }
@@ -558,6 +560,85 @@
   border: var(--border-width-thin) solid var(--status-conflict);
   color: var(--diff-del-fg);
   font-size: 0.875rem;
+}
+
+.share-email-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.share-btn-secondary:global(.is-expanded) {
+  border-color: var(--surface-header);
+  background: var(--surface-canvas);
+}
+
+.share-email-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-control);
+  background: var(--surface-canvas);
+  background-clip: padding-box;
+}
+
+.share-email-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.share-email-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.share-email-input,
+.share-email-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--border-control);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.share-email-input {
+  min-height: var(--control-height-touch);
+}
+
+.share-email-textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+.share-email-notice-success {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--badge-cited-bg);
+  border: var(--border-width-thin) solid var(--badge-cited-fg);
+  color: var(--badge-cited-fg);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.share-email-notice-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--badge-memory-bg);
+  border: var(--border-width-thin) solid var(--badge-memory-fg);
+  color: var(--badge-memory-fg);
+  font-size: 0.875rem;
+  line-height: 1.4;
 }
 
 .share-meta-note {

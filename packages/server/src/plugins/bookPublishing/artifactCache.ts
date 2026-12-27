@@ -245,6 +245,7 @@ export type ComputeBookContentHashParams = (
   readonly siteConfig: BookContentHashSiteConfig;
   readonly spec: NormalizedBookRenderSpec;
   readonly rendererKind: string;
+  readonly recipesDigest?: string | undefined;
 };
 
 export type ComputeLegacyBookContentHashV1Params = (
@@ -301,6 +302,7 @@ export async function computeBookContentHash(params: ComputeBookContentHashParam
     },
     spec: params.spec,
     archiveDigest,
+    ...(params.recipesDigest !== undefined ? { recipesDigest: params.recipesDigest } : {}),
   };
   return sha256Hex(new TextEncoder().encode(JSON.stringify(payload)));
 }

@@ -872,6 +872,57 @@ export interface BookIrGazetteerEntry {
   readonly linkedPersonIds?: readonly string[] | undefined;
 }
 
+export interface BookIrRecipeIngredient {
+  readonly quantity: string;
+  readonly unit: string;
+  readonly item: string;
+  readonly note?: string | undefined;
+  readonly group?: string | undefined;
+}
+
+export interface BookIrRecipeStep {
+  readonly number: number;
+  readonly instruction: string;
+  readonly note?: string | undefined;
+}
+
+export interface BookIrRecipeItem {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly summary?: string | undefined;
+  readonly storyParagraphs?: readonly string[] | undefined;
+  readonly course: string;
+  readonly courseLabel: string;
+  readonly sourceEra?: string | undefined;
+  readonly servings?: string | undefined;
+  readonly prepMinutes?: number | null | undefined;
+  readonly cookMinutes?: number | null | undefined;
+  readonly provenanceNote?: string | undefined;
+  /** Deceased ancestor attribution only; living people are always redacted to undefined. */
+  readonly attributedAncestorId?: string | undefined;
+  readonly attributedAncestorName?: string | undefined;
+  readonly ingredients: readonly BookIrRecipeIngredient[];
+  readonly steps: readonly BookIrRecipeStep[];
+  readonly photoFile?: string | undefined;
+  readonly photoCaption?: string | undefined;
+}
+
+export interface BookIrRecipeGroup {
+  readonly id: string;
+  readonly romanNumeral: string;
+  readonly title: string;
+  readonly recipes: readonly BookIrRecipeItem[];
+}
+
+export interface BookIrRecipeChapter {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly grouping: 'course' | 'ancestor';
+  readonly totalRecipes: number;
+  readonly groups: readonly BookIrRecipeGroup[];
+}
+
 export interface BookIrVolume {
   readonly volumeNumber: number;
   readonly totalVolumes: number;
@@ -890,6 +941,7 @@ export interface BookIrVolume {
   readonly pedigreePlatesByTrim?: Readonly<Record<string, readonly BookIrPedigreePlate[]>> | undefined;
   readonly migrationAtlasByTrim?: Readonly<Record<string, BookIrMigrationAtlas>> | undefined;
   readonly livingLedger?: readonly BookIrLivingRelativeEntry[] | undefined;
+  readonly recipeChapter?: BookIrRecipeChapter | undefined;
   readonly indexEntries?: readonly BookIrIndexTarget[] | undefined;
   readonly estimatedPages: number;
   readonly personCount: number;
@@ -939,6 +991,7 @@ export interface BookIntermediateRepresentation {
     readonly includedSources: number;
     readonly includedMedia: number;
     readonly excludedLivingMedia: number;
+    readonly includedRecipes?: number | undefined;
   };
   readonly frontispiece?: BookIrFrontispiece | undefined;
   readonly preface?: BookIrPreface | undefined;
@@ -946,6 +999,7 @@ export interface BookIntermediateRepresentation {
   readonly pedigreePlatesByTrim?: Readonly<Record<string, readonly BookIrPedigreePlate[]>> | undefined;
   readonly migrationAtlasByTrim?: Readonly<Record<string, BookIrMigrationAtlas>> | undefined;
   readonly livingLedger?: readonly BookIrLivingRelativeEntry[] | undefined;
+  readonly recipeChapter?: BookIrRecipeChapter | undefined;
   readonly indexEntries?: readonly BookIrIndexTarget[] | undefined;
   readonly volumes: readonly BookIrVolume[];
   readonly gazetteer: readonly BookIrGazetteerEntry[];

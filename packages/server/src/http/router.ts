@@ -196,9 +196,25 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
     mode,
   });
 
+  const resolveInviteDestination = (nextPath: string, origin?: string) =>
+    resolveInvitePreviewDestination({
+      nextPath,
+      origin,
+      repository: config.ports.repository,
+      clock: config.ports.clock,
+      siteConfig: config.siteConfig,
+      plugins,
+      ports: config.ports,
+      assetHandler: config.ports.assetHandler,
+    });
+
   const adminService = new AdminService({
     repository: config.ports.repository,
     clock: config.ports.clock,
+    emailSender: config.ports.emailSender,
+    siteConfig: config.siteConfig,
+    mode,
+    resolveInviteDestination,
     plugins,
     pluginDatabaseFactory: config.ports.pluginDatabaseFactory,
     onPluginError: config.onPluginError,
@@ -325,17 +341,7 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       oauthCookieTtlSeconds,
       magicLinkTtlMinutes: config.magicLinkTtlMinutes,
       siteTitle: config.siteConfig.site.title,
-      resolveInviteDestination: (nextPath, origin) =>
-        resolveInvitePreviewDestination({
-          nextPath,
-          origin,
-          repository: config.ports.repository,
-          clock: config.ports.clock,
-          siteConfig: config.siteConfig,
-          plugins,
-          ports: config.ports,
-          assetHandler: config.ports.assetHandler,
-        }),
+      resolveInviteDestination,
       resolveMcpCapability,
       assetHandler: config.ports.assetHandler,
     }),

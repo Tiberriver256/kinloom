@@ -2903,6 +2903,10 @@ function emitFrontMatter(
   if (hasLivingLedger) {
     refTarget.push(`#kin-toc-row("sec-living-connections", [Living Family Connections])`);
   }
+  const tocRecipeChapter = isFinalVolume ? (volume.recipeChapter ?? ir.recipeChapter) : undefined;
+  if (tocRecipeChapter && tocRecipeChapter.totalRecipes > 0) {
+    refTarget.push(`#kin-toc-row("sec-family-kitchen", [${escapeTypst(tocRecipeChapter.title)}])`);
+  }
   const indexList = volume.indexEntries ?? ir.indexEntries ?? [];
   if (indexList.length > 0) {
     refTarget.push(`#kin-toc-row("sec-index", [Surname & Place Index])`);
@@ -6621,6 +6625,95 @@ function emitBackMatter(
       parts.push(
         `#context {\n  let kin-ps-map = kin-build-single-map(query(<kin-pstart>))\n  kin-flow-cols(${livingCols}, gutter: 0.28in, (${tuple},))\n}`
       );
+    }
+    parts.push(`#cont-banner-state.update(none)`);
+  }
+
+  // 4c. Family Kitchen — Optional Heirloom Recipe Chapter (final volume only; privacy-gated in Book IR)
+  const recipeChapter = isFinalVolume ? (volume.recipeChapter ?? ir.recipeChapter) : undefined;
+  if (recipeChapter && recipeChapter.totalRecipes > 0) {
+    parts.push(emitSectionPageStart());
+    parts.push(
+      `#metadata((kind: "page-section", section: "family-kitchen", cols: 1)) <kinloom-layout-probe>`
+    );
+    parts.push(`#metadata(("drop", none)) <kin-pmeta>`);
+    parts.push(`#metadata(none) <sec-family-kitchen>`);
+    parts.push(`#set-sec("${escapeTypstString(recipeChapter.title)}")`);
+    parts.push(
+      `#cont-banner-state.update((kind: "section", title: "${escapeTypstString(recipeChapter.title)}", meta: ""))`
+    );
+    parts.push(
+      `#section-header([${escapeTypst(recipeChapter.title)}], subtitle-txt: [${escapeTypst(recipeChapter.subtitle)}])`
+    );
+
+    for (const group of recipeChapter.groups) {
+      parts.push(
+        `#block(above: 14pt, below: 8pt, sticky: true)[#text(size: 10.5pt, weight: "semibold", fill: navy, tracking: 0.04em)[${escapeTypst(group.title.toUpperCase())}] #v(2pt) #line(length: 100%, stroke: 0.6pt + rule-soft)]`
+      );
+      for (const recipe of group.recipes) {
+        const metaParts: string[] = [];
+        if (recipe.attributedAncestorName) {
+          metaParts.push(recipe.attributedAncestorName);
+        }
+        if (recipe.sourceEra) metaParts.push(recipe.sourceEra);
+        if (recipe.servings) metaParts.push(`Serves ${recipe.servings}`);
+        if (recipe.prepMinutes !== null && recipe.prepMinutes !== undefined) {
+          metaParts.push(`Prep ${recipe.prepMinutes} min`);
+        }
+        if (recipe.cookMinutes !== null && recipe.cookMinutes !== undefined) {
+          metaParts.push(`Cook ${recipe.cookMinutes} min`);
+        }
+
+        const recipeBlocks: string[] = [
+          `#block(breakable: true, above: 8pt, below: 12pt, inset: (bottom: 8pt), stroke: (bottom: 0.35pt + rule-soft), width: 100%)[`,
+          `  #text(size: 11.5pt, weight: "bold", fill: navy)[${escapeTypst(recipe.title)}]`,
+        ];
+        if (metaParts.length > 0) {
+          recipeBlocks.push(
+            `  #v(2pt)\n  #text(size: 8.2pt, style: "italic", fill: slate)[${escapeTypst(metaParts.join(' · '))}]`
+          );
+        }
+        if (recipe.summary) {
+          recipeBlocks.push(
+            `  #v(4pt)\n  #par(first-line-indent: 0pt, justify: false)[#text(size: 8.8pt)[${escapeTypst(recipe.summary)}]]`
+          );
+        }
+        if (recipe.ingredients.length > 0) {
+          recipeBlocks.push(`  #v(5pt)\n  #text(size: 8.2pt, weight: "semibold", fill: navy)[Ingredients]`);
+          for (const ing of recipe.ingredients) {
+            const qty = [ing.quantity, ing.unit].filter(Boolean).join(' ');
+            const line = `${qty ? `${qty} ` : ''}${ing.item}${ing.note ? ` (${ing.note})` : ''}`.trim();
+            recipeBlocks.push(`  - #text(size: 8.4pt)[${escapeTypst(line)}]`);
+          }
+        }
+        if (recipe.steps.length > 0) {
+          recipeBlocks.push(`  #v(5pt)\n  #text(size: 8.2pt, weight: "semibold", fill: navy)[Instructions]`);
+          for (const step of recipe.steps) {
+            const noteSuffix = step.note ? ` — ${step.note}` : '';
+            recipeBlocks.push(
+              `  + #text(size: 8.4pt)[${escapeTypst(step.instruction)}${escapeTypst(noteSuffix)}]`
+            );
+          }
+        }
+        const storyParagraphs = recipe.storyParagraphs ?? [];
+        if (storyParagraphs.length > 0 || recipe.provenanceNote) {
+          recipeBlocks.push(
+            `  #v(5pt)\n  #text(size: 8.2pt, weight: "semibold", fill: navy)[Family Story & Notes]`
+          );
+          for (const para of storyParagraphs) {
+            recipeBlocks.push(
+              `  #par(first-line-indent: 0pt, justify: false)[#text(size: 8.4pt, style: "italic")[${escapeTypst(para)}]]`
+            );
+          }
+          if (recipe.provenanceNote) {
+            recipeBlocks.push(
+              `  #par(first-line-indent: 0pt, justify: false)[#text(size: 8pt, fill: slate)[Provenance: ${escapeTypst(recipe.provenanceNote)}]]`
+            );
+          }
+        }
+        recipeBlocks.push(`]`);
+        parts.push(recipeBlocks.join('\n'));
+      }
     }
     parts.push(`#cont-banner-state.update(none)`);
   }

@@ -19,8 +19,11 @@ import {
   type LivingNamePerson,
 } from '../privacy/livingNameMatcher.js';
 import {
+  collectLivingNames,
+  compileLivingNamePattern,
   escapeLivingNameRegExp,
   resolveEffectiveLiving,
+  scrubLivingNames,
   validateMediaForPrivacy,
 } from '../privacy/policy.js';
 import {
@@ -145,6 +148,31 @@ export interface HeldUnreviewedBatch {
   readonly review_path: string;
 }
 
+export interface DigestRecipeInput {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly summary?: string | undefined;
+  readonly course: string;
+  readonly source_era?: string | undefined;
+  readonly provenance_note?: string | undefined;
+  readonly attributed_person_id?: string | null | undefined;
+  readonly created_by_name?: string | undefined;
+  readonly created_at: string;
+}
+
+export interface DigestRecipeEntry {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly summary: string | null;
+  readonly course: string;
+  readonly sourceEra: string | null;
+  readonly attributedAncestorName: string | null;
+  readonly path: string;
+  readonly createdAt: string;
+}
+
 export interface CompileWeeklyDigestInput {
   readonly publicBundle: ArchiveBundle;
   readonly rawPeople: readonly RawPerson[];
@@ -163,6 +191,7 @@ export interface CompileWeeklyDigestInput {
   readonly agentBatchPolicy?: AgentBatchPolicy | undefined;
   readonly livingGuard?: LivingTextGuard | undefined;
   readonly customSubject?: string | undefined;
+  readonly recentRecipes?: readonly DigestRecipeInput[] | undefined;
 }
 
 export interface CompiledWeeklyDigest {
@@ -181,6 +210,7 @@ export interface CompiledWeeklyDigest {
   readonly held_unreviewed_batches: readonly HeldUnreviewedBatch[];
   readonly duplicate_event_warnings: readonly DuplicateEventWarning[];
   readonly upcomingMilestones?: readonly UpcomingDigestMilestone[];
+  readonly recipeBox?: readonly DigestRecipeEntry[] | undefined;
 }
 
 const FOLD_PUNCTUATION_RE = /['’‘`\-–—_/]+/g;
@@ -1559,7 +1589,93 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
     }
   }
 
-  const totalSubstantiveItems = clearedItems.length;
+  // 12. Compile privacy-scrubbed Recipe Box entries from recent heirloom recipe additions
+  const recipeBox: DigestRecipeEntry[] = [];
+  if (input.recentRecipes && input.recentRecipes.length > 0) {
+    const livingPeopleForScrub = input.rawPeople
+      .filter((person) => effectiveLivingPersonIds.has(person.id))
+      .map((person) => ({
+        is_living: true as const,
+        full_name: person.full_name,
+        alt_names: person.alt_names,
+      }));
+    const rawLivingPattern = compileLivingNamePattern(collectLivingNames(livingPeopleForScrub));
+    const caseInsensitiveLivingPattern = rawLivingPattern ? new RegExp(rawLivingPattern.source, 'giu') : null;
+    const deceasedNameById = new Map<string, string>();
+    for (const p of input.publicBundle.people) {
+      if (!effectiveLivingPersonIds.has(p.id) && !p.is_living && p.full_name.trim().length > 0) {
+        deceasedNameById.set(p.id, p.full_name.trim());
+      }
+    }
+
+    const sortedRecipes = [...input.recentRecipes].toSorted((a, b) =>
+      b.created_at > a.created_at ? 1 : b.created_at < a.created_at ? -1 : fastLocaleCompare(a.id, b.id)
+    );
+
+    for (const recipe of sortedRecipes) {
+      if (recipe.created_at < input.windowStart || recipe.created_at > input.windowEnd) {
+        excluded_summary.outside_window += 1;
+        excluded_items.push({ id: `recipe:${recipe.id}`, reason: 'outside_window' });
+        continue;
+      }
+
+      const safeAttributedId =
+        recipe.attributed_person_id && !effectiveLivingPersonIds.has(recipe.attributed_person_id)
+          ? recipe.attributed_person_id
+          : null;
+      const touchedDeceased = safeAttributedId ? new Set([safeAttributedId]) : undefined;
+
+      const rawTitle = recipe.title.trim();
+      const rawSlugWords = recipe.slug.replaceAll(/[-_]+/g, ' ');
+      if (
+        rawTitle.length === 0 ||
+        livingGuard.matches(rawTitle, { touchedDeceasedPersonIds: touchedDeceased }) ||
+        livingGuard.matches(rawSlugWords, { touchedDeceasedPersonIds: touchedDeceased })
+      ) {
+        excluded_summary.privacy += 1;
+        excluded_items.push({ id: `recipe:${recipe.id}`, reason: 'withheld_privacy' });
+        continue;
+      }
+
+      const rawSummary = (recipe.summary ?? '').trim();
+      const scrubbedSummary =
+        rawSummary.length > 0
+          ? scrubLivingNames(rawSummary, caseInsensitiveLivingPattern, '[Redacted]').trim()
+          : '';
+      const safeSummary =
+        scrubbedSummary.length > 0 &&
+        !livingGuard.matches(scrubbedSummary, { touchedDeceasedPersonIds: touchedDeceased })
+          ? scrubbedSummary
+          : null;
+
+      const rawEra = (recipe.source_era ?? '').trim();
+      const scrubbedEra =
+        rawEra.length > 0 ? scrubLivingNames(rawEra, caseInsensitiveLivingPattern, '[Redacted]').trim() : '';
+      const safeEra =
+        scrubbedEra.length > 0 &&
+        !livingGuard.matches(scrubbedEra, { touchedDeceasedPersonIds: touchedDeceased })
+          ? scrubbedEra
+          : null;
+
+      const attributedAncestorName = safeAttributedId
+        ? (deceasedNameById.get(safeAttributedId) ?? null)
+        : null;
+
+      recipeBox.push({
+        id: recipe.id,
+        slug: recipe.slug,
+        title: rawTitle,
+        summary: safeSummary,
+        course: recipe.course,
+        sourceEra: safeEra,
+        attributedAncestorName,
+        path: `/recipes/${encodeURIComponent(recipe.slug)}`,
+        createdAt: recipe.created_at,
+      });
+    }
+  }
+
+  const totalSubstantiveItems = clearedItems.length + recipeBox.length;
 
   const parsedWindowEndMs = Date.parse(input.windowEnd);
   const upcomingMilestones = Number.isFinite(parsedWindowEndMs)
@@ -1589,5 +1705,6 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
     held_unreviewed_batches,
     duplicate_event_warnings,
     upcomingMilestones,
+    ...(recipeBox.length > 0 ? { recipeBox } : {}),
   };
 }

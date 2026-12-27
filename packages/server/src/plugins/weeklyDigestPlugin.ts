@@ -13,6 +13,7 @@ import {
   compileArchive,
   compileWeeklyDigest,
   DIGEST_SECTION_KINDS,
+  type DigestRecipeInput,
   type DigestSection,
   extractCollectionsFromEntityRows,
   extractUpcomingMilestones,
@@ -34,6 +35,10 @@ import {
   type RevisionId,
 } from '@kinloom/core';
 import { loadActiveFeedEntities, resolveFeedReferenceYear } from '../services/feedHelpers.js';
+import type { RecipesRepository } from './recipes/recipesRepository.js';
+import { isMissingRecipesTableError } from './recipes/runtimeContext.js';
+import { RECIPES_DATABASE_NAMESPACE, RECIPES_PLUGIN_ID } from './recipes/schemas.js';
+import { SqlRecipesRepository } from './recipes/sqlRecipesRepository.js';
 import {
   computeLocalIsoWeekKey,
   type DigestDeliveryProvider,
@@ -69,6 +74,7 @@ export interface WeeklyDigestPluginOptions {
   readonly resendApiKey?: string;
   readonly resendWebhookSecret?: string;
   readonly storeOverride?: WeeklyDigestStore;
+  readonly recipesRepository?: RecipesRepository;
   readonly fetchImpl?: typeof fetch;
   readonly sleepImpl?: (ms: number) => Promise<void>;
 }
@@ -867,7 +873,48 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const referenceYear = resolveFeedReferenceYear(siteConfig, ports.clock);
     const siteOrigin = options.siteOrigin ?? 'https://archive.example.org';
 
-    if (listed.items.length === 0) {
+    let recentRecipes: DigestRecipeInput[] = [];
+    const recipesRepo: RecipesRepository | null =
+      options.recipesRepository ??
+      (ports.pluginDatabaseFactory
+        ? new SqlRecipesRepository(
+            ports.pluginDatabaseFactory.forPlugin(RECIPES_PLUGIN_ID, RECIPES_DATABASE_NAMESPACE)
+          )
+        : null);
+    if (recipesRepo) {
+      try {
+        const listedRecipes = await recipesRepo.listRecipes({
+          sort: 'newest',
+          limit: 25,
+          offset: 0,
+          include_facets: false,
+        });
+        recentRecipes = listedRecipes.items
+          .map((item) => item.recipe)
+          .filter(
+            (recipe) =>
+              recipe.deleted_at === null &&
+              recipe.created_at >= params.windowStart &&
+              recipe.created_at <= params.windowEnd
+          )
+          .map((recipe) => ({
+            id: recipe.id,
+            slug: recipe.slug,
+            title: recipe.title,
+            summary: recipe.summary,
+            course: recipe.course,
+            source_era: recipe.source_era,
+            attributed_person_id: recipe.attributed_person_id,
+            created_at: recipe.created_at,
+          }));
+      } catch (err) {
+        if (!isMissingRecipesTableError(err)) {
+          throw err;
+        }
+      }
+    }
+
+    if (listed.items.length === 0 && recentRecipes.length === 0) {
       const quietContext = await loadQuietWeekMilestoneContext(ports, siteConfig, referenceYear);
       const digest = buildQuietWeekDigest(
         siteConfig,
@@ -914,6 +961,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
       triggerKind: params.triggerKind,
       agentBatchPolicy: settings.agentBatchPolicy,
       previouslyIncludedBatchIds,
+      ...(recentRecipes.length > 0 ? { recentRecipes } : {}),
     });
 
     const rendered = renderWeeklyDigestEmail(digest, {

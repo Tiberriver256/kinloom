@@ -30,6 +30,7 @@ import type {
   RevisionId,
   RevisionQuery,
   RevisionRecord,
+  SendInviteEmailResponse,
   StewardReviewStamp,
   TalkComment,
   UpdateOnboardingStateRequest,
@@ -63,6 +64,7 @@ import {
   parsePronunciationLexiconResponse,
   parseRevisionListResponse,
   parseRevisionOnlyResponse,
+  parseSendInviteEmailResponse,
   parseSessionResponse,
   parseStewardReviewResponse,
   parseTalkCommentListResponse,
@@ -875,6 +877,20 @@ export class HttpWikiDataSource implements ArchiveDataSource {
         body: JSON.stringify(input ?? {}),
       }
     );
+  }
+
+  async sendPersonalShareInviteEmail(input: {
+    recipient_email: string;
+    personal_note?: string;
+    next?: string;
+    page_title?: string;
+    include_invite?: boolean;
+  }): Promise<SendInviteEmailResponse> {
+    return this.requestJson('/api/invites/personal/send-email', parseSendInviteEmailResponse, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
   }
 
   async mintOgPreviewKey(

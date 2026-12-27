@@ -269,7 +269,8 @@ export function buildMagicLinkMimeMessage(params: {
 
 function formatDeliveryErrorDetail(error: unknown, secretToRedact: string): string {
   const raw = error instanceof Error ? error.message : String(error);
-  return secretToRedact ? raw.split(secretToRedact).join('[redacted]') : raw;
+  const withoutSecret = secretToRedact ? raw.split(secretToRedact).join('[redacted]') : raw;
+  return sanitizeHeaderValue(withoutSecret.replace(/\binv_[A-Za-z0-9_-]{6,}\b/g, '[redacted]'));
 }
 
 // Cloudflare Email Service rejects these recipients before delivery. On the Workers Free plan,

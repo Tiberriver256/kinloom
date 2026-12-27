@@ -179,6 +179,9 @@ export interface RecipesRepository {
   ): Promise<{ readonly photo: RecipePhotoRecord; readonly cover_photo_id: string | null } | null>;
   getPhotoById(photoId: string): Promise<RecipePhotoRecord | null>;
   listPhotosForRecipe(recipeId: string): Promise<readonly RecipePhotoRecord[]>;
+  listPhotosForRecipes(
+    recipeIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly RecipePhotoRecord[]>>;
   updatePhoto(
     input: UpdateRecipePhotoRepoInput
   ): Promise<{ readonly photo: RecipePhotoRecord; readonly cover_photo_id: string | null } | null>;
@@ -199,6 +202,9 @@ export interface RecipesRepository {
   getStarredRecipeIds(actorKey: string, recipeIds?: readonly string[]): Promise<ReadonlySet<string>>;
 
   listCommentsForRecipe(recipeId: string): Promise<readonly RecipeCommentRecord[]>;
+  listCommentsForRecipes(
+    recipeIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly RecipeCommentRecord[]>>;
   getCommentById(recipeId: string, commentId: string): Promise<RecipeCommentRecord | null>;
   addComment(input: AddRecipeCommentRepoInput): Promise<AddRecipeCommentOutcome>;
   updateComment(input: UpdateRecipeCommentRepoInput): Promise<UpdateRecipeCommentOutcome>;

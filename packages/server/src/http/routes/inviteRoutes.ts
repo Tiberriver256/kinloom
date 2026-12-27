@@ -12,6 +12,14 @@ const PersonalShareInviteBodySchema = z
   })
   .optional();
 
+const SendPersonalShareEmailBodySchema = z.object({
+  recipient_email: z.string(),
+  personal_note: z.string().max(1000).optional(),
+  next: z.string().max(500).optional(),
+  page_title: z.string().max(200).optional(),
+  include_invite: z.boolean().optional(),
+});
+
 export interface InviteRouteHandlerDeps {
   readonly adminService: AdminService;
 }
@@ -20,7 +28,10 @@ export function createInviteRouteHandler(deps: InviteRouteHandlerDeps): HttpRout
   const { adminService } = deps;
 
   return async ({ request, url, pathname, method, auth, telemetry }) => {
-    if (pathname !== '/api/invites/personal' || method !== 'POST') {
+    if (
+      method !== 'POST' ||
+      (pathname !== '/api/invites/personal' && pathname !== '/api/invites/personal/send-email')
+    ) {
       return null;
     }
 
@@ -32,6 +43,26 @@ export function createInviteRouteHandler(deps: InviteRouteHandlerDeps): HttpRout
 
     if (auth.principal.kind !== 'user') {
       throw new KinloomHttpError(403, 'FORBIDDEN', 'Only signed-in family members can create invite links.');
+    }
+
+    const { email, display_name, role } = auth.principal;
+
+    if (pathname === '/api/invites/personal/send-email') {
+      const parsed = SendPersonalShareEmailBodySchema.parse(await readJsonBody(request));
+      const result = await timeSpan(telemetry, 'd1', () =>
+        adminService.sendPersonalShareInviteEmail({
+          senderEmail: email,
+          senderDisplayName: display_name,
+          isAdmin: role === 'admin',
+          origin: url.origin,
+          recipient_email: parsed.recipient_email,
+          personal_note: parsed.personal_note,
+          nextPath: parsed.next,
+          pageTitle: parsed.page_title,
+          includeInvite: parsed.include_invite,
+        })
+      );
+      return jsonResponse(result, 200);
     }
 
     let rawBody: unknown;
@@ -47,7 +78,6 @@ export function createInviteRouteHandler(deps: InviteRouteHandlerDeps): HttpRout
       }
     }
     const parsed = PersonalShareInviteBodySchema.parse(rawBody);
-    const { email, display_name, role } = auth.principal;
 
     const result = await timeSpan(telemetry, 'd1', () =>
       adminService.getOrCreatePersonalShareInvite({

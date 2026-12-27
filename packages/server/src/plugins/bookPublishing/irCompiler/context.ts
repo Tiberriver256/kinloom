@@ -27,6 +27,7 @@ import {
 } from '../bookArchivalText.js';
 import { createBookCitationRegistry, formatEvidenceExplainedSource } from '../bookCitations.js';
 import {
+  type BookRecipeChapterItemInput,
   buildSafeAncestralKinshipMaps,
   buildScopedKinshipIndex,
   computeGenerationalModel,
@@ -79,6 +80,14 @@ export interface CompileBookIrOptions {
   readonly minContinuationPages?: number | undefined;
   /** Optional fallback archive URL used when `siteConfig.site.canonicalUrl` is unset. */
   readonly archiveUrl?: string | undefined;
+  /** Optional heirloom recipes to include as a "Family Kitchen" chapter in the Family Book. */
+  readonly recipes?: readonly BookRecipeChapterItemInput[] | undefined;
+  /** Controls whether provided heirloom recipes are compiled into the Family Kitchen chapter (default true when recipes are supplied). */
+  readonly includeRecipesChapter?: boolean | undefined;
+  /** Grouping mode for the Family Kitchen chapter ('course' or 'ancestor'). Default: 'course'. */
+  readonly recipeGrouping?: 'course' | 'ancestor' | undefined;
+  /** Optional full unredacted people list for living-person scrubbing in the Family Kitchen chapter when compiling a volume-filtered bundle. */
+  readonly recipePrivacyPeople?: readonly Person[] | undefined;
 }
 
 export interface MutableIndexAccum {

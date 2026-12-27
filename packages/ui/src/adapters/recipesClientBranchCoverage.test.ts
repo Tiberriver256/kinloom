@@ -165,5 +165,148 @@ describe('recipesClient behavioral branch coverage', () => {
     expect((await client.listRecipesByPerson('p1'))?.total).toBe(1);
     expect(await client.listRecipeComments?.('missing')).toBeNull();
     expect((await client.listRecipeComments?.('r1'))?.comment_count).toBe(0);
+
+    const trimmed = await client.exportCookbook?.({
+      scope: 'all',
+      format: 'json',
+      group_by: 'course',
+      include_photos: true,
+      include_stories: true,
+      title: '---Alder Family Cookbook---',
+    });
+    expect(trimmed?.filename).toBe('alder-family-cookbook.json');
+
+    const fallback = await client.exportCookbook?.({
+      scope: 'all',
+      format: 'json',
+      group_by: 'course',
+      include_photos: true,
+      include_stories: true,
+      title: '---!!!---',
+    });
+    expect(fallback?.filename).toBe('family-cookbook.json');
+
+    const repeatedDashes = await client.exportCookbook?.({
+      scope: 'all',
+      format: 'json',
+      group_by: 'course',
+      include_photos: true,
+      include_stories: true,
+      title: `a${'-'.repeat(20_000)}b`,
+    });
+    expect(repeatedDashes?.filename).toBe('a-b.json');
+
+    const favStatic = await client.exportCookbook?.({
+      scope: 'favorites',
+      format: 'epub',
+      group_by: 'ancestor',
+      include_photos: false,
+      include_stories: false,
+    });
+    expect(favStatic?.filename).toBe('family-cookbook.json');
+
+    const filteredStatic = await client.exportCookbook?.({
+      scope: 'filtered',
+      format: 'pdf',
+      group_by: 'course',
+      include_photos: true,
+      include_stories: true,
+      filters: { q: 'apple', course: 'dessert', era: '1950s', tag: 'holiday', attributed_person_id: 'p1' },
+    });
+    expect(filteredStatic?.filename).toBe('family-cookbook.json');
+  });
+
+  it('exercises HTTP exportCookbook and createHttpPluginApiClient.requestBlob success, fallback, and error paths', async () => {
+    const { createHttpPluginApiClient } = await import('./pluginApiClient.js');
+
+    // 1. Missing requestBlob on custom apiClient throws 501 NOT_SUPPORTED
+    const noBlobApi: PluginApiClient = {
+      resolveUrl: (u) => `https://archive.example${u}`,
+      requestJson: vi.fn() as unknown as PluginApiClient['requestJson'],
+      uploadMultipart: vi.fn(),
+      deleteNoContent: vi.fn(),
+    };
+    const unsupportedClient = createHttpRecipesClient({ apiClient: noBlobApi });
+    await expect(
+      unsupportedClient.exportCookbook?.({
+        scope: 'all',
+        format: 'pdf',
+        group_by: 'course',
+        include_photos: true,
+        include_stories: true,
+      })
+    ).rejects.toThrow(/not supported/i);
+
+    // 2. Real createHttpPluginApiClient.requestBlob with disposition, count, and truncated headers
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+          status: 200,
+          headers: {
+            'content-type': 'application/pdf',
+            'content-disposition': 'attachment; filename="alder-table.pdf"',
+            'x-kinloom-cookbook-recipe-count': '4',
+            'x-kinloom-cookbook-truncated': 'true',
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([0x7b, 0x7d]), {
+          status: 200,
+          headers: {},
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Sign in required' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        })
+      );
+
+    const apiClient = createHttpPluginApiClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: fetchMock,
+    });
+    const httpClient = createHttpRecipesClient({ apiClient });
+    const ac = new AbortController();
+
+    const pdfRes = await httpClient.exportCookbook?.(
+      {
+        scope: 'all',
+        format: 'pdf',
+        group_by: 'course',
+        include_photos: true,
+        include_stories: true,
+        title: 'Alder Table',
+      },
+      { signal: ac.signal }
+    );
+    expect(pdfRes?.filename).toBe('alder-table.pdf');
+    expect(pdfRes?.recipeCount).toBe(4);
+    expect(pdfRes?.truncated).toBe(true);
+
+    // Fallback filename and null recipeCount when headers omitted
+    const jsonRes = await httpClient.exportCookbook?.({
+      scope: 'all',
+      format: 'json',
+      group_by: 'course',
+      include_photos: false,
+      include_stories: false,
+    });
+    expect(jsonRes?.filename).toBe('family-cookbook.json');
+    expect(jsonRes?.recipeCount).toBeNull();
+    expect(jsonRes?.truncated).toBe(false);
+
+    // Non-OK status throws ApiClientError
+    await expect(
+      httpClient.exportCookbook?.({
+        scope: 'all',
+        format: 'epub',
+        group_by: 'ancestor',
+        include_photos: true,
+        include_stories: true,
+      })
+    ).rejects.toThrow(/Sign in required/);
   });
 });

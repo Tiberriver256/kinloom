@@ -7,6 +7,7 @@ import type {
   AuthorType,
   CreatedAgentTokenResponse,
   CreatedInviteResponse,
+  CreatedUserWithDeliveryResponse,
   EntityPayload,
   EntityType,
   GeneratedPronunciationAudioResult,
@@ -21,6 +22,7 @@ import type {
   RevisionBatchMeta,
   RevisionId,
   RevisionRecord,
+  SendInviteEmailResponse,
   StewardReviewStamp,
   TalkComment,
   UpsertPronunciationTermResult,
@@ -228,6 +230,7 @@ export function parseSessionResponse(raw: unknown): {
     hasTalk: expectBoolean(capsObj['hasTalk'], 'capabilities.hasTalk'),
     canManageSite: expectBoolean(capsObj['canManageSite'], 'capabilities.canManageSite'),
     ...(typeof capsObj['canReadArchive'] === 'boolean' ? { canReadArchive: capsObj['canReadArchive'] } : {}),
+    ...(typeof capsObj['canSendEmail'] === 'boolean' ? { canSendEmail: capsObj['canSendEmail'] } : {}),
     ...(typeof capsObj['hasReadings'] === 'boolean' ? { hasReadings: capsObj['hasReadings'] } : {}),
     ...(typeof capsObj['hasMediaChecklist'] === 'boolean'
       ? { hasMediaChecklist: capsObj['hasMediaChecklist'] }
@@ -483,6 +486,18 @@ export function parseUserResponse(raw: unknown): UserRecord {
   return parseUserRecord(obj['user'], 'user');
 }
 
+export function parseCreatedUserWithDeliveryResponse(raw: unknown): CreatedUserWithDeliveryResponse {
+  const obj = expectRecord(raw, 'created user response');
+  const user = parseUserRecord(obj['user'], 'user');
+  const emailSent = typeof obj['email_sent'] === 'boolean' ? obj['email_sent'] : false;
+  const emailError = typeof obj['email_error'] === 'string' ? obj['email_error'] : undefined;
+  return {
+    user,
+    email_sent: emailSent,
+    ...(emailError ? { email_error: emailError } : {}),
+  };
+}
+
 function parseInviteRecord(raw: unknown, label: string): InviteRecord {
   const obj = expectRecord(raw, label);
   return {
@@ -506,9 +521,23 @@ export function parseInvitesListResponse(raw: unknown): readonly InviteRecord[] 
 
 export function parseCreatedInviteResponse(raw: unknown): CreatedInviteResponse {
   const obj = expectRecord(raw, 'created invite response');
+  const emailSent = typeof obj['email_sent'] === 'boolean' ? obj['email_sent'] : undefined;
+  const emailError = typeof obj['email_error'] === 'string' ? obj['email_error'] : undefined;
   return {
     invite: parseInviteRecord(obj['invite'], 'invite'),
     invite_url: expectNonEmptyString(obj['invite_url'], 'invite_url'),
+    ...(emailSent !== undefined ? { email_sent: emailSent } : {}),
+    ...(emailError ? { email_error: emailError } : {}),
+  };
+}
+
+export function parseSendInviteEmailResponse(raw: unknown): SendInviteEmailResponse {
+  const obj = expectRecord(raw, 'send invite email response');
+  const shareUrl = typeof obj['share_url'] === 'string' ? obj['share_url'] : undefined;
+  return {
+    email_sent: expectBoolean(obj['email_sent'], 'email_sent'),
+    recipient_email: expectNonEmptyString(obj['recipient_email'], 'recipient_email'),
+    ...(shareUrl ? { share_url: shareUrl } : {}),
   };
 }
 
