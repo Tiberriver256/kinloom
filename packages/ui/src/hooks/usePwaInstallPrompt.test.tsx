@@ -2,7 +2,8 @@
 import type React from 'react';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ensurePwaInstallCapture, resetCapturedInstallState } from '../browser/pwaInstallCapture.js';
 import {
   type BeforeInstallPromptEvent,
   detectIosSafari,
@@ -16,6 +17,10 @@ let container: HTMLDivElement | null = null;
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+beforeEach(() => {
+  resetCapturedInstallState();
+});
+
 afterEach(() => {
   if (root) {
     act(() => {
@@ -25,6 +30,7 @@ afterEach(() => {
   }
   container?.remove();
   container = null;
+  resetCapturedInstallState();
   vi.restoreAllMocks();
 });
 
@@ -217,5 +223,42 @@ describe('usePwaInstallPrompt and platform detectors', () => {
         value: originalUa,
       });
     }
+  });
+
+  it('consumes early beforeinstallprompt and appinstalled events captured before mount', () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn().mockReturnValue({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    });
+
+    ensurePwaInstallCapture();
+
+    const earlyPrompt = new Event('beforeinstallprompt', { cancelable: true }) as BeforeInstallPromptEvent;
+    Object.defineProperty(earlyPrompt, 'prompt', { value: vi.fn(async () => {}) });
+    Object.defineProperty(earlyPrompt, 'userChoice', {
+      value: Promise.resolve({ outcome: 'accepted' as const, platform: 'web' }),
+    });
+    window.dispatchEvent(earlyPrompt);
+    expect(earlyPrompt.defaultPrevented).toBe(true);
+
+    const first = mountHook();
+    expect(first.getState().installMode).toBe('native');
+    expect(first.getState().canPromptNative).toBe(true);
+
+    act(() => {
+      root?.unmount();
+    });
+    root = null;
+    container?.remove();
+    container = null;
+
+    window.dispatchEvent(new Event('appinstalled'));
+    const second = mountHook();
+    expect(second.getState().isStandalone).toBe(true);
+    expect(second.getState().installMode).toBe('hidden');
   });
 });

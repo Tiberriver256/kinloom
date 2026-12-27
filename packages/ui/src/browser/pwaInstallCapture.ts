@@ -40,3 +40,8 @@ export function clearCapturedInstallPrompt(): void {
 export function isCapturedAppInstalled(): boolean {
   return capturedInstalled;
 }
+
+export function resetCapturedInstallState(): void {
+  capturedPrompt = null;
+  capturedInstalled = false;
+}
