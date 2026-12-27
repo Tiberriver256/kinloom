@@ -432,6 +432,7 @@ describe('verify residence-span deduplication and living-name prefilter behavior
         {
           id: 'src_z_leak',
           citation: 'Interview with Devon Alder (2020)',
+          repository: 'Private files of Devon Alder',
           source_type: 'oral_history',
         },
         ...SAMPLE_SOURCES,
@@ -485,9 +486,161 @@ describe('verify residence-span deduplication and living-name prefilter behavior
     expect(locations).toContain('media:med_z_leak:translation');
     expect(locations).toContain('media:med_z_leak:callout:sig');
     expect(locations).toContain('source:src_z_leak:citation');
+    expect(locations).toContain('source:src_z_leak:repository');
     expect(locations).toContain('event:evt_leak_in_historical:title');
     expect(locations).toContain('event:evt_leak_in_historical:summary');
     expect(locations).not.toContain('event:evt_living_participant_skipped:title');
+  });
+
+  it('exempts deceased longer-name spans in scanPublicLivingNames while keeping standalone living hits and exact homonyms', async () => {
+    const { scanPublicLivingNames } = await import('./verify/checks.js');
+
+    const deceasedAncestor: RawPerson = {
+      id: 'per_daniel_abraham_mercer',
+      slug: 'daniel-abraham-mercer',
+      full_name: 'Daniel Abraham Mercer',
+      given_name: 'Daniel Abraham',
+      surname: 'Mercer',
+      alt_names: ['Dan Abraham Mercer'],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1920',
+      death_edtf: '1998',
+      portrait_url: null,
+    };
+    const livingDescendant: RawPerson = {
+      id: 'per_abraham_caleb_mercer',
+      slug: 'abraham-caleb-mercer',
+      full_name: 'Abraham Caleb Mercer',
+      given_name: 'Abraham Caleb',
+      surname: 'Mercer',
+      alt_names: [],
+      sex: 'M',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1990',
+      death_edtf: '',
+      portrait_url: null,
+    };
+    const deceasedHomonym: RawPerson = {
+      id: 'per_sidney_jones_dec',
+      slug: 'sidney-jones-dec',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      portrait_url: null,
+    };
+    const livingHomonym: RawPerson = {
+      id: 'per_sidney_jones_liv',
+      slug: 'sidney-jones-liv',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'M',
+      is_living: true,
+      lineage_group: 'descendant',
+      birth_edtf: '1994',
+      death_edtf: '',
+      portrait_url: null,
+    };
+
+    const cleanRes = scanPublicLivingNames({
+      people: [deceasedAncestor, livingDescendant],
+      events: [
+        {
+          id: 'evt_burial_daniel',
+          title: 'Burial of Daniel Abraham Mercer',
+          scope: 'personal',
+          event_kind: 'point_event',
+          edtf_date: '1998',
+          place_id: null,
+          summary: "Daniel Abraham Mercer's headstone also notes Dan Abraham Mercer.",
+          participants: [{ person_id: 'per_daniel_abraham_mercer', role: 'principal' }],
+          sources: [{ source_id: 'src_burial_daniel', confidence: 'high' }],
+        },
+      ],
+      sources: [
+        {
+          id: 'src_burial_daniel',
+          citation: 'Cemetery register for Daniel Abraham Mercer (1998).',
+          repository: 'Daniel Abraham Mercer Memorial Collection',
+          source_type: 'vital_record',
+        },
+      ],
+      media: [
+        {
+          id: 'med_burial_daniel',
+          kind: 'document_scan',
+          person_id: 'per_daniel_abraham_mercer',
+          file: '/media/daniel.jpg',
+          caption: 'Portrait of Daniel Abraham Mercer',
+        },
+      ],
+      narratives: [],
+      precomputedPublicNarratives: [
+        {
+          id: 'nar_daniel',
+          slug: 'daniel-abraham-mercer',
+          title: 'Daniel Abraham Mercer (1920-1998)',
+          summary: 'Biography of Daniel Abraham Mercer.',
+          body_md: 'Daniel Abraham Mercer farmed in Ohio.',
+          subject_person_id: 'per_daniel_abraham_mercer',
+          person_ids: ['per_daniel_abraham_mercer'],
+          place_ids: [],
+          event_ids: ['evt_burial_daniel'],
+          source_ids: ['src_burial_daniel'],
+        },
+      ],
+      privacy: { referenceYear: 2026 },
+    });
+    expect(cleanRes).toEqual({ ok: true, hits: [] });
+
+    const mixedAndHomonymRes = scanPublicLivingNames({
+      people: [deceasedAncestor, livingDescendant, deceasedHomonym, livingHomonym],
+      events: [],
+      sources: [
+        {
+          id: 'src_mixed_repo',
+          citation: 'Letters of Daniel Abraham Mercer and Abraham Mercer.',
+          repository: 'Held by Abraham Mercer',
+          source_type: 'personal_letter',
+        },
+      ],
+      media: [],
+      narratives: [],
+      precomputedPublicNarratives: [
+        {
+          id: 'nar_mixed',
+          slug: 'mixed-notes',
+          title: 'Notes on Daniel Abraham Mercer and Sidney Jones',
+          summary: 'Mentions Daniel Abraham Mercer only.',
+          body_md: 'Daniel Abraham Mercer spoke with Abraham Mercer.',
+          subject_person_id: 'per_daniel_abraham_mercer',
+          person_ids: ['per_daniel_abraham_mercer'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: ['src_mixed_repo'],
+        },
+      ],
+      privacy: { referenceYear: 2026 },
+    });
+    expect(mixedAndHomonymRes).toEqual({
+      ok: false,
+      hits: [
+        { location: 'narrative:nar_mixed:title', match: 'Sidney Jones' },
+        { location: 'narrative:nar_mixed:body_md', match: 'Abraham Mercer' },
+        { location: 'source:src_mixed_repo:citation', match: 'Abraham Mercer' },
+        { location: 'source:src_mixed_repo:repository', match: 'Abraham Mercer' },
+      ],
+    });
   });
 });
 
