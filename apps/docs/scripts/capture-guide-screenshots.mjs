@@ -579,6 +579,7 @@ export const SCREENSHOT_MANIFEST = [
     filename: 'sign-in-gate.png',
     mode: 'private-invite-gate',
     route: '/invite/demo-family-pass-2026',
+    fullPage: true,
     waitForSelector: 'button:has-text("Open family archive"), a:has-text("Open family archive")',
     prepare: async (page) => {
       await page.waitForSelector('text=Send sign-in link', { state: 'visible', timeout: 10_000 });
@@ -2441,7 +2442,7 @@ async function captureAll({ onlyIds = null, skipBuild = false } = {}) {
       }
       const server = await startDemoCaptureServer(entry.mode);
       const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
+        viewport: entry.viewport ?? { width: 1280, height: 800 },
         deviceScaleFactor: 2,
         colorScheme: 'light',
         reducedMotion: 'reduce',
@@ -2488,7 +2489,7 @@ async function captureAll({ onlyIds = null, skipBuild = false } = {}) {
           path: outPath,
           type: 'png',
           animations: 'disabled',
-          fullPage: false,
+          fullPage: Boolean(entry.fullPage),
         });
         const stat = fs.statSync(outPath);
         console.log(`Captured ${entry.filename} (${(stat.size / 1024).toFixed(1)} KiB) from ${entry.route}`);
