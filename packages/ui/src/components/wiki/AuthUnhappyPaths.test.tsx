@@ -2,7 +2,7 @@
 import type { ArchiveDataSource, KinloomSiteConfig } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
-import { act } from 'react';
+import { act, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError, HttpWikiDataSource } from '../../adapters/httpWikiDataSource.js';
@@ -290,6 +290,21 @@ describe('authErrorCopy pure helpers', () => {
     );
   });
 });
+
+const OgGateHarness: React.FC<{
+  dataSource: ArchiveDataSource;
+  onRegisterNavigate: (fn: (nextPath: string) => void) => void;
+}> = ({ dataSource, onRegisterNavigate }) => {
+  const [currentPath, setCurrentPath] = useState('/person/arthur-alder?og=v1.validkey123');
+  useEffect(() => {
+    onRegisterNavigate(setCurrentPath);
+  }, [onRegisterNavigate]);
+  return (
+    <ArchiveProvider siteConfig={siteConfig} dataSource={dataSource} initialBundle={null}>
+      <PrivateArchiveGate locationPath={currentPath} />
+    </ArchiveProvider>
+  );
+};
 
 describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path recovery flows', () => {
   it('consumes INVITE_REQUIRED from URL, cleans address bar, offers select_account Google switch, and auto-trims pasted invite link', async () => {
@@ -1750,5 +1765,158 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(textOnly.container.querySelector('[class*="private-archive-gate-preview-media"]')).toBeNull();
     expect(textOnly.container.textContent).toContain('A relative shared a family story with you.');
     textOnly.unmount();
+  });
+
+  it('preserves sanitized ?next= deep links in parseInviteInput and AuthInviteHelperPanel while stripping unsafe destinations', async () => {
+    expect(parseInviteInput('/invite/inv_deep_1?next=/person/arthur-alder')).toEqual({
+      ok: true,
+      token: 'inv_deep_1',
+      path: '/invite/inv_deep_1?next=%2Fperson%2Farthur-alder',
+    });
+    expect(
+      parseInviteInput('https://alder.example.test/api/auth/invite/inv_deep_2?next=%2Fperson%2Farthur-alder')
+    ).toEqual({
+      ok: true,
+      token: 'inv_deep_2',
+      path: '/invite/inv_deep_2?next=%2Fperson%2Farthur-alder',
+    });
+    expect(
+      parseInviteInput('https://alder.example.test/invite/inv_deep_3?next=https%3A%2F%2Fevil.example')
+    ).toEqual({
+      ok: true,
+      token: 'inv_deep_3',
+      path: '/invite/inv_deep_3',
+    });
+    expect(parseInviteInput('/invite/inv_deep_4?next=%2Fapi%2Fauth%2Flogout')).toEqual({
+      ok: true,
+      token: 'inv_deep_4',
+      path: '/invite/inv_deep_4',
+    });
+    expect(parseInviteInput('/invite/inv_deep_5?next=%2Finvite%2Floop_tok')).toEqual({
+      ok: true,
+      token: 'inv_deep_5',
+      path: '/invite/inv_deep_5',
+    });
+
+    const onNavigateToInvite = vi.fn();
+    const ds = makeAuthDataSource({ google: true, magicLink: true });
+    const rendered = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={ds} initialBundle={null}>
+        <PrivateArchiveGate onNavigateToInvite={onNavigateToInvite} />
+      </ArchiveProvider>
+    );
+
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('[class*="wiki-invite-toggle"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+    });
+
+    const input = rendered.container.querySelector<HTMLInputElement>('input[name="invite"]');
+    expect(input).not.toBeNull();
+    const form = input?.closest('form');
+    await act(async () => {
+      if (input) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, 'https://alder.example.test/invite/fam8x2?next=/person/arthur-alder');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(onNavigateToInvite).toHaveBeenCalledWith('/invite/fam8x2?next=%2Fperson%2Farthur-alder');
+    rendered.unmount();
+  });
+
+  it('renders signed ?og= preview card above AuthSignInFlow on direct private links and fails closed on missing/invalid/living keys', async () => {
+    const previewOgDestination = vi.fn(async (input: { path: string; og: string }) => {
+      if (input.path === '/person/arthur-alder' && input.og === 'v1.validkey123') {
+        return {
+          destination: {
+            kind: 'person' as const,
+            title: 'Arthur Alder (1898–1974)',
+            description: 'Shipwright in Portland, Oregon. Father of Clara and Thomas Alder.',
+            imageUrl: '/og/person/per_arthur.png?og=v1.validkey123',
+          },
+        };
+      }
+      return { destination: null };
+    });
+
+    const ds: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewOgDestination,
+    };
+
+    let navigateGate: ((nextPath: string) => void) | null = null;
+    const rendered = renderIntoDom(
+      <OgGateHarness
+        dataSource={ds}
+        onRegisterNavigate={(fn) => {
+          navigateGate = fn;
+        }}
+      />
+    );
+
+    await waitForCondition(() =>
+      Boolean(rendered.container.querySelector('[class*="private-archive-gate-preview-image"]'))
+    );
+
+    expect(previewOgDestination).toHaveBeenCalledWith(
+      { path: '/person/arthur-alder', og: 'v1.validkey123' },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+
+    const previewBox = rendered.container.querySelector('[class*="private-archive-gate-preview"]');
+    expect(previewBox).not.toBeNull();
+    const img = rendered.container.querySelector<HTMLImageElement>(
+      '[class*="private-archive-gate-preview-image"]'
+    );
+    expect(img?.getAttribute('src')).toBe('/og/person/per_arthur.png?og=v1.validkey123');
+    expect(img?.getAttribute('width')).toBe('1200');
+    expect(img?.getAttribute('height')).toBe('630');
+    expect(previewBox?.textContent).toContain('Family Member');
+    expect(previewBox?.textContent).toContain('Arthur Alder (1898–1974)');
+    expect(previewBox?.textContent).toContain('Shipwright in Portland, Oregon.');
+    expect(rendered.container.textContent).toContain("Sign in to view this family member's page");
+    expect(rendered.container.querySelector('[class*="private-archive-gate-desc"]')).toBeNull();
+    expect(rendered.container.querySelector('form')).not.toBeNull();
+
+    // SPA navigation to a living/invalid ?og= link clears the preview card with no error banner
+    await act(async () => {
+      navigateGate?.('/person/alex-garcia?og=v1.forgedkey');
+    });
+
+    await waitForCondition(
+      () => rendered.container.querySelector('[class*="private-archive-gate-preview"]') === null
+    );
+    expect(rendered.container.querySelector('[role="alert"]')).toBeNull();
+    expect(rendered.container.textContent).toContain("Sign in to view this family member's page");
+    if (siteConfig.site.description) {
+      expect(rendered.container.querySelector('[class*="private-archive-gate-desc"]')).not.toBeNull();
+    }
+    rendered.unmount();
+
+    // Network failure from previewOgDestination fails closed with no preview card and no error banner
+    const failingDs: ArchiveDataSource = {
+      ...makeAuthDataSource({ google: true, magicLink: true }),
+      previewOgDestination: async () => {
+        throw new Error('offline');
+      },
+    };
+    const failed = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={failingDs} initialBundle={null}>
+        <PrivateArchiveGate locationPath="/person/arthur-alder?og=v1.validkey123" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(failed.container.querySelector('[class*="private-archive-gate-preview"]')).toBeNull();
+    expect(failed.container.querySelector('[role="alert"]')).toBeNull();
+    expect(failed.container.textContent).toContain("Sign in to view this family member's page");
+    failed.unmount();
   });
 });

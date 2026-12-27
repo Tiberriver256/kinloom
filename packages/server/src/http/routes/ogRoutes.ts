@@ -26,7 +26,9 @@ import type {
 import {
   authorizePrivateDynamicOgRequest,
   createOgPreviewKeyRouteHandler,
+  createOgPreviewRouteHandler,
   type OgPreviewKeyRouteHandlerDeps,
+  type OgPreviewRouteHandlerDeps,
 } from './og/ogAuth.js';
 import { resolveDynamicOgCardSvg } from './og/ogEntityCards.js';
 import {
@@ -50,8 +52,10 @@ import { createPrivacyRouteHandler } from './privacyRoutes.js';
 
 export {
   createOgPreviewKeyRouteHandler,
+  createOgPreviewRouteHandler,
   type DynamicOgRequestOptions,
   type OgPreviewKeyRouteHandlerDeps,
+  type OgPreviewRouteHandlerDeps,
   PRIVATE_OG_CACHE_CONTROL,
   PUBLIC_OG_CACHE_CONTROL,
 };
