@@ -1,9 +1,9 @@
 import type { KinloomServerPluginContext, KinloomServerPluginRoute } from '@kinloom/core';
-import { mapWithConcurrency } from '../../concurrency.js';
 import { randomBytes, readStreamToBytes, toHex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import { decodeSegment, jsonResponse, readJsonBody } from '../../http/httpPrimitives.js';
 import { hasSecurityEventEmitter, sanitizeMediaContentType } from '../../http/pluginLifecycle.js';
+import { mapWithConcurrency } from '../../lib/concurrency.js';
 import { compileLivingNamePatternFromStore } from '../../services/livingPrivacy.js';
 import type { MediaUploadRejectionInfo } from '../../services/mediaService.js';
 import {

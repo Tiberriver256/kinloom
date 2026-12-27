@@ -1,6 +1,9 @@
 /**
  * Maps `items` through an async `worker` using a per-invocation bounded worker pool,
  * preserving input order and stopping new item claims if any worker rejects.
+ *
+ * Non-finite or non-positive `limit` values normalize safely to `1` so callers can
+ * never trigger zero-worker holes (`NaN`) or unbounded fan-out (`Infinity`).
  */
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -13,7 +16,8 @@ export async function mapWithConcurrency<T, R>(
   if (items.length === 1) {
     return [await worker(items[0] as T, 0)];
   }
-  const workerCount = Math.max(1, Math.min(limit, items.length));
+  const normalizedLimit = Number.isFinite(limit) ? Math.floor(limit) : 1;
+  const workerCount = Math.max(1, Math.min(normalizedLimit, items.length));
   const out = new Array<R>(items.length);
   let nextIndex = 0;
   let failed = false;
