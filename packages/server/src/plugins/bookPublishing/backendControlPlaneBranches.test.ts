@@ -1387,4 +1387,132 @@ describe('backendControlPlane branch coverage', () => {
       'INVALID_SCHEDULE_UPDATE'
     );
   });
+
+  it('stops starting new R2 head checks on first PREUPLOADED_ARTIFACT_MISSING or PREUPLOADED_ARTIFACT_SIZE_MISMATCH error', async () => {
+    const siteConfig = makeSiteConfig();
+    const basePorts = createInMemoryServerPorts(siteConfig);
+    const stateStore = new InMemoryBookPublishingStateStore();
+    const hashPrefix = 'a'.repeat(16);
+    const totalArtifacts = 12;
+
+    // Seed artifacts 1..12 except artifact 2 (missing) and give artifact 3 a mismatched size.
+    for (let i = 1; i <= totalArtifacts; i += 1) {
+      if (i === 2) continue;
+      const body = i === 3 ? 'wrong-size' : '12345';
+      await basePorts.mediaStore.put({
+        key: `books/${hashPrefix}/item-${i}.pdf`,
+        body: new TextEncoder().encode(body).buffer,
+        contentType: 'application/pdf',
+        sha256: asSha256Hex('a'.repeat(64)),
+      });
+    }
+
+    const headKeysCalled: string[] = [];
+    const instrumentedPorts = {
+      ...basePorts,
+      mediaStore: {
+        adapterKind: basePorts.mediaStore.adapterKind,
+        get: basePorts.mediaStore.get.bind(basePorts.mediaStore),
+        put: basePorts.mediaStore.put.bind(basePorts.mediaStore),
+        async head(key: string) {
+          headKeysCalled.push(key);
+          return basePorts.mediaStore.head(key);
+        },
+      },
+    };
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...instrumentedPorts,
+        plugins: [
+          {
+            id: 'book-publishing-failfast-r2-test',
+            name: 'Fail-Fast R2 Test Plugin',
+            version: '1.0.0',
+            status: 'active',
+            routes: createBookBackendControlPlaneRoutes({
+              pluginVersion: '1.0.0',
+              loadArchiveBundle: async () => makeEmptyArchiveBundle(basePorts.clock.nowIso()),
+              resolveBackend: async () => createFakeBackend(),
+              resolveStateStore: () => stateStore,
+              resolveCiPublishToken: async () => CI_TOKEN,
+            }),
+          },
+        ],
+      },
+    });
+
+    const makeArtifacts = (indices: readonly number[]) =>
+      indices.map((i, idx) => ({
+        artifactId: `item-${i}`,
+        format: 'portrait-pdf' as const,
+        kind: 'interior' as const,
+        volumeNumber: idx + 1,
+        totalVolumes: indices.length,
+        volumeTitle: `Volume ${idx + 1}`,
+        filename: `item-${i}.pdf`,
+        contentType: 'application/pdf' as const,
+        preuploaded: true as const,
+        byteLength: 5,
+        sha256: SAMPLE_HASH,
+      }));
+
+    // 1. Missing artifact 2 triggers PREUPLOADED_ARTIFACT_MISSING and avoids checking all 12 items
+    headKeysCalled.length = 0;
+    const missingRes = await server.fetch(
+      new Request(`https://archive.example.com${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: SAMPLE_HASH,
+          edition: 'public',
+          engineVersion: '2.0.0',
+          irSchemaVersion: '2.0.0',
+          totalPeople: 1,
+          totalVolumes: totalArtifacts,
+          publishedBy: 'kinloom-cli',
+          artifacts: makeArtifacts(Array.from({ length: totalArtifacts }, (_, i) => i + 1)),
+        }),
+      })
+    );
+    expect(missingRes.status).toBe(400);
+    expect(((await missingRes.json()) as { error: { code: string } }).error.code).toBe(
+      'PREUPLOADED_ARTIFACT_MISSING'
+    );
+    expect(headKeysCalled.length).toBeLessThan(totalArtifacts);
+
+    // 2. Size mismatch on artifact 3 triggers PREUPLOADED_ARTIFACT_SIZE_MISMATCH and stops scheduling remaining items
+    headKeysCalled.length = 0;
+    const mismatchIndices = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const mismatchRes = await server.fetch(
+      new Request(`https://archive.example.com${BOOK_PUBLISHING_ARTIFACTS_PUBLISH_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CI_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          contentHash: SAMPLE_HASH,
+          edition: 'public',
+          engineVersion: '2.0.0',
+          irSchemaVersion: '2.0.0',
+          totalPeople: 1,
+          totalVolumes: mismatchIndices.length,
+          publishedBy: 'kinloom-cli',
+          artifacts: makeArtifacts(mismatchIndices),
+        }),
+      })
+    );
+    expect(mismatchRes.status).toBe(400);
+    expect(((await mismatchRes.json()) as { error: { code: string } }).error.code).toBe(
+      'PREUPLOADED_ARTIFACT_SIZE_MISMATCH'
+    );
+    expect(headKeysCalled.length).toBeLessThan(mismatchIndices.length);
+  });
 });

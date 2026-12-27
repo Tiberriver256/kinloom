@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ArchiveEvent, MediaItem, Person, RawPerson } from '../schemas/entities.js';
-import {
-  compileAndAttachMedia,
-  compilePeopleSummaries,
-  compilePeopleSummariesInPlace,
-} from './mediaAndStats.js';
+import { compileAndAttachMedia } from './mediaAndStats.js';
 
 function makeRawPerson(id: string, overrides: Partial<RawPerson> = {}): RawPerson {
   return {
@@ -49,37 +45,6 @@ function makeMedia(id: string, overrides: Partial<MediaItem> = {}): MediaItem {
 }
 
 describe('mediaAndStats behavioral branch coverage', () => {
-  it('computes people summaries both immutably and in-place across 0, 1, 2, and 3+ participant events', () => {
-    const p0 = makeRawPerson('p0');
-    const p1 = makeRawPerson('p1');
-    const p2 = makeRawPerson('p2');
-    const p3 = makeRawPerson('p3');
-
-    const events: ArchiveEvent[] = [
-      makeEvent('e-empty', [], 'pl1'),
-      makeEvent('e-one', [{ person_id: 'p1' }], 'pl1'),
-      makeEvent('e-two-same', [{ person_id: 'p2' }, { person_id: 'p2' }], null),
-      makeEvent('e-two-diff', [{ person_id: 'p2' }, { person_id: 'p3' }], 'pl2'),
-      makeEvent('e-three-1', [{ person_id: 'p3' }, { person_id: 'p3' }, { person_id: 'p1' }], 'pl3'),
-      makeEvent('e-three-2', [{ person_id: 'p3' }, { person_id: 'p1' }, { person_id: 'p2' }], 'pl3'),
-    ];
-
-    const immutable = compilePeopleSummaries([p0, p1, p2, p3], events);
-    expect(immutable.find((p) => p.id === 'p0')?.event_count).toBe(0);
-    expect(immutable.find((p) => p.id === 'p1')?.primary_place_id).toBe('pl3');
-    expect(immutable.find((p) => p.id === 'p3')?.primary_place_id).toBe('pl3');
-
-    const mutableInput = [makeRawPerson('p1'), makeRawPerson('p2')];
-    const inPlace = compilePeopleSummariesInPlace(mutableInput, [
-      makeEvent('e1', [{ person_id: 'p1' }], 'plA'),
-      makeEvent('e2', [{ person_id: 'p2' }], null),
-      makeEvent('e3', [{ person_id: 'p2' }], 'plB'),
-    ]);
-    expect(inPlace).toBe(mutableInput);
-    expect(inPlace[0]?.primary_place_id).toBe('plA');
-    expect(inPlace[1]?.primary_place_id).toBe('plB');
-  });
-
   it('handles fast-path media attachment, living stripping, event hero photos, and overlay/hook path', () => {
     const living = {
       ...makeRawPerson('p-liv', { is_living: true, portrait_url: '/media/liv.jpg' }),

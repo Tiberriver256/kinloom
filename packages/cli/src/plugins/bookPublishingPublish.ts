@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs, { existsSync } from 'node:fs';
-import { mkdir, open as openFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { type FileHandle, mkdir, open as openFile, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {
@@ -609,6 +609,7 @@ export const BOOK_ARTIFACT_MULTIPART_THRESHOLD_BYTES = 25 * 1024 * 1024;
 export const BOOK_ARTIFACT_MULTIPART_CHUNK_BYTES = 20 * 1024 * 1024;
 export const BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_MEDIA_FETCH_CONCURRENCY = 8;
+export const DEFAULT_ARTIFACT_UPLOAD_CONCURRENCY = 4;
 export const BOOK_UPLOAD_DEFAULT_MAX_ATTEMPTS = 4;
 export const BOOK_UPLOAD_DEFAULT_RETRY_BASE_DELAY_MS = 500;
 export const BOOK_UPLOAD_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504]);
@@ -626,6 +627,7 @@ export interface RunBookPublishOptions {
   readonly multipartThresholdBytes?: number | undefined;
   readonly multipartChunkBytes?: number | undefined;
   readonly mediaFetchConcurrency?: number | undefined;
+  readonly uploadConcurrency?: number | undefined;
   readonly sharpLoader?: (() => Promise<SharpModuleFn | null>) | undefined;
   readonly uploadMaxAttempts?: number | undefined;
   readonly uploadRetryBaseDelayMs?: number | undefined;
@@ -1451,6 +1453,25 @@ async function fetchUploadWithRetry(params: {
   );
 }
 
+async function readFullChunk(handle: FileHandle, offset: number, length: number): Promise<Buffer> {
+  const buf = Buffer.allocUnsafe(length);
+  let totalRead = 0;
+  while (totalRead < length) {
+    const { bytesRead } = await handle.read(buf, totalRead, length - totalRead, offset + totalRead);
+    if (bytesRead <= 0) {
+      break;
+    }
+    totalRead += bytesRead;
+  }
+  return totalRead === length ? buf : buf.subarray(0, totalRead);
+}
+
+interface MultipartPartDescriptor {
+  readonly partNumber: number;
+  readonly offset: number;
+  readonly length: number;
+}
+
 async function uploadArtifactMultipart(params: {
   readonly siteUrl: string;
   readonly token: string;
@@ -1459,8 +1480,22 @@ async function uploadArtifactMultipart(params: {
   readonly chunkBytes: number;
   readonly fetchImpl: typeof fetch;
   readonly retry: UploadRetryPolicy;
+  readonly uploadConcurrency: number;
+  readonly uploadSemaphore: ReturnType<typeof createAsyncSemaphore>;
+  readonly shouldStop?: (() => boolean) | undefined;
 }): Promise<void> {
-  const { siteUrl, token, contentHash, artifact, chunkBytes, fetchImpl, retry } = params;
+  const {
+    siteUrl,
+    token,
+    contentHash,
+    artifact,
+    chunkBytes,
+    fetchImpl,
+    retry,
+    uploadConcurrency,
+    uploadSemaphore,
+    shouldStop,
+  } = params;
   const startRes = await fetchUploadWithRetry({
     url: `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_START_ROUTE}`,
     init: {
@@ -1493,50 +1528,139 @@ async function uploadArtifactMultipart(params: {
     );
   }
 
-  const uploadedParts: Array<{ readonly partNumber: number; readonly etag: string }> = [];
+  const safeChunkBytes = Math.max(1, Math.floor(chunkBytes));
+  const partDescriptors: MultipartPartDescriptor[] = [];
+  for (
+    let offset = 0, partNumber = 1;
+    offset < artifact.byteLength;
+    offset += safeChunkBytes, partNumber += 1
+  ) {
+    partDescriptors.push({
+      partNumber,
+      offset,
+      length: Math.min(safeChunkBytes, artifact.byteLength - offset),
+    });
+  }
+
+  const abortMultipart = async (): Promise<void> => {
+    await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        contentHash,
+        filename: artifact.filename,
+        uploadId,
+      }),
+    }).catch(() => undefined);
+  };
+
+  const uploadedParts: Array<{ readonly partNumber: number; readonly etag: string } | undefined> = new Array(
+    partDescriptors.length
+  );
+  let abortedExternally = false;
   const handle = await openFile(artifact.filePath, 'r');
   try {
-    let offset = 0;
-    let partNumber = 1;
-    while (offset < artifact.byteLength) {
-      const length = Math.min(chunkBytes, artifact.byteLength - offset);
-      const buf = Buffer.allocUnsafe(length);
-      const { bytesRead } = await handle.read(buf, 0, length, offset);
-      if (bytesRead <= 0) {
-        break;
+    let nextIndex = 0;
+    let hasError = false;
+    let firstError: unknown = null;
+    let firstErrorPartNumber = Number.POSITIVE_INFINITY;
+    try {
+      if (partDescriptors.length > 0) {
+        const workerCount = Math.max(1, Math.min(uploadConcurrency, partDescriptors.length));
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (!hasError && !(shouldStop?.() ?? false)) {
+            const idx = nextIndex;
+            if (idx >= partDescriptors.length) {
+              break;
+            }
+            nextIndex += 1;
+            const desc = partDescriptors[idx];
+            if (!desc) {
+              continue;
+            }
+            try {
+              const partResult = await uploadSemaphore.run(async () => {
+                if (hasError || (shouldStop?.() ?? false)) {
+                  return null;
+                }
+                const chunk = await readFullChunk(handle, desc.offset, desc.length);
+                if (chunk.byteLength <= 0) {
+                  throw new CliValidationError(
+                    `Unexpected EOF reading multipart part ${desc.partNumber} of '${artifact.filename}'.`
+                  );
+                }
+                if (hasError || (shouldStop?.() ?? false)) {
+                  return null;
+                }
+                const partUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${desc.partNumber}`;
+                const partRes = await fetchUploadWithRetry({
+                  url: partUrl,
+                  init: {
+                    method: 'PUT',
+                    headers: {
+                      authorization: `Bearer ${token}`,
+                      'content-type': 'application/octet-stream',
+                      'content-length': String(chunk.byteLength),
+                    },
+                    body: chunk,
+                  },
+                  fetchImpl,
+                  retry,
+                  label: `multipart part ${desc.partNumber} of '${artifact.filename}'`,
+                });
+                if (!partRes.ok) {
+                  throw new CliValidationError(
+                    `Artifact upload failed with HTTP ${partRes.status} on multipart part ${desc.partNumber} of '${artifact.filename}': ${await partRes.text()}`
+                  );
+                }
+                const partJson = (await partRes.json()) as { readonly etag?: unknown };
+                const etag = typeof partJson.etag === 'string' ? partJson.etag : '';
+                if (!etag) {
+                  throw new CliValidationError(
+                    `Multipart part ${desc.partNumber} of '${artifact.filename}' did not return an etag.`
+                  );
+                }
+                return { partNumber: desc.partNumber, etag };
+              });
+              if (partResult) {
+                uploadedParts[desc.partNumber - 1] = partResult;
+              }
+            } catch (err) {
+              hasError = true;
+              if (desc.partNumber < firstErrorPartNumber) {
+                firstErrorPartNumber = desc.partNumber;
+                firstError = err;
+              }
+              break;
+            }
+          }
+        });
+        await Promise.all(workers);
       }
-      const chunk = buf.subarray(0, bytesRead);
-      const partUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_PART_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`;
-      const partRes = await fetchUploadWithRetry({
-        url: partUrl,
-        init: {
-          method: 'PUT',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/octet-stream',
-            'content-length': String(chunk.byteLength),
-          },
-          body: chunk,
-        },
-        fetchImpl,
-        retry,
-        label: `multipart part ${partNumber} of '${artifact.filename}'`,
-      });
-      if (!partRes.ok) {
+    } finally {
+      await handle.close();
+    }
+
+    if (hasError) {
+      throw firstError;
+    }
+    if (shouldStop?.()) {
+      abortedExternally = true;
+      await abortMultipart();
+      return;
+    }
+
+    const completedParts: Array<{ readonly partNumber: number; readonly etag: string }> = [];
+    for (const part of uploadedParts) {
+      if (!part) {
         throw new CliValidationError(
-          `Artifact upload failed with HTTP ${partRes.status} on multipart part ${partNumber} of '${artifact.filename}': ${await partRes.text()}`
+          `Multipart upload for '${artifact.filename}' completed with a missing part entry.`
         );
       }
-      const partJson = (await partRes.json()) as { readonly etag?: unknown };
-      const etag = typeof partJson.etag === 'string' ? partJson.etag : '';
-      if (!etag) {
-        throw new CliValidationError(
-          `Multipart part ${partNumber} of '${artifact.filename}' did not return an etag.`
-        );
-      }
-      uploadedParts.push({ partNumber, etag });
-      offset += bytesRead;
-      partNumber += 1;
+      completedParts.push(part);
     }
 
     const completeRes = await fetchUploadWithRetry({
@@ -1551,7 +1675,7 @@ async function uploadArtifactMultipart(params: {
           contentHash,
           filename: artifact.filename,
           uploadId,
-          parts: uploadedParts,
+          parts: completedParts,
         }),
       },
       fetchImpl,
@@ -1564,21 +1688,10 @@ async function uploadArtifactMultipart(params: {
       );
     }
   } catch (err) {
-    await fetchImpl(`${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_MULTIPART_ABORT_ROUTE}`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        contentHash,
-        filename: artifact.filename,
-        uploadId,
-      }),
-    }).catch(() => undefined);
+    if (!abortedExternally) {
+      await abortMultipart();
+    }
     throw err;
-  } finally {
-    await handle.close();
   }
 }
 
@@ -2635,55 +2748,103 @@ export async function runBookPublishSubcommand(
       onRetry: (message) => ctx.io.stderr(message),
     };
     const totalArtifactBytes = compiledArtifacts.reduce((sum, a) => sum + a.byteLength, 0);
+    const uploadConcurrency = Math.max(
+      1,
+      Math.floor(options.uploadConcurrency ?? DEFAULT_ARTIFACT_UPLOAD_CONCURRENCY)
+    );
+    const uploadSemaphore = createAsyncSemaphore(uploadConcurrency);
     let useLegacyInlineFallback = false;
+    let stopDispatch = false;
+    let hasUploadError = false;
+    let firstUploadError: unknown = null;
+    let nextArtifactIndex = 0;
 
-    for (const artifact of compiledArtifacts) {
-      if (artifact.byteLength > multipartThreshold) {
-        await uploadArtifactMultipart({
-          siteUrl,
-          token,
-          contentHash,
-          artifact,
-          chunkBytes: multipartChunk,
-          fetchImpl,
-          retry: uploadRetry,
-        });
-        continue;
-      }
+    if (compiledArtifacts.length > 0) {
+      const artifactWorkerCount = Math.max(1, Math.min(uploadConcurrency, compiledArtifacts.length));
+      const artifactWorkers = Array.from({ length: artifactWorkerCount }, async () => {
+        while (!stopDispatch) {
+          const idx = nextArtifactIndex;
+          if (idx >= compiledArtifacts.length) {
+            break;
+          }
+          nextArtifactIndex += 1;
+          const artifact = compiledArtifacts[idx];
+          if (!artifact) {
+            continue;
+          }
+          try {
+            if (artifact.byteLength > multipartThreshold) {
+              await uploadArtifactMultipart({
+                siteUrl,
+                token,
+                contentHash,
+                artifact,
+                chunkBytes: multipartChunk,
+                fetchImpl,
+                retry: uploadRetry,
+                uploadConcurrency,
+                uploadSemaphore,
+                shouldStop: () => stopDispatch,
+              });
+              continue;
+            }
 
-      const fileBytes = await readFile(artifact.filePath);
-      const uploadUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}`;
-      const uploadRes = await fetchUploadWithRetry({
-        url: uploadUrl,
-        init: {
-          method: 'PUT',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': artifact.contentType,
-            'content-length': String(fileBytes.byteLength),
-            'x-kinloom-sha256': artifact.sha256Hex,
-          },
-          body: fileBytes,
-        },
-        fetchImpl,
-        retry: uploadRetry,
-        label: `upload of '${artifact.filename}'`,
-      });
+            await uploadSemaphore.run(async () => {
+              if (stopDispatch) {
+                return;
+              }
+              const fileBytes = await readFile(artifact.filePath);
+              if (stopDispatch) {
+                return;
+              }
+              const uploadUrl = `${siteUrl}${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE}?contentHash=${encodeURIComponent(contentHash)}&filename=${encodeURIComponent(artifact.filename)}`;
+              const uploadRes = await fetchUploadWithRetry({
+                url: uploadUrl,
+                init: {
+                  method: 'PUT',
+                  headers: {
+                    authorization: `Bearer ${token}`,
+                    'content-type': artifact.contentType,
+                    'content-length': String(fileBytes.byteLength),
+                    'x-kinloom-sha256': artifact.sha256Hex,
+                  },
+                  body: fileBytes,
+                },
+                fetchImpl,
+                retry: uploadRetry,
+                label: `upload of '${artifact.filename}'`,
+              });
 
-      if (uploadRes.status === 404 || uploadRes.status === 405) {
-        await uploadRes.body?.cancel().catch(() => undefined);
-        if (totalArtifactBytes < BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES) {
-          useLegacyInlineFallback = true;
-          break;
+              if (uploadRes.status === 404 || uploadRes.status === 405) {
+                await uploadRes.body?.cancel().catch(() => undefined);
+                if (totalArtifactBytes < BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES) {
+                  useLegacyInlineFallback = true;
+                  stopDispatch = true;
+                  return;
+                }
+                throw new CliValidationError(
+                  `Server does not support streaming book uploads (${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE} returned HTTP ${uploadRes.status}) and total artifact size (${totalArtifactBytes} bytes) exceeds safe legacy inline limit (${BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES} bytes).`
+                );
+              }
+              if (!uploadRes.ok) {
+                throw new CliValidationError(
+                  `Artifact upload failed with HTTP ${uploadRes.status}: ${await uploadRes.text()}`
+                );
+              }
+            });
+          } catch (err) {
+            if (!hasUploadError) {
+              hasUploadError = true;
+              firstUploadError = err;
+              stopDispatch = true;
+            }
+            break;
+          }
         }
-        throw new CliValidationError(
-          `Server does not support streaming book uploads (${BOOK_PUBLISHING_ARTIFACTS_UPLOAD_ROUTE} returned HTTP ${uploadRes.status}) and total artifact size (${totalArtifactBytes} bytes) exceeds safe legacy inline limit (${BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES} bytes).`
-        );
-      }
-      if (!uploadRes.ok) {
-        throw new CliValidationError(
-          `Artifact upload failed with HTTP ${uploadRes.status}: ${await uploadRes.text()}`
-        );
+      });
+      await Promise.all(artifactWorkers);
+      if (hasUploadError) {
+        throw firstUploadError;
       }
     }
 

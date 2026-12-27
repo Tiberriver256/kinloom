@@ -1681,12 +1681,11 @@ describe('patchCompiledBundle differential equivalence', () => {
       });
     }
 
-    const assertValidWarmEventsIndex = (bundle: ReturnType<typeof compileState>) => {
-      const memo = createPatchWorkingState(bundle, TEST_CONFIG, bundle.meta.build_mode, {
+    const assertValidOnDemandEventsIndex = (bundle: ReturnType<typeof compileState>) => {
+      const workState = createPatchWorkingState(bundle, TEST_CONFIG, bundle.meta.build_mode, {
         generatedAt: FIXED_GENERATED_AT,
-      }).buildDerivedMemo();
-      expect(memo.eventsIdxById).not.toBeNull();
-      const idxMap = memo.eventsIdxById!;
+      });
+      const idxMap = workState.ensureEventsIndex(false);
       expect(idxMap.size).toBe(bundle.events.length);
       for (let i = 0; i < bundle.events.length; i += 1) {
         expect(idxMap.get(bundle.events[i]!.id)).toBe(i);
@@ -1837,7 +1836,7 @@ describe('patchCompiledBundle differential equivalence', () => {
       const expected = compileState(expectedState, mode, 711);
 
       expect(patched).toEqual(expected);
-      assertValidWarmEventsIndex(patched);
+      assertValidOnDemandEventsIndex(patched);
 
       // Verify previousBundle and its cached eventsIdxById memo were never mutated
       expect(initial.events.map((ev) => ev.id)).toEqual(initialEventIdsSnapshot);
@@ -1859,9 +1858,9 @@ describe('patchCompiledBundle differential equivalence', () => {
       });
       expectedState = applyMutationToRawState(expectedState, pureDeleteMutation[0]!);
       expect(afterDelete).toEqual(compileState(expectedState, mode, 712));
-      assertValidWarmEventsIndex(afterDelete);
+      assertValidOnDemandEventsIndex(afterDelete);
 
-      // Fallback (>50% dirty) batch also preserves parity and warm eventsIdxById
+      // Fallback (>50% dirty) batch also preserves parity and accurate on-demand eventsIdxById
       const fallbackMutations: BundlePatchMutation[] = [];
       let revId = 713;
       for (const ev of expectedState.events) {
@@ -1885,11 +1884,11 @@ describe('patchCompiledBundle differential equivalence', () => {
         expectedState = applyMutationToRawState(expectedState, m);
       }
       expect(afterFallback).toEqual(compileState(expectedState, mode, revId - 1));
-      assertValidWarmEventsIndex(afterFallback);
+      assertValidOnDemandEventsIndex(afterFallback);
     }
   });
 
-  it('keeps eventsIdxById warm after reordering edits so reconcileAffectedMedia and reconcileEventHeroPhotos do not rebuild it', () => {
+  it('invalidates eventsIdxById lazily after reordering edits and rebuilds it once on demand for downstream reconcilers', () => {
     const base = buildBaseState();
     for (let i = 0; i < 12; i += 1) {
       base.events.push({
@@ -1908,7 +1907,7 @@ describe('patchCompiledBundle differential equivalence', () => {
     }
 
     const initial = compileState(base, 'private', 800);
-    // Warm up previousBundle's memo so we can also assert it is cloned, not mutated in place
+    // Warm up previousBundle's memo so we can also assert it is never mutated in place
     const prevWarmState = createPatchWorkingState(initial, TEST_CONFIG, 'private', {
       generatedAt: FIXED_GENERATED_AT,
     });
@@ -1951,22 +1950,414 @@ describe('patchCompiledBundle differential equivalence', () => {
     state.finalizeCollections();
     expect(state.dirtyOrderEventIds.size).toBe(0);
 
+    // Lazily invalidated after finalizeCollections(); previousBundle's memo stays untouched
     const memoAfterFinalize = state.buildDerivedMemo();
-    expect(memoAfterFinalize.eventsIdxById).not.toBeNull();
-    expect(memoAfterFinalize.eventsIdxById).not.toBe(prevIdxMap);
+    expect(memoAfterFinalize.eventsIdxById).toBeNull();
     expect(prevIdxMap).toEqual(prevIdxSnapshot);
 
-    const warmIdxMap = memoAfterFinalize.eventsIdxById!;
-    expect(warmIdxMap.size).toBe(state.events.length);
+    // First downstream reconciler rebuilds eventsIdxById once on demand
+    reconcileAffectedMedia(state);
+    const rebuiltIdxMap = state.buildDerivedMemo().eventsIdxById;
+    expect(rebuiltIdxMap).not.toBeNull();
+    expect(rebuiltIdxMap).not.toBe(prevIdxMap);
+    expect(rebuiltIdxMap!.size).toBe(state.events.length);
     for (let i = 0; i < state.events.length; i += 1) {
-      expect(warmIdxMap.get(state.events[i]!.id)).toBe(i);
+      expect(rebuiltIdxMap!.get(state.events[i]!.id)).toBe(i);
     }
 
-    // Downstream reconcilers must reuse the exact same Map instance without rebuilding
-    reconcileAffectedMedia(state);
-    expect(state.buildDerivedMemo().eventsIdxById).toBe(warmIdxMap);
-
+    // Subsequent downstream reconcilers reuse the exact same Map instance without rebuilding
     reconcilePersonAndEventDerivedStats(state);
-    expect(state.buildDerivedMemo().eventsIdxById).toBe(warmIdxMap);
+    expect(state.buildDerivedMemo().eventsIdxById).toBe(rebuiltIdxMap);
+  });
+
+  it('matches compileArchiveDual on primary_place_id tie-breaking, duplicate participants, multi-mutation sequences, and newly-living redactions', () => {
+    const base = buildBaseState();
+    // Add a deceased person with 4 events: [plc_riverdale, plc_oakton, plc_oakton, plc_riverdale]
+    // Under single-pass nextCount > bestCount tie-breaking, plc_oakton reaches 2 first -> primary_place_id = plc_oakton.
+    base.people.push(
+      {
+        id: 'per_tie',
+        slug: 'clara-tie',
+        full_name: 'Clara Tie',
+        given_name: 'Clara',
+        surname: 'Tie',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'extended',
+        birth_edtf: '1850-01-01',
+        death_edtf: '1920-01-01',
+        portrait_url: null,
+      },
+      {
+        id: 'per_solo',
+        slug: 'solo-person',
+        full_name: 'Solo Person',
+        given_name: 'Solo',
+        surname: 'Person',
+        alt_names: [],
+        sex: 'M',
+        is_living: false,
+        lineage_group: 'extended',
+        birth_edtf: '1860-01-01',
+        death_edtf: '1930-01-01',
+        portrait_url: null,
+      },
+      {
+        id: 'per_newly_living',
+        slug: 'morgan-newly',
+        full_name: 'Morgan Newly',
+        given_name: 'Morgan',
+        surname: 'Newly',
+        alt_names: [],
+        sex: 'U',
+        is_living: false,
+        lineage_group: 'extended',
+        birth_edtf: '1900-01-01',
+        death_edtf: '1950-01-01',
+        portrait_url: null,
+      }
+    );
+
+    const tieEvents: RawEvent[] = [
+      {
+        id: 'evt_tie_1',
+        title: 'Tie event 1',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1870-01-01',
+        place_id: 'plc_riverdale',
+        summary: 'Riverdale 1',
+        severity_rank: 3,
+        // Duplicate participant ID must not double-count
+        participants: [
+          { person_id: 'per_tie', role: 'subject' },
+          { person_id: 'per_tie', role: 'witness' },
+        ],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      },
+      {
+        id: 'evt_tie_2',
+        title: 'Tie event 2',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1875-01-01',
+        place_id: 'plc_oakton',
+        summary: 'Oakton 1',
+        severity_rank: 3,
+        participants: [{ person_id: 'per_tie', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      },
+      {
+        id: 'evt_tie_3',
+        title: 'Tie event 3',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1880-01-01',
+        place_id: 'plc_oakton',
+        summary: 'Oakton 2',
+        severity_rank: 3,
+        participants: [{ person_id: 'per_tie', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      },
+      {
+        id: 'evt_tie_4',
+        title: 'Tie event 4',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1885-01-01',
+        place_id: 'plc_riverdale',
+        summary: 'Riverdale 2',
+        severity_rank: 3,
+        participants: [{ person_id: 'per_tie', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      },
+      {
+        id: 'evt_tie_no_place',
+        title: 'Tie event no place',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1882-01-01',
+        place_id: null,
+        summary: 'No place',
+        severity_rank: 3,
+        participants: [{ person_id: 'per_tie', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      },
+      {
+        id: 'evt_solo_1',
+        title: 'Solo event',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1888-01-01',
+        place_id: 'plc_riverdale',
+        summary: 'Solo',
+        severity_rank: 3,
+        participants: [{ person_id: 'per_solo', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      },
+      {
+        id: 'evt_newly_living_1',
+        title: 'Newly living event',
+        scope: 'personal',
+        event_kind: 'residence_anchor',
+        category: 'residence',
+        edtf_date: '1920-01-01',
+        place_id: 'plc_oakton',
+        summary: 'Morgan Newly lived in Oakton',
+        severity_rank: 3,
+        participants: [
+          { person_id: 'per_newly_living', role: 'subject' },
+          { person_id: 'per_arthur', role: 'witness' },
+        ],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      },
+    ];
+    base.events.push(...tieEvents);
+
+    for (const mode of ['private', 'public'] as const) {
+      const initial = compileState(base, mode, 900);
+      expect(initial.people.find((p) => p.id === 'per_tie')?.primary_place_id).toBe('plc_oakton');
+
+      // Step 1: Reorder evt_tie_4 earlier (1872) so sequence becomes [riverdale, riverdale, oakton, oakton]
+      // -> flips primary_place_id tie winner from plc_oakton to plc_riverdale!
+      // Also test sort-order-only edit with place_id: null and event_count <= 1 (per_solo).
+      const step1Mutations: BundlePatchMutation[] = [
+        {
+          revision_id: 901,
+          entity_type: 'event',
+          entity_id: 'evt_tie_4',
+          action: 'update',
+          after_json: {
+            ...tieEvents[3]!,
+            edtf_date: '1872-01-01',
+          } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 902,
+          entity_type: 'event',
+          entity_id: 'evt_tie_no_place',
+          action: 'update',
+          after_json: {
+            ...tieEvents[4]!,
+            edtf_date: '1865-01-01',
+          } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 903,
+          entity_type: 'event',
+          entity_id: 'evt_solo_1',
+          action: 'update',
+          after_json: {
+            ...tieEvents[5]!,
+            edtf_date: '1861-01-01',
+          } as unknown as EntityPayload,
+        },
+      ];
+
+      let expectedState = base;
+      for (const m of step1Mutations) {
+        expectedState = applyMutationToRawState(expectedState, m);
+      }
+      const step1Patched = patchCompiledBundle(initial, step1Mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder'] } : {}),
+      });
+      const step1Expected = compileState(expectedState, mode, 903);
+      expect(step1Patched).toEqual(step1Expected);
+      expect(step1Patched.people.find((p) => p.id === 'per_tie')?.primary_place_id).toBe('plc_riverdale');
+
+      // Step 2: Reorder evt_tie_3 to 1882 (does not change tie winner) + create-update-delete sequence on same event
+      const tempEvent: RawEvent = {
+        id: 'evt_temp_cud',
+        title: 'Temp CUD',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: '1868-01-01',
+        place_id: 'plc_oakton',
+        summary: 'Temp',
+        severity_rank: 3,
+        participants: [{ person_id: 'per_tie', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      };
+      const step2Mutations: BundlePatchMutation[] = [
+        {
+          revision_id: 904,
+          entity_type: 'event',
+          entity_id: 'evt_tie_3',
+          action: 'update',
+          after_json: {
+            ...tieEvents[2]!,
+            edtf_date: '1882-01-01',
+          } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 905,
+          entity_type: 'event',
+          entity_id: tempEvent.id,
+          action: 'create',
+          after_json: tempEvent as unknown as EntityPayload,
+        },
+        {
+          revision_id: 906,
+          entity_type: 'event',
+          entity_id: tempEvent.id,
+          action: 'update',
+          after_json: {
+            ...tempEvent,
+            edtf_date: '1890-01-01',
+            place_id: 'plc_riverdale',
+          } as unknown as EntityPayload,
+        },
+        {
+          revision_id: 907,
+          entity_type: 'event',
+          entity_id: tempEvent.id,
+          action: 'delete',
+          after_json: null,
+        },
+      ];
+      for (const m of step2Mutations) {
+        expectedState = applyMutationToRawState(expectedState, m);
+      }
+      const step2Patched = patchCompiledBundle(step1Patched, step2Mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder'] } : {}),
+      });
+      expect(step2Patched).toEqual(compileState(expectedState, mode, 907));
+
+      // Step 3: Newly-living redaction (per_newly_living becomes living) must keep eventsByPersonId and counts in sync
+      const newlyLivingPerson = expectedState.people.find((p) => p.id === 'per_newly_living')!;
+      const step3Mutations: BundlePatchMutation[] = [
+        {
+          revision_id: 908,
+          entity_type: 'person',
+          entity_id: 'per_newly_living',
+          action: 'update',
+          after_json: {
+            ...newlyLivingPerson,
+            birth_edtf: '1995-01-01',
+            death_edtf: '',
+            is_living: true,
+          } as unknown as EntityPayload,
+        },
+      ];
+      expectedState = applyMutationToRawState(expectedState, step3Mutations[0]!);
+      const step3Patched = patchCompiledBundle(step2Patched, step3Mutations, TEST_CONFIG, mode, {
+        generatedAt: FIXED_GENERATED_AT,
+        ...(mode === 'public' ? { livingNames: ['Elena Alder', 'Morgan Newly'] } : {}),
+      });
+      expect(step3Patched).toEqual(compileState(expectedState, mode, 908));
+    }
+  });
+
+  it('does not rebuild eventsIdxById or scan unrelated events on warm reordering patches and never mutates previousBundle memos', () => {
+    const base = buildBaseState();
+    for (let i = 0; i < 30; i += 1) {
+      base.events.push({
+        id: `evt_reg_${String(i).padStart(2, '0')}`,
+        title: `Regression event ${i}`,
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'other',
+        edtf_date: `${1850 + i}-03-15`,
+        place_id: i % 2 === 0 ? 'plc_riverdale' : 'plc_oakton',
+        summary: `Regression summary ${i}`,
+        severity_rank: 3,
+        participants: [{ person_id: i < 4 ? 'per_arthur' : 'per_unrelated', role: 'subject' }],
+        sources: [{ source_id: 'src_1880', confidence: 'high' }],
+      });
+    }
+    base.people.push({
+      id: 'per_unrelated',
+      slug: 'sidney-unrelated',
+      full_name: 'Sidney Unrelated',
+      given_name: 'Sidney',
+      surname: 'Unrelated',
+      alt_names: [],
+      sex: 'F',
+      is_living: false,
+      lineage_group: 'extended',
+      birth_edtf: '1840-01-01',
+      death_edtf: '1910-01-01',
+      portrait_url: null,
+    });
+
+    const initial = compileState(base, 'private', 1000);
+    // Warm up previousBundle's memo maps and take snapshots
+    const prevWarmState = createPatchWorkingState(initial, TEST_CONFIG, 'private', {
+      generatedAt: FIXED_GENERATED_AT,
+    });
+    const prevEventsIdx = prevWarmState.ensureEventsIndex(false);
+    const prevEventsByPerson = prevWarmState.ensureEventsByPersonId();
+    const prevEventsIdxSnapshot = new Map(prevEventsIdx);
+    const prevArthurEventsRef = prevEventsByPerson.get('per_arthur')!;
+    const prevArthurEventIdsSnapshot = prevArthurEventsRef.map((e) => `${e.id}:${e.edtf_date}`);
+    const prevUnrelatedEventsRef = prevEventsByPerson.get('per_unrelated')!;
+    const prevUnrelatedEventIdsSnapshot = prevUnrelatedEventsRef.map((e) => `${e.id}:${e.edtf_date}`);
+
+    const targetEv = base.events.find((e) => e.id === 'evt_reg_02')!;
+    const reorderMutation: BundlePatchMutation = {
+      revision_id: 1001,
+      entity_type: 'event',
+      entity_id: targetEv.id,
+      action: 'update',
+      after_json: {
+        ...targetEv,
+        edtf_date: '1845-01-01',
+      } as unknown as EntityPayload,
+    };
+
+    // 1. Verify via working state that reconcileEventCounts never iterates state.events when warm
+    const state = createPatchWorkingState(initial, TEST_CONFIG, 'private', {
+      generatedAt: FIXED_GENERATED_AT,
+    });
+    applyPatchMutation(state, reorderMutation);
+    state.finalizeCollections();
+    expect(state.buildDerivedMemo().eventsIdxById).toBeNull();
+    expect(state.hasWarmEventsByPersonId()).toBe(true);
+
+    let eventsGetterReadsDuringReconcile = 0;
+    const proxiedState = new Proxy(state, {
+      get(target, prop, receiver) {
+        if (prop === 'events') {
+          eventsGetterReadsDuringReconcile += 1;
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    reconcilePersonAndEventDerivedStats(proxiedState);
+    expect(eventsGetterReadsDuringReconcile).toBe(0);
+    expect(state.buildDerivedMemo().eventsIdxById).toBeNull();
+
+    // 2. Verify end-to-end patchCompiledBundle leaves eventsIdxById null and never mutates previousBundle memos
+    const patched = patchCompiledBundle(initial, [reorderMutation], TEST_CONFIG, 'private', {
+      generatedAt: FIXED_GENERATED_AT,
+    });
+    const patchedMemo = createPatchWorkingState(patched, TEST_CONFIG, 'private', {
+      generatedAt: FIXED_GENERATED_AT,
+    }).buildDerivedMemo();
+    expect(patchedMemo.eventsIdxById).toBeNull();
+    expect(patchedMemo.eventsByPersonId).not.toBeNull();
+    expect(patchedMemo.eventsByPersonId).not.toBe(prevEventsByPerson);
+    // Unrelated person's array can be structurally shared, while Arthur's array is cloned
+    expect(patchedMemo.eventsByPersonId!.get('per_arthur')).not.toBe(prevArthurEventsRef);
+
+    // previousBundle's memo maps and arrays are completely untouched
+    expect(prevEventsIdx).toEqual(prevEventsIdxSnapshot);
+    expect(prevEventsByPerson.get('per_arthur')).toBe(prevArthurEventsRef);
+    expect(prevArthurEventsRef.map((e) => `${e.id}:${e.edtf_date}`)).toEqual(prevArthurEventIdsSnapshot);
+    expect(prevEventsByPerson.get('per_unrelated')).toBe(prevUnrelatedEventsRef);
+    expect(prevUnrelatedEventsRef.map((e) => `${e.id}:${e.edtf_date}`)).toEqual(
+      prevUnrelatedEventIdsSnapshot
+    );
   });
 });

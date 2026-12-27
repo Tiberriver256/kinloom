@@ -22,7 +22,7 @@ import {
   mergeEventSources,
   resolvePersonBranch,
 } from './compile/enrichment.js';
-import { compileAndAttachMedia, compilePeopleSummaries } from './compile/mediaAndStats.js';
+import { compileAndAttachMedia } from './compile/mediaAndStats.js';
 import { buildExcerpt, searchArchive } from './domain/archiveSearch.js';
 import {
   buildLibrarianCitation,
@@ -946,10 +946,10 @@ describe('compile/enrichment and compile/mediaAndStats branch coverage', () => {
     ).toBe(0);
   });
 
-  it('covers compilePeopleSummaries dedup and compileAndAttachMedia overlay/thumb/privacy paths', () => {
-    const rawPeople = [
-      makeRawPerson({ id: 'p1', slug: 'p1', full_name: 'Arthur Alder' }),
-      makeRawPerson({
+  it('covers compileAndAttachMedia overlay/thumb/privacy paths', () => {
+    const compiledPeople = [
+      makePerson({ id: 'p1', slug: 'p1', full_name: 'Arthur Alder' }),
+      makePerson({
         id: 'p2',
         slug: 'p2',
         full_name: 'Living Person',
@@ -978,9 +978,6 @@ describe('compile/enrichment and compile/mediaAndStats branch coverage', () => {
         participants: [{ person_id: 'p2', role: 'subject' }],
       }),
     ];
-
-    const compiledPeople = compilePeopleSummaries(rawPeople, events);
-    expect(compiledPeople[0]?.event_count).toBe(2);
 
     const media: MediaItem[] = [
       { id: 'm_bad_kind', kind: 'record_scan', file: '', caption: 'Skip', person_id: 'p1' },
