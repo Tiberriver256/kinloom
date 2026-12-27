@@ -27,6 +27,7 @@ import {
   signExistingArtifactToken,
 } from './artifactCache.js';
 import { probeArchiveMediaBytes } from './mediaHydration.js';
+import { loadHeirloomRecipesForBook } from './memberCompileEpub.js';
 import { loadEffectiveConfigAndSecrets } from './pluginSettings.js';
 import { type BookPublishingRuntimeContext, parseReferenceYear } from './runtimeContext.js';
 import {
@@ -48,6 +49,7 @@ interface LazyBundleHasher {
   computeExpectedHashForManifest(params: {
     readonly manifest: CachedBookRenderManifest;
     readonly rendererKind: string;
+    readonly recipesDigest?: string | undefined;
   }): Promise<string>;
 }
 
@@ -76,6 +78,7 @@ export function createMemberStatusRoute(
             siteConfig,
             spec: params.manifest.spec,
             rendererKind: params.rendererKind,
+            ...(params.recipesDigest !== undefined ? { recipesDigest: params.recipesDigest } : {}),
           });
         }
         if (v1SerializedJson === null) {
@@ -312,6 +315,9 @@ export function createMemberStatusRoute(
           return { fmt, fmtCached };
         })
       );
+      const epubRecipesDigest = config.includeHeirloomRecipes
+        ? (await loadHeirloomRecipesForBook(serverPorts, true)).recipesDigest
+        : undefined;
       for (const { fmt, fmtCached } of loadedFormatManifests) {
         if (!fmtCached) {
           continue;
@@ -329,6 +335,7 @@ export function createMemberStatusRoute(
           const fmtHash = await fullArchiveHasher.computeExpectedHashForManifest({
             manifest: fmtCached,
             rendererKind: fmt === 'epub' ? EPUB_IR_RENDERER_KIND : rendererKind,
+            ...(fmt === 'epub' ? { recipesDigest: epubRecipesDigest } : {}),
           });
           upToDate = fmtCached.contentHash === fmtHash;
         }
@@ -476,9 +483,11 @@ export function createMemberStatusRoute(
           if (!candidate) continue;
           const { fmt, planTotalVolumes, vol, volCached } = candidate;
           if (fmt === 'epub' && volCached.epubArtifactId) {
+            const isFinalVol = vol.volumeNumber === planTotalVolumes;
             const volHash = await getVolumeHasher(vol.personIds).computeExpectedHashForManifest({
               manifest: volCached,
               rendererKind: EPUB_IR_RENDERER_KIND,
+              ...(isFinalVol ? { recipesDigest: epubRecipesDigest } : {}),
             });
             const epubTok = await signExistingArtifactToken(runtime, {
               ctx,

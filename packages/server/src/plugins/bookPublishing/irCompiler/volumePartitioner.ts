@@ -13,9 +13,11 @@ import {
   type BookIrPersonDossier,
   type BookIrPreface,
   type BookIrQuickFinder,
+  type BookIrRecipeChapter,
   type BookIrVolume,
   type BookLedgerV2,
 } from '@kinloom/core';
+import { prepareBookRecipeChapter } from '../bookDataModel.js';
 import { pluralize, toRomanUpper } from '../bookTypography.js';
 import {
   buildModernFamilyQuickFinder,
@@ -47,6 +49,7 @@ export function partitionChaptersIntoVolumes(params: {
   readonly photoPlates: readonly BookIrMediaItem[];
   readonly galleryPlates: readonly BookIrExhibitionPlateCard[];
   readonly livingLedger?: readonly BookIrLivingRelativeEntry[] | undefined;
+  readonly recipeChapter?: BookIrRecipeChapter | undefined;
   readonly baseTitle: string;
   readonly targetPagesPerVolume: number;
   readonly maxPagesPerVolume: number;
@@ -69,6 +72,7 @@ export function partitionChaptersIntoVolumes(params: {
     photoPlates,
     galleryPlates,
     livingLedger,
+    recipeChapter,
     baseTitle,
     targetPagesPerVolume,
     maxPagesPerVolume,
@@ -241,6 +245,7 @@ export function partitionChaptersIntoVolumes(params: {
       pedigreePlatesByTrim: visuals.pedigreePlatesByTrim,
       migrationAtlasByTrim: visuals.migrationAtlasByTrim,
       ...(isFinalVol && livingLedger && livingLedger.length > 0 ? { livingLedger } : {}),
+      ...(isFinalVol && recipeChapter && recipeChapter.totalRecipes > 0 ? { recipeChapter } : {}),
       indexEntries: visuals.indexEntries,
       estimatedPages,
       personCount: allPeople.length,
@@ -302,6 +307,18 @@ export function assembleBookIrVolumesAndResult(
     preface,
     gazetteer,
   } = backMatter;
+
+  const recipeChapter =
+    opts.includeRecipesChapter !== false && opts.recipes && opts.recipes.length > 0
+      ? prepareBookRecipeChapter({
+          recipes: opts.recipes,
+          bundle: ctx.bundle,
+          privacyPeople: opts.recipePrivacyPeople ?? ctx.rawFullPeople,
+          siteConfig,
+          referenceYear: ctx.referenceYear,
+          groupBy: opts.recipeGrouping,
+        })
+      : undefined;
 
   const targetVolPages =
     opts.targetPagesPerVolume ?? siteConfig.book?.volumes?.targetPagesPortrait ?? DEFAULT_TARGET_VOLUME_PAGES;
@@ -457,6 +474,7 @@ export function assembleBookIrVolumesAndResult(
         timelineSvgByTrim: visuals.timelineSvgByTrim,
         pedigreePlatesByTrim: visuals.pedigreePlatesByTrim,
         migrationAtlasByTrim: visuals.migrationAtlasByTrim,
+        ...(isFinalVol && recipeChapter && recipeChapter.totalRecipes > 0 ? { recipeChapter } : {}),
         indexEntries: visuals.indexEntries,
         estimatedPages: vol.estimatedPages,
         personCount: allPeople.length,
@@ -468,6 +486,7 @@ export function assembleBookIrVolumesAndResult(
       photoPlates: allPhotoPlatesBackwardCompat,
       galleryPlates,
       livingLedger,
+      recipeChapter,
       baseTitle: title,
       targetPagesPerVolume: targetVolPages,
       maxPagesPerVolume: maxVolPages,
@@ -525,6 +544,7 @@ export function assembleBookIrVolumesAndResult(
       includedSources: validSourceCount,
       includedMedia: scopedMedia.length,
       excludedLivingMedia: redacted.excludedLivingMediaCount,
+      ...(recipeChapter ? { includedRecipes: recipeChapter.totalRecipes } : {}),
     },
     frontispiece,
     preface: finalPreface,
@@ -532,6 +552,7 @@ export function assembleBookIrVolumesAndResult(
     pedigreePlatesByTrim: fullScopeVisuals.pedigreePlatesByTrim,
     migrationAtlasByTrim: fullScopeVisuals.migrationAtlasByTrim,
     ...(livingLedger ? { livingLedger } : {}),
+    ...(recipeChapter ? { recipeChapter } : {}),
     indexEntries: fullScopeVisuals.indexEntries,
     volumes,
     gazetteer,

@@ -28,6 +28,11 @@ const LazySignInModal = lazyImport(async () => {
   return { default: module.SignInModal };
 });
 
+const LazyCookbookBuilderModal = lazyImport(async () => {
+  const module = await import('./CookbookBuilderModal.js');
+  return { default: module.CookbookBuilderModal };
+});
+
 export interface RecipeCatalogPageProps {
   readonly initialTab?: 'all' | 'favorites';
 }
@@ -112,9 +117,78 @@ const RecipeCatalogBody: React.FC<{
   );
 };
 
+function buildCookbookFilters(cat: ReturnType<typeof useRecipeCatalog>) {
+  return {
+    ...(cat.query.trim() ? { q: cat.query.trim() } : {}),
+    ...(cat.course ? { course: cat.course } : {}),
+    ...(cat.era.trim() ? { era: cat.era.trim() } : {}),
+    ...(cat.tag ? { tag: cat.tag } : {}),
+    ...(cat.ancestorId ? { attributed_person_id: cat.ancestorId } : {}),
+  };
+}
+
+interface RecipeCatalogBannerActionsProps {
+  readonly loading: boolean;
+  readonly hasData: boolean;
+  readonly disabledOnServer: boolean;
+  readonly total: number;
+  readonly canCreate: boolean;
+  readonly basePath: string;
+  readonly onOpenCookbook: () => void;
+}
+
+const RecipeCatalogBannerActions: React.FC<RecipeCatalogBannerActionsProps> = ({
+  loading,
+  hasData,
+  disabledOnServer,
+  total,
+  canCreate,
+  basePath,
+  onOpenCookbook,
+}) => (
+  <div className={cx(recipeStyles, 'recipe-banner-actions')}>
+    {!loading && hasData && (
+      <div className={cx(recipeStyles, 'recipe-banner-meta')}>
+        <span>{`${total}\u00A0${total === 1 ? 'recipe' : 'recipes'}`}</span>
+      </div>
+    )}
+    {!loading && !disabledOnServer && (
+      <button type="button" className={cx(recipeStyles, 'recipe-cookbook-btn')} onClick={onOpenCookbook}>
+        <svg
+          aria-hidden="true"
+          focusable="false"
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </svg>
+        <span>Build Cookbook</span>
+      </button>
+    )}
+    {canCreate && (
+      <Link to={`${basePath}/new`} className={cx(recipeStyles, 'recipe-primary-btn')}>
+        + Add Recipe
+      </Link>
+    )}
+  </div>
+);
+
 export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab = 'all' }) => {
   const cat = useRecipeCatalog(initialTab);
   const [signInOpen, setSignInOpen] = useState<boolean>(false);
+  const [cookbookOpen, setCookbookOpen] = useState<boolean>(false);
+
+  const familyName =
+    cat.archiveData?.siteConfig.site.familyName?.trim() ||
+    cat.archiveData?.siteConfig.site.title?.trim() ||
+    'Family';
+
+  const currentFilters = buildCookbookFilters(cat);
 
   const handleTagSelect = (nextTag: string): void => {
     cat.setTag(nextTag);
@@ -131,18 +205,15 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
             <h1>{cat.pageTitle}</h1>
             <p>{cat.pageDescription}</p>
           </div>
-          <div className={cx(recipeStyles, 'recipe-banner-actions')}>
-            {!cat.loading && cat.data && (
-              <div className={cx(recipeStyles, 'recipe-banner-meta')}>
-                <span>{`${cat.total}\u00A0${cat.total === 1 ? 'recipe' : 'recipes'}`}</span>
-              </div>
-            )}
-            {cat.canCreate && (
-              <Link to={`${cat.basePath}/new`} className={cx(recipeStyles, 'recipe-primary-btn')}>
-                + Add Recipe
-              </Link>
-            )}
-          </div>
+          <RecipeCatalogBannerActions
+            loading={cat.loading}
+            hasData={Boolean(cat.data)}
+            disabledOnServer={cat.disabledOnServer}
+            total={cat.total}
+            canCreate={cat.canCreate}
+            basePath={cat.basePath}
+            onOpenCookbook={() => setCookbookOpen(true)}
+          />
         </ArchivalBanner>
 
         {cat.showFavoritesTab && (
@@ -229,6 +300,21 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
         {cat.archiveData && signInOpen && (
           <Suspense fallback={null}>
             <LazySignInModal open={signInOpen} onClose={() => setSignInOpen(false)} />
+          </Suspense>
+        )}
+
+        {cookbookOpen && (
+          <Suspense fallback={null}>
+            <LazyCookbookBuilderModal
+              open={cookbookOpen}
+              onClose={() => setCookbookOpen(false)}
+              familyName={familyName}
+              activeTab={cat.activeTab}
+              hasActiveFilters={cat.hasActiveFilters}
+              currentFilters={currentFilters}
+              currentTotal={cat.total}
+              sampleRecipes={cat.recipes}
+            />
           </Suspense>
         )}
       </ArchivalPageShell>

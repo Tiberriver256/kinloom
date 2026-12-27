@@ -47,6 +47,7 @@ export interface BookPublishingRuntimeConfig {
   readonly defaultShippingLevel: BookShippingLevel;
   readonly contactEmail: string;
   readonly cloudflareAccountId: string;
+  readonly includeHeirloomRecipes: boolean;
 }
 
 export interface BookPublishingSecrets {
@@ -70,6 +71,7 @@ export interface BookPublishingServerPluginOptions {
   readonly defaultShippingLevel?: BookShippingLevel;
   readonly defaultContactEmail?: string;
   readonly defaultCloudflareAccountId?: string;
+  readonly defaultIncludeHeirloomRecipes?: boolean;
   /** Optional custom PDF renderer override. */
   readonly pdfRenderer?: PdfRendererPort;
   /** Optional native Cloudflare Workers Browser Rendering binding (`env.BROWSER`). */
@@ -237,6 +239,7 @@ export function createBookPublishingRuntimeContext(
     defaultShippingLevel: options.defaultShippingLevel ?? 'ground',
     contactEmail: options.defaultContactEmail ?? '',
     cloudflareAccountId: options.defaultCloudflareAccountId ?? '',
+    includeHeirloomRecipes: options.defaultIncludeHeirloomRecipes ?? false,
   };
 
   let fallbackRandomSigningSecret: string | null = options.artifactSigningSecret ?? null;

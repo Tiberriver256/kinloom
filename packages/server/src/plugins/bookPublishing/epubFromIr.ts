@@ -2672,6 +2672,90 @@ ${tierItems}
     });
   }
 
+  // 10c. Family Kitchen — Optional Heirloom Recipe Chapter (privacy-gated in Book IR)
+  if (ir.recipeChapter && ir.recipeChapter.totalRecipes > 0) {
+    const groupHtml = ir.recipeChapter.groups
+      .map((group) => {
+        const recipesHtml = group.recipes
+          .map((recipe) => {
+            const metaParts: string[] = [];
+            if (recipe.attributedAncestorName) {
+              metaParts.push(recipe.attributedAncestorName);
+            }
+            if (recipe.sourceEra) metaParts.push(recipe.sourceEra);
+            if (recipe.servings) metaParts.push(`Serves ${recipe.servings}`);
+            if (recipe.prepMinutes !== null && recipe.prepMinutes !== undefined) {
+              metaParts.push(`Prep ${recipe.prepMinutes} min`);
+            }
+            if (recipe.cookMinutes !== null && recipe.cookMinutes !== undefined) {
+              metaParts.push(`Cook ${recipe.cookMinutes} min`);
+            }
+
+            const ingredientsHtml =
+              recipe.ingredients.length > 0
+                ? `<h4>Ingredients</h4>\n<ul>\n${recipe.ingredients
+                    .map((ing) => {
+                      const qty = [ing.quantity, ing.unit].filter(Boolean).join(' ');
+                      const text =
+                        `${qty ? `${qty} ` : ''}${ing.item}${ing.note ? ` (${ing.note})` : ''}`.trim();
+                      return `<li>${escapeXml(text)}</li>`;
+                    })
+                    .join('\n')}\n</ul>`
+                : '';
+
+            const stepsHtml =
+              recipe.steps.length > 0
+                ? `<h4>Instructions</h4>\n<ol>\n${recipe.steps
+                    .map((step) => {
+                      const noteHtml = step.note ? ` <em>(${escapeXml(step.note)})</em>` : '';
+                      return `<li>${escapeXml(step.instruction)}${noteHtml}</li>`;
+                    })
+                    .join('\n')}\n</ol>`
+                : '';
+
+            const storyParagraphs = recipe.storyParagraphs ?? [];
+            const storyHtml =
+              storyParagraphs.length > 0 || recipe.provenanceNote
+                ? `<h4>Family Story &amp; Notes</h4>\n${storyParagraphs
+                    .map((p) => `<p>${escapeXml(p)}</p>`)
+                    .join('\n')}${
+                    recipe.provenanceNote
+                      ? `\n<p class="caption">Provenance: ${escapeXml(recipe.provenanceNote)}</p>`
+                      : ''
+                  }`
+                : '';
+
+            return `<article class="recipe-entry" id="${escapeXml(safeXmlId('recipe', recipe.id))}">
+<h3>${escapeXml(recipe.title)}</h3>
+${metaParts.length > 0 ? `<p class="section-sub">${escapeXml(metaParts.join(' · '))}</p>` : ''}
+${recipe.summary ? `<p>${escapeXml(recipe.summary)}</p>` : ''}
+${ingredientsHtml}
+${stepsHtml}
+${storyHtml}
+</article>`;
+          })
+          .join('\n');
+
+        return `<section id="${escapeXml(safeXmlId('kitchen-group', group.id))}">
+<h2>${escapeXml(group.title)}</h2>
+${recipesHtml}
+</section>`;
+      })
+      .join('\n');
+
+    chapters.push({
+      id: 'ch-family-kitchen',
+      href: 'family-kitchen.xhtml',
+      title: ir.recipeChapter.title,
+      xhtml: wrapXhtml(
+        ir.recipeChapter.title,
+        `<h1>${escapeXml(ir.recipeChapter.title)}</h1>
+<p class="section-sub">${escapeXml(ir.recipeChapter.subtitle)}</p>
+${groupHtml}`
+      ),
+    });
+  }
+
   // 11. Surname & Place Index (links principal AND secondary mentioning dossiers; rewrites cross-volume refs!)
   const indexTargets = ir.indexEntries ?? [];
   if (indexTargets.length > 0) {

@@ -6,6 +6,10 @@ import type {
 import { sha256Hex } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
+import { MAX_COOKBOOK_RECIPES } from '../recipes/cookbookExporter.js';
+import { isMissingRecipesTableError } from '../recipes/runtimeContext.js';
+import { RECIPES_DATABASE_NAMESPACE, RECIPES_PLUGIN_ID, type RecipeRecord } from '../recipes/schemas.js';
+import { SqlRecipesRepository } from '../recipes/sqlRecipesRepository.js';
 import {
   buildEpubBuildReportFromIr,
   buildPublicRedactedArchiveForReadiness,
@@ -42,6 +46,7 @@ import {
   rasterizeEpubCoverWithTimeout,
   readCachedArchiveMediaBytes,
 } from './mediaHydration.js';
+import { loadEffectiveConfigAndSecrets } from './pluginSettings.js';
 import { type BookPublishingRuntimeContext, parseReferenceYear } from './runtimeContext.js';
 import { BOOK_PUBLISHING_ARTIFACTS_ROUTE } from './types.js';
 import { type BookVolumePlan, filterBundleForBookVolume, planArchivalBookVolumes } from './volumePlanner.js';
@@ -56,6 +61,64 @@ export interface MemberCompileEpubParams {
   readonly normalizedSpec: NormalizedBookRenderSpec;
   readonly requestedVolumeNumber?: number | undefined;
   readonly emitProgress?: ((evt: MemberCompileProgressEvent) => void) | undefined;
+}
+
+export interface LoadedBookHeirloomRecipes {
+  readonly recipes: readonly RecipeRecord[] | undefined;
+  readonly recipesDigest: string | undefined;
+}
+
+export async function loadHeirloomRecipesForBook(
+  serverPorts: KinloomServerPorts,
+  includeHeirloomRecipes: boolean
+): Promise<LoadedBookHeirloomRecipes> {
+  if (!includeHeirloomRecipes) {
+    return { recipes: undefined, recipesDigest: undefined };
+  }
+  let collected: RecipeRecord[] = [];
+  if (serverPorts.pluginDatabaseFactory) {
+    try {
+      const recipesRepo = new SqlRecipesRepository(
+        serverPorts.pluginDatabaseFactory.forPlugin(RECIPES_PLUGIN_ID, RECIPES_DATABASE_NAMESPACE)
+      );
+      let offset = 0;
+      while (collected.length < MAX_COOKBOOK_RECIPES) {
+        const limit = Math.min(100, MAX_COOKBOOK_RECIPES - collected.length);
+        const page = await recipesRepo.listRecipes({
+          sort: 'alpha',
+          limit,
+          offset,
+          include_facets: false,
+        });
+        for (const item of page.items) {
+          collected.push(item.recipe);
+        }
+        offset += page.items.length;
+        if (page.items.length < limit || offset >= page.total) {
+          break;
+        }
+      }
+    } catch (err) {
+      if (!isMissingRecipesTableError(err)) {
+        throw err;
+      }
+      collected = [];
+    }
+  }
+  const digestPayload = JSON.stringify({
+    includeHeirloomRecipes: true,
+    recipes: collected.map((r) => ({
+      id: r.id,
+      version: r.version,
+      updated_at: r.updated_at,
+      deleted_at: r.deleted_at,
+    })),
+  });
+  const recipesDigest = await sha256Hex(new TextEncoder().encode(digestPayload));
+  return {
+    recipes: collected.length > 0 ? collected : undefined,
+    recipesDigest,
+  };
 }
 
 export async function runMemberEpubCompile(
@@ -105,6 +168,11 @@ export async function runMemberEpubCompile(
     allowLivingPortraits: false,
     branchId: normalizedSpec.branchId || undefined,
   };
+  const { config: effectiveBookConfig } = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
+  const { recipes: heirloomRecipes, recipesDigest } = await loadHeirloomRecipesForBook(
+    serverPorts,
+    effectiveBookConfig.includeHeirloomRecipes
+  );
 
   const trySignCachedEpubResponse = async (
     cachedEpub: CachedBookRenderManifest | null,
@@ -173,6 +241,7 @@ export async function runMemberEpubCompile(
         siteConfig: ctx.siteConfig,
         spec: normalizedSpec,
         rendererKind: EPUB_IR_RENDERER_KIND,
+        recipesDigest,
       });
       const singleCachedEpub = await loadCachedRenderManifest(serverPorts, cacheManifestKey(singleEpubHash));
       if (singleCachedEpub && singleCachedEpub.spec.volumeNumber === undefined) {
@@ -203,11 +272,13 @@ export async function runMemberEpubCompile(
           volumeNumber: fallbackSelected.volumeNumber,
         };
         const fallbackBundle = filterBundleForBookVolume(rawBundle, fallbackSelected.personIds);
+        const fallbackIsFinalVolume = fallbackSelected.volumeNumber === unprobedEpubPlan.totalVolumes;
         const fallbackHash = await computeBookContentHash({
           bundle: fallbackBundle,
           siteConfig: ctx.siteConfig,
           spec: fallbackSpec,
           rendererKind: EPUB_IR_RENDERER_KIND,
+          ...(fallbackIsFinalVolume ? { recipesDigest } : {}),
         });
         const fallbackCached = await loadCachedRenderManifest(serverPorts, cacheManifestKey(fallbackHash));
         if (fallbackCached && fallbackCached.spec.volumeNumber === fallbackSelected.volumeNumber) {
@@ -262,12 +333,15 @@ export async function runMemberEpubCompile(
   const targetEpubBundle = selectedEpubVolume
     ? filterBundleForBookVolume(rawBundle, selectedEpubVolume.personIds)
     : rawBundle;
+  const isFinalEpubVolume =
+    !selectedEpubVolume || selectedEpubVolume.volumeNumber === epubVolumePlan.totalVolumes;
 
   const epubContentHash = await computeBookContentHash({
     bundle: targetEpubBundle,
     siteConfig: ctx.siteConfig,
     spec: effectiveEpubSpec,
     rendererKind: EPUB_IR_RENDERER_KIND,
+    ...(isFinalEpubVolume ? { recipesDigest } : {}),
   });
   const cachedEpub = await loadCachedRenderManifest(serverPorts, cacheManifestKey(epubContentHash));
   const cachedEpubPayload = await trySignCachedEpubResponse(
@@ -325,6 +399,13 @@ export async function runMemberEpubCompile(
         generatedAtIso: nowIso,
         referenceYear: epubReferenceYear,
         imageDimensionsByFile: hydratedMedia.imageDimensionsByFile,
+        ...(heirloomRecipes && isFinalEpubVolume
+          ? {
+              recipes: heirloomRecipes,
+              includeRecipesChapter: true,
+              recipePrivacyPeople: rawBundle.people,
+            }
+          : { includeRecipesChapter: false }),
       },
     });
     const personVolumeMap: Record<string, number> | undefined = selectedEpubVolume

@@ -31,6 +31,22 @@ export function scheduleObjectUrlRevocation(url: string, delayMs = 1000): void {
   pending.add(timerId);
 }
 
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  /* react-doctor-disable-next-line react-doctor/no-create-object-url-without-revoke -- revoked asynchronously via tracked scheduleObjectUrlRevocation(url) */
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    scheduleObjectUrlRevocation(url);
+  }
+}
+
 export function triggerTextDownload(
   filename: string,
   content: string,

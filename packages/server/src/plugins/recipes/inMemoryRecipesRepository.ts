@@ -425,6 +425,19 @@ export class InMemoryRecipesRepository implements RecipesRepository {
       .map(clonePhoto);
   }
 
+  async listPhotosForRecipes(
+    recipeIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly RecipePhotoRecord[]>> {
+    const byRecipeId = new Map<string, readonly RecipePhotoRecord[]>();
+    for (const recipeId of new Set(recipeIds)) {
+      const photos = await this.listPhotosForRecipe(recipeId);
+      if (photos.length > 0) {
+        byRecipeId.set(recipeId, photos);
+      }
+    }
+    return byRecipeId;
+  }
+
   async updatePhoto(
     input: UpdateRecipePhotoRepoInput
   ): Promise<{ readonly photo: RecipePhotoRecord; readonly cover_photo_id: string | null } | null> {
@@ -597,6 +610,26 @@ export class InMemoryRecipesRepository implements RecipesRepository {
       .filter((c) => c.deleted_at === null || (c.depth === 0 && rootsWithActiveReplies.has(c.id)))
       .sort(compareComments)
       .map(cloneComment);
+  }
+
+  async listCommentsForRecipes(
+    recipeIds: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly RecipeCommentRecord[]>> {
+    const byRecipeId = new Map<string, readonly RecipeCommentRecord[]>();
+    for (const recipeId of new Set(recipeIds)) {
+      const recipe = this.recipes.get(recipeId);
+      if (!recipe || recipe.deleted_at !== null) {
+        continue;
+      }
+      const active = [...this.comments.values()]
+        .filter((c) => c.recipe_id === recipeId && c.deleted_at === null)
+        .sort(compareComments)
+        .map(cloneComment);
+      if (active.length > 0) {
+        byRecipeId.set(recipeId, active);
+      }
+    }
+    return byRecipeId;
   }
 
   async getCommentById(recipeId: string, commentId: string): Promise<RecipeCommentRecord | null> {
