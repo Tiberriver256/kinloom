@@ -56,6 +56,7 @@ export * from './lightboxDeepLink.js';
 // Zero-Dependency State Machine Guards & Entity Lifecycle Table
 export * from './machines/index.js';
 export * from './mcpToolNames.js';
+export * from './ogRouteContract.js';
 export * from './onboardingHelpers.js';
 export * from './patchArchive.js';
 export * from './podcast/chaptersAndTranscripts.js';

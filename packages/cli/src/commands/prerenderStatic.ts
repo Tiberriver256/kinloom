@@ -6,6 +6,7 @@ import {
   type BookPublishedManifest,
   BookPublishedManifestSchema,
   buildBookOgAndJsonLdFromManifest,
+  buildOgCardImagePathForDescriptor,
   buildReadingDocumentPath,
   buildRouteJsonLd,
   buildSitemapXml,
@@ -1458,9 +1459,12 @@ export async function runPrerenderStaticCommand(
     }
 
     const safeSegment = assertSafeStaticRouteSegment(person.slug?.trim() || person.id, 'person');
+    const personOgImagePath =
+      buildOgCardImagePathForDescriptor({ kind: 'person', id: safeSegment }, { delivery: 'static' }) ??
+      `/og/person/${encodeURIComponent(safeSegment)}.png`;
     const meta: RouteOgMetadata = {
       ...rawMeta,
-      imagePath: `/og/person/${encodeURIComponent(safeSegment)}.png`,
+      imagePath: personOgImagePath,
     };
     enqueueRouteHtml(
       path.join(distDir, 'person', safeSegment, 'index.html'),
@@ -1526,9 +1530,12 @@ export async function runPrerenderStaticCommand(
       place: safePlace,
       referenceYear,
     });
+    const placeOgImagePath =
+      buildOgCardImagePathForDescriptor({ kind: 'place', id: safeSegment }, { delivery: 'static' }) ??
+      `/og/place/${encodeURIComponent(safeSegment)}.png`;
     const meta: RouteOgMetadata = {
       ...rawMeta,
-      imagePath: `/og/place/${encodeURIComponent(safeSegment)}.png`,
+      imagePath: placeOgImagePath,
     };
     enqueueRouteHtml(
       path.join(distDir, 'place', safeSegment, 'index.html'),
@@ -1675,9 +1682,12 @@ export async function runPrerenderStaticCommand(
       eligibleDocumentarySlugs.add(safeSegment);
     }
 
+    const storyOgImagePath =
+      buildOgCardImagePathForDescriptor({ kind: 'story', slug: safeSegment }, { delivery: 'static' }) ??
+      `/og/story/${encodeURIComponent(safeSegment)}.png`;
     const storyMeta: RouteOgMetadata = {
       ...rawStoryMeta,
-      imagePath: `/og/story/${encodeURIComponent(safeSegment)}.png`,
+      imagePath: storyOgImagePath,
     };
     const storyJsonLd: SeoStoryJsonLdInput = {
       title: safeTitle,
@@ -1868,11 +1878,14 @@ export async function runPrerenderStaticCommand(
       },
       referenceYear,
     });
+    const recipeOgImagePath =
+      buildOgCardImagePathForDescriptor({ kind: 'recipe', slug: safeSegment }, { delivery: 'static' }) ??
+      `/og/recipe/${encodeURIComponent(safeSegment)}.png`;
     const recipeMeta: RouteOgMetadata = rawRecipeMeta.redacted
       ? rawRecipeMeta
       : {
           ...rawRecipeMeta,
-          imagePath: `/og/recipe/${encodeURIComponent(safeSegment)}.png`,
+          imagePath: recipeOgImagePath,
         };
     enqueueRouteHtml(
       path.join(distDir, 'recipes', safeSegment, 'index.html'),
@@ -2184,9 +2197,14 @@ export async function runPrerenderStaticCommand(
         continue;
       }
 
+      const readingOgImagePath =
+        buildOgCardImagePathForDescriptor(
+          { kind: 'evidence', read: safeSegment, page: primaryPage.page },
+          { delivery: 'static' }
+        ) ?? `/og/evidence-${encodeURIComponent(safeSegment)}.png`;
       const readingMeta: RouteOgMetadata = {
         ...rawReadingMeta,
-        imagePath: `/og/evidence-${encodeURIComponent(safeSegment)}.png`,
+        imagePath: readingOgImagePath,
       };
       const readingCanonicalPath = buildReadingDocumentPath({ sourceId: safeSegment });
       const readingJsonLd: SeoReadingDocumentJsonLdInput = {
@@ -2287,6 +2305,7 @@ export async function runPrerenderStaticCommand(
         absoluteImageUrl,
         rssFeed: job.metadata.redacted ? null : staticRssFeedLink,
         jsonLd,
+        prerenderedStaticOg: true,
       });
       const rewritten = rewriteTemplateHead(headTags);
       await writeFile(job.targetPath, rewritten, 'utf8');

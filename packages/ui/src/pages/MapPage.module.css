@@ -857,8 +857,10 @@
   }
 
   .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact) {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    margin: 0;
     max-width: 100%;
     min-height: var(--control-height-touch);
     padding: 0;
@@ -866,9 +868,11 @@
   }
 
   .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact-show) {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    margin: 0;
     max-width: 100%;
     padding: 0 10px 0 0;
     white-space: nowrap;
@@ -887,10 +891,17 @@
     background-size: 24px 24px;
   }
 
+  .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact-show::details-content) {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+  }
+
   .map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact-show) :global(.maplibregl-ctrl-attrib-inner) {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    max-width: 100%;
     min-width: 0;
     overflow-x: auto;
     white-space: nowrap;

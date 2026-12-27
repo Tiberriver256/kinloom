@@ -4,11 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useStat
 import type { TreeSearchCandidate } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { searchNavNext, searchNavPrev, searchNavReset } from '../../lib/searchNavigation.js';
-import {
-  buildAnchorDisplayLabels,
-  buildDepthOptions,
-  TreeAnchorPickerPopover,
-} from './TreeAnchorPickerPopover.js';
+import { buildAnchorDisplayLabels, TreeAnchorPickerPopover } from './TreeAnchorPickerPopover.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
 
 export interface TreeAnchorPickerProps {
@@ -18,8 +14,6 @@ export interface TreeAnchorPickerProps {
   readonly candidates: readonly TreeSearchCandidate[];
   readonly onSelectAnchor: (person: Person) => void;
   readonly onResetAnchor: () => void;
-  readonly maxGenerations?: number | null | undefined;
-  readonly onMaxGenerationsChange?: ((nextDepth: number | null) => void) | undefined;
   readonly onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
@@ -70,8 +64,6 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
   candidates,
   onSelectAnchor,
   onResetAnchor,
-  maxGenerations = null,
-  onMaxGenerationsChange,
   onOpenChange,
 }) => {
   const triggerId = useId();
@@ -173,11 +165,7 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
     });
   };
 
-  const { hasCustomState, displayAnchorLabel, triggerAriaLabel } = buildAnchorDisplayLabels(
-    activeAnchor,
-    maxGenerations
-  );
-  const depthOptions = useMemo(() => buildDepthOptions(maxGenerations), [maxGenerations]);
+  const { hasCustomState, displayAnchorLabel, triggerAriaLabel } = buildAnchorDisplayLabels(activeAnchor);
 
   return (
     <div
@@ -237,9 +225,6 @@ export const TreeAnchorPicker: React.FC<TreeAnchorPickerProps> = ({
           onQueryChange={onQueryChange}
           onInputKeyDown={handleInputKeyDown}
           activeOptionId={activeOptionId}
-          maxGenerations={maxGenerations}
-          depthOptions={depthOptions}
-          onMaxGenerationsChange={onMaxGenerationsChange}
           candidates={candidates}
           clampedActiveIdx={clampedActiveIdx}
           onSetActiveIdx={setActiveIdx}

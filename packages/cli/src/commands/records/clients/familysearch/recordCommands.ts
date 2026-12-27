@@ -23,12 +23,7 @@ import {
   SEARCH_OPTIONS,
   SEARCH_SPEC,
 } from './commandArgs.js';
-import {
-  isFatalBatchError,
-  parseOptionalYear,
-  resolveAuthenticatedTransport,
-  withTransportSession,
-} from './commandRuntime.js';
+import { parseOptionalYear, resolveAuthenticatedTransport, runFamilySearchBatch } from './commandRuntime.js';
 import { parseFilmTarget } from './dasFilm.js';
 import { parseArkOrUrl, parseRecordTarget } from './identifiers.js';
 import { parseCatalogIdTarget } from './marcCatalog.js';
@@ -52,8 +47,6 @@ import {
   type FsCatalogDetailResult,
   type FsCatalogParams,
   type FsFilmResult,
-  type FsRecordBatchItem,
-  type FsRecordBatchResult,
   type FsRecordResult,
   type FsSearchParams,
 } from './types.js';
@@ -535,67 +528,26 @@ export async function runRecordSubcommand(
     trackSecret,
   });
 
-  const batchItems: FsRecordBatchItem[] = [];
-  let succeeded = 0;
-  let failed = 0;
-
-  await withTransportSession(transport, async () => {
-    for (const entry of parsedTargets) {
-      if (!entry.ok) {
-        batchItems.push({
-          target: entry.target,
-          ok: false,
-          error_code: entry.errorCode,
-          message: entry.message,
-        });
-        failed += 1;
-        continue;
-      }
-      try {
-        const result = await transport.getRecord(entry.ark);
-        batchItems.push({ target: entry.target, ok: true, result });
-        succeeded += 1;
-      } catch (err: unknown) {
-        if (!continueOnError || isFatalBatchError(err)) {
-          throw err;
-        }
-        const rawMessage = err instanceof Error ? err.message : String(err);
-        batchItems.push({
-          target: entry.target,
-          ok: false,
-          error_code: err instanceof FamilySearchError ? err.errorCode : 'UNKNOWN_ERROR',
-          message: redactFamilySearchSecrets(rawMessage),
-        });
-        failed += 1;
-      }
-    }
+  return runFamilySearchBatch({
+    transport,
+    ctx,
+    targets: parsedTargets,
+    continueOnError,
+    asJson,
+    batchLabel: 'Record batch',
+    getPreparsedFailure: (entry) =>
+      entry.ok ? undefined : { errorCode: entry.errorCode, message: entry.message },
+    fetchItem: (entry) => transport.getRecord(entry.target),
+    buildSuccessItem: (entry, result) => ({ target: entry.target, ok: true, result }),
+    buildFailureItem: (entry, failure) => ({
+      target: entry.target,
+      ok: false,
+      error_code: failure.errorCode,
+      message: failure.message,
+    }),
+    formatSuccessLines: formatRecordLines,
+    formatFailureLine: (item) => `Record ${item.target}: ERROR [${item.error_code}] ${item.message}`,
   });
-
-  const batchResult: FsRecordBatchResult = {
-    ok: succeeded > 0,
-    batch: true,
-    requested: parsedTargets.length,
-    succeeded,
-    failed,
-    results: batchItems,
-  };
-  const exitCode = batchResult.ok ? 0 : 1;
-
-  if (asJson) {
-    return { exitCode, bytesOut: emitJsonStdout(ctx.io, batchResult) };
-  }
-
-  const lines: string[] = [
-    `Record batch: ${succeeded}/${batchResult.requested} succeeded (${failed} failed)`,
-  ];
-  for (const item of batchItems) {
-    if (item.ok) {
-      lines.push('', ...formatRecordLines(item.result));
-    } else {
-      lines.push('', `Record ${item.target}: ERROR [${item.error_code}] ${item.message}`);
-    }
-  }
-  return { exitCode, bytesOut: emitStdout(ctx.io, lines.join('\n')) };
 }
 
 function formatCatalogDetailLines(result: FsCatalogDetailResult): string[] {

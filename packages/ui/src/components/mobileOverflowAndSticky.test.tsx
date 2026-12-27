@@ -508,6 +508,19 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
     expect(mobileBrandLink).not.toContain('text-overflow: ellipsis');
     expect(mobileBrandLink).not.toContain('overflow: hidden');
 
+    const mobileNavPill = readCssBlock(mobileTopBar, '.nav-pill {');
+    expect(mobileNavPill).toContain('min-height: var(--control-height-touch);');
+    expect(mobileNavPill).toContain('min-width: var(--control-height-touch);');
+    expect(mobileNavPill).toContain('flex-shrink: 0;');
+
+    const compactMobileTopBar = topBarCss.slice(topBarCss.indexOf('@media (max-width: 420px)'));
+    const compactMobileNavLinks = readCssBlock(compactMobileTopBar, '.nav-links {');
+    expect(compactMobileNavLinks).toContain('gap: 6px 4px;');
+    expect(compactMobileNavLinks).toContain('padding: 0;');
+    const compactMobileNavPill = readCssBlock(compactMobileTopBar, '.nav-pill {');
+    expect(compactMobileNavPill).toContain('padding: 4px 6px;');
+    expect(compactMobileNavPill).toContain('font-size: 0.875rem;');
+
     const topBarNavTsx = readFileSync(resolve(UI_SRC, 'components/topBar/TopBarPrimaryNav.tsx'), 'utf8');
     expect(topBarNavTsx).not.toContain('title={siteTitle}');
   });

@@ -63,6 +63,9 @@ const cases = [
   { query: 'AI assistants', expectedUrl: '/optional-features/ai-assistants' },
   { query: 'Visit statistics', expectedUrl: '/admin/page-visit-stats' },
   { query: 'GEDCOM', expectedUrl: '/exploring/export-family-tree' },
+  { query: 'Save Card Image', expectedUrl: '/exploring/share-and-invite' },
+  { query: 'Ancestor Fan Chart', expectedUrl: '/exploring/family-tree' },
+  { query: 'Family Guest Pass', expectedUrl: '/exploring/share-and-invite' },
 ];
 
 const indexedDocs = raw.internalDocumentIDStore?.internalIdToId?.length ?? 0;

@@ -558,6 +558,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
           <LazyPrivateArchiveGate
             inviteToken={gateOutcome.inviteToken}
             inviteNextPath={gateOutcome.inviteNextPath}
+            locationPath={`${location.pathname}${location.search}`}
           />
         )}
       </Suspense>

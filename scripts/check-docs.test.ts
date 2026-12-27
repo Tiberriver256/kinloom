@@ -1273,9 +1273,11 @@ describe('scripts/check-docs.mjs', () => {
         "export const PDF_MEDIA_CONTENT_SECURITY_POLICY = \"default-src 'none'; frame-ancestors 'self'\";",
         "headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');",
       ].join('\n'),
-      'docs/admin/access-and-privacy.md': ['# Access control', 'Roles: `viewer`, `editor`, `admin`.'].join(
-        '\n'
-      ),
+      'docs/admin/access-and-privacy.md': [
+        '# Access control',
+        'Roles: `viewer`, `editor`, `admin`.',
+        "- **Application CSP:** `object-src 'self'`",
+      ].join('\n'),
       'SECURITY.md': [
         '# Security policy',
         'Open Graph cards (`/og/person/:id.png`; legacy `/og/*.svg` paths issue a `301` redirect on public archives).',
@@ -1288,6 +1290,7 @@ describe('scripts/check-docs.mjs', () => {
 
     expect(collectUserRoles(repoDir)).toEqual(['admin', 'editor', 'viewer']);
     expect(collectSecurityHeaderPolicies(repoDir)).toEqual({
+      applicationCsp: "object-src 'self'",
       objectSrc: "'self'",
       mediaCsp: "default-src 'none'; sandbox",
       pdfMediaCsp: "default-src 'none'; frame-ancestors 'self'",
@@ -1297,6 +1300,89 @@ describe('scripts/check-docs.mjs', () => {
     const result = runDocsCheck({ rootDir: repoDir });
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
+  });
+
+  it('passes Application CSP parity when docs/admin/access-and-privacy.md matches multiline BASE_CSP_DIRECTIVES including https://tiles.openfreemap.org', () => {
+    const expectedAppCsp =
+      "default-src 'self'; font-src 'self' data: https://tiles.openfreemap.org https://www.openhistoricalmap.org; connect-src 'self' https://tiles.openfreemap.org https://www.openhistoricalmap.org; object-src 'self'";
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/revisions.ts':
+        "export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);\n",
+      'packages/server/src/http/securityHeaders.ts': [
+        'const BASE_CSP_DIRECTIVES = [',
+        "  ['default-src', \"'self'\"],",
+        '  [',
+        "    'font-src',",
+        '    "\'self\' data: https://tiles.openfreemap.org https://www.openhistoricalmap.org",',
+        '  ],',
+        '  [',
+        "    'connect-src',",
+        '    "\'self\' https://tiles.openfreemap.org https://www.openhistoricalmap.org",',
+        '  ],',
+        '  // Comment with [brackets] should be ignored',
+        "  ['object-src', \"'self'\"],",
+        '] as const;',
+        'export const MEDIA_CONTENT_SECURITY_POLICY = "default-src \'none\'; sandbox";',
+        "export const PDF_MEDIA_CONTENT_SECURITY_POLICY = \"default-src 'none'; frame-ancestors 'self'\";",
+        "headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');",
+      ].join('\n'),
+      'docs/admin/access-and-privacy.md': [
+        '# Access control',
+        'Roles: `viewer`, `editor`, `admin`.',
+        `- **Application CSP:** \`${expectedAppCsp}\``,
+      ].join('\n'),
+      'SECURITY.md': [
+        '# Security policy',
+        'Roles: `viewer`, `editor`, `admin`.',
+        "CSP: `object-src 'self'`, media `default-src 'none'; sandbox`, PDF `default-src 'none'; frame-ancestors 'self'` with `X-Frame-Options: SAMEORIGIN`.",
+      ].join('\n'),
+    });
+
+    expect(collectSecurityHeaderPolicies(repoDir)?.applicationCsp).toBe(expectedAppCsp);
+    expect(checkSecurityAndAccessDocsParity(repoDir)).toEqual([]);
+  });
+
+  it('flags docs/admin/access-and-privacy.md when Application CSP omits https://tiles.openfreemap.org', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/schemas/revisions.ts':
+        "export const UserRoleSchema = z.enum(['admin', 'editor', 'viewer']);\n",
+      'packages/server/src/http/securityHeaders.ts': [
+        'const BASE_CSP_DIRECTIVES = [',
+        "  ['default-src', \"'self'\"],",
+        '  [',
+        "    'font-src',",
+        '    "\'self\' data: https://tiles.openfreemap.org https://www.openhistoricalmap.org",',
+        '  ],',
+        '  [',
+        "    'connect-src',",
+        '    "\'self\' https://tiles.openfreemap.org https://www.openhistoricalmap.org",',
+        '  ],',
+        "  ['object-src', \"'self'\"],",
+        '] as const;',
+        'export const MEDIA_CONTENT_SECURITY_POLICY = "default-src \'none\'; sandbox";',
+        "export const PDF_MEDIA_CONTENT_SECURITY_POLICY = \"default-src 'none'; frame-ancestors 'self'\";",
+        "headers.set('x-frame-options', allowSameOriginPdfFrame ? 'SAMEORIGIN' : 'DENY');",
+      ].join('\n'),
+      'docs/admin/access-and-privacy.md': [
+        '# Access control',
+        'Roles: `viewer`, `editor`, `admin`.',
+        "- **Application CSP:** `default-src 'self'; font-src 'self' data: https://www.openhistoricalmap.org; connect-src 'self' https://www.openhistoricalmap.org; object-src 'self'`",
+      ].join('\n'),
+      'SECURITY.md': [
+        '# Security policy',
+        'Roles: `viewer`, `editor`, `admin`.',
+        "CSP: `object-src 'self'`, media `default-src 'none'; sandbox`, PDF `default-src 'none'; frame-ancestors 'self'` with `X-Frame-Options: SAMEORIGIN`.",
+      ].join('\n'),
+    });
+
+    const violations = checkSecurityAndAccessDocsParity(repoDir);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'stale-security-header-doc',
+        file: 'docs/admin/access-and-privacy.md',
+        line: 3,
+      }),
+    ]);
   });
 
   it('flags omitted viewer role, stale object-src none or missing PDF CSP, and unqualified /og/person/:id.svg claims', () => {
@@ -1371,6 +1457,8 @@ describe('scripts/check-docs.mjs', () => {
     expect(collectCheckedDocFiles(repoRoot)).toContain('SECURITY.md');
     expect(collectUserRoles(repoRoot)).toEqual(['admin', 'editor', 'viewer']);
     expect(collectSecurityHeaderPolicies(repoRoot)).toEqual({
+      applicationCsp:
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com https://tiles.openfreemap.org https://www.openhistoricalmap.org https://*.openhistoricalmap.org; connect-src 'self' https://tiles.openfreemap.org https://www.openhistoricalmap.org https://*.openhistoricalmap.org; media-src 'self' blob:; worker-src 'self' blob:; object-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com",
       objectSrc: "'self'",
       mediaCsp: "default-src 'none'; sandbox",
       pdfMediaCsp: "default-src 'none'; frame-ancestors 'self'",

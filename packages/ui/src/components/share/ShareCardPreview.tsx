@@ -16,7 +16,7 @@ export interface ShareCardPreviewProps {
 const CAPTION_BY_MODE: Readonly<Record<ShareCardCaptionMode, string>> = {
   living: 'Living family details and portraits stay hidden in link previews.',
   'private-invite':
-    'Private invite links keep chat previews generic. Save or share this image to attach the card directly.',
+    'Shown when this active invite link is shared in messages. Living family pages still keep previews generic.',
   'private-generic':
     'Private links to this page keep chat previews generic. Save or share this image to attach it directly.',
   default: 'Shown when this link is shared in messages.',

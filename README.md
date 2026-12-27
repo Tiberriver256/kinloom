@@ -53,8 +53,8 @@ Explore the live public-domain demo archive at [Kinloom Lincoln and Todd Demo Ar
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/assets/demo-map.png" alt="Kinloom historical Migration Map with era filters and route playback." />
-      <p><strong>Migration Map &amp; Places Directory.</strong> Era-filtered residence routes on OpenHistoricalMap paired with regional place histories.</p>
+      <img src="docs/assets/demo-map.png" alt="Kinloom Migration Map with era filters, route playback, and opt-in historical borders." />
+      <p><strong>Migration Map &amp; Places Directory.</strong> Era-filtered residence routes on an archival OpenFreeMap basemap with opt-in OpenHistoricalMap historical borders and regional place histories.</p>
     </td>
     <td width="50%">
       <img src="docs/assets/demo-person.png" alt="Kinloom Person Profile for Abraham Lincoln with timeline and cited sources." />

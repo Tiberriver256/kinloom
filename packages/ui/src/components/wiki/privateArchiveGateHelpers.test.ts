@@ -3,11 +3,14 @@ import { describe, expect, it } from 'vitest';
 import {
   buildGuestPreviewUrl,
   deriveGateDisplayState,
+  extractOgPreviewRequest,
   formatGuestPassCaption,
   resolveDestinationPreviewDisplay,
+  resolveFallbackNextPath,
   resolveGateLeadCopy,
   resolveGuestEntryButtonLabel,
   resolveInviteRouteContext,
+  resolveInviteSecondarySignInCopy,
   resolvePrivateGateDestinationCopy,
 } from './privateArchiveGateHelpers.js';
 
@@ -117,6 +120,19 @@ describe('privateArchiveGateHelpers', () => {
     expect(resolveGateLeadCopy(false, false, false)).toContain('does not have email or Google sign-in');
   });
 
+  it('resolves secondary invite sign-in copy for all four provider combinations', () => {
+    expect(resolveInviteSecondarySignInCopy(true, true)).toBe(
+      'Use Google or any email address — no password to remember.'
+    );
+    expect(resolveInviteSecondarySignInCopy(true, false)).toBe(
+      'Sign in with your Google account — no password to remember.'
+    );
+    expect(resolveInviteSecondarySignInCopy(false, true)).toBe(
+      'Use any email address — no password to remember.'
+    );
+    expect(resolveInviteSecondarySignInCopy(false, false)).toBeNull();
+  });
+
   it('formats guest pass captions and builds guest preview URLs with fallback paths', () => {
     expect(formatGuestPassCaption(false, '2026-12-31T00:00:00.000Z')).toBe('Temporary guest pass');
     expect(formatGuestPassCaption(true, null)).toBe('Temporary guest pass');
@@ -165,6 +181,9 @@ describe('privateArchiveGateHelpers', () => {
     expect(activeDisplay.headingAriaLabel).toBe('You’ve been invited to Example Archive');
     expect(activeDisplay.guestButtonLabel).toBe('Open shared page');
     expect(activeDisplay.leadCopy).toBe('A relative shared family places with you.');
+    expect(activeDisplay.secondarySignInCopy).toBe(
+      'Use Google or any email address — no password to remember.'
+    );
 
     const expiredDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',
@@ -185,6 +204,7 @@ describe('privateArchiveGateHelpers', () => {
     expect(expiredDisplay.leadCopy).toBe('Sign in to explore family places');
     expect(expiredDisplay.inviterBadgeText).toBeNull();
     expect(expiredDisplay.destinationPreview).toBeNull();
+    expect(expiredDisplay.secondarySignInCopy).toBeNull();
 
     const revokedDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',
@@ -323,5 +343,41 @@ describe('privateArchiveGateHelpers', () => {
         },
       })
     ).toBeNull();
+
+    // Direct ?og= preview displays when !isActiveInvite and ogDestination is supplied
+    expect(
+      resolveDestinationPreviewDisplay(false, null, {
+        kind: 'person',
+        title: 'Arthur Alder (1898–1974)',
+        description: 'Shipwright in Portland, Oregon.',
+        imageUrl: '/og/person/per_arthur.png?og=v1.sig123',
+      })
+    ).toEqual({
+      kindLabel: 'Family Member',
+      title: 'Arthur Alder (1898–1974)',
+      description: 'Shipwright in Portland, Oregon.',
+      imageUrl: '/og/person/per_arthur.png?og=v1.sig123',
+    });
+  });
+
+  it('extracts clean target path and ?og= key in extractOgPreviewRequest and strips auth errors in resolveFallbackNextPath', () => {
+    expect(extractOgPreviewRequest('/person/arthur-alder?og=v1.sig123')).toEqual({
+      path: '/person/arthur-alder',
+      og: 'v1.sig123',
+    });
+    expect(extractOgPreviewRequest('/tree?focus=arthur-alder&og=v1.sig123&auth_error=expired')).toEqual({
+      path: '/tree?focus=arthur-alder',
+      og: 'v1.sig123',
+    });
+    expect(extractOgPreviewRequest('/person/arthur-alder')).toBeNull();
+    expect(extractOgPreviewRequest('/?og=v1.sig123')).toBeNull();
+    expect(extractOgPreviewRequest('https://evil.example/person/arthur-alder?og=v1.sig123')).toBeNull();
+    expect(extractOgPreviewRequest('/invite/tok_123?og=v1.sig123')).toBeNull();
+
+    expect(resolveFallbackNextPath('/person/arthur-alder?og=v1.sig123&auth_error=expired')).toBe(
+      '/person/arthur-alder?og=v1.sig123'
+    );
+    expect(resolveFallbackNextPath('https://evil.example/person/arthur-alder')).toBe('/');
+    expect(resolveFallbackNextPath('//evil.example/person/arthur-alder')).toBe('/');
   });
 });
