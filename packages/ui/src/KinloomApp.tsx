@@ -24,10 +24,11 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { installBrowserCompat } from './browser/browserCompat.js';
-import { pruneExpiredShareIntake } from './browser/shareIntakeStore.js';
+import { ensurePwaInstallCapture } from './browser/pwaInstallCapture.js';
 import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 
 installBrowserCompat();
+ensurePwaInstallCapture();
 
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
@@ -560,7 +561,9 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   const isPrivacyRoute = Boolean(matchPath('/privacy', location.pathname));
 
   useEffect(() => {
-    void pruneExpiredShareIntake();
+    void import('./browser/shareIntakeStore.js')
+      .then((module) => module.pruneExpiredShareIntake())
+      .catch(() => {});
   }, []);
 
   useRouteOnboardingSignals(location.pathname);

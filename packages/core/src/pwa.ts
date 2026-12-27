@@ -569,7 +569,10 @@ self.addEventListener('activate', function (event) {
 });
 
 self.addEventListener('message', function (event) {
-  const data = event && event.data;
+  if (!event || event.origin !== self.location.origin) {
+    return;
+  }
+  const data = event.data;
   if (!data || data.type !== CLEAR_SHARE_INTAKE_MSG) {
     return;
   }

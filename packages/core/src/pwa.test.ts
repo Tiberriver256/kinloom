@@ -473,10 +473,21 @@ describe('standalone PWA primitives and privacy-safe service worker', () => {
     fetchHandler?.(crossOriginPost);
     expect(crossOriginPost.respondWith).not.toHaveBeenCalled();
 
-    // CLEAR_SHARE_INTAKE message purges all records and notifies port.
+    // Cross-origin CLEAR_SHARE_INTAKE message must be ignored.
+    const crossOriginPort = vi.fn();
+    messageHandler?.({
+      origin: 'https://other.example.test',
+      data: { type: 'CLEAR_SHARE_INTAKE' },
+      ports: [{ postMessage: crossOriginPort }],
+    });
+    expect(records.size).toBe(1);
+    expect(crossOriginPort).not.toHaveBeenCalled();
+
+    // Same-origin CLEAR_SHARE_INTAKE message purges all records and notifies port.
     const portPostMessage = vi.fn();
     let clearPromise: Promise<void> | undefined;
     messageHandler?.({
+      origin: 'https://archive.example.test',
       data: { type: 'CLEAR_SHARE_INTAKE' },
       ports: [{ postMessage: portPostMessage }],
       waitUntil: (p: Promise<void>) => {

@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useEffect } from 'react';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
-import type { PwaInstallMode } from '../../hooks/usePwaInstallPrompt.js';
+import { type PwaInstallMode, usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
@@ -67,6 +67,7 @@ export interface TopBarAccountMenuProps {
   readonly onOpenPodcastModal?: (() => void) | undefined;
   readonly pwaInstallMode?: PwaInstallMode | undefined;
   readonly onInstallApp?: (() => void) | undefined;
+  readonly onOpenIosInstallGuide?: (() => void) | undefined;
   readonly onTopBarShare: () => void;
   readonly onOpenSignIn: () => void;
   readonly onOpenSources: () => void;
@@ -90,6 +91,18 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
     researchPreferencesLoading = false,
     calendarMenuLabel = 'Subscribe to Calendar',
   } = props;
+
+  const pwaInstall = usePwaInstallPrompt();
+  const effectiveInstallMode = props.pwaInstallMode ?? pwaInstall.installMode;
+  const effectiveOnInstallApp =
+    props.onInstallApp ??
+    (effectiveInstallMode === 'native'
+      ? () => {
+          void pwaInstall.promptInstall();
+        }
+      : effectiveInstallMode === 'ios'
+        ? props.onOpenIosInstallGuide
+        : undefined);
 
   useEffect(() => {
     const panel = accountDropdownRef.current;
@@ -134,9 +147,9 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
         />
 
         <AccountInstallAppItem
-          installMode={props.pwaInstallMode}
+          installMode={effectiveInstallMode}
           onCloseAccount={props.onCloseAccount}
-          onInstallApp={props.onInstallApp}
+          onInstallApp={effectiveOnInstallApp}
         />
 
         <AccountMobileNavItems

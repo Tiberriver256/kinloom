@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  type CapturedBeforeInstallPromptEvent,
+  clearCapturedInstallPrompt,
+  getCapturedInstallPrompt,
+  isCapturedAppInstalled,
+} from '../browser/pwaInstallCapture.js';
 
-export interface BeforeInstallPromptEvent extends Event {
-  readonly platforms?: readonly string[];
-  readonly userChoice: Promise<{
-    readonly outcome: 'accepted' | 'dismissed';
-    readonly platform: string;
-  }>;
-  prompt(): Promise<void>;
-}
+export type BeforeInstallPromptEvent = CapturedBeforeInstallPromptEvent;
 
 export type PwaInstallMode = 'native' | 'ios' | 'hidden';
 export type PwaInstallPromptOutcome = 'accepted' | 'dismissed' | 'unavailable';
@@ -69,8 +68,12 @@ export function detectIosSafari(
  * and exposes an unobtrusive install action for the Account/Archive menu.
  */
 export function usePwaInstallPrompt(): PwaInstallPromptState {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isStandalone, setIsStandalone] = useState<boolean>(() => detectStandaloneDisplayMode());
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    getCapturedInstallPrompt()
+  );
+  const [isStandalone, setIsStandalone] = useState<boolean>(
+    () => detectStandaloneDisplayMode() || isCapturedAppInstalled()
+  );
   const [isIosSafari] = useState<boolean>(() => detectIosSafari());
 
   useEffect(() => {
@@ -88,6 +91,7 @@ export function usePwaInstallPrompt(): PwaInstallPromptState {
     };
 
     const handleAppInstalled = (): void => {
+      clearCapturedInstallPrompt();
       setDeferredPrompt(null);
       setIsStandalone(true);
     };
@@ -125,6 +129,7 @@ export function usePwaInstallPrompt(): PwaInstallPromptState {
       return 'unavailable';
     }
     const activePrompt = deferredPrompt;
+    clearCapturedInstallPrompt();
     setDeferredPrompt(null);
     try {
       await activePrompt.prompt();

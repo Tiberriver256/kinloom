@@ -5,7 +5,6 @@ import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUiActions, useArchiveUiState } from '../../context/ArchiveUiContext.js';
 import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
-import { usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt.js';
 import { useThemePreference } from '../../hooks/useThemePreference.js';
 import { selectVisiblePluginNavRoutes } from '../../lib/pluginNav.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
@@ -28,7 +27,6 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
   const uiActions = useArchiveUiActions();
   const discussions = useDiscussionsClient();
   const onboarding = useOptionalOnboarding();
-  const pwaInstall = usePwaInstallPrompt();
   const theme = useThemePreference();
   const { routes: pluginRoutes } = useKinloomPlugins();
   const location = useLocation();
@@ -124,7 +122,6 @@ export function useExplorerTopBarState(canvasChromeCollapsible: boolean) {
     discussions,
     onboarding,
     theme,
-    pwaInstall,
     pathname: location.pathname,
     search: location.search,
     disclosureMenuId,

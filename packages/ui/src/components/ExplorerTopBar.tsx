@@ -25,18 +25,7 @@ export interface ExplorerTopBarProps {
 
 export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeCollapsible = false }) => {
   const state = useExplorerTopBarState(canvasChromeCollapsible);
-  const {
-    menus,
-    uiState,
-    uiActions,
-    discussions,
-    onboarding,
-    theme,
-    pwaInstall,
-    chrome,
-    sessionState,
-    actions,
-  } = state;
+  const { menus, uiState, uiActions, discussions, onboarding, theme, chrome, sessionState, actions } = state;
 
   const accountMenuNode = menus.accountOpen ? (
     <Suspense fallback={null}>
@@ -83,18 +72,7 @@ export const ExplorerTopBar: React.FC<ExplorerTopBarProps> = ({ canvasChromeColl
         onOpenPodcastModal={
           sessionState.supportsPodcastFeeds ? () => menus.setPodcastModalOpen(true) : undefined
         }
-        pwaInstallMode={pwaInstall.installMode}
-        onInstallApp={
-          pwaInstall.installMode === 'native'
-            ? () => {
-                void pwaInstall.promptInstall();
-              }
-            : pwaInstall.installMode === 'ios'
-              ? () => {
-                  menus.setIosInstallGuideOpen(true);
-                }
-              : undefined
-        }
+        onOpenIosInstallGuide={() => menus.setIosInstallGuideOpen(true)}
         onTopBarShare={actions.handleTopBarShare}
         onOpenSignIn={() => {
           menus.setAccountOpen(false);

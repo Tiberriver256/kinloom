@@ -6,7 +6,6 @@ import type {
 } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { clearShareIntakeStore } from '../browser/shareIntakeStore.js';
 import {
   ArchiveDataContext,
   type ArchiveDataProviderInnerProps,
@@ -400,14 +399,17 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
 
   const signOut = useCallback((): void => {
     clearPersistedArchiveCacheIfSupported(resolvedDataSource);
-    void clearShareIntakeStore().finally(() => {
-      if (controllerRef.current) {
-        controllerRef.current.signOut();
-        return;
-      }
-      pendingSignOutRef.current = true;
-      void loadAuthActorRuntime();
-    });
+    void import('../browser/shareIntakeStore.js')
+      .then((module) => module.clearShareIntakeStore())
+      .catch(() => {})
+      .finally(() => {
+        if (controllerRef.current) {
+          controllerRef.current.signOut();
+          return;
+        }
+        pendingSignOutRef.current = true;
+        void loadAuthActorRuntime();
+      });
   }, [resolvedDataSource]);
 
   const value = useAssembleArchiveDataContextValue({
