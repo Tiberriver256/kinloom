@@ -8,6 +8,7 @@ import {
 
 export const CATALOG_PAGE_SIZE = 24;
 export const CATALOG_ERA_FETCH_LIMIT = 100;
+export const CATALOG_SEARCH_DEBOUNCE_MS = 250;
 
 export interface CatalogParamUpdates {
   readonly q?: string;

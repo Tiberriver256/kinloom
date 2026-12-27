@@ -252,21 +252,28 @@ describe('createBookPublishingCliPlugin (off-by-default CLI book publishing)', (
     const repoDir = await makeTempArchive();
     const outDir = path.join(repoDir, 'dist-pw');
     const renderedWidths: string[] = [];
+    let injectedBrowserLaunches = 0;
+    let injectedBrowserCloses = 0;
 
     const pwRenderer = createPlaywrightPdfRenderer({
-      browserFactory: async () => ({
-        async newPage() {
-          return {
-            async setContent() {},
-            async pdf(opts) {
-              renderedWidths.push(opts.width);
-              return new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n');
-            },
-            async close() {},
-          };
-        },
-        async close() {},
-      }),
+      browserFactory: async () => {
+        injectedBrowserLaunches += 1;
+        return {
+          async newPage() {
+            return {
+              async setContent() {},
+              async pdf(opts) {
+                renderedWidths.push(opts.width);
+                return new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n');
+              },
+              async close() {},
+            };
+          },
+          async close() {
+            injectedBrowserCloses += 1;
+          },
+        };
+      },
     });
 
     const plugin = createBookPublishingCliPlugin({
@@ -282,7 +289,12 @@ describe('createBookPublishingCliPlugin (off-by-default CLI book publishing)', (
     });
     expect(exit).toBe(EXIT_OK);
     expect(renderedWidths).toHaveLength(2);
+    expect(injectedBrowserLaunches).toBe(1);
+    expect(injectedBrowserCloses).toBe(0);
     expect(cap.out.join('\n')).toContain('Built archival landscape book');
+
+    await pwRenderer.close?.();
+    expect(injectedBrowserCloses).toBe(1);
 
     // Missing playwright module throws actionable error
     const missingPw = createPlaywrightPdfRenderer({
@@ -301,6 +313,107 @@ describe('createBookPublishingCliPlugin (off-by-default CLI book publishing)', (
         coverHtml: '<html></html>',
       })
     ).rejects.toThrow(/playwright-core/);
+  });
+
+  it('closes locally owned Playwright renderer once on both success and render failure', async () => {
+    const repoDir = await makeTempArchive();
+
+    // Success path: 1 launch and 1 close for interior + cover
+    let successLaunches = 0;
+    let successCloses = 0;
+    const successPlugin = createBookPublishingCliPlugin({
+      nowIso: () => '2026-11-27T12:00:00.000Z',
+      playwrightBrowserFactory: async () => {
+        successLaunches += 1;
+        return {
+          async newPage() {
+            return {
+              async setContent() {},
+              async pdf() {
+                return new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n');
+              },
+              async close() {},
+            };
+          },
+          async close() {
+            successCloses += 1;
+          },
+        };
+      },
+    });
+
+    const successCap = makeCaptureIo();
+    const successExit = await runCli(
+      ['book', 'build', '--out', path.join(repoDir, 'dist-owned-ok'), '--renderer', 'playwright'],
+      {
+        cwd: repoDir,
+        io: successCap.io,
+        plugins: [successPlugin],
+      }
+    );
+    expect(successExit).toBe(EXIT_OK);
+    expect(successLaunches).toBe(1);
+    expect(successCloses).toBe(1);
+
+    // Failure path: waits for sibling render to settle before closing browser in finally
+    let failureLaunches = 0;
+    let failureCloses = 0;
+    let renderCallCount = 0;
+    let siblingSettledBeforeClose = false;
+    let resolveSiblingPdf: ((bytes: Uint8Array) => void) | undefined;
+    const failurePlugin = createBookPublishingCliPlugin({
+      nowIso: () => '2026-11-27T12:00:00.000Z',
+      playwrightBrowserFactory: async () => {
+        failureLaunches += 1;
+        return {
+          async newPage() {
+            const callIndex = ++renderCallCount;
+            return {
+              async setContent() {},
+              async pdf() {
+                if (callIndex === 1) {
+                  throw new Error('simulated pdf render crash');
+                }
+                return new Promise<Uint8Array>((resolve) => {
+                  resolveSiblingPdf = (bytes) => {
+                    siblingSettledBeforeClose = failureCloses === 0;
+                    resolve(bytes);
+                  };
+                });
+              },
+              async close() {},
+            };
+          },
+          async close() {
+            failureCloses += 1;
+          },
+        };
+      },
+    });
+
+    const failureCap = makeCaptureIo();
+    const failureRunPromise = runCli(
+      ['book', 'build', '--out', path.join(repoDir, 'dist-owned-fail'), '--renderer', 'playwright'],
+      {
+        cwd: repoDir,
+        io: failureCap.io,
+        plugins: [failurePlugin],
+      }
+    );
+
+    // Wait until sibling render is active; browser must still be open because sibling has not settled
+    while (!resolveSiblingPdf) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(failureCloses).toBe(0);
+    resolveSiblingPdf(new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n'));
+
+    const failureExit = await failureRunPromise;
+    expect(failureExit).not.toBe(EXIT_OK);
+    expect(failureCap.err.join('\n')).toContain('simulated pdf render crash');
+    expect(siblingSettledBeforeClose).toBe(true);
+    expect(failureLaunches).toBe(1);
+    expect(failureCloses).toBe(1);
   });
 });
 
