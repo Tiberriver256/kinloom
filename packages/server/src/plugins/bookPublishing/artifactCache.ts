@@ -10,12 +10,13 @@ import {
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import type { BookPublishingRuntimeConfig, BookPublishingRuntimeContext } from './runtimeContext.js';
-import type {
-  BookBindingStyle,
-  BookBuildReport,
-  BookDownloadFormat,
-  BookPaperStock,
-  BookTrimPresetId,
+import {
+  BOOK_PUBLISHING_ARTIFACTS_ROUTE,
+  type BookBindingStyle,
+  type BookBuildReport,
+  type BookDownloadFormat,
+  type BookPaperStock,
+  type BookTrimPresetId,
 } from './types.js';
 
 const ARTIFACT_MEDIA_PREFIX = 'plugins/book-publishing/';
@@ -64,6 +65,16 @@ export interface SignedArtifactResult {
   readonly artifactId: string;
   readonly token: string;
   readonly expiresAtIso: string;
+}
+
+export interface PdfArtifactsPayload {
+  readonly interior_pdf_url: string;
+  readonly cover_pdf_url: string;
+  readonly interior_bytes: number;
+  readonly cover_bytes: number;
+  readonly expires_at: string;
+  readonly interior_pdf_base64?: string | undefined;
+  readonly cover_pdf_base64?: string | undefined;
 }
 
 interface ArtifactTokenPayload {
@@ -343,6 +354,64 @@ export async function signExistingArtifactToken(
   };
 }
 
+export function buildPdfArtifactsPayload(params: {
+  readonly interiorArtifact: SignedArtifactResult;
+  readonly coverArtifact: SignedArtifactResult;
+  readonly interiorBytes: number;
+  readonly coverBytes: number;
+  readonly inlineBase64?:
+    | { readonly interior_pdf_base64: string; readonly cover_pdf_base64: string }
+    | undefined;
+}): PdfArtifactsPayload {
+  return {
+    interior_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${params.interiorArtifact.token}`,
+    cover_pdf_url: `${BOOK_PUBLISHING_ARTIFACTS_ROUTE}/${params.coverArtifact.token}`,
+    interior_bytes: params.interiorBytes,
+    cover_bytes: params.coverBytes,
+    expires_at: params.interiorArtifact.expiresAtIso,
+    ...(params.inlineBase64 ?? {}),
+  };
+}
+
+export async function signCachedPdfArtifacts(
+  runtime: BookPublishingRuntimeContext,
+  params: {
+    readonly ctx: KinloomServerPluginContext;
+    readonly manifest: Pick<
+      CachedBookRenderManifest,
+      'interiorArtifactId' | 'coverArtifactId' | 'interiorBytes' | 'coverBytes'
+    >;
+    readonly nowMs: number;
+    readonly interiorFileName?: string | undefined;
+    readonly coverFileName?: string | undefined;
+    readonly inlineBase64?:
+      | { readonly interior_pdf_base64: string; readonly cover_pdf_base64: string }
+      | undefined;
+  }
+): Promise<PdfArtifactsPayload> {
+  const [interiorArtifact, coverArtifact] = await Promise.all([
+    signExistingArtifactToken(runtime, {
+      ctx: params.ctx,
+      artifactId: params.manifest.interiorArtifactId,
+      fileName: params.interiorFileName ?? 'kinloom-book-interior.pdf',
+      nowMs: params.nowMs,
+    }),
+    signExistingArtifactToken(runtime, {
+      ctx: params.ctx,
+      artifactId: params.manifest.coverArtifactId,
+      fileName: params.coverFileName ?? 'kinloom-book-cover.pdf',
+      nowMs: params.nowMs,
+    }),
+  ]);
+  return buildPdfArtifactsPayload({
+    interiorArtifact,
+    coverArtifact,
+    interiorBytes: params.manifest.interiorBytes,
+    coverBytes: params.manifest.coverBytes,
+    inlineBase64: params.inlineBase64,
+  });
+}
+
 export async function storeSignedArtifact(
   runtime: BookPublishingRuntimeContext,
   params: {
@@ -453,29 +522,34 @@ export async function loadCachedRenderManifest(
 export async function saveCachedRenderManifest(
   ports: KinloomServerPorts,
   manifest: CachedBookRenderManifest,
-  saveOptions?: { readonly updateLatestPointer?: boolean }
+  saveOptions?: {
+    readonly updateLatestPointer?: boolean | undefined;
+    readonly extraKeys?: readonly string[] | undefined;
+  }
 ): Promise<void> {
   const bytes = new TextEncoder().encode(JSON.stringify(manifest));
   const sha256 = await sha256Hex(bytes);
-  const writes: Promise<void>[] = [
-    ports.mediaStore.put({
-      key: cacheManifestKey(manifest.contentHash),
-      body: new Uint8Array(bytes).buffer,
-      contentType: 'application/json',
-      sha256,
-    }),
-  ];
+  const keys = [cacheManifestKey(manifest.contentHash)];
   if (saveOptions?.updateLatestPointer !== false) {
-    writes.push(
+    keys.push(BOOK_RENDER_CACHE_LATEST_KEY);
+  }
+  if (saveOptions?.extraKeys) {
+    for (const extraKey of saveOptions.extraKeys) {
+      if (extraKey && !keys.includes(extraKey)) {
+        keys.push(extraKey);
+      }
+    }
+  }
+  await Promise.all(
+    keys.map((key) =>
       ports.mediaStore.put({
-        key: BOOK_RENDER_CACHE_LATEST_KEY,
+        key,
         body: new Uint8Array(bytes).buffer,
         contentType: 'application/json',
         sha256,
       })
-    );
-  }
-  await Promise.all(writes);
+    )
+  );
 }
 
 export async function verifyArtifactToken(
