@@ -17,7 +17,7 @@ const MOBILE_TREE_TOOLBAR_MAX_WIDTH = 639;
 const MOBILE_TREE_TOOLBAR_MEDIA_QUERY = `(max-width: ${MOBILE_TREE_TOOLBAR_MAX_WIDTH}px)`;
 const COARSE_POINTER_MEDIA_QUERY = '(pointer: coarse)';
 
-export function readTutorialViewportContext(): TutorialViewportContext {
+function readTutorialViewportContext(): TutorialViewportContext {
   if (typeof window === 'undefined') {
     return DEFAULT_TUTORIAL_VIEWPORT_CONTEXT;
   }
