@@ -1,8 +1,13 @@
 import type { BranchConfig, Person } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
+import {
+  type ArchivalTreeModel,
+  searchTreePeople,
+  type TreeSearchCandidate,
+  type TreeViewSurface,
+} from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
@@ -12,6 +17,14 @@ import {
   TreeToolbarPrimaryBar,
 } from './TreeToolbarParts.js';
 
+export interface TreeToolbarSearchContext {
+  readonly people: readonly Person[];
+  readonly buildMode: 'public' | 'private';
+  readonly model: ArchivalTreeModel;
+  readonly defaultBranchId: string;
+  readonly branchLabelsById: ReadonlyMap<string, string>;
+}
+
 export interface TreeToolbarProps {
   readonly shellRef?: React.RefObject<HTMLDivElement | null>;
   readonly populatedBranches: readonly BranchConfig[];
@@ -20,9 +33,10 @@ export interface TreeToolbarProps {
   readonly onBranchFilterChange: (nextBranch: string) => void;
   readonly surface: TreeViewSurface;
   readonly onSurfaceChange: (nextSurface: TreeViewSurface) => void;
-  readonly searchQuery: string;
-  readonly onSearchQueryChange: (nextQuery: string) => void;
-  readonly searchCandidates: readonly TreeSearchCandidate[];
+  readonly searchQuery?: string | undefined;
+  readonly onSearchQueryChange?: ((nextQuery: string) => void) | undefined;
+  readonly searchCandidates?: readonly TreeSearchCandidate[] | undefined;
+  readonly searchContext?: TreeToolbarSearchContext | undefined;
   readonly onSelectSearchPerson: (person: Person) => void;
   readonly mobileSearchOpen: boolean;
   readonly onMobileSearchOpenChange: (open: boolean) => void;
@@ -30,16 +44,109 @@ export interface TreeToolbarProps {
   readonly onAddPerson: () => void;
   readonly onOpenWallPrint?: () => void;
   readonly activeAnchor?: Person | null;
-  readonly anchorQuery?: string;
-  readonly onAnchorQueryChange?: (nextQuery: string) => void;
-  readonly anchorCandidates?: readonly TreeSearchCandidate[];
+  readonly anchorQuery?: string | undefined;
+  readonly onAnchorQueryChange?: ((nextQuery: string) => void) | undefined;
+  readonly anchorCandidates?: readonly TreeSearchCandidate[] | undefined;
   readonly onSelectAnchor?: (person: Person) => void;
   readonly onResetAnchor?: () => void;
   readonly sharePageTitle?: string | undefined;
   readonly shareIsLiving?: boolean | undefined;
 }
 
-const EMPTY_ANCHOR_CANDIDATES: readonly TreeSearchCandidate[] = [];
+const EMPTY_SEARCH_CANDIDATES: readonly TreeSearchCandidate[] = [];
+
+function useTreeToolbarSearch(params: {
+  readonly searchQueryProp?: string | undefined;
+  readonly onSearchQueryChangeProp?: ((nextQuery: string) => void) | undefined;
+  readonly searchCandidatesProp?: readonly TreeSearchCandidate[] | undefined;
+  readonly anchorQueryProp?: string | undefined;
+  readonly onAnchorQueryChangeProp?: ((nextQuery: string) => void) | undefined;
+  readonly anchorCandidatesProp?: readonly TreeSearchCandidate[] | undefined;
+  readonly searchContext?: TreeToolbarSearchContext | undefined;
+  readonly branchFilter: string;
+  readonly isFanSurface: boolean;
+}) {
+  const {
+    searchQueryProp,
+    onSearchQueryChangeProp,
+    searchCandidatesProp,
+    anchorQueryProp,
+    onAnchorQueryChangeProp,
+    anchorCandidatesProp,
+    searchContext,
+    branchFilter,
+    isFanSurface,
+  } = params;
+
+  const [localSearchQuery, setLocalSearchQuery] = useState<string>('');
+  const [localAnchorQuery, setLocalAnchorQuery] = useState<string>('');
+
+  const isSearchControlled = searchQueryProp !== undefined;
+  const effectiveSearchQuery = isSearchControlled ? searchQueryProp : localSearchQuery;
+  const handleSearchQueryChange = useCallback(
+    (nextQuery: string): void => {
+      if (!isSearchControlled) {
+        setLocalSearchQuery(nextQuery);
+      }
+      onSearchQueryChangeProp?.(nextQuery);
+    },
+    [isSearchControlled, onSearchQueryChangeProp]
+  );
+
+  const isAnchorControlled = anchorQueryProp !== undefined;
+  const effectiveAnchorQuery = isAnchorControlled ? anchorQueryProp : localAnchorQuery;
+  const handleAnchorQueryChange = useCallback(
+    (nextQuery: string): void => {
+      if (!isAnchorControlled) {
+        setLocalAnchorQuery(nextQuery);
+      }
+      onAnchorQueryChangeProp?.(nextQuery);
+    },
+    [isAnchorControlled, onAnchorQueryChangeProp]
+  );
+
+  const computedSearchCandidates = useMemo(() => {
+    if (searchCandidatesProp !== undefined || isFanSurface || !searchContext) {
+      return EMPTY_SEARCH_CANDIDATES;
+    }
+    return searchTreePeople({
+      query: effectiveSearchQuery,
+      people: searchContext.people,
+      buildMode: searchContext.buildMode,
+      model: searchContext.model,
+      branchFilter,
+      defaultBranchId: searchContext.defaultBranchId,
+      branchLabelsById: searchContext.branchLabelsById,
+      limit: 10,
+    });
+  }, [searchCandidatesProp, isFanSurface, searchContext, effectiveSearchQuery, branchFilter]);
+
+  const computedAnchorCandidates = useMemo(() => {
+    if (anchorCandidatesProp !== undefined || !isFanSurface || !searchContext) {
+      return EMPTY_SEARCH_CANDIDATES;
+    }
+    return searchTreePeople({
+      query: effectiveAnchorQuery,
+      people: searchContext.people,
+      buildMode: searchContext.buildMode,
+      model: searchContext.model,
+      branchFilter: 'all',
+      defaultBranchId: searchContext.defaultBranchId,
+      branchLabelsById: searchContext.branchLabelsById,
+      limit: 12,
+      rankingMode: 'anchor',
+    });
+  }, [anchorCandidatesProp, isFanSurface, searchContext, effectiveAnchorQuery]);
+
+  return {
+    effectiveSearchQuery,
+    handleSearchQueryChange,
+    effectiveSearchCandidates: searchCandidatesProp ?? computedSearchCandidates,
+    effectiveAnchorQuery,
+    handleAnchorQueryChange: onAnchorQueryChangeProp || searchContext ? handleAnchorQueryChange : undefined,
+    effectiveAnchorCandidates: anchorCandidatesProp ?? computedAnchorCandidates,
+  };
+}
 
 export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   shellRef,
@@ -52,6 +159,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   searchQuery,
   onSearchQueryChange,
   searchCandidates,
+  searchContext,
   onSelectSearchPerson,
   mobileSearchOpen,
   onMobileSearchOpenChange,
@@ -59,9 +167,9 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   onAddPerson,
   onOpenWallPrint,
   activeAnchor = null,
-  anchorQuery = '',
+  anchorQuery,
   onAnchorQueryChange,
-  anchorCandidates = EMPTY_ANCHOR_CANDIDATES,
+  anchorCandidates,
   onSelectAnchor,
   onResetAnchor,
   sharePageTitle,
@@ -86,14 +194,33 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   );
 
   const isFanSurface = surface === 'fan';
+  const {
+    effectiveSearchQuery,
+    handleSearchQueryChange,
+    effectiveSearchCandidates,
+    effectiveAnchorQuery,
+    handleAnchorQueryChange,
+    effectiveAnchorCandidates,
+  } = useTreeToolbarSearch({
+    searchQueryProp: searchQuery,
+    onSearchQueryChangeProp: onSearchQueryChange,
+    searchCandidatesProp: searchCandidates,
+    anchorQueryProp: anchorQuery,
+    onAnchorQueryChangeProp: onAnchorQueryChange,
+    anchorCandidatesProp: anchorCandidates,
+    searchContext,
+    branchFilter,
+    isFanSurface,
+  });
+
   // Focal person picker is dedicated to the secondary Fan chart view so Tree view stays uncluttered
-  const showFocalPicker = isFanSurface && Boolean(onSelectAnchor && onAnchorQueryChange && onResetAnchor);
+  const showFocalPicker = isFanSurface && Boolean(onSelectAnchor && handleAnchorQueryChange && onResetAnchor);
 
   const activeFilterCount = countActiveToolbarFilters({
     branchFilter: isFanSurface ? 'all' : branchFilter,
     showAnchorPicker: showFocalPicker,
     activeAnchor,
-    searchQuery: isFanSurface ? '' : searchQuery,
+    searchQuery: isFanSurface ? '' : effectiveSearchQuery,
   });
 
   const hasOpenPopover = mobileFiltersOpen || mobileSearchOpen || desktopSearchOpen || anchorPopoverOpen;
@@ -180,9 +307,9 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
           isFanSurface={isFanSurface}
           onCloseMobileFiltersToTrigger={closeMobileFiltersToTrigger}
           onCloseMobileFilters={closeMobileFilters}
-          searchQuery={searchQuery}
-          onSearchQueryChange={onSearchQueryChange}
-          searchCandidates={searchCandidates}
+          searchQuery={effectiveSearchQuery}
+          onSearchQueryChange={handleSearchQueryChange}
+          searchCandidates={effectiveSearchCandidates}
           onSelectSearchPerson={onSelectSearchPerson}
           mobileSearchOpen={mobileSearchOpen}
           onMobileSearchOpenChange={onMobileSearchOpenChange}
@@ -193,9 +320,9 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
           onBranchFilterChange={onBranchFilterChange}
           showFocalPicker={showFocalPicker}
           activeAnchor={activeAnchor}
-          anchorQuery={anchorQuery}
-          onAnchorQueryChange={onAnchorQueryChange}
-          anchorCandidates={anchorCandidates}
+          anchorQuery={effectiveAnchorQuery}
+          onAnchorQueryChange={handleAnchorQueryChange}
+          anchorCandidates={effectiveAnchorCandidates}
           onSelectAnchor={onSelectAnchor}
           onResetAnchor={onResetAnchor}
           onAnchorPopoverOpenChange={setAnchorPopoverOpen}
