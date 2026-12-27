@@ -30,7 +30,7 @@ import {
   handleTutorialRailKeyDown,
   isStepKeyInteractiveElement,
   resolveTutorialModalDerivedState,
-} from '../components/tutorials/TutorialModalParts.js';
+} from '../components/tutorials/tutorialModalState.js';
 import {
   clearContinuationWindows,
   evaluateContinuationMatch,
