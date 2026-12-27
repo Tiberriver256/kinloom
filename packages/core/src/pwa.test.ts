@@ -1,7 +1,10 @@
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import { KINLOOM_ICON_SIZES } from './brandkitSvg.js';
+import { encodeIcoFromPngs } from './ico.js';
 import {
   getPublicPwaAssetSpec,
+  getPublicPwaRasterIconSpec,
   joinPwaBasePath,
   normalizePwaBaseUrl,
   PUBLIC_PWA_STATIC_ASSET_PATHS,
@@ -99,13 +102,104 @@ describe('standalone PWA primitives and privacy-safe service worker', () => {
       cacheControl: 'public, max-age=86400',
       fallbackKind: 'theme_init',
     });
-    expect(getPublicPwaAssetSpec('/icon-192.png')?.contentType).toBe('image/png');
-    expect(getPublicPwaAssetSpec('/favicon.ico')?.contentType).toBe('image/x-icon');
+    expect(getPublicPwaAssetSpec('/icon-192.png')).toMatchObject({
+      contentType: 'image/png',
+      cacheControl: 'public, max-age=86400',
+      fallbackKind: 'icon_192',
+    });
+    expect(getPublicPwaAssetSpec('/icon-512.png')).toMatchObject({
+      contentType: 'image/png',
+      cacheControl: 'public, max-age=86400',
+      fallbackKind: 'icon_512',
+    });
+    expect(getPublicPwaAssetSpec('/icon-maskable-512.png')).toMatchObject({
+      contentType: 'image/png',
+      cacheControl: 'public, max-age=86400',
+      fallbackKind: 'icon_maskable_512',
+    });
+    expect(getPublicPwaAssetSpec('/apple-touch-icon.png')).toMatchObject({
+      contentType: 'image/png',
+      cacheControl: 'public, max-age=86400',
+      fallbackKind: 'apple_touch_icon',
+    });
+    expect(getPublicPwaAssetSpec('/favicon.ico')).toMatchObject({
+      contentType: 'image/x-icon',
+      cacheControl: 'public, max-age=86400',
+      fallbackKind: 'favicon_ico',
+    });
     expect(getPublicPwaAssetSpec('/favicon.svg')?.contentType).toBe('image/svg+xml; charset=utf-8');
+
+    expect(getPublicPwaRasterIconSpec('icon_192')).toEqual({
+      format: 'png',
+      size: KINLOOM_ICON_SIZES.pwaSmall,
+      variant: 'any',
+    });
+    expect(getPublicPwaRasterIconSpec('icon_512')).toEqual({
+      format: 'png',
+      size: KINLOOM_ICON_SIZES.pwaLarge,
+      variant: 'any',
+    });
+    expect(getPublicPwaRasterIconSpec('icon_maskable_512')).toEqual({
+      format: 'png',
+      size: KINLOOM_ICON_SIZES.maskable,
+      variant: 'maskable',
+    });
+    expect(getPublicPwaRasterIconSpec('apple_touch_icon')).toEqual({
+      format: 'png',
+      size: KINLOOM_ICON_SIZES.appleTouch,
+      variant: 'apple',
+    });
+    expect(getPublicPwaRasterIconSpec('favicon_ico')).toEqual({
+      format: 'ico',
+      sizes: KINLOOM_ICON_SIZES.ico,
+      variant: 'any',
+    });
+    expect(getPublicPwaRasterIconSpec('manifest')).toBeNull();
+    expect(getPublicPwaRasterIconSpec('none')).toBeNull();
 
     expect(getPublicPwaAssetSpec('/api/bundle')).toBeNull();
     expect(getPublicPwaAssetSpec('/data/archive.json')).toBeNull();
     expect(getPublicPwaAssetSpec('toString')).toBeNull();
+  });
+
+  it('encodes multi-size PNG frames into a valid ICO Uint8Array using DataView', () => {
+    expect(() => encodeIcoFromPngs([])).toThrow(RangeError);
+
+    const png16 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
+    const png32 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x02, 0x03]);
+    const png256 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x04]);
+
+    const ico = encodeIcoFromPngs([
+      { size: 16, png: png16 },
+      { size: 32, png: png32 },
+      { size: 256, png: png256 },
+    ]);
+
+    expect(ico).toBeInstanceOf(Uint8Array);
+    const view = new DataView(ico.buffer, ico.byteOffset, ico.byteLength);
+    expect(view.getUint16(0, true)).toBe(0);
+    expect(view.getUint16(2, true)).toBe(1);
+    expect(view.getUint16(4, true)).toBe(3);
+
+    // Entry 0 (16x16)
+    expect(view.getUint8(6)).toBe(16);
+    expect(view.getUint8(7)).toBe(16);
+    expect(view.getUint32(6 + 8, true)).toBe(png16.byteLength);
+    expect(view.getUint32(6 + 12, true)).toBe(6 + 3 * 16);
+
+    // Entry 1 (32x32)
+    expect(view.getUint8(22)).toBe(32);
+    expect(view.getUint8(23)).toBe(32);
+    expect(view.getUint32(22 + 8, true)).toBe(png32.byteLength);
+    expect(view.getUint32(22 + 12, true)).toBe(6 + 3 * 16 + png16.byteLength);
+
+    // Entry 2 (256x256 -> encoded as 0 in ICO header)
+    expect(view.getUint8(38)).toBe(0);
+    expect(view.getUint8(39)).toBe(0);
+    expect(view.getUint32(38 + 8, true)).toBe(png256.byteLength);
+
+    const firstOffset = view.getUint32(6 + 12, true);
+    expect(ico.slice(firstOffset, firstOffset + png16.byteLength)).toEqual(png16);
   });
 
   it('generates a strictly privacy-safe sw.js that never writes to Cache Storage and passes through /api, /media, /data, and /sources', async () => {

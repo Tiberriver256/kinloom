@@ -921,23 +921,6 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
         treeMain.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 240 }));
       });
     }
-
-    // Switch to Pedigree Roll / List surface and select person via search -> scrollRollToPerson
-    const listBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) =>
-        b.textContent?.includes('List') ||
-        b.textContent?.includes('Roll') ||
-        b.textContent?.includes('Outline')
-    );
-    if (listBtn && combobox) {
-      act(() => {
-        listBtn.click();
-      });
-      setFieldValue(combobox, 'Arthur');
-      act(() => {
-        combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      });
-    }
   });
 
   it('exercises PlacePage scopes/decades, PersonPage + NarrativeAudioPlugin, EvidencePage filters/lightbox, and AdminPage', async () => {

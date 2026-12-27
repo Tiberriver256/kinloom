@@ -1,3 +1,4 @@
+import { isAudioEpisodeOgRoutePath } from '@kinloom/core';
 import type React from 'react';
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,6 +10,7 @@ import styles from './ShareInviteModal.module.css';
 import {
   buildOgCardAltText,
   buildOgCardDownloadFilename,
+  hasPrerenderedStaticOgSignal,
   resolveOgCardImagePath,
 } from './share/ogCardHelpers.js';
 import { ShareAccessToggle } from './share/ShareAccessToggle.js';
@@ -157,6 +159,7 @@ const ShareInviteLinkDetails: React.FC<{
 function deriveShareInviteCapabilities(params: {
   readonly mode: 'archive' | 'page';
   readonly targetPath?: string | undefined;
+  readonly baseUrl?: string | undefined;
   readonly isLiving: boolean;
   readonly buildMode?: string | undefined;
   readonly session?:
@@ -191,7 +194,7 @@ function deriveShareInviteCapabilities(params: {
       params.mode === 'page' &&
       params.session?.authenticated &&
       params.hasMintOgPreviewKey &&
-      isOgPreviewablePath(effectiveTargetPath)
+      isOgPreviewablePath(effectiveTargetPath, params.baseUrl)
   );
   const canSendShareEmail = Boolean(
     params.emailConfigured &&
@@ -463,13 +466,22 @@ function deriveShareCardMetadata(params: {
     ogKeySettled: params.ogKeySettled,
     ogPreviewKey: params.ogPreviewKey,
   });
+  const prerenderedStaticOg = hasPrerenderedStaticOgSignal();
   const ogImagePath = resolveOgCardImagePath({
     mode: previewCardMode,
     targetPath: params.targetPath,
     baseUrl: params.baseUrl,
     dynamicOg: params.dynamicOg,
+    prerenderedStaticOg,
     isLiving: params.isLiving,
   });
+  const showEpisodePreviewCardHint = Boolean(
+    !params.isLiving &&
+      (params.canMintOgPreviewKey ||
+        (Boolean(params.dynamicOg) &&
+          ogImagePath !== null &&
+          isAudioEpisodeOgRoutePath(params.targetPath, params.baseUrl)))
+  );
   const downloadFilename = buildOgCardDownloadFilename({
     mode: previewCardMode,
     pageTitle: params.pageTitle,
@@ -495,7 +507,14 @@ function deriveShareCardMetadata(params: {
   const copyMessageFeedback = includeInvite
     ? 'Invite message copied — paste into email or text.'
     : 'Message copied — paste into email or text.';
-  return { ogImagePath, downloadFilename, altText, captionMode, copyMessageFeedback };
+  return {
+    ogImagePath,
+    showEpisodePreviewCardHint,
+    downloadFilename,
+    altText,
+    captionMode,
+    copyMessageFeedback,
+  };
 }
 
 const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
@@ -522,6 +541,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
     deriveShareInviteCapabilities({
       mode,
       targetPath: toggledTargetPath,
+      baseUrl,
       isLiving,
       buildMode: bundle?.meta.build_mode,
       session,
@@ -648,7 +668,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           <ShareTimestampToggleRow
             timestampSeconds={timestampSeconds}
             includeTimestamp={includeTimestamp}
-            showPreviewCardHint={!isLiving && canMintOgPreviewKey}
+            showPreviewCardHint={cardMeta.showEpisodePreviewCardHint}
             onToggle={setIncludeTimestamp}
           />
         )}

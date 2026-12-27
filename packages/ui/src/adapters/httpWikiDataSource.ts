@@ -17,6 +17,7 @@ import type {
   InvitePreviewResponse,
   MediaChecklistItem,
   MediaItem,
+  OgPreviewDestinationResponse,
   OgPreviewKeyResponse,
   OnboardingSessionResponse,
   OptimisticConflictError,
@@ -917,6 +918,29 @@ export class HttpWikiDataSource implements ArchiveDataSource {
         body: JSON.stringify(input),
         ...(options?.signal ? { signal: options.signal } : {}),
       }
+    );
+  }
+
+  async previewOgDestination(
+    input: { readonly path: string; readonly og: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewDestinationResponse> {
+    const params = new URLSearchParams({
+      path: input.path,
+      og: input.og,
+    });
+    return this.requestJson(
+      `/api/og/preview?${params.toString()}`,
+      (raw): OgPreviewDestinationResponse => {
+        if (typeof raw !== 'object' || raw === null || !('destination' in raw)) {
+          throw new Error('Invalid OG preview response');
+        }
+        const record = raw as { destination?: unknown };
+        return {
+          destination: parseInvitePreviewDestination(record.destination),
+        };
+      },
+      options?.signal ? { signal: options.signal } : undefined
     );
   }
 

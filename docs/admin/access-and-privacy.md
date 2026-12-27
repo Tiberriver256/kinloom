@@ -93,7 +93,7 @@ Kinloom prevents accidental owner lockout in two ways:
 <!-- kinloom-section id=living-person-privacy kind=permissions keywords=privacy,living,archive_mode,livingCutoffYears,living_media_forbidden,audit -->
 ## Operate the living-person privacy fence
 
-Kinloom enforces living-person privacy at write time, compile time, API read time, and Open Graph rendering time through `resolveEffectiveLiving` (`packages/core/src/privacy/policy.ts`).
+Kinloom enforces living-person privacy at write time, compile time, API read time, and Open Graph rendering time through `resolveEffectiveLiving` (`packages/core/src/privacy/policy.ts`). On API reads, `BundleReadService` (`packages/server/src/services/bundleReadService.ts`) enforces public redaction across `getEntity`, `listRevisions`, `getRevisionSnapshot`, and batch metadata reads—returning fail-closed `404 NOT_FOUND` responses for living-only narratives in `public` mode and for living-linked media when portrait stripping is enabled.
 
 ### How living status is classified
 
@@ -114,7 +114,7 @@ Recording a `death_edtf` value and setting `is_living: false` marks a person as 
 | Living exact birthdates | Birth year only by default; full birth date when `privateModeShowsBirthDate: true` | Cleared completely | Configurable for private family sites; always excluded from public builds and PDF/EPUB exports. |
 | Living-linked events | Location cleared, date reduced to year, summary redacted | Living-only events dropped; mixed events redacted and scrubbed | Prevents address and schedule leaks for living relatives. |
 | Living portraits and residence spans | Stripped by default; allowed on private sites when `stripLivingPortraits: false` | Always stripped | Private family archives may include one photo per living relative; public builds and PDF/EPUB exports always strip them. |
-| Narratives mentioning living people | Preserved for signed-in family members | `subject_person_id` and living `person_ids` stripped; names scrubbed | Prevents living-person name leaks in published stories. |
+| Narratives mentioning living people | Preserved for signed-in family members | Living-only narratives omitted completely across compilation, incremental patching, and living-status reconciliation; mixed narratives strip `subject_person_id` and living `person_ids` and scrub living names | Prevents living-person name and story leaks in published archives. |
 
 ### Why media uploads fail with `422 LIVING_MEDIA_FORBIDDEN`
 
@@ -181,7 +181,7 @@ See [Built-in podcast feeds and Podcasting 2.0 reference](../podcast-feeds.md) f
 
 `applySecurityHeaders` (`packages/server/src/http/securityHeaders.ts`) attaches strict headers to every response:
 
-- **Application CSP:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com https://www.openhistoricalmap.org https://*.openhistoricalmap.org; connect-src 'self' https://www.openhistoricalmap.org https://*.openhistoricalmap.org; media-src 'self' blob:; worker-src 'self' blob:; object-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com` (no `'unsafe-inline'` scripts; `object-src 'self'` supports same-origin archival PDF `<object>` embedding).
+- **Application CSP:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com https://tiles.openfreemap.org https://www.openhistoricalmap.org https://*.openhistoricalmap.org; connect-src 'self' https://tiles.openfreemap.org https://www.openhistoricalmap.org https://*.openhistoricalmap.org; media-src 'self' blob:; worker-src 'self' blob:; object-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com` (no `'unsafe-inline'` scripts; `object-src 'self'` supports same-origin archival PDF `<object>` embedding).
 - **Sandboxed media CSP:** Non-PDF `/media/*` and `/sources/*` responses set `Content-Security-Policy: default-src 'none'; sandbox` and `X-Frame-Options: DENY` so uploaded images or documents cannot run scripts or embed in frames. `application/pdf` media responses set `Content-Security-Policy: default-src 'none'; frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` so built-in browser PDF viewers render inline on the same origin.
 - **Transport and framing headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (or `SAMEORIGIN` for `application/pdf` media), `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security: max-age=31536000; includeSubDomains` on HTTPS origins.
 

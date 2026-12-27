@@ -134,6 +134,10 @@ export interface OgPreviewKeyResponse {
   readonly query_param: 'og';
 }
 
+export interface OgPreviewDestinationResponse {
+  readonly destination: InvitePreviewDestination | null;
+}
+
 export interface EntityWriteInput {
   entity_id?: string;
   data: EntityPayload;
@@ -411,4 +415,8 @@ export interface ArchiveDataSource {
     input: { readonly path: string },
     options?: { readonly signal?: AbortSignal }
   ): Promise<OgPreviewKeyResponse>;
+  previewOgDestination?(
+    input: { readonly path: string; readonly og: string },
+    options?: { readonly signal?: AbortSignal }
+  ): Promise<OgPreviewDestinationResponse>;
 }

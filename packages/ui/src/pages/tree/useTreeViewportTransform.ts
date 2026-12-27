@@ -82,7 +82,6 @@ export interface TreeViewportTransformEngine {
   readonly animateFitToViewport: () => void;
   readonly centerDiagramOnPoint: (graphX: number, graphY: number, animate?: boolean) => void;
   readonly centerDiagramOnPerson: (personId: string, animate: boolean) => boolean;
-  readonly scrollRollToPerson: (personId: string) => boolean;
   readonly handleDiagramZoomBy: (factor: number) => void;
   readonly handleDiagramResetZoom: () => void;
   readonly getViewportSnapshot: () => ViewportSnapshot;
@@ -814,38 +813,6 @@ export function useTreeViewportTransform(params: {
     ]
   );
 
-  const scrollRollToPerson = useCallback(
-    (personId: string): boolean => {
-      const root = containerRef.current;
-      if (!root) {
-        return false;
-      }
-      const buttons = root.querySelectorAll<HTMLElement>('[data-person-id]');
-      let target: HTMLElement | null = null;
-      for (const el of buttons) {
-        if (el.dataset['personId'] === personId) {
-          target = el;
-          break;
-        }
-      }
-      if (!target) {
-        return false;
-      }
-      const prefersReduced =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({
-          behavior: prefersReduced ? 'auto' : 'smooth',
-          block: 'center',
-        });
-      }
-      return true;
-    },
-    [containerRef]
-  );
-
   const handleDiagramZoomBy = useCallback(
     (factor: number): void => {
       const { width, height } = getViewportSize();
@@ -903,7 +870,6 @@ export function useTreeViewportTransform(params: {
     animateFitToViewport,
     centerDiagramOnPoint,
     centerDiagramOnPerson,
-    scrollRollToPerson,
     handleDiagramZoomBy,
     handleDiagramResetZoom,
     getViewportSnapshot,

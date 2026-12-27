@@ -110,7 +110,7 @@ const CalloutCopyLinkButtonInner: React.FC<CalloutCopyLinkButtonInnerProps> = ({
         isAuthenticated &&
         !isLiving &&
         mintOgPreviewKey &&
-        isOgPreviewablePath(deepLinkPath)
+        isOgPreviewablePath(deepLinkPath, archiveData?.baseUrl)
       ) {
         try {
           const res = await mintOgPreviewKey({ path: deepLinkPath });

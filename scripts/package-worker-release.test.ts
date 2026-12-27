@@ -76,6 +76,46 @@ describe('Worker Release SPA Chunking & Bundle Guards', () => {
       const dynamicOgBundle = readFileSync(result.dynamicOgWorkerBundlePath, 'utf8');
       assertSelfContainedWorkerBundle(dynamicOgBundle, { allowedRelativeImports: ['./resvg.wasm'] });
       expect(dynamicOgBundle).toContain('kinloom-book-backend-github-actions');
+
+      const spaAssets = JSON.parse(readFileSync(result.spaAssetsPath, 'utf8')) as {
+        files: Array<{
+          path: string;
+          hash: string;
+          size: number;
+          content_type: string;
+          content_base64: string;
+        }>;
+      };
+
+      const expectedRasterIcons: Array<{ path: string; contentType: string; isIco?: boolean }> = [
+        { path: '/icon-192.png', contentType: 'image/png' },
+        { path: '/icon-512.png', contentType: 'image/png' },
+        { path: '/icon-maskable-512.png', contentType: 'image/png' },
+        { path: '/apple-touch-icon.png', contentType: 'image/png' },
+        { path: '/favicon.ico', contentType: 'image/x-icon', isIco: true },
+      ];
+
+      for (const expected of expectedRasterIcons) {
+        const entry = spaAssets.files.find((file) => file.path === expected.path);
+        expect(entry, `Expected ${expected.path} in spa assets bundle`).toBeDefined();
+        expect(entry?.hash).toMatch(/^[0-9a-f]{32}$/);
+        expect(entry?.content_type).toBe(expected.contentType);
+        expect(entry?.size).toBeGreaterThan(0);
+
+        const decoded = Buffer.from(entry?.content_base64 ?? '', 'base64');
+        expect(decoded.byteLength).toBe(entry?.size);
+        expect(computeCloudflareSpaAssetHash(decoded, expected.path)).toBe(entry?.hash);
+
+        if (expected.isIco) {
+          expect(decoded.readUInt16LE(0)).toBe(0);
+          expect(decoded.readUInt16LE(2)).toBe(1);
+          expect(decoded.readUInt16LE(4)).toBe(3);
+        } else {
+          expect(Array.from(decoded.subarray(0, 8))).toEqual([
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+          ]);
+        }
+      }
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

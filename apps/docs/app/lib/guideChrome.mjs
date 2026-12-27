@@ -102,6 +102,24 @@ export const BANNED_LEGACY_CAPABILITY_RULES = Object.freeze([
     reason:
       'Use the canonical term "hosting helper" instead of "site host" when referring to the person who hosts or installs optional features.',
   }),
+  Object.freeze({
+    id: 'audio-share-raw-link-only',
+    pattern: /\bcopies\s+a\s+link\s+to\s+that\s+exact\s+timestamp\b/i,
+    reason:
+      'Audio Share opens ShareInviteModal (with Family Guest Pass, Start at current time, preview card, and PNG export) except on public mobile browsers.',
+  }),
+  Object.freeze({
+    id: 'tree-share-copies-link',
+    pattern: /\bselect\s+share\s+to\s+copy\s+a\s+link\s+to\s+the\s+current\s+view\b/i,
+    reason:
+      'Family Tree and Fan Share buttons open ShareInviteModal with Ancestor Fan Chart previews and living-relative redaction rather than copying a raw link.',
+  }),
+  Object.freeze({
+    id: 'podcast-page-subscribe-label',
+    pattern: /\bselect\s+subscribe\s+to\s+podcast\s+on\s+\/podcast\b/i,
+    reason:
+      'The visible button label on /podcast is "Subscribe" (while "Subscribe to Podcast" appears in Account menu, Archive menu, and the audio player).',
+  }),
 ]);
 
 /**

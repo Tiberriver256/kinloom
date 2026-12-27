@@ -119,6 +119,7 @@ export {
   type InvitePreviewResponse,
   type InvitePreviewStatus,
   isArchiveApiError,
+  type OgPreviewDestinationResponse,
   type OgPreviewKeyResponse,
   type PersonalShareInviteResponse,
   type PodcastTokenResponse,

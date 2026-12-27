@@ -8,7 +8,11 @@ import {
   normalizeBookRenderSpec,
   resolveMemberTrimPresetForFormat,
 } from './artifactCache.js';
-import { MemberCompileBookRequestSchema, type MemberCompileProgressEvent } from './httpRouteSchemas.js';
+import {
+  MemberCompileBookRequestSchema,
+  type MemberCompileProgressEvent,
+  parseJsonRouteRequest,
+} from './httpRouteSchemas.js';
 import { runMemberEpubCompile } from './memberCompileEpub.js';
 import { runMemberPdfCompile } from './memberCompilePdf.js';
 import { loadEffectiveConfigAndSecrets } from './pluginSettings.js';
@@ -21,24 +25,12 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
     pathPrefix: BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
     minRole: 'viewer',
     async handle(ctx): Promise<Response> {
-      if (ctx.url.pathname.replace(/\/+$/, '') !== BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE) {
-        throw new KinloomHttpError(404, 'NOT_FOUND', `Route POST ${ctx.url.pathname} was not found.`);
-      }
-      let rawBody: unknown = {};
-      try {
-        const text = await ctx.request.text();
-        rawBody = text.trim() ? JSON.parse(text) : {};
-      } catch {
-        throw new KinloomHttpError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
-      }
-      const parsed = MemberCompileBookRequestSchema.safeParse(rawBody);
-      if (!parsed.success) {
-        throw new KinloomHttpError(
-          422,
-          'VALIDATION_ERROR',
-          parsed.error.issues[0]?.message ?? 'Invalid member book compile request.'
-        );
-      }
+      const requestData = await parseJsonRouteRequest(ctx, {
+        expectedPath: BOOK_PUBLISHING_MEMBER_COMPILE_ROUTE,
+        schema: MemberCompileBookRequestSchema,
+        invalidMessage: 'Invalid member book compile request.',
+        allowEmptyBody: true,
+      });
 
       const wantsStream = (ctx.request.headers.get('accept') ?? '')
         .toLowerCase()
@@ -49,7 +41,7 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
       ): Promise<Record<string, unknown>> => {
         const serverPorts = ctx.ports as KinloomServerPorts;
         const { config, secrets } = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
-        const requestedFormat = parsed.data.format;
+        const requestedFormat = requestData.format;
         emitProgress?.({
           type: 'progress',
           stage: 'checking_cache',
@@ -62,7 +54,7 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
 
         const resolvedTrimPreset = resolveMemberTrimPresetForFormat(
           requestedFormat,
-          parsed.data.trimPreset,
+          requestData.trimPreset,
           config.defaultTrimPreset
         );
         const effectiveFormat: BookDownloadFormat =
@@ -70,8 +62,8 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
 
         const normalizedSpec = normalizeBookRenderSpec(
           {
-            title: parsed.data.title,
-            branchId: parsed.data.branchId,
+            title: requestData.title,
+            branchId: requestData.branchId,
             trimPreset: resolvedTrimPreset,
             edition: 'public',
             includeLiving: false,
@@ -90,7 +82,7 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
             nowIso,
             nowMs,
             normalizedSpec,
-            requestedVolumeNumber: parsed.data.volumeNumber,
+            requestedVolumeNumber: requestData.volumeNumber,
             emitProgress,
           });
         }
@@ -106,7 +98,7 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
           nowMs,
           normalizedSpec,
           effectiveFormat,
-          requestedVolumeNumber: parsed.data.volumeNumber,
+          requestedVolumeNumber: requestData.volumeNumber,
           emitProgress,
         });
       };

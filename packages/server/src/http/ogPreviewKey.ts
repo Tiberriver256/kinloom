@@ -5,8 +5,6 @@ import {
   type EntityReadStore,
   isOgPersonRedacted,
   type KinloomSiteConfig,
-  LIGHTBOX_CALLOUT_QUERY_PARAM,
-  LIGHTBOX_ITEM_QUERY_PARAM,
   type OgAudioEpisodeMetadataInput,
   type OgBookMetadataInput,
   type OgKinshipMetadataInput,
@@ -16,7 +14,7 @@ import {
   type OgStoryMetadataInput,
   type Place,
   parseEntityPayload,
-  parseReadingDocumentPathSegment,
+  parseOgRouteTarget,
   type RawPerson,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
@@ -30,13 +28,10 @@ import {
   sanitizeOgAudioTimestamp,
   sanitizeOgBookFormat,
   sanitizeOgBookVolume,
-  sanitizeOgBranchValue,
-  sanitizeOgEraValue,
   sanitizeOgEvidenceTab,
   sanitizeOgQueryValue,
   sanitizeOgReadingPage,
   sanitizeOgReadingSourceId,
-  sanitizeOgTreeSurface,
   sanitizeOgYearValue,
 } from './ogContentResolvers.js';
 import { resolveKinshipOgSummary } from './ogKinshipResolver.js';
@@ -296,56 +291,6 @@ export function isPersonLivingForOg(
   );
 }
 
-const MAX_OG_PATH_SEGMENT_LENGTH = 128;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in OG route paths and decoded segments
-const OG_PATH_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
-
-function safeDecodePathSegment(raw: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-  const trimmed = decoded.trim();
-  if (
-    !trimmed ||
-    trimmed.length > MAX_OG_PATH_SEGMENT_LENGTH ||
-    trimmed === '.' ||
-    trimmed === '..' ||
-    trimmed.includes('/') ||
-    trimmed.includes('\\') ||
-    trimmed.includes('?') ||
-    trimmed.includes('#') ||
-    OG_PATH_CONTROL_CHAR_RE.test(trimmed)
-  ) {
-    return null;
-  }
-  return trimmed;
-}
-
-function normalizeSafeOgPathname(rawPathname: string): string | null {
-  if (
-    !rawPathname.startsWith('/') ||
-    rawPathname.includes('//') ||
-    rawPathname.includes('\\') ||
-    OG_PATH_CONTROL_CHAR_RE.test(rawPathname)
-  ) {
-    return null;
-  }
-  let clean = rawPathname;
-  if (clean.length > 1 && clean.endsWith('/')) {
-    clean = clean.slice(0, -1);
-  }
-  const rawSegments = clean.slice(1).split('/');
-  for (const segment of rawSegments) {
-    if (segment === '.' || segment === '..') {
-      return null;
-    }
-  }
-  return clean;
-}
-
 export async function lookupActivePersonForOg(
   entityStore: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
   idOrSlug: string
@@ -450,16 +395,18 @@ export async function resolveOgPreviewTargetForPath(params: {
   readonly skipExpensiveEnrichment?: boolean | undefined;
 }): Promise<ResolvedOgPreviewTarget> {
   const { entityStore, siteConfig, clock, searchParams } = params;
-  const clean = normalizeSafeOgPathname(params.pathname);
-  if (!clean) {
+  const parsed = parseOgRouteTarget(params.pathname, searchParams ?? new URLSearchParams(), {
+    siteConfig,
+    strict: true,
+    allowLegacyStoryPrefix: false,
+  });
+  if (!parsed || parsed.descriptor.kind === 'site') {
     return { status: 'ineligible' };
   }
+  const { descriptor } = parsed;
 
-  if (clean === '/tree') {
-    const surface = sanitizeOgTreeSurface(searchParams?.get('surface'), searchParams?.get('view'));
-    const anchorParam = sanitizeOgQueryValue(searchParams?.get('anchor'));
-    const focusParam = sanitizeOgQueryValue(searchParams?.get('focus'));
-    const branch = sanitizeOgBranchValue(searchParams?.get('branch'), siteConfig);
+  if (descriptor.kind === 'tree') {
+    const { surface, anchor: anchorParam, focus: focusParam, branch } = descriptor;
     const [lookedUpFocus, lookedUpAnchor] = await Promise.all([
       focusParam ? lookupActivePersonForOg(entityStore, focusParam) : Promise.resolve(null),
       anchorParam ? lookupActivePersonForOg(entityStore, anchorParam) : Promise.resolve(null),
@@ -486,11 +433,8 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (clean === '/map') {
-    const personParam = sanitizeOgQueryValue(searchParams?.get('person'));
-    const placeParam = sanitizeOgQueryValue(searchParams?.get('place'));
-    const era = sanitizeOgEraValue(searchParams?.get('era'), siteConfig);
-    const year = sanitizeOgYearValue(searchParams?.get('year'));
+  if (descriptor.kind === 'map') {
+    const { person: personParam, place: placeParam, era, year } = descriptor;
     const [mapPerson, mapPlace] = await Promise.all([
       personParam ? lookupActivePersonForOg(entityStore, personParam) : Promise.resolve(null),
       placeParam ? lookupActivePlaceForOg(entityStore, placeParam) : Promise.resolve(null),
@@ -512,9 +456,8 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (clean === '/kinship') {
-    const fromParam = sanitizeOgQueryValue(searchParams?.get('from'));
-    const toParam = sanitizeOgQueryValue(searchParams?.get('to'));
+  if (descriptor.kind === 'kinship') {
+    const { from: fromParam, to: toParam } = descriptor;
     const [fromPerson, toPerson] = await Promise.all([
       fromParam ? lookupActivePersonForOg(entityStore, fromParam) : Promise.resolve(null),
       toParam ? lookupActivePersonForOg(entityStore, toParam) : Promise.resolve(null),
@@ -549,9 +492,8 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (clean === '/time') {
-    const year = sanitizeOgYearValue(searchParams?.get('year'));
-    const era = sanitizeOgEraValue(searchParams?.get('era'), siteConfig);
+  if (descriptor.kind === 'time') {
+    const { year, era } = descriptor;
     return {
       status: 'eligible',
       target: {
@@ -562,12 +504,22 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (clean === '/evidence') {
-    const itemParam = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
-    if (itemParam) {
+  if (descriptor.kind === 'evidence') {
+    if (parsed.matchedPrefix === 'evidence' && descriptor.read) {
+      return resolveEvidenceReadingPreviewTarget({
+        rawSourceId: descriptor.read,
+        searchParams,
+        entityStore,
+        siteConfig,
+        clock,
+        assetHandler: params.assetHandler,
+        origin: params.origin,
+      });
+    }
+    if (descriptor.item) {
       const resolvedMedia = await resolveSafeMediaForOg({
-        itemId: itemParam,
-        calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+        itemId: descriptor.item,
+        calloutParam: descriptor.callout,
         entityStore,
         siteConfig,
         clock,
@@ -604,25 +556,24 @@ export async function resolveOgPreviewTargetForPath(params: {
       });
     }
 
-    const tab = sanitizeOgEvidenceTab(searchParams?.get('tab'));
     return {
       status: 'eligible',
       target: {
         kind: 'evidence',
-        ...(tab ? { tab } : {}),
+        ...(descriptor.tab ? { tab: descriptor.tab } : {}),
       },
     };
   }
 
-  if (clean === '/stories') {
+  if (descriptor.kind === 'stories') {
     return { status: 'eligible', target: { kind: 'stories' } };
   }
-  if (clean === '/recipes') {
+  if (descriptor.kind === 'recipes') {
     return { status: 'eligible', target: { kind: 'recipes' } };
   }
-  if (clean === '/books') {
-    const format = sanitizeOgBookFormat(searchParams?.get('format'));
-    let volume = sanitizeOgBookVolume(searchParams?.get('volume'));
+  if (descriptor.kind === 'books') {
+    const format = descriptor.format;
+    let volume = descriptor.volume;
     let book: OgBookMetadataInput | undefined;
     let pluginBook: ResolvedPluginOgContent | undefined;
 
@@ -660,13 +611,12 @@ export async function resolveOgPreviewTargetForPath(params: {
       ...(pluginBook ? { pluginBook } : {}),
     };
   }
-  if (clean === '/podcast') {
-    const audioParam = sanitizeOgQueryValue(searchParams?.get('audio'));
-    if (audioParam) {
+  if (descriptor.kind === 'podcast') {
+    if (descriptor.audio) {
       const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
       const resolvedAudio = await resolveSafeAudioEpisodeForOg({
-        audioParam,
-        tParam: searchParams?.get('t'),
+        audioParam: descriptor.audio,
+        tParam: descriptor.t !== undefined ? String(descriptor.t) : searchParams?.get('t'),
         entityStore,
         siteConfig,
         referenceYear: refYear,
@@ -690,34 +640,14 @@ export async function resolveOgPreviewTargetForPath(params: {
     }
     return { status: 'eligible', target: { kind: 'podcast' } };
   }
-  if (clean === '/places') {
+  if (descriptor.kind === 'places') {
     return { status: 'eligible', target: { kind: 'places' } };
   }
 
-  const segments = clean.slice(1).split('/');
-  if (segments.length === 2 && segments[0] === 'evidence' && segments[1]) {
-    const sourceId = parseReadingDocumentPathSegment(clean);
-    if (!sourceId) {
-      return { status: 'ineligible' };
-    }
-    return resolveEvidenceReadingPreviewTarget({
-      rawSourceId: sourceId,
-      searchParams,
-      entityStore,
-      siteConfig,
-      clock,
-      assetHandler: params.assetHandler,
-      origin: params.origin,
-    });
-  }
-  if (segments.length === 2 && segments[0] === 'media' && segments[1]) {
-    const mediaId = safeDecodePathSegment(segments[1]);
-    if (!mediaId) {
-      return { status: 'ineligible' };
-    }
+  if (descriptor.kind === 'media' && descriptor.id) {
     const resolvedMedia = await resolveSafeMediaForOg({
-      itemId: mediaId,
-      calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+      itemId: descriptor.id,
+      calloutParam: descriptor.callout,
       entityStore,
       siteConfig,
       clock,
@@ -743,23 +673,18 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (segments.length === 2 && segments[0] === 'person' && segments[1]) {
-    const idOrSlug = safeDecodePathSegment(segments[1]);
-    if (!idOrSlug) {
-      return { status: 'ineligible' };
-    }
-    const person = await lookupActivePersonForOg(entityStore, idOrSlug);
+  if (descriptor.kind === 'person' && descriptor.id) {
+    const person = await lookupActivePersonForOg(entityStore, descriptor.id);
     if (!person) {
       return { status: 'ineligible' };
     }
     if (isPersonLivingForOg(person, siteConfig, clock)) {
       return { status: 'living' };
     }
-    const itemParam = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
-    if (itemParam) {
+    if (descriptor.item) {
       const resolvedMedia = await resolveSafeMediaForOg({
-        itemId: itemParam,
-        calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+        itemId: descriptor.item,
+        calloutParam: descriptor.callout,
         entityStore,
         siteConfig,
         clock,
@@ -784,12 +709,11 @@ export async function resolveOgPreviewTargetForPath(params: {
         };
       }
     }
-    const audioParam = sanitizeOgQueryValue(searchParams?.get('audio'));
-    if (audioParam) {
+    if (descriptor.audio) {
       const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
       const resolvedAudio = await resolveSafeAudioEpisodeForOg({
-        audioParam,
-        tParam: searchParams?.get('t'),
+        audioParam: descriptor.audio,
+        tParam: descriptor.t !== undefined ? String(descriptor.t) : searchParams?.get('t'),
         entityStore,
         siteConfig,
         referenceYear: refYear,
@@ -819,12 +743,8 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (segments.length === 2 && segments[0] === 'place' && segments[1]) {
-    const idOrSlug = safeDecodePathSegment(segments[1]);
-    if (!idOrSlug) {
-      return { status: 'ineligible' };
-    }
-    const place = await lookupActivePlaceForOg(entityStore, idOrSlug);
+  if (descriptor.kind === 'place' && descriptor.id) {
+    const place = await lookupActivePlaceForOg(entityStore, descriptor.id);
     if (!place) {
       return { status: 'ineligible' };
     }
@@ -835,14 +755,10 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (segments.length === 2 && segments[0] === 'stories' && segments[1]) {
-    const slug = safeDecodePathSegment(segments[1]);
-    if (!slug) {
-      return { status: 'ineligible' };
-    }
+  if (descriptor.kind === 'story' && descriptor.slug) {
     const refYear = siteConfig.privacy.referenceYear ?? clock?.currentYear();
     const resolvedStory = await resolveSafeStoryForOg({
-      slug,
+      slug: descriptor.slug,
       assetHandler: params.assetHandler,
       origin: params.origin ?? 'https://kinloom.local',
       entityStore,
@@ -855,11 +771,10 @@ export async function resolveOgPreviewTargetForPath(params: {
     if (resolvedStory.status !== 'ok') {
       return { status: 'ineligible' };
     }
-    const audioParam = sanitizeOgQueryValue(searchParams?.get('audio'));
-    if (audioParam) {
+    if (descriptor.audio) {
       const resolvedAudio = await resolveSafeAudioEpisodeForOg({
-        audioParam,
-        tParam: searchParams?.get('t'),
+        audioParam: descriptor.audio,
+        tParam: descriptor.t !== undefined ? String(descriptor.t) : searchParams?.get('t'),
         entityStore,
         siteConfig,
         referenceYear: refYear,
@@ -889,11 +804,8 @@ export async function resolveOgPreviewTargetForPath(params: {
     };
   }
 
-  if (segments.length === 2 && segments[0] === 'recipes' && segments[1]) {
-    const slug = safeDecodePathSegment(segments[1]);
-    if (!slug) {
-      return { status: 'ineligible' };
-    }
+  if (descriptor.kind === 'recipe' && descriptor.slug) {
+    const slug = descriptor.slug;
     const resolvedRecipe = await resolvePluginOgContentForRoute({
       kind: 'recipe',
       slug,
@@ -917,11 +829,10 @@ export async function resolveOgPreviewTargetForPath(params: {
     if (attributedPerson && isPersonLivingForOg(attributedPerson, siteConfig, clock)) {
       return { status: 'living' };
     }
-    const itemParam = sanitizeOgQueryValue(searchParams?.get(LIGHTBOX_ITEM_QUERY_PARAM));
-    if (itemParam) {
+    if (descriptor.item) {
       const resolvedMedia = await resolveSafeMediaForOg({
-        itemId: itemParam,
-        calloutParam: searchParams?.get(LIGHTBOX_CALLOUT_QUERY_PARAM),
+        itemId: descriptor.item,
+        calloutParam: descriptor.callout,
         entityStore,
         siteConfig,
         clock,
