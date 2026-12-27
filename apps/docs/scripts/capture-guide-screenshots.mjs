@@ -13,7 +13,11 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseKinloomConfigYaml } from '@kinloom/core';
 import { chromium } from '@playwright/test';
-import { handlePhase4MockApi, PHASE4_SCREENSHOT_SPECS } from './phase4-capture-specs.mjs';
+import {
+  handlePhase4MockApi,
+  PHASE4_SCREENSHOT_SPECS,
+  WORKSPACE_MOCK_VERSIONS,
+} from './phase4-capture-specs.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DOCS_DIR = path.resolve(THIS_DIR, '..');
@@ -579,18 +583,11 @@ export const SCREENSHOT_MANIFEST = [
     prepare: async (page) => {
       await page.waitForSelector('text=Send sign-in link', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('text=Sign in with Google', { state: 'visible', timeout: 10_000 });
-      await page.evaluate(() => {
-        const card = document.querySelector('main, [class*="gate-card"], [class*="auth-card"]');
-        if (card) {
-          const rect = card.getBoundingClientRect();
-          const overflow = rect.bottom - window.innerHeight + 20;
-          if (overflow > 0) {
-            window.scrollTo(0, overflow);
-          }
-        } else {
-          window.scrollTo(0, 80);
-        }
+      await page.waitForSelector('[class*="private-archive-gate-preview"]', {
+        state: 'visible',
+        timeout: 10_000,
       });
+      await waitForImagesLoaded(page);
       await page.waitForTimeout(250);
     },
   },
@@ -1526,7 +1523,24 @@ export const SCREENSHOT_MANIFEST = [
         state: 'visible',
         timeout: 10_000,
       });
-      await page.waitForTimeout(250);
+      const shareCardImg = page.locator('[data-testid="share-card-image"]');
+      await shareCardImg.waitFor({ state: 'visible', timeout: 10_000 });
+      await shareCardImg.evaluate(async (img) => {
+        if (typeof img.decode === 'function') {
+          try {
+            await img.decode();
+          } catch {
+            // Fall through to naturalWidth check below.
+          }
+        }
+        if (!img.complete || img.naturalWidth === 0) {
+          await new Promise((resolve) => {
+            img.addEventListener('load', resolve, { once: true });
+            img.addEventListener('error', resolve, { once: true });
+            setTimeout(resolve, 4000);
+          });
+        }
+      });
     },
   },
   {
@@ -2065,6 +2079,12 @@ async function startDemoCaptureServer(mode) {
           status: 'active',
           label: 'Spring Reunion Guest Pass',
           expires_at: '2026-06-20T12:00:00Z',
+          destination: {
+            kind: 'person',
+            title: 'Abraham Lincoln',
+            description: '1809–1865 · Born in Hodgenville, Kentucky',
+            imageUrl: '/og/person/abraham-lincoln-1809.png',
+          },
         });
         return;
       }
@@ -2130,8 +2150,8 @@ async function startDemoCaptureServer(mode) {
       }
       if (pathname === '/api/admin/updates') {
         sendJson(res, 200, {
-          current_version: '0.168.0',
-          latest_version: '0.168.0',
+          current_version: WORKSPACE_MOCK_VERSIONS.currentVersion,
+          latest_version: WORKSPACE_MOCK_VERSIONS.currentVersion,
           update_available: false,
           last_checked_at: '2026-03-14T18:00:00Z',
           policy: { auto_update: false, auto_backup: true, channel: 'stable' },
@@ -2257,7 +2277,7 @@ async function startDemoCaptureServer(mode) {
             completed_chapter_ids: [],
             tutorial_modal_dismissed_at: '2026-03-01T00:00:00Z',
             checklist_dismissed_at: '2026-03-01T00:00:00Z',
-            last_seen_version: '0.168.0',
+            last_seen_version: WORKSPACE_MOCK_VERSIONS.currentVersion,
             updated_at: '2026-03-01T00:00:00Z',
           },
           is_first_login: false,
@@ -2317,10 +2337,74 @@ async function startDemoCaptureServer(mode) {
   };
 }
 
-function ensureDemoBuilt() {
-  if (fs.existsSync(path.join(DEMO_DIST_DIR, 'index.html'))) {
+const UI_SRC_DIR = path.join(REPO_ROOT, 'packages', 'ui', 'src');
+const UI_DIST_ENTRY = path.join(REPO_ROOT, 'packages', 'ui', 'dist', 'index.js');
+
+export function getNewestMtimeMs(dirPath, { excludeDirs = new Set() } = {}) {
+  if (!fs.existsSync(dirPath)) {
+    return 0;
+  }
+  let newest = 0;
+  const stack = [dirPath];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    const entries = fs.readdirSync(current, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!excludeDirs.has(entry.name)) {
+          stack.push(path.join(current, entry.name));
+        }
+      } else if (entry.isFile()) {
+        const stat = fs.statSync(path.join(current, entry.name));
+        if (stat.mtimeMs > newest) {
+          newest = stat.mtimeMs;
+        }
+      }
+    }
+  }
+  return newest;
+}
+
+export function isDemoBuildStale({
+  demoDistIndexPath = path.join(DEMO_DIST_DIR, 'index.html'),
+  uiSrcDir = UI_SRC_DIR,
+  demoDir = DEMO_DIR,
+} = {}) {
+  if (!fs.existsSync(demoDistIndexPath)) {
+    return true;
+  }
+  const distMtimeMs = fs.statSync(demoDistIndexPath).mtimeMs;
+  const newestUiMtimeMs = getNewestMtimeMs(uiSrcDir);
+  if (newestUiMtimeMs > distMtimeMs) {
+    return true;
+  }
+  const newestDemoMtimeMs = getNewestMtimeMs(demoDir, {
+    excludeDirs: new Set(['dist', 'node_modules']),
+  });
+  return newestDemoMtimeMs > distMtimeMs;
+}
+
+export function ensureDemoBuilt({ skipBuild = false } = {}) {
+  const demoDistIndexPath = path.join(DEMO_DIST_DIR, 'index.html');
+  if (skipBuild && fs.existsSync(demoDistIndexPath)) {
     return;
   }
+  if (!isDemoBuildStale({ demoDistIndexPath })) {
+    return;
+  }
+
+  const uiDistMtimeMs = fs.existsSync(UI_DIST_ENTRY) ? fs.statSync(UI_DIST_ENTRY).mtimeMs : 0;
+  if (getNewestMtimeMs(UI_SRC_DIR) > uiDistMtimeMs) {
+    console.log('Rebuilding @kinloom/ui because packages/ui/src/ is newer than packages/ui/dist/...');
+    const uiRes = spawnSync('npm', ['run', 'build', '--workspace=@kinloom/ui'], {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+    });
+    if (uiRes.status !== 0) {
+      throw new Error(`@kinloom/ui build failed with status ${uiRes.status}`);
+    }
+  }
+
   console.log('Building @kinloom/demo before capturing screenshots...');
   const res = spawnSync('npm', ['run', 'build', '--workspace=@kinloom/demo'], {
     cwd: REPO_ROOT,
@@ -2331,16 +2415,20 @@ function ensureDemoBuilt() {
   }
 }
 
-async function captureAll({ onlyIds = null } = {}) {
-  ensureDemoBuilt();
+async function captureAll({ onlyIds = null, skipBuild = false } = {}) {
+  ensureDemoBuilt({ skipBuild });
   fs.mkdirSync(IMAGES_OUT_DIR, { recursive: true });
 
   const entries = onlyIds ? SCREENSHOT_MANIFEST.filter((item) => onlyIds.has(item.id)) : SCREENSHOT_MANIFEST;
 
-  const browser = await chromium.launch({
+  const launchOptions = {
     headless: true,
     args: ['--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage'],
-  });
+  };
+  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+    launchOptions.executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  }
+  const browser = await chromium.launch(launchOptions);
 
   try {
     for (const entry of entries) {
@@ -2419,7 +2507,8 @@ if (isMain) {
   const args = process.argv.slice(2);
   const onlyArg = args.find((a) => a.startsWith('--only='));
   const onlyIds = onlyArg ? new Set(onlyArg.slice('--only='.length).split(',').filter(Boolean)) : null;
-  captureAll({ onlyIds }).catch((err) => {
+  const skipBuild = args.includes('--skip-build');
+  captureAll({ onlyIds, skipBuild }).catch((err) => {
     console.error(err instanceof Error ? err.stack || err.message : String(err));
     process.exit(1);
   });
