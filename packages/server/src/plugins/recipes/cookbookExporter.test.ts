@@ -1211,7 +1211,7 @@ describe('cookbookExporter', () => {
     let inFlight = 0;
     let peakInFlight = 0;
     const pendingReleases: Array<() => void> = [];
-    vi.spyOn(ports.mediaStore, 'get').mockImplementation(async (key: string) => {
+    const mediaGetSpy = vi.spyOn(ports.mediaStore, 'get').mockImplementation(async (key: string) => {
       inFlight += 1;
       if (inFlight > peakInFlight) {
         peakInFlight = inFlight;
@@ -1275,12 +1275,252 @@ describe('cookbookExporter', () => {
     expect(peakInFlight).toBeLessThanOrEqual(6);
     expect(capturedAssets).not.toBeNull();
 
+    const assetsMap = capturedAssets ?? new Map<string, Uint8Array>();
     let totalEmbeddedBytes = 0;
-    for (const assetBytes of (capturedAssets ?? new Map<string, Uint8Array>()).values()) {
+    for (const assetBytes of assetsMap.values()) {
       totalEmbeddedBytes += assetBytes.byteLength;
     }
-    expect((capturedAssets ?? new Map()).size).toBe(maxFittingPhotos);
+    expect(assetsMap.size).toBe(maxFittingPhotos);
     expect(totalEmbeddedBytes).toBe(maxFittingPhotos * photoSize);
     expect(totalEmbeddedBytes).toBeLessThanOrEqual(MAX_COOKBOOK_TOTAL_PHOTO_BYTES);
+
+    // Deterministic collected-order selection: recipes 01..10 win photo slots and 11..12 are skipped
+    // even though R2 responses resolved in reverse order, with zero wasted R2 fetches for 11..12.
+    expect(mediaGetSpy).toHaveBeenCalledTimes(maxFittingPhotos);
+    for (let i = 1; i <= maxFittingPhotos; i += 1) {
+      const padded = String(i).padStart(2, '0');
+      expect(assetsMap.has(`pho_rec_cap_${padded}.jpg`)).toBe(true);
+    }
+    for (let i = maxFittingPhotos + 1; i <= recipeCount; i += 1) {
+      const padded = String(i).padStart(2, '0');
+      expect(assetsMap.has(`pho_rec_cap_${padded}.jpg`)).toBe(false);
+    }
+  });
+
+  it('refills remaining photo budget deterministically in collected order when an earlier R2 photo is missing', async () => {
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    const photoSize = 1_500_000;
+    const payloadBytes = new Uint8Array(photoSize);
+    payloadBytes[0] = 0xff;
+    payloadBytes[1] = 0xd8;
+    payloadBytes[photoSize - 2] = 0xff;
+    payloadBytes[photoSize - 1] = 0xd9;
+    const payloadSha = await sha256Hex(payloadBytes);
+
+    const recipeCount = 12;
+    for (let i = 1; i <= recipeCount; i += 1) {
+      const padded = String(i).padStart(2, '0');
+      const recId = `rec_refill_${padded}`;
+      await repo.createRecipe({
+        id: recId,
+        data: {
+          title: `Refill Bread ${padded}`,
+          summary: '',
+          story_md: '',
+          prep_minutes: 5,
+          cook_minutes: 15,
+          servings: '2',
+          course: 'bread',
+          source_era: '1950s',
+          provenance_note: '',
+          attributed_person_id: null,
+          tags: [],
+          ingredients: [
+            { id: `ing_refill_${padded}`, quantity: '1', unit: 'cup', item: 'oats', note: '', group: '' },
+          ],
+          steps: [{ id: `stp_refill_${padded}`, instruction: 'Bake.', note: '' }],
+        },
+        actor: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+      const key = `plugins/recipes/photos/${recId}.jpg`;
+      // Omit recipe 03 from R2 so its budget slot deterministically refills to recipe 11.
+      if (i !== 3) {
+        await ports.mediaStore.put({
+          key,
+          body: payloadBytes.buffer,
+          contentType: 'image/jpeg',
+          sha256: payloadSha,
+        });
+      }
+      await repo.addPhoto({
+        id: `pho_${recId}`,
+        recipe_id: recId,
+        r2_key: key,
+        mime_type: 'image/jpeg',
+        size_bytes: photoSize,
+        sha256: payloadSha,
+        width: 800,
+        height: 600,
+        orientation: 1,
+        caption: `Refill photo ${padded}`,
+        card_side: 'front',
+        uploaded_by: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+    }
+
+    let capturedAssets: ReadonlyMap<string, Uint8Array> | null = null;
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [
+          createRecipesServerPlugin({
+            enabled: true,
+            repository: repo,
+            compileTypstPdf: async (_source, assets) => {
+              capturedAssets = assets;
+              return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+            },
+          }),
+        ],
+      },
+    });
+
+    const pdfRes = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=pdf&include_photos=true&include_stories=false'
+      )
+    );
+    expect(pdfRes.status).toBe(200);
+    const assetsMap = capturedAssets ?? new Map<string, Uint8Array>();
+    expect(assetsMap.size).toBe(10);
+    expect(assetsMap.has('pho_rec_refill_03.jpg')).toBe(false);
+    expect(assetsMap.has('pho_rec_refill_11.jpg')).toBe(true);
+    expect(assetsMap.has('pho_rec_refill_12.jpg')).toBe(false);
+  });
+
+  it('stops claiming remaining R2 photo fetches when a concurrent worker rejects', async () => {
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0xff, 0xd9]);
+    const photoSha = await sha256Hex(jpgBytes);
+    const recipeCount = 12;
+    for (let i = 1; i <= recipeCount; i += 1) {
+      const padded = String(i).padStart(2, '0');
+      const recId = `rec_err_${padded}`;
+      await repo.createRecipe({
+        id: recId,
+        data: {
+          title: `Error Loaf ${padded}`,
+          summary: '',
+          story_md: '',
+          prep_minutes: 5,
+          cook_minutes: 15,
+          servings: '2',
+          course: 'bread',
+          source_era: '1950s',
+          provenance_note: '',
+          attributed_person_id: null,
+          tags: [],
+          ingredients: [
+            { id: `ing_err_${padded}`, quantity: '1', unit: 'cup', item: 'flour', note: '', group: '' },
+          ],
+          steps: [{ id: `stp_err_${padded}`, instruction: 'Bake.', note: '' }],
+        },
+        actor: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+      const key = `plugins/recipes/photos/${recId}.jpg`;
+      await ports.mediaStore.put({
+        key,
+        body: jpgBytes.buffer,
+        contentType: 'image/jpeg',
+        sha256: photoSha,
+      });
+      await repo.addPhoto({
+        id: `pho_${recId}`,
+        recipe_id: recId,
+        r2_key: key,
+        mime_type: 'image/jpeg',
+        size_bytes: jpgBytes.byteLength,
+        sha256: photoSha,
+        width: 400,
+        height: 300,
+        orientation: 1,
+        caption: `Error photo ${padded}`,
+        card_side: 'front',
+        uploaded_by: { id: 'usr_1', name: 'Steward' },
+        nowIso: '2026-04-01T12:00:00Z',
+      });
+    }
+
+    const originalGet = ports.mediaStore.get.bind(ports.mediaStore);
+    const pendingGates: Array<{ readonly key: string; readonly release: () => void }> = [];
+    const mediaGetSpy = vi.spyOn(ports.mediaStore, 'get').mockImplementation(async (key: string) => {
+      await new Promise<void>((resolve) => {
+        pendingGates.push({ key, release: resolve });
+      });
+      if (key.endsWith('rec_err_01.jpg')) {
+        throw new Error('Simulated R2 read failure');
+      }
+      return originalGet(key);
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo })],
+      },
+    });
+
+    const epubPromise = server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=epub&include_photos=true&include_stories=false'
+      )
+    );
+
+    // Wait for the initial wave of 6 workers to all enter mediaStore.get.
+    while (pendingGates.length < 6) {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+
+    // Release the failing worker first, then release the other 5 in-flight workers.
+    const failingGate = pendingGates.find((g) => g.key.endsWith('rec_err_01.jpg'));
+    expect(failingGate).toBeDefined();
+    failingGate?.release();
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    for (const gate of pendingGates) {
+      if (gate !== failingGate) {
+        gate.release();
+      }
+    }
+
+    const res = await epubPromise;
+    expect(res.status).toBe(500);
+
+    // Allow any stray microtasks/next-tick continuations to settle, then verify no items beyond
+    // the initial 6 in-flight workers were ever claimed from R2.
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    expect(mediaGetSpy).toHaveBeenCalledTimes(6);
   });
 });
