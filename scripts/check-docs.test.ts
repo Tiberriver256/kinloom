@@ -27,6 +27,7 @@ import {
   collectCliRecordCommands,
   collectCoreD1Migrations,
   collectCorePackageExports,
+  collectParameterizedDynamicOgRoutes,
   collectPluginRegistries,
   collectPluginSdkExports,
   collectPrerenderStaticJsonKeys,
@@ -1643,6 +1644,128 @@ describe('scripts/check-docs.mjs', () => {
         'RESEND_WEBHOOK_SECRET',
         'BOOK_CI_PUBLISH_TOKEN',
         'BOOK_GITHUB_WORKFLOW_FILE',
+      ])
+    );
+    expect(checkAdminConfigParity(repoRoot)).toEqual([]);
+  });
+
+  it('collects parameterized dynamic Open Graph routes and passes when documented in brand.dynamicOg', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/lightboxDeepLink.ts':
+        "export const LIGHTBOX_CALLOUT_QUERY_PARAM = 'callout' as const;\n",
+      'packages/server/src/http/routes/og/ogPathAndCache.ts': [
+        'export function computeNormalizedOgQueryHash(kind: string, siteConfig: unknown, searchParams?: URLSearchParams): string | null {',
+        '  if (!searchParams) return null;',
+        '  const entries: Array<readonly [string, string]> = [];',
+        "  if (kind === 'tree') {",
+        "    entries.push(['anchor', 'a']);",
+        "    entries.push(['branch', 'b']);",
+        "    entries.push(['focus', 'f']);",
+        "    entries.push(['surface', 'fan']);",
+        "  } else if (kind === 'evidence') {",
+        "    entries.push(['page', '1']);",
+        "    entries.push(['read', 'r']);",
+        "    entries.push(['tab', 't']);",
+        "  } else if (kind === 'media') {",
+        "    entries.push([LIGHTBOX_CALLOUT_QUERY_PARAM, 'c']);",
+        "  } else if (kind === 'podcast') {",
+        "    entries.push(['audio', 'ep1']);",
+        "    entries.push(['t', '30']);",
+        '  }',
+        '  return entries.length > 0 ? "q-1" : null;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `brand.dynamicOg` | `boolean` | Default `false` | Parameterized cards include `/og/tree.png?surface=fan&anchor=&focus=&branch=`, `/og/evidence.png?read=&page=`, `/og/evidence.png?tab=`, `/og/media/:id.png?callout=`, and `/og/podcast.png?audio=&t=`. |',
+      ].join('\n'),
+    });
+
+    expect(collectParameterizedDynamicOgRoutes(repoDir)).toEqual([
+      { kind: 'tree', routePath: '/og/tree.png', params: ['anchor', 'branch', 'focus', 'surface'] },
+      { kind: 'evidence', routePath: '/og/evidence.png', params: ['page', 'read', 'tab'] },
+      { kind: 'media', routePath: '/og/media/:id.png', params: ['callout'] },
+      { kind: 'podcast', routePath: '/og/podcast.png', params: ['audio', 't'] },
+    ]);
+    expect(checkAdminConfigParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags omitted parameterized dynamic Open Graph routes or query params in docs/admin/configuration.md', () => {
+    const repoDir = createTempRepo({
+      'packages/server/src/http/routes/og/ogPathAndCache.ts': [
+        'export function computeNormalizedOgQueryHash(kind: string, siteConfig: unknown, searchParams?: URLSearchParams): string | null {',
+        '  if (!searchParams) return null;',
+        '  const entries: Array<readonly [string, string]> = [];',
+        "  if (kind === 'tree') {",
+        "    entries.push(['anchor', 'a']);",
+        "    entries.push(['branch', 'b']);",
+        "    entries.push(['focus', 'f']);",
+        "    entries.push(['surface', 'fan']);",
+        "  } else if (kind === 'evidence') {",
+        "    entries.push(['page', '1']);",
+        "    entries.push(['read', 'r']);",
+        "  } else if (kind === 'podcast') {",
+        "    entries.push(['audio', 'ep1']);",
+        "    entries.push(['t', '30']);",
+        '  }',
+        '  return entries.length > 0 ? "q-1" : null;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `brand.dynamicOg` | `boolean` | Default `false` | Parameterized cards include `/og/tree.png?surface=fan&anchor=&focus=&branch=` and `/og/evidence.png?read=`. |',
+      ].join('\n'),
+    });
+
+    const violations = checkAdminConfigParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-dynamic-og-route-doc',
+        file: 'docs/admin/configuration.md',
+        line: 7,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' is missing parameterized dynamic Open Graph route documentation for '/og/evidence.png?page=&read=' (missing query param(s): page; source: packages/server/src/http/routes/og/ogPathAndCache.ts).",
+      },
+      {
+        rule: 'missing-dynamic-og-route-doc',
+        file: 'docs/admin/configuration.md',
+        line: 7,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' is missing parameterized dynamic Open Graph route documentation for '/og/podcast.png?audio=&t=' (missing query param(s): audio, t; source: packages/server/src/http/routes/og/ogPathAndCache.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(2);
+  });
+
+  it('verifies live parameterized dynamic Open Graph route parity against ogPathAndCache.ts', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const routes = collectParameterizedDynamicOgRoutes(repoRoot);
+    expect(routes.map((route) => route.routePath)).toEqual(
+      expect.arrayContaining([
+        '/og/tree.png',
+        '/og/map.png',
+        '/og/kinship.png',
+        '/og/time.png',
+        '/og/evidence.png',
+        '/og/media/:id.png',
+        '/og/books.png',
+        '/og/podcast.png',
       ])
     );
     expect(checkAdminConfigParity(repoRoot)).toEqual([]);
