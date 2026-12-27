@@ -168,6 +168,21 @@ export function rowToEntityPayload(row: StoredEntityRow | StoredKinshipRow): Ent
   return storedRecordToEntityPayload(row);
 }
 
+export function parseJsonObject(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Ignore malformed JSON payloads.
+  }
+  return null;
+}
+
 export function extractErrorMessages(error: unknown): string[] {
   const parts: string[] = [];
   const seen = new Set<unknown>();
@@ -193,10 +208,14 @@ export function isMissingTableError(error: unknown): boolean {
   return extractErrorMessages(error).some((text) => text.toLowerCase().includes('no such table'));
 }
 
-export function isMissingColumnError(error: unknown): boolean {
+export function isMissingColumnError(error: unknown, columnSubstring?: string): boolean {
+  const normalizedColumn = columnSubstring?.toLowerCase();
   return extractErrorMessages(error).some((text) => {
     const lower = text.toLowerCase();
-    return lower.includes('no such column') || lower.includes('has no column named');
+    if (!lower.includes('no such column') && !lower.includes('has no column named')) {
+      return false;
+    }
+    return normalizedColumn === undefined || lower.includes(normalizedColumn);
   });
 }
 
