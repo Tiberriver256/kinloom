@@ -152,7 +152,12 @@ jobs:
             npm run check:welcome-guide
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -u -- packages examples/demo/package.json templates/starter/package.json package-lock.json
+            git add -u -- packages examples/demo/package.json apps/docs/package.json templates/starter/package.json package-lock.json
+            if ! git diff --quiet; then
+              echo "Refusing release commit because tracked files remain unstaged after git add:" >&2
+              git status --short --untracked-files=no >&2
+              exit 1
+            fi
             if git diff --cached --quiet; then
               echo "Version files already match ${VERSION}."
             else
