@@ -95,7 +95,7 @@ By default, `kinloom sync` never soft-deletes remote entities that are absent lo
 - If you want to soft-delete one specific remote entity, pass `--delete narrative:nar_old`.
 - If you have reviewed `--dry-run` output and confirmed that all remote-only records should be removed, pass `--allow-deletes`.
 
-<!-- kinloom-section id=validation-and-reconciliation kind=guide keywords=verify,audit,reconcile,bundle,hygiene -->
+<!-- kinloom-section id=validation-and-reconciliation kind=guide keywords=verify,audit,reconcile,bundle,hygiene,verify-live,media,pwa,portrait -->
 ## Validate local YAML and reconcile the live bundle
 
 Run local verification before every sync and run bundle reconciliation periodically against production.
@@ -156,6 +156,66 @@ Reconcile OK: remote bundle matches D1 snapshot at revision r412 (0 diffs).
 ```
 
 Exit code `0` confirms the cached bundle and D1 snapshot match at the current head revision. Exit code `1` prints up to 20 field-level diffs so you can investigate or trigger a recompile.
+
+### Live deployment verification (`kinloom verify-live`)
+
+Run `kinloom verify-live` after deploying to validate a live Cloudflare archive end to end without writing manual `wrangler d1` SQL:
+
+```bash
+npx kinloom verify-live \
+    --repo . \
+    --expect-plugins kinloom-workers-observability,kinloom-pronunciation \
+    --browser \
+    --check-pwa
+```
+
+`kinloom verify-live` runs six checks:
+
+1. **Anonymous privacy gate:** Confirms unauthenticated `GET /api/bundle` returns HTTP `401`.
+2. **Authenticated synthetic probe and plugins:** Runs `probe --plugins` (HTML TTFB, security headers, cold and warm `/api/bundle` `304`, R2 media `206` Range, and every plugin listed in `--expect-plugins`).
+3. **Live bundle living-person privacy audit:** Verifies `0` living portraits, `0` exact `YYYY-MM-DD` living birth dates, `0` living residence spans, and `0` living media or narratives.
+4. **Headless browser smoke (`--browser`):** Redeems an ephemeral viewer invite, loads `/`, and confirms a visible `<h1>`, `0` `pageerror` events, and `0` failed `/assets/*` or `/api/*` requests.
+5. **PWA and brandkit assets (`--check-pwa`):** Verifies `/site.webmanifest`, `/sw.js`, `/favicon-light.svg`, `/favicon-dark.svg`, every `icons[].src` entry in `/site.webmanifest` (such as `/icon-192.png`, `/icon-512.png`, and `/icon-maskable-512.png`), `/apple-touch-icon.png`, and `/favicon.ico` (HTTP `200`, valid image `Content-Type` without HTML fallback, and valid PNG or ICO binary signatures), and flags title or accent drift against local `kinloom.config.yaml` when present.
+6. **Guaranteed ephemeral D1 cleanup:** Revokes every minted `tmp_cli_*` token and `tmp_inv_*` invite in `finally` and on `SIGINT`/`SIGTERM`, asserting `backupCount === 1` and `remainingTmpCount === 0`.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--repo <dir>` | Current directory | Archive repository root for Wrangler config lookup. |
+| `--url <url>` | From `wrangler` `routes[0].pattern` | Target archive URL override. |
+| `--token <secret>` | None | Explicit bearer token (skips ephemeral D1 auth; mutually exclusive with `--with-temp-auth`). |
+| `--with-temp-auth` | Auto when `--token` is omitted and Wrangler config exists | Requires ephemeral D1 auth and cleanup. |
+| `--expect-plugins <csv>` | None | Comma-separated server plugin IDs required to be active and healthy. |
+| `--browser` | Off | Runs headless Playwright smoke check against `/` using an ephemeral viewer invite. |
+| `--check-pwa` | Off | Validates manifest, service worker, SVG favicons, binary PNG/ICO icons, and local brandkit parity. |
+| `--timeout-ms <ms>` | `15000` | Per-request and per-check timeout in milliseconds (integer `>= 500`). |
+| `--json` | Off | Emits a machine-readable JSON verification report. |
+
+`kinloom verify-live` omits raw tokens, invite secrets, and session cookies from both text and JSON reports.
+
+### Portrait and media hygiene audit (`kinloom media audit`)
+
+Run `kinloom media audit` to inspect portrait assignments, mislabeled media items, and obituary descendant coverage across a local archive repository:
+
+```bash
+npx kinloom media audit --repo . --strict
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--repo <dir>` | Current directory | Archive repository root containing `data/*.yaml`. |
+| `--strict` | Off | Exits non-zero on portrait and media hygiene warnings in addition to errors; `obituary_descendant_gap` advisories remain non-blocking. |
+| `--json` | Off | Emits a structured JSON report. |
+
+The audit classifies findings into seven categories:
+
+- **Errors (always fail):** `non_person_portrait_url` (non-person `portrait_url`), `portrait_url_person_mismatch` (portrait URL assigned to the wrong person), and `living_portrait_assigned` (disallowed living `portrait_url`).
+- **Warnings (fail with `--strict`):** `headstone_portrait_has_real_photo` (headstone portrait used when a real photo is available), `non_person_family_photo` (non-person item labeled `family_photo` or `portrait`), and `multi_person_solo_portrait` (multi-person photo tagged as a solo portrait).
+- **Non-blocking advisory:** `obituary_descendant_gap` (modern obituary descendant coverage leads; stays non-blocking even with `--strict`).
+
+Use sibling `kinloom media` subcommands for local media maintenance:
+
+- **`kinloom media dedupe`:** Detects duplicate file paths in `data/media.yaml`, selects a deterministic canonical record per group (or honors repeatable `--prefer <media_id>`), merges metadata, and rewires narrative citations and extension refs (dry-run by default; pass `--apply` to write atomically).
+- **`kinloom media optimize <input...> --out-dir <dir>`:** Auto-orients scans from EXIF, strips EXIF metadata, caps the longest edge (`--max-dim`, default `2000`), encodes clean sRGB JPEG (`--quality`, default `88`), computes before-and-after SHA-256 digests, and optionally skips duplicates already present in `--dedup-dir`.
 
 ### Static archive pre-rendering (`kinloom prerender-static`)
 
