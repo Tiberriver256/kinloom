@@ -34,10 +34,10 @@ describe('privateArchiveGateHelpers', () => {
       'Sign in to read family stories'
     );
     expect(resolvePrivateGateDestinationCopy('/changes', 'Example Archive')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('/changes/rev-1', 'Example Archive')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('/place/exeter', 'Example Archive')).toBe(
       'Sign in to view this family place'
@@ -52,10 +52,10 @@ describe('privateArchiveGateHelpers', () => {
       'Sign in to explore the family tree'
     );
     expect(resolvePrivateGateDestinationCopy('/time', 'Example Archive')).toBe(
-      'Sign in to explore the family timeline'
+      'Sign in to explore the Historical Snapshot'
     );
     expect(resolvePrivateGateDestinationCopy('/time/1890', 'Example Archive')).toBe(
-      'Sign in to explore the family timeline'
+      'Sign in to explore the Historical Snapshot'
     );
     expect(resolvePrivateGateDestinationCopy('/map', 'Example Archive')).toBe(
       'Sign in to explore the family map'

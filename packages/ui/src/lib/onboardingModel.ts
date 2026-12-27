@@ -207,10 +207,10 @@ export function buildCoreOnboardingSteps(ctx: KinloomOnboardingContext): readonl
       id: 'core:editor:review-changes',
       title: 'Inspect revision history',
       description:
-        'Every change is versioned and reversible. Review Recent Changes to inspect human and agent edits.',
+        'Every change is versioned and reversible. Review Revision History to inspect human and agent edits.',
       roles: ['editor'],
       order: 40,
-      action: { kind: 'route', to: '/changes', label: 'Open Recent Changes' },
+      action: { kind: 'route', to: '/changes', label: 'Open Revision History' },
     },
 
     // Admin journey

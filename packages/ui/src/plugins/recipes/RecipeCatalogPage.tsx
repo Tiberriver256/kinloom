@@ -12,6 +12,7 @@ import {
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
 import { lazyImport } from '../../components/lazyImport.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
 import {
   CATALOG_PAGE_SIZE,
@@ -187,6 +188,11 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
     cat.archiveData?.siteConfig.site.familyName?.trim() ||
     cat.archiveData?.siteConfig.site.title?.trim() ||
     'Family';
+  const headingTitle = cat.activeTab === 'favorites' ? 'Favorite Recipes' : cat.pageTitle;
+
+  useDocumentTitle(headingTitle, {
+    siteTitle: cat.archiveData?.siteConfig.site.title,
+  });
 
   const currentFilters = buildCookbookFilters(cat);
 
@@ -202,7 +208,7 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
       <ArchivalPageShell variant="wide" className={cx(recipeStyles, 'recipe-catalog-shell')}>
         <ArchivalBanner className={cx(recipeStyles, 'recipe-catalog-banner')}>
           <div>
-            <h1>{cat.pageTitle}</h1>
+            <h1>{headingTitle}</h1>
             <p>{cat.pageDescription}</p>
           </div>
           <RecipeCatalogBannerActions

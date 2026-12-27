@@ -652,11 +652,13 @@ describe('privateArchiveGateHelpers branch coverage', () => {
     expect(resolvePrivateGateDestinationCopy('/stories/1', 'A')).toBe('Sign in to read this family story');
     expect(resolvePrivateGateDestinationCopy('/story/1', 'A')).toBe('Sign in to read this family story');
     expect(resolvePrivateGateDestinationCopy('/stories', 'A')).toBe('Sign in to read family stories');
-    expect(resolvePrivateGateDestinationCopy('/changes', 'A')).toBe('Sign in to view Recent Changes');
+    expect(resolvePrivateGateDestinationCopy('/changes', 'A')).toBe('Sign in to view Revision History');
     expect(resolvePrivateGateDestinationCopy('/place/p1', 'A')).toBe('Sign in to view this family place');
     expect(resolvePrivateGateDestinationCopy('/places', 'A')).toBe('Sign in to explore family places');
     expect(resolvePrivateGateDestinationCopy('/tree', 'A')).toBe('Sign in to explore the family tree');
-    expect(resolvePrivateGateDestinationCopy('/time', 'A')).toBe('Sign in to explore the family timeline');
+    expect(resolvePrivateGateDestinationCopy('/time', 'A')).toBe(
+      'Sign in to explore the Historical Snapshot'
+    );
     expect(resolvePrivateGateDestinationCopy('/map', 'A')).toBe('Sign in to explore the family map');
     expect(resolvePrivateGateDestinationCopy('/kinship', 'A')).toBe(
       'Sign in to explore family relationships'
