@@ -2,12 +2,13 @@
 
 ## Supported versions
 
-Kinloom publishes security fixes on the current `0.x` release line from `main`. Older `0.x` releases do not receive backports.
+Kinloom publishes security fixes on the current `1.x` release line from `main`. Earlier `1.x` and `0.x` releases do not receive backports.
 
 | Version | Supported |
 | --- | --- |
-| Latest `0.x` (`main`) | Yes |
-| Earlier `0.x` releases | No |
+| Latest `1.x` (`main`) | Yes |
+| Earlier `1.x` releases | No |
+| `0.x` releases | No |
 
 ## Report a vulnerability
 
@@ -40,6 +41,7 @@ Kinloom separates public historical family archives from living-person records a
 - `resolveEffectiveLiving` in `packages/core/src/privacy/policy.ts` classifies each person as living or deceased from explicit `living` flags, recorded death dates, and the default 101-year living cutoff (`DEFAULT_LIVING_CUTOFF_YEARS`).
 - Public archive compilation, incremental patching, and living-status reconciliation (`applyPrivacyFilter`, `redactSinglePerson`, `redactSingleEvent`, `filterNarrativesForPrivacy`, `redactSingleNarrative`, and `filterMediaForPrivacy` in `packages/core/src/privacy/redaction.ts`, plus `packages/core/src/patch/entityMutators.ts` and `packages/core/src/patch/reconcilers.ts`) redact living people, omit living-linked residence spans and portraits, omit living-only narratives completely, and strip living links while scrubbing living-person names (`scrubLivingNames`) in mixed narratives.
 - Runtime API reads in `BundleReadService` (`packages/server/src/services/bundleReadService.ts`) enforce public redaction across `getEntity`, `listRevisions`, `getRevisionSnapshot`, and batch metadata reads—returning fail-closed `404 NOT_FOUND` responses for living-only narratives in `public` mode and for living-linked media under portrait stripping—while Open Graph cards (`/og/person/:id.png`; legacy `/og/*.svg` paths issue a `301` redirect to `.png` only on public archives and return `404` on private archives) and server telemetry (`redactObservabilityText` in `packages/server/src/plugins/workersObservability.ts`) enforce the same redaction boundary so living-person identifiers, emails, tokens, and cookies do not leak into public responses or logs.
+- Signed-out direct private link previews on `GET /api/og/preview` (`createOgPreviewRouteHandler` in `packages/server/src/http/routes/og/ogAuth.ts`) enforce a fail-closed, zero-oracle boundary: the handler requires private mode (`mode !== 'public'`) and a configured `sessionSecret`, pre-verifies HMAC `?og=` signatures via `preVerifyExpensiveOgPreviewRoute` on canonical-ID routes (`/media/:id`, `/evidence?item=`, `/evidence?read=`, and `/evidence/:sourceId`) before querying storage, redacts living people and living-mentioning places, and returns uniform `200 { destination: null }` responses with `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer` on missing entities, redacted targets, invalid keys, or errors without minting a session.
 
 ### Authentication, RBAC, and CSRF protection
 
