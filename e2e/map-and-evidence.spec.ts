@@ -112,87 +112,155 @@ test('map toolbar prevents desktop era clipping, keeps mobile selects and route 
     expect(metrics.hostBottomGap, `Host bottom sliver at ${vp.width}px`).toBeLessThanOrEqual(1);
   }
 
-  await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto('/map');
-  await expect(page.locator('.map-toolbar')).toBeVisible();
-  await expect(page.locator('.maplibregl-canvas')).toBeVisible();
+  const mobileViewports = [
+    { width: 360, height: 800 },
+    { width: 390, height: 844 },
+  ];
 
-  const mobileMetrics = await page.evaluate(() => {
-    const main = document.querySelector('main')?.getBoundingClientRect();
-    const glCanvas = document.querySelector('.maplibregl-canvas')?.getBoundingClientRect();
-    const toolbar = document.querySelector('.map-toolbar');
-    const toolbarRect = toolbar?.getBoundingClientRect();
-    const dockRect = document.querySelector('.map-bottom-dock')?.getBoundingClientRect();
-    const zoomRect = document.querySelector('.map-zoom-controls')?.getBoundingClientRect();
-    const zoomButtons = [...document.querySelectorAll<HTMLButtonElement>('.map-zoom-controls > button')].map(
-      (btn) => {
+  for (const vp of mobileViewports) {
+    await page.setViewportSize(vp);
+    await page.goto('/map');
+    await expect(page.locator('.map-toolbar')).toBeVisible();
+    await expect(page.locator('.maplibregl-canvas')).toBeVisible();
+    await expect(page.locator('.maplibregl-ctrl-attrib')).toBeVisible();
+
+    const mobileMetrics = await page.evaluate(() => {
+      const main = document.querySelector('main')?.getBoundingClientRect();
+      const glCanvas = document.querySelector('.maplibregl-canvas')?.getBoundingClientRect();
+      const toolbar = document.querySelector('.map-toolbar');
+      const toolbarRect = toolbar?.getBoundingClientRect();
+      const dockRect = document.querySelector('.map-bottom-dock')?.getBoundingClientRect();
+      const zoomRect = document.querySelector('.map-zoom-controls')?.getBoundingClientRect();
+      const zoomButtons = [
+        ...document.querySelectorAll<HTMLButtonElement>('.map-zoom-controls > button'),
+      ].map((btn) => {
+        const r = btn.getBoundingClientRect();
+        return {
+          text: btn.textContent?.trim() ?? '',
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        };
+      });
+      const fitBtn = [...document.querySelectorAll<HTMLButtonElement>('.map-zoom-controls > button')].find(
+        (btn) => btn.textContent?.trim() === 'Fit'
+      );
+      const fitRect = fitBtn?.getBoundingClientRect();
+      const attribEl = document.querySelector<HTMLElement>('.maplibregl-ctrl-attrib');
+      const attribRect = attribEl?.getBoundingClientRect();
+      const attribInner = attribEl?.querySelector<HTMLElement>('.maplibregl-ctrl-attrib-inner');
+      const panPadButtons = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          '.map-zoom-controls [aria-label="Map pan controls"] button'
+        ),
+      ].map((btn) => {
         const r = btn.getBoundingClientRect();
         return { width: Math.round(r.width), height: Math.round(r.height) };
-      }
-    );
-    const panPadButtons = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '.map-zoom-controls [aria-label="Map pan controls"] button'
-      ),
-    ].map((btn) => {
-      const r = btn.getBoundingClientRect();
-      return { width: Math.round(r.width), height: Math.round(r.height) };
-    });
-    const filtersBtn = document.querySelector<HTMLButtonElement>('.map-filters-toggle-btn');
-    const filtersRect = filtersBtn?.getBoundingClientRect();
-    const modeButtons = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        'fieldset[aria-label="Full lineage route mode"] button'
-      ),
-    ].map((btn) => {
-      const rect = btn.getBoundingClientRect();
+      });
+      const filtersBtn = document.querySelector<HTMLButtonElement>('.map-filters-toggle-btn');
+      const filtersRect = filtersBtn?.getBoundingClientRect();
+      const modeButtons = [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          'fieldset[aria-label="Full lineage route mode"] button'
+        ),
+      ].map((btn) => {
+        const rect = btn.getBoundingClientRect();
+        return {
+          text: btn.textContent?.trim() ?? '',
+          pressed: btn.getAttribute('aria-pressed'),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      });
+      const unobstructedHeight = toolbarRect && dockRect ? Math.max(0, dockRect.top - toolbarRect.bottom) : 0;
       return {
-        text: btn.textContent?.trim() ?? '',
-        pressed: btn.getAttribute('aria-pressed'),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        toolbarScrollDiff: toolbar ? Math.round(toolbar.scrollWidth - toolbar.clientWidth) : 999,
+        toolbarHeight: toolbarRect ? Math.round(toolbarRect.height) : 999,
+        filtersHeight: filtersRect ? Math.round(filtersRect.height) : 0,
+        modeButtons,
+        zoomButtons,
+        panPadButtons,
+        zoomBottomGapToDock: zoomRect && dockRect ? Math.round(dockRect.top - zoomRect.bottom) : -999,
+        zoomMidYRatio: zoomRect ? (zoomRect.top + zoomRect.height / 2) / window.innerHeight : 0,
+        canvasYieldPct: (unobstructedHeight / window.innerHeight) * 100,
+        floatingStyleNoteCount: document.querySelectorAll('.map-style-note').length,
+        stageLegendCount: document.querySelectorAll('.map-stage-legend').length,
+        canvasRightGap: main && glCanvas ? Math.round(Math.abs(main.right - glCanvas.right)) : 999,
+        canvasBottomGap: main && glCanvas ? Math.round(Math.abs(main.bottom - glCanvas.bottom)) : 999,
+        dockBottomGap: main && dockRect ? Math.round(Math.abs(main.bottom - dockRect.bottom)) : 999,
+        attribExpanded: attribEl?.classList.contains('maplibregl-compact-show') ?? false,
+        attribGapToFit: attribRect && fitRect ? Math.round(fitRect.left - attribRect.right) : -999,
+        attribInnerClientWidth: attribInner ? Math.round(attribInner.clientWidth) : 0,
+        attribInnerScrollWidth: attribInner ? Math.round(attribInner.scrollWidth) : 0,
+        attribCanScroll: (() => {
+          if (!attribInner || attribInner.scrollWidth <= attribInner.clientWidth) return true;
+          attribInner.scrollLeft = attribInner.scrollWidth;
+          const scrolled = attribInner.scrollLeft > 0;
+          attribInner.scrollLeft = 0;
+          return scrolled;
+        })(),
       };
     });
-    const unobstructedHeight = toolbarRect && dockRect ? Math.max(0, dockRect.top - toolbarRect.bottom) : 0;
-    return {
-      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
-      toolbarScrollDiff: toolbar ? Math.round(toolbar.scrollWidth - toolbar.clientWidth) : 999,
-      toolbarHeight: toolbarRect ? Math.round(toolbarRect.height) : 999,
-      filtersHeight: filtersRect ? Math.round(filtersRect.height) : 0,
-      modeButtons,
-      zoomButtons,
-      panPadButtons,
-      zoomBottomGapToDock: zoomRect && dockRect ? Math.round(dockRect.top - zoomRect.bottom) : -999,
-      zoomMidYRatio: zoomRect ? (zoomRect.top + zoomRect.height / 2) / window.innerHeight : 0,
-      canvasYieldPct: (unobstructedHeight / window.innerHeight) * 100,
-      floatingStyleNoteCount: document.querySelectorAll('.map-style-note').length,
-      stageLegendCount: document.querySelectorAll('.map-stage-legend').length,
-      canvasRightGap: main && glCanvas ? Math.round(Math.abs(main.right - glCanvas.right)) : 999,
-      canvasBottomGap: main && glCanvas ? Math.round(Math.abs(main.bottom - glCanvas.bottom)) : 999,
-      dockBottomGap: main && dockRect ? Math.round(Math.abs(main.bottom - dockRect.bottom)) : 999,
-    };
-  });
 
-  expect(mobileMetrics.docOverflow).toBeLessThanOrEqual(0);
-  expect(mobileMetrics.toolbarScrollDiff).toBeLessThanOrEqual(1);
-  expect(mobileMetrics.toolbarHeight).toBeLessThanOrEqual(64);
-  expect(mobileMetrics.filtersHeight).toBeGreaterThanOrEqual(44);
-  expect(mobileMetrics.modeButtons).toHaveLength(2);
-  expect(mobileMetrics.modeButtons.map((b) => b.text)).toEqual(['By person', 'Chronological']);
-  expect(mobileMetrics.modeButtons.every((b) => b.height >= 44)).toBe(true);
-  expect(mobileMetrics.zoomButtons).toHaveLength(3);
-  expect(mobileMetrics.zoomButtons.every((b) => b.width >= 44 && b.height >= 44)).toBe(true);
-  expect(mobileMetrics.panPadButtons).toHaveLength(4);
-  expect(mobileMetrics.panPadButtons.every((b) => b.width === 0 && b.height === 0)).toBe(true);
-  expect(mobileMetrics.zoomBottomGapToDock).toBeGreaterThanOrEqual(4);
-  expect(mobileMetrics.zoomBottomGapToDock).toBeLessThanOrEqual(24);
-  expect(mobileMetrics.zoomMidYRatio).toBeGreaterThanOrEqual(0.55);
-  expect(mobileMetrics.canvasYieldPct).toBeGreaterThanOrEqual(62);
-  expect(mobileMetrics.floatingStyleNoteCount).toBe(0);
-  expect(mobileMetrics.stageLegendCount).toBe(0);
-  expect(mobileMetrics.canvasRightGap).toBeLessThanOrEqual(1);
-  expect(mobileMetrics.canvasBottomGap).toBeLessThanOrEqual(1);
-  expect(mobileMetrics.dockBottomGap).toBeLessThanOrEqual(1);
+    expect(mobileMetrics.docOverflow, `Doc overflow at ${vp.width}px`).toBeLessThanOrEqual(0);
+    expect(mobileMetrics.toolbarScrollDiff, `Toolbar scroll diff at ${vp.width}px`).toBeLessThanOrEqual(1);
+    expect(mobileMetrics.toolbarHeight, `Toolbar height at ${vp.width}px`).toBeLessThanOrEqual(64);
+    expect(mobileMetrics.filtersHeight, `Filters height at ${vp.width}px`).toBeGreaterThanOrEqual(44);
+    expect(mobileMetrics.modeButtons).toHaveLength(2);
+    expect(mobileMetrics.modeButtons.map((b) => b.text)).toEqual(['By person', 'Chronological']);
+    expect(mobileMetrics.modeButtons.every((b) => b.height >= 44)).toBe(true);
+    expect(mobileMetrics.zoomButtons).toHaveLength(3);
+    expect(mobileMetrics.zoomButtons.every((b) => b.width >= 44 && b.height >= 44)).toBe(true);
+    expect(mobileMetrics.panPadButtons).toHaveLength(4);
+    expect(mobileMetrics.panPadButtons.every((b) => b.width === 0 && b.height === 0)).toBe(true);
+    expect(mobileMetrics.zoomBottomGapToDock).toBeGreaterThanOrEqual(4);
+    expect(mobileMetrics.zoomBottomGapToDock).toBeLessThanOrEqual(24);
+    expect(mobileMetrics.zoomMidYRatio).toBeGreaterThanOrEqual(0.55);
+    expect(mobileMetrics.canvasYieldPct).toBeGreaterThanOrEqual(62);
+    expect(mobileMetrics.floatingStyleNoteCount).toBe(0);
+    expect(mobileMetrics.stageLegendCount).toBe(0);
+    expect(mobileMetrics.canvasRightGap).toBeLessThanOrEqual(1);
+    expect(mobileMetrics.canvasBottomGap).toBeLessThanOrEqual(1);
+    expect(mobileMetrics.dockBottomGap).toBeLessThanOrEqual(1);
+    expect(
+      mobileMetrics.attribGapToFit,
+      `Attribution pill stays at least 8px left of Fit button at ${vp.width}px`
+    ).toBeGreaterThanOrEqual(8);
+    expect(
+      mobileMetrics.attribCanScroll,
+      `Expanded attribution pill allows horizontal scrolling when overflowing at ${vp.width}px`
+    ).toBe(true);
+
+    // Verify collapsed toggle works and re-expanding preserves the gap before the Fit button
+    const attribLocator = page.locator('.maplibregl-ctrl-attrib');
+    const attribToggle = page.locator('.maplibregl-ctrl-attrib-button');
+    if (mobileMetrics.attribExpanded) {
+      await attribToggle.click();
+      await expect(attribLocator).not.toHaveClass(/maplibregl-compact-show/);
+      await attribToggle.click();
+      await expect(attribLocator).toHaveClass(/maplibregl-compact-show/);
+    } else {
+      await attribToggle.click();
+      await expect(attribLocator).toHaveClass(/maplibregl-compact-show/);
+      await attribToggle.click();
+      await expect(attribLocator).not.toHaveClass(/maplibregl-compact-show/);
+    }
+
+    const postToggleGap = await page.evaluate(() => {
+      const fitBtn = [...document.querySelectorAll<HTMLButtonElement>('.map-zoom-controls > button')].find(
+        (btn) => btn.textContent?.trim() === 'Fit'
+      );
+      const fitRect = fitBtn?.getBoundingClientRect();
+      const attribRect = document
+        .querySelector<HTMLElement>('.maplibregl-ctrl-attrib')
+        ?.getBoundingClientRect();
+      return attribRect && fitRect ? Math.round(fitRect.left - attribRect.right) : -999;
+    });
+    expect(
+      postToggleGap,
+      `Attribution pill stays at least 8px left of Fit button after toggle at ${vp.width}px`
+    ).toBeGreaterThanOrEqual(8);
+  }
 
   // Open mobile Filters popover, verify person select + era swatch buttons, close cleanly
   await page.locator('.map-filters-toggle-btn').click();
