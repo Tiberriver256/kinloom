@@ -1,6 +1,16 @@
 import { buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  Suspense,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -84,96 +94,104 @@ const IndexErrorBanner: React.FC<{ readonly error: string; readonly onRetry: () 
   </div>
 );
 
-const IndexBranchContextBar: React.FC<{
+const QUERY_URL_SYNC_DEBOUNCE_MS = 200;
+
+const IndexBranchContextBar = memo<{
   readonly id: string;
   readonly label: string;
   readonly description?: string | undefined;
-}> = ({ id, label, description }) => (
-  <div className={cx(indexStyles, 'index-branch-context')}>
-    <span className={cx(indexStyles, 'index-branch-description')}>
-      {description || `Showing the ${label} branch.`}
-    </span>
-    <Link to={`/tree?branch=${encodeURIComponent(id)}`} className={cx(atomStyles, 'ink-link-btn')}>
-      View branch in Family Tree →
-    </Link>
-  </div>
-);
+}>(function IndexBranchContextBar({ id, label, description }) {
+  return (
+    <div className={cx(indexStyles, 'index-branch-context')}>
+      <span className={cx(indexStyles, 'index-branch-description')}>
+        {description || `Showing the ${label} branch.`}
+      </span>
+      <Link to={`/tree?branch=${encodeURIComponent(id)}`} className={cx(atomStyles, 'ink-link-btn')}>
+        View branch in Family Tree →
+      </Link>
+    </div>
+  );
+});
 
-const IndexArchiveUtilityBar: React.FC<{
+const IndexArchiveUtilityBar = memo<{
   readonly filteredCount: number;
   readonly publicCount: number;
   readonly exportStatus: string;
   readonly onExport: () => void;
   readonly onOpenCalendar?: (() => void) | undefined;
   readonly supportsCalendarFeeds?: boolean | undefined;
-}> = ({
+}>(function IndexArchiveUtilityBar({
   filteredCount,
   publicCount,
   exportStatus,
   onExport,
   onOpenCalendar,
   supportsCalendarFeeds = false,
-}) => (
-  <>
-    <div className={cx(indexStyles, 'index-archive-utility-bar')}>
-      <span className={cx(indexStyles, 'index-archive-utility-summary')}>
-        Showing {filteredCount} of {publicCount} {publicCount === 1 ? 'person' : 'people'}
-      </span>
-      <div className={cx(indexStyles, 'index-archive-utility-actions')}>
-        {onOpenCalendar && (
+}) {
+  return (
+    <>
+      <div className={cx(indexStyles, 'index-archive-utility-bar')}>
+        <span className={cx(indexStyles, 'index-archive-utility-summary')}>
+          Showing {filteredCount} of {publicCount} {publicCount === 1 ? 'person' : 'people'}
+        </span>
+        <div className={cx(indexStyles, 'index-archive-utility-actions')}>
+          {onOpenCalendar && (
+            <button
+              type="button"
+              className={cx(atomStyles, 'ink-link-btn')}
+              data-testid="index-subscribe-calendar-btn"
+              onClick={onOpenCalendar}
+              title={
+                supportsCalendarFeeds
+                  ? 'Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app'
+                  : 'Export recurring family birthdays, anniversaries, and memorials as an .ics calendar file'
+              }
+            >
+              {supportsCalendarFeeds ? 'Subscribe to Calendar' : 'Export Calendar (.ics)'}
+            </button>
+          )}
           <button
             type="button"
-            className={cx(atomStyles, 'ink-link-btn')}
-            data-testid="index-subscribe-calendar-btn"
-            onClick={onOpenCalendar}
-            title={
-              supportsCalendarFeeds
-                ? 'Subscribe to recurring family birthdays, anniversaries, and memorials in your calendar app'
-                : 'Export recurring family birthdays, anniversaries, and memorials as an .ics calendar file'
-            }
+            className={joinClasses(cx(atomStyles, 'ink-link-btn'), cx(indexStyles, 'index-export-link'))}
+            disabled={filteredCount === 0}
+            onClick={onExport}
+            title="Download a family tree file of the relatives currently shown"
           >
-            {supportsCalendarFeeds ? 'Subscribe to Calendar' : 'Export Calendar (.ics)'}
+            Export GEDCOM ({filteredCount})
           </button>
-        )}
-        <button
-          type="button"
-          className={joinClasses(cx(atomStyles, 'ink-link-btn'), cx(indexStyles, 'index-export-link'))}
-          disabled={filteredCount === 0}
-          onClick={onExport}
-          title="Download a family tree file of the relatives currently shown"
-        >
-          Export GEDCOM ({filteredCount})
-        </button>
+        </div>
       </div>
-    </div>
-    {exportStatus && (
-      <output aria-live="polite" className={cx(indexStyles, 'index-export-status')}>
-        {exportStatus}
-      </output>
-    )}
-  </>
-);
+      {exportStatus && (
+        <output aria-live="polite" className={cx(indexStyles, 'index-export-status')}>
+          {exportStatus}
+        </output>
+      )}
+    </>
+  );
+});
 
-const IndexPageModals: React.FC<{
+const IndexPageModals = memo<{
   readonly canEdit: boolean;
   readonly createOpen: boolean;
   readonly calendarOpen: boolean;
   readonly onCloseCreate: () => void;
   readonly onCloseCalendar: () => void;
-}> = ({ canEdit, createOpen, calendarOpen, onCloseCreate, onCloseCalendar }) => (
-  <>
-    {canEdit && createOpen && (
-      <Suspense fallback={null}>
-        <LazyCreateEntityModal open={createOpen} onClose={onCloseCreate} />
-      </Suspense>
-    )}
-    {calendarOpen && (
-      <Suspense fallback={null}>
-        <LazySubscribeCalendarModal open={calendarOpen} onClose={onCloseCalendar} />
-      </Suspense>
-    )}
-  </>
-);
+}>(function IndexPageModals({ canEdit, createOpen, calendarOpen, onCloseCreate, onCloseCalendar }) {
+  return (
+    <>
+      {canEdit && createOpen && (
+        <Suspense fallback={null}>
+          <LazyCreateEntityModal open={createOpen} onClose={onCloseCreate} />
+        </Suspense>
+      )}
+      {calendarOpen && (
+        <Suspense fallback={null}>
+          <LazySubscribeCalendarModal open={calendarOpen} onClose={onCloseCalendar} />
+        </Suspense>
+      )}
+    </>
+  );
+});
 
 function readDirectoryUrlParams(searchParams: URLSearchParams): {
   readonly urlQuery: string;
@@ -187,6 +205,108 @@ function readDirectoryUrlParams(searchParams: URLSearchParams): {
     rawView: searchParams.get('view') === 'az' ? 'az' : 'generation',
     rawBranch: searchParams.get('branch') ?? 'all',
     onlyWithPhotos: rawPhotos === '1' || rawPhotos === 'true',
+  };
+}
+
+function useDirectoryQuerySync(urlQuery: string, setSearchParams: ReturnType<typeof useSearchParams>[1]) {
+  const [queryInput, setQueryInput] = useState<string>(urlQuery);
+  const deferredQuery = useDeferredValue(queryInput);
+  const [prevUrlQuery, setPrevUrlQuery] = useState<string>(urlQuery);
+  if (urlQuery !== prevUrlQuery) {
+    setPrevUrlQuery(urlQuery);
+    if (queryInput.trim() !== urlQuery.trim()) {
+      setQueryInput(urlQuery);
+    }
+  }
+
+  const queryInputRef = useRef<string>(queryInput);
+  const lastUrlQueryRef = useRef<string>(urlQuery);
+  const querySyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelPendingQueryUrlSync = useCallback((): void => {
+    if (querySyncTimerRef.current !== null) {
+      clearTimeout(querySyncTimerRef.current);
+      querySyncTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    queryInputRef.current = queryInput;
+  }, [queryInput]);
+
+  useEffect(() => {
+    if (lastUrlQueryRef.current !== urlQuery) {
+      lastUrlQueryRef.current = urlQuery;
+      cancelPendingQueryUrlSync();
+    }
+  }, [urlQuery, cancelPendingQueryUrlSync]);
+
+  useEffect(() => cancelPendingQueryUrlSync, [cancelPendingQueryUrlSync]);
+
+  const flushQueryUrlSync = useCallback(
+    (nextQuery: string): void => {
+      cancelPendingQueryUrlSync();
+      setSearchParams(
+        (prev) => {
+          const next = buildDirectoryUrlParams(prev, { query: nextQuery });
+          return next.toString() === prev.toString() ? prev : next;
+        },
+        { replace: true }
+      );
+    },
+    [cancelPendingQueryUrlSync, setSearchParams]
+  );
+
+  const updateDirectoryParams = useCallback(
+    (patch: Parameters<typeof buildDirectoryUrlParams>[1], replace = false): void => {
+      const hasPendingQuery = querySyncTimerRef.current !== null;
+      cancelPendingQueryUrlSync();
+      const mergedPatch =
+        hasPendingQuery && patch.query === undefined ? { ...patch, query: queryInputRef.current } : patch;
+      setSearchParams((prev) => buildDirectoryUrlParams(prev, mergedPatch), { replace });
+    },
+    [cancelPendingQueryUrlSync, setSearchParams]
+  );
+
+  const handleQueryChange = useCallback(
+    (nextQuery: string): void => {
+      queryInputRef.current = nextQuery;
+      setQueryInput(nextQuery);
+      cancelPendingQueryUrlSync();
+      if (nextQuery.trim().length === 0) {
+        flushQueryUrlSync('');
+        return;
+      }
+      querySyncTimerRef.current = setTimeout(() => {
+        querySyncTimerRef.current = null;
+        flushQueryUrlSync(nextQuery);
+      }, QUERY_URL_SYNC_DEBOUNCE_MS);
+    },
+    [cancelPendingQueryUrlSync, flushQueryUrlSync]
+  );
+
+  const handleQueryTrim = useCallback((): void => {
+    const current = queryInputRef.current;
+    const trimmed = current.trim();
+    if (trimmed !== current) {
+      queryInputRef.current = trimmed;
+      setQueryInput(trimmed);
+    }
+    flushQueryUrlSync(trimmed);
+  }, [flushQueryUrlSync]);
+
+  const clearQueryInput = useCallback((): void => {
+    cancelPendingQueryUrlSync();
+    queryInputRef.current = '';
+    setQueryInput('');
+  }, [cancelPendingQueryUrlSync]);
+
+  return {
+    queryInput,
+    deferredQuery,
+    updateDirectoryParams,
+    handleQueryChange,
+    handleQueryTrim,
+    clearQueryInput,
   };
 }
 
@@ -207,15 +327,14 @@ export const IndexPage: React.FC = () => {
   const hasShellDrawer = useContext(ShellOnboardingDrawerContext);
   const [searchParams, setSearchParams] = useSearchParams();
   const { urlQuery, rawView, rawBranch, onlyWithPhotos } = readDirectoryUrlParams(searchParams);
-
-  const [queryInput, setQueryInput] = useState<string>(urlQuery);
-  const [prevUrlQuery, setPrevUrlQuery] = useState<string>(urlQuery);
-  if (urlQuery !== prevUrlQuery) {
-    setPrevUrlQuery(urlQuery);
-    if (queryInput.trim() !== urlQuery.trim()) {
-      setQueryInput(urlQuery);
-    }
-  }
+  const {
+    queryInput,
+    deferredQuery,
+    updateDirectoryParams,
+    handleQueryChange,
+    handleQueryTrim,
+    clearQueryInput,
+  } = useDirectoryQuerySync(urlQuery, setSearchParams);
 
   const [exportStatus, setExportStatus] = useState<string>('');
   const exportStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -251,9 +370,9 @@ export const IndexPage: React.FC = () => {
         siteConfig,
         placesById,
         archiveBase,
-        filter: { view: rawView, branch: rawBranch, onlyWithPhotos, query: queryInput },
+        filter: { view: rawView, branch: rawBranch, onlyWithPhotos, query: deferredQuery },
       }),
-    [bundle, siteConfig, placesById, archiveBase, rawView, rawBranch, onlyWithPhotos, queryInput]
+    [bundle, siteConfig, placesById, archiveBase, rawView, rawBranch, onlyWithPhotos, deferredQuery]
   );
   const { view, branch } = useMemo(
     () => parseDirectoryFilterUrlParams(searchParams, model.populatedBranches),
@@ -264,52 +383,46 @@ export const IndexPage: React.FC = () => {
     [branch, model.populatedBranches]
   );
 
-  const resetExpanded = (): void => {
+  const resetExpanded = useCallback((): void => {
     setExpandedSectionIds(new Set());
-  };
+  }, []);
 
-  const updateDirectoryParams = (
-    patch: Parameters<typeof buildDirectoryUrlParams>[1],
-    replace = false
-  ): void => {
-    setSearchParams((prev) => buildDirectoryUrlParams(prev, patch), { replace });
-  };
+  const handleViewChange = useCallback(
+    (nextView: PeopleDirectoryView): void => {
+      setMobileFiltersOpen(false);
+      if (nextView === view) {
+        return;
+      }
+      resetExpanded();
+      updateDirectoryParams({ view: nextView });
+    },
+    [resetExpanded, updateDirectoryParams, view]
+  );
 
-  const handleViewChange = (nextView: PeopleDirectoryView): void => {
-    setMobileFiltersOpen(false);
-    if (nextView === view) {
-      return;
-    }
-    resetExpanded();
-    updateDirectoryParams({ view: nextView });
-  };
+  const handleBranchChange = useCallback(
+    (nextBranch: string): void => {
+      if (nextBranch === branch) {
+        return;
+      }
+      resetExpanded();
+      updateDirectoryParams({ branch: nextBranch });
+    },
+    [branch, resetExpanded, updateDirectoryParams]
+  );
 
-  const handleBranchChange = (nextBranch: string): void => {
-    if (nextBranch === branch) {
-      return;
-    }
-    resetExpanded();
-    updateDirectoryParams({ branch: nextBranch });
-  };
-
-  const handleQueryChange = (nextQuery: string): void => {
-    setQueryInput(nextQuery);
-    updateDirectoryParams({ query: nextQuery }, true);
-  };
-
-  const handleTogglePhotos = (): void => {
+  const handleTogglePhotos = useCallback((): void => {
     resetExpanded();
     updateDirectoryParams({ onlyWithPhotos: !onlyWithPhotos });
-  };
+  }, [onlyWithPhotos, resetExpanded, updateDirectoryParams]);
 
-  const handleClearFilters = (): void => {
-    setQueryInput('');
+  const handleClearFilters = useCallback((): void => {
+    clearQueryInput();
     resetExpanded();
     setMobileFiltersOpen(false);
     updateDirectoryParams({ branch: 'all', query: '', onlyWithPhotos: false });
-  };
+  }, [clearQueryInput, resetExpanded, updateDirectoryParams]);
 
-  const handleExportFilteredGedcom = (): void => {
+  const handleExportFilteredGedcom = useCallback((): void => {
     if (!bundle) {
       return;
     }
@@ -343,16 +456,48 @@ export const IndexPage: React.FC = () => {
         branch,
         activeBranchLabel: activeBranchConfig?.label ?? null,
         onlyWithPhotos,
-        query: queryInput,
+        query: deferredQuery,
         view,
         onStatus: updateExportStatus,
       });
     });
-  };
+  }, [
+    activeBranchConfig?.label,
+    branch,
+    bundle,
+    deferredQuery,
+    model,
+    onlyWithPhotos,
+    placesById,
+    siteConfig,
+    sourcesById,
+    view,
+  ]);
 
-  const openCreate = (): void => {
+  const openCreate = useCallback((): void => {
     setCreateOpen(true);
-  };
+  }, []);
+
+  const closeCreate = useCallback((): void => {
+    setCreateOpen(false);
+  }, []);
+
+  const openCalendar = useCallback((): void => {
+    setCalendarOpen(true);
+  }, []);
+
+  const closeCalendar = useCallback((): void => {
+    setCalendarOpen(false);
+  }, []);
+
+  const handleExpandSection = useCallback((sectionId: string): void => {
+    setExpandedSectionIds((prev) => new Set([...prev, sectionId]));
+  }, []);
+
+  const supportsCalendarFeeds = useMemo(
+    () => resolveCalendarFeedSupport(dataSource, siteConfig.site.canonicalUrl).supportsCalendarFeeds,
+    [dataSource, siteConfig.site.canonicalUrl]
+  );
   return (
     <div>
       <ExplorerTopBar />
@@ -388,9 +533,7 @@ export const IndexPage: React.FC = () => {
               onViewChange={handleViewChange}
               onBranchChange={handleBranchChange}
               onQueryChange={handleQueryChange}
-              onQueryTrim={() => {
-                setQueryInput(queryInput.trim());
-              }}
+              onQueryTrim={handleQueryTrim}
               onTogglePhotos={handleTogglePhotos}
               onClearFilters={handleClearFilters}
             />
@@ -407,9 +550,9 @@ export const IndexPage: React.FC = () => {
               totalPeopleCount={bundle.people.length}
               model={model}
               view={view}
-              query={queryInput}
+              query={deferredQuery}
               onlyWithPhotos={onlyWithPhotos}
-              hasActiveQuery={queryInput.trim().length > 0}
+              hasActiveQuery={deferredQuery.trim().length > 0}
               hasActiveFilters={model.activeFilterCount > 0}
               expandedSectionIds={expandedSectionIds}
               placesById={placesById}
@@ -420,9 +563,7 @@ export const IndexPage: React.FC = () => {
               onboarding={onboarding}
               onAddPerson={openCreate}
               onClearFilters={handleClearFilters}
-              onExpandSection={(sectionId) => {
-                setExpandedSectionIds((prev) => new Set([...prev, sectionId]));
-              }}
+              onExpandSection={handleExpandSection}
             />
 
             <PluginSlot name="indexWidgets" />
@@ -432,12 +573,8 @@ export const IndexPage: React.FC = () => {
               publicCount={model.publicPeople.length}
               exportStatus={exportStatus}
               onExport={handleExportFilteredGedcom}
-              supportsCalendarFeeds={
-                resolveCalendarFeedSupport(dataSource, siteConfig.site.canonicalUrl).supportsCalendarFeeds
-              }
-              onOpenCalendar={() => {
-                setCalendarOpen(true);
-              }}
+              supportsCalendarFeeds={supportsCalendarFeeds}
+              onOpenCalendar={openCalendar}
             />
           </>
         ) : (
@@ -448,12 +585,8 @@ export const IndexPage: React.FC = () => {
         canEdit={capabilities.canEdit}
         createOpen={createOpen}
         calendarOpen={calendarOpen}
-        onCloseCreate={() => {
-          setCreateOpen(false);
-        }}
-        onCloseCalendar={() => {
-          setCalendarOpen(false);
-        }}
+        onCloseCreate={closeCreate}
+        onCloseCalendar={closeCalendar}
       />
       {!hasShellDrawer && onboarding?.state.checklist_visibility === 'open' && (
         <Suspense fallback={null}>
