@@ -122,6 +122,14 @@ describe('CookbookBuilderModal', () => {
     const dialog = activeContainer.querySelector('dialog');
     expect(dialog).not.toBeNull();
     expect(activeContainer.textContent).toContain('Build Family Cookbook');
+    expect(activeContainer.textContent).toContain(
+      'Gather heirloom recipes into a print-ready PDF, e-book, or portable backup.'
+    );
+    expect(activeContainer.textContent).toContain('Print-Ready PDF');
+    expect(activeContainer.textContent).toContain('6 × 9 in print layout with table of contents');
+    expect(activeContainer.textContent).toContain('6 × 9 in · Print PDF');
+    expect(activeContainer.textContent).toContain('Ready to build 2 recipes.');
+    expect(activeContainer.textContent).not.toMatch(/typst|schema v1|colophon|compile/i);
     expect(activeContainer.textContent).toContain('All Recipes');
     expect(activeContainer.textContent).toContain('My Favorites');
 
@@ -301,6 +309,7 @@ describe('CookbookBuilderModal', () => {
 
     expect(activeContainer.textContent).toContain('Alder Family Cookbook');
     expect(activeContainer.textContent).toContain('Main Courses');
+    expect(activeContainer.textContent).toContain('Ready to build 1 recipe.');
 
     // Switch to Ancestor grouping with empty sampleRecipes
     const ancestorBtn = [...activeContainer.querySelectorAll('button[role="radio"]')].find((b) =>
@@ -340,7 +349,8 @@ describe('CookbookBuilderModal', () => {
       filteredScopeBtn?.click();
     });
 
-    expect(activeContainer.textContent).toContain('Portable JSON · Schema v1');
+    expect(activeContainer.textContent).toContain('Portable JSON · Recipe backup');
+    expect(activeContainer.textContent).not.toMatch(/typst|schema v1|colophon|compile/i);
     expect(activeContainer.textContent).toContain('Text edition');
     expect(activeContainer.textContent).toContain('Ingredients & steps');
     expect(activeContainer.textContent).toContain('For the Alder kitchen.');
