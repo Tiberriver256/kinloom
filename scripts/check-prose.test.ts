@@ -82,6 +82,32 @@ describe('scripts/check-prose.mjs', () => {
     ]);
   });
 
+  it('flags hyphenated and space-separated primary-source and secondary-source compounds in Markdown and UI source', () => {
+    const md = [
+      '# Evidence Notes',
+      'Verify each claim with primary-source citations and primary-sources ledgers.',
+      'Avoid labeling a book as a secondary-source or secondary-sources artifact.',
+      'Use original source, derivative source, and authored source classifications instead.',
+    ].join('\n');
+
+    const violations = lintMarkdownProse(md, 'docs/guide/gps.md');
+    expect(violations.map((v) => ({ rule: v.rule, line: v.line, match: v.match.toLowerCase() }))).toEqual([
+      { rule: 'kinloom/genealogy-terminology', line: 2, match: 'primary-source' },
+      { rule: 'kinloom/genealogy-terminology', line: 2, match: 'primary-sources' },
+      { rule: 'kinloom/genealogy-terminology', line: 3, match: 'secondary-source' },
+      { rule: 'kinloom/genealogy-terminology', line: 3, match: 'secondary-sources' },
+    ]);
+
+    const uiViolations = lintUiSourceProse(
+      'export const Badge = () => <span>Cited primary-source and secondary-source notes</span>;',
+      'packages/ui/src/Badge.tsx'
+    );
+    expect(uiViolations.map((v) => ({ rule: v.rule, match: v.match.toLowerCase() }))).toEqual([
+      { rule: 'kinloom/genealogy-terminology', match: 'primary-source' },
+      { rule: 'kinloom/genealogy-terminology', match: 'secondary-source' },
+    ]);
+  });
+
   it('ignores fenced code blocks, inline code spans, link destination URLs, and vale off/on regions', () => {
     const md = [
       '# Archival Export Mechanics',
@@ -618,6 +644,13 @@ describe('scripts/sync-vale.mjs and .vale.ini parity', () => {
     expect(ubiquitousYaml).toContain("'reading rooms?': Source Reader");
     expect(ubiquitousYaml).toContain("'person dossiers?': Person Profile");
     expect(ubiquitousYaml).toContain("'place dossiers?': Place Profile");
+
+    const genealogyPath = path.join(repoDir, '.vale/styles/Kinloom/GenealogyTerminology.yml');
+    const genealogyYaml = fs.readFileSync(genealogyPath, 'utf8');
+    expect(genealogyYaml).toContain("'primary[- ]sources?': original source (or primary information)");
+    expect(genealogyYaml).toContain(
+      "'secondary[- ]sources?': derivative source or authored work (or secondary information)"
+    );
 
     const inputNeutralPath = path.join(repoDir, '.vale/styles/Kinloom/InputNeutralUI.yml');
     const originalYaml = fs.readFileSync(inputNeutralPath, 'utf8');
