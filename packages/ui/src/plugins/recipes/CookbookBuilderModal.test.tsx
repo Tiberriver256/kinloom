@@ -39,8 +39,8 @@ function makeUiRecipe(overrides: Partial<UiRecipeDetail> = {}): UiRecipeDetail {
     tags: ['baking'],
     ingredients: [{ id: 'ing_1', quantity: '3', unit: 'cups', item: 'rolled oats', note: '', group: '' }],
     steps: [{ id: 'stp_1', instruction: 'Bake at 375F until golden.', note: '' }],
-    cover_photo_id: null,
-    cover_photo_url: null,
+    cover_photo_id: overrides.cover_photo_id ?? null,
+    cover_photo_url: overrides.cover_photo_url ?? null,
     star_count: overrides.star_count ?? 3,
     comment_count: 0,
     viewer_has_starred: overrides.viewer_has_starred ?? true,
@@ -439,6 +439,106 @@ describe('CookbookBuilderModal', () => {
       closeBtn?.click();
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    createObjectUrlSpy.mockRestore();
+    revokeObjectUrlSpy.mockRestore();
+  });
+
+  it('displays Archival PDF Folio preview with photo frame and page numbers, and reports embedded/skipped photos and engine in footer', async () => {
+    const recipes = [
+      makeUiRecipe({
+        id: 'rec_photo',
+        title: 'Oatmeal Hearth Bread',
+        course: 'bread',
+        cover_photo_id: 'pho_1',
+        cover_photo_url: '/media/hearth-bread.jpg',
+      }),
+    ];
+    const baseClient = createStaticRecipesClient({ recipes });
+    const exportSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+        filename: 'alder-cookbook.pdf',
+        contentType: 'application/pdf',
+        recipeCount: 24,
+        truncated: false,
+        engine: 'pure-ts-folio',
+        embeddedPhotosCount: 18,
+        skippedPhotosCount: 2,
+      })
+      .mockResolvedValueOnce({
+        blob: new Blob(['%PDF-1.7'], { type: 'application/pdf' }),
+        filename: 'alder-typst.pdf',
+        contentType: 'application/pdf',
+        recipeCount: 1,
+        truncated: false,
+        engine: 'typst',
+        embeddedPhotosCount: 1,
+        skippedPhotosCount: 0,
+      });
+
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-pdf');
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+    activeContainer = document.createElement('div');
+    document.body.append(activeContainer);
+    activeRoot = createRoot(activeContainer);
+
+    await act(async () => {
+      activeRoot?.render(
+        <RecipesPluginProvider
+          client={{ ...baseClient, exportCookbook: exportSpy }}
+          basePath="/recipes"
+          showIndexWidget
+          pageTitle="Family Recipes"
+          pageDescription="Heirloom recipes"
+        >
+          <CookbookBuilderModal
+            open
+            onClose={vi.fn()}
+            familyName="Alder"
+            activeTab="all"
+            hasActiveFilters={false}
+            currentFilters={{}}
+            currentTotal={24}
+            sampleRecipes={recipes}
+          />
+        </RecipesPluginProvider>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(activeContainer.textContent).toContain('Print-Ready PDF (6 × 9 in Folio)');
+    expect(activeContainer.textContent).toContain('6 × 9 in · Archival PDF Folio');
+    expect(activeContainer.textContent).not.toContain('Typst');
+    expect(activeContainer.textContent).toContain('p. 4');
+    const previewImg = activeContainer.querySelector('img[src="/media/hearth-bread.jpg"]');
+    expect(previewImg).not.toBeNull();
+
+    const generateBtn = [...activeContainer.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Generate Cookbook PDF')
+    ) as HTMLButtonElement | undefined;
+    expect(generateBtn).toBeDefined();
+
+    // 1. Pure-TS engine with embedded & skipped photos
+    await act(async () => {
+      generateBtn?.click();
+      await Promise.resolve();
+    });
+    expect(activeContainer.textContent).toContain(
+      'Downloaded alder-cookbook.pdf (24 recipes · 18 photos embedded · 2 photos skipped · Archival PDF).'
+    );
+
+    // 2. Typst engine with 1 photo embedded and 0 skipped
+    await act(async () => {
+      generateBtn?.click();
+      await Promise.resolve();
+    });
+    expect(activeContainer.textContent).toContain(
+      'Downloaded alder-typst.pdf (1 recipe · 1 photo embedded · Typst PDF).'
+    );
 
     createObjectUrlSpy.mockRestore();
     revokeObjectUrlSpy.mockRestore();

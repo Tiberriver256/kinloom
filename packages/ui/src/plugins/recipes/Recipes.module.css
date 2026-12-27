@@ -2285,6 +2285,24 @@
   overflow-wrap: anywhere;
 }
 
+.cookbook-folio-photo-frame {
+  margin: 12px auto 0;
+  width: 164px;
+  padding: 5px;
+  border: 1px solid var(--border-decorative);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+}
+
+.cookbook-folio-photo-img,
+.cookbook-folio-photo-svg {
+  display: block;
+  width: 100%;
+  height: 86px;
+  object-fit: cover;
+  border-radius: 2px;
+}
+
 .cookbook-folio-toc {
   display: flex;
   flex-direction: column;

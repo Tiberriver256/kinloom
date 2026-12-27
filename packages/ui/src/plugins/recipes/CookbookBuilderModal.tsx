@@ -41,8 +41,8 @@ const FORMAT_CARDS: readonly {
 }[] = [
   {
     id: 'pdf',
-    title: 'Print-Ready PDF (Typst)',
-    detail: '6 × 9 in archival folio with TOC & colophon',
+    title: 'Print-Ready PDF (6 × 9 in Folio)',
+    detail: 'Archival PDF with photos, TOC page numbers & Unicode',
     ctaLabel: 'Generate Cookbook PDF',
   },
   {
@@ -453,11 +453,28 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
         ...(scope === 'filtered' ? { filters: currentFilters } : {}),
       });
       triggerBlobDownload(result.blob, result.filename);
-      const countText =
+      const summaryParts: string[] = [
         result.recipeCount !== null
           ? `${result.recipeCount} ${result.recipeCount === 1 ? 'recipe' : 'recipes'}`
-          : 'your cookbook';
-      setStatusMessage(`Downloaded ${result.filename} (${countText}).`);
+          : 'your cookbook',
+      ];
+      const embeddedPhotos = result.embeddedPhotosCount;
+      const skippedPhotos = result.skippedPhotosCount;
+      if (
+        typeof embeddedPhotos === 'number' &&
+        (embeddedPhotos > 0 || (includePhotos && format !== 'json'))
+      ) {
+        summaryParts.push(`${embeddedPhotos} ${embeddedPhotos === 1 ? 'photo' : 'photos'} embedded`);
+      }
+      if (typeof skippedPhotos === 'number' && skippedPhotos > 0) {
+        summaryParts.push(`${skippedPhotos} ${skippedPhotos === 1 ? 'photo' : 'photos'} skipped`);
+      }
+      if (result.engine === 'pure-ts-folio') {
+        summaryParts.push('Archival PDF');
+      } else if (result.engine === 'typst') {
+        summaryParts.push('Typst PDF');
+      }
+      setStatusMessage(`Downloaded ${result.filename} (${summaryParts.join(' · ')}).`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to generate cookbook right now.');
     } finally {

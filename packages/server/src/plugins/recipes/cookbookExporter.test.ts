@@ -595,13 +595,28 @@ describe('cookbookExporter', () => {
     batchCommentsSpy.mockClear();
     singlePhotoSpy.mockClear();
 
-    // 2. Pure-TS PDF export (no compileTypstPdf): 0 mediaStore.get calls and 0 photo queries
+    // 2. Pure-TS PDF export (no compileTypstPdf) with include_photos=true: fetches at most 1 primary photo per recipe (2 total, not 4)
     const pdfRes = await server.fetch(
       new Request(
         'https://archive.example.org/api/plugins/recipes/export/cookbook?format=pdf&include_photos=true&include_stories=false'
       )
     );
     expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('x-kinloom-cookbook-engine')).toBe('pure-ts-folio');
+    expect(batchPhotosSpy).toHaveBeenCalledTimes(1);
+    expect(mediaGetSpy).toHaveBeenCalledTimes(2);
+
+    mediaGetSpy.mockClear();
+    batchPhotosSpy.mockClear();
+    singlePhotoSpy.mockClear();
+
+    // 2b. Pure-TS PDF export with include_photos=false: 0 mediaStore.get calls and 0 photo queries
+    const pdfNoPhotosRes = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=pdf&include_photos=false&include_stories=false'
+      )
+    );
+    expect(pdfNoPhotosRes.status).toBe(200);
     expect(mediaGetSpy).toHaveBeenCalledTimes(0);
     expect(batchPhotosSpy).toHaveBeenCalledTimes(0);
     expect(singlePhotoSpy).toHaveBeenCalledTimes(0);
@@ -949,5 +964,413 @@ describe('cookbookExporter', () => {
     );
     expect(anonFav.status).toBe(200);
     expect(anonFav.headers.get('x-kinloom-cookbook-recipe-count')).toBe('0');
+  });
+
+  it('embeds JPEG and PNG (with SMask) photos, accurate two-pass TOC page numbers, and Unicode/CJK/fractions in pure-TS PDF', async () => {
+    const { deflateBytes, decodePngImage, parseJpegImage } = await import('./pdfImages.js');
+
+    // Helper: minimal valid JPEG with SOF0 header (width x height, components)
+    const makeMinimalJpeg = (width: number, height: number, components: 1 | 3 | 4 = 3): Uint8Array => {
+      const segLen = 8 + components * 3;
+      const bytes = new Uint8Array(2 + 2 + segLen + 2);
+      bytes[0] = 0xff;
+      bytes[1] = 0xd8; // SOI
+      bytes[2] = 0xff;
+      bytes[3] = 0xc0; // SOF0
+      bytes[4] = (segLen >> 8) & 0xff;
+      bytes[5] = segLen & 0xff;
+      bytes[6] = 8; // 8-bit precision
+      bytes[7] = (height >> 8) & 0xff;
+      bytes[8] = height & 0xff;
+      bytes[9] = (width >> 8) & 0xff;
+      bytes[10] = width & 0xff;
+      bytes[11] = components;
+      bytes[bytes.length - 2] = 0xff;
+      bytes[bytes.length - 1] = 0xd9; // EOI
+      return bytes;
+    };
+
+    // Helper: minimal valid PNG builder (supports RGB, RGBA, Gray, Gray+Alpha, Indexed + tRNS, 16-bit, filter types)
+    const makeMinimalPng = async (params: {
+      width: number;
+      height: number;
+      bitDepth: 1 | 8 | 16;
+      colorType: 0 | 2 | 3 | 4 | 6;
+      rawScanlines: Uint8Array;
+      palette?: Uint8Array;
+      trns?: Uint8Array;
+    }): Promise<Uint8Array> => {
+      const crcTable = new Uint32Array(256);
+      for (let i = 0; i < 256; i += 1) {
+        let c = i;
+        for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        crcTable[i] = c >>> 0;
+      }
+      const pngCrc = (buf: Uint8Array): number => {
+        let c = 0xffffffff;
+        for (let i = 0; i < buf.byteLength; i += 1) {
+          c = (crcTable[(c ^ (buf[i] ?? 0)) & 0xff] ?? 0) ^ (c >>> 8);
+        }
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const makeChunk = (type: string, data: Uint8Array): Uint8Array => {
+        const out = new Uint8Array(12 + data.byteLength);
+        const v = new DataView(out.buffer);
+        v.setUint32(0, data.byteLength, false);
+        for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
+        out.set(data, 8);
+        v.setUint32(8 + data.byteLength, pngCrc(out.subarray(4, 8 + data.byteLength)), false);
+        return out;
+      };
+      const ihdr = new Uint8Array(13);
+      const iv = new DataView(ihdr.buffer);
+      iv.setUint32(0, params.width, false);
+      iv.setUint32(4, params.height, false);
+      ihdr[8] = params.bitDepth;
+      ihdr[9] = params.colorType;
+      const idat = await deflateBytes(params.rawScanlines);
+      const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const chunks: Uint8Array[] = [sig, makeChunk('IHDR', ihdr)];
+      if (params.palette) chunks.push(makeChunk('PLTE', params.palette));
+      if (params.trns) chunks.push(makeChunk('tRNS', params.trns));
+      chunks.push(makeChunk('IDAT', idat), makeChunk('IEND', new Uint8Array(0)));
+      const total = chunks.reduce((acc, c) => acc + c.byteLength, 0);
+      const merged = new Uint8Array(total);
+      let pos = 0;
+      for (const c of chunks) {
+        merged.set(c, pos);
+        pos += c.byteLength;
+      }
+      return merged;
+    };
+
+    // Exercise JPEG color spaces (Gray, RGB, CMYK) and malformed JPEG rejection
+    expect(parseJpegImage(makeMinimalJpeg(16, 12, 1))?.colorSpace).toBe('/DeviceGray');
+    expect(parseJpegImage(makeMinimalJpeg(16, 12, 4))?.decodeArray).toBe('[1 0 1 0 1 0 1 0]');
+    expect(parseJpegImage(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]))).toBeNull();
+    expect(parseJpegImage(new Uint8Array([0x00, 0x01, 0x02]))).toBeNull();
+
+    // Exercise PNG variants (RGBA with transparency SMask + all filter types, RGB, Gray, Gray+Alpha, Indexed+tRNS, 16-bit, 1-bit Gray)
+    // 2x5 RGBA PNG exercising filter types 0 (None), 1 (Sub), 2 (Up), 3 (Avg), 4 (Paeth)
+    const rgbaScanlines = new Uint8Array(5 * (1 + 2 * 4));
+    for (let y = 0; y < 5; y += 1) {
+      const row = y * 9;
+      rgbaScanlines[row] = y; // filter type 0..4
+      rgbaScanlines[row + 1] = 120;
+      rgbaScanlines[row + 2] = 80;
+      rgbaScanlines[row + 3] = 40;
+      rgbaScanlines[row + 4] = y === 0 ? 128 : 255; // semi-transparent pixel triggers /SMask
+      rgbaScanlines[row + 5] = 10;
+      rgbaScanlines[row + 6] = 20;
+      rgbaScanlines[row + 7] = 30;
+      rgbaScanlines[row + 8] = 255;
+    }
+    const rgbaPng = await makeMinimalPng({
+      width: 2,
+      height: 5,
+      bitDepth: 8,
+      colorType: 6,
+      rawScanlines: rgbaScanlines,
+    });
+    const decodedRgba = await decodePngImage(rgbaPng);
+    expect(decodedRgba?.colorSpace).toBe('/DeviceRGB');
+    expect(decodedRgba?.smask).toBeDefined();
+
+    // RGB 8-bit PNG
+    const rgbPng = await makeMinimalPng({
+      width: 2,
+      height: 1,
+      bitDepth: 8,
+      colorType: 2,
+      rawScanlines: new Uint8Array([0, 200, 100, 50, 10, 20, 30]),
+    });
+    expect((await decodePngImage(rgbPng))?.smask).toBeUndefined();
+
+    // Gray 8-bit, Gray+Alpha 8-bit, Indexed + tRNS, 1-bit Gray, 16-bit RGBA
+    const grayPng = await makeMinimalPng({
+      width: 2,
+      height: 1,
+      bitDepth: 8,
+      colorType: 0,
+      rawScanlines: new Uint8Array([0, 128, 255]),
+    });
+    expect((await decodePngImage(grayPng))?.colorSpace).toBe('/DeviceGray');
+
+    const grayAlphaPng = await makeMinimalPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 4,
+      rawScanlines: new Uint8Array([0, 200, 100]),
+    });
+    expect((await decodePngImage(grayAlphaPng))?.smask).toBeDefined();
+
+    const indexedPng = await makeMinimalPng({
+      width: 2,
+      height: 1,
+      bitDepth: 8,
+      colorType: 3,
+      rawScanlines: new Uint8Array([0, 0, 1]),
+      palette: new Uint8Array([255, 0, 0, 0, 255, 0]),
+      trns: new Uint8Array([128, 255]),
+    });
+    expect((await decodePngImage(indexedPng))?.smask).toBeDefined();
+
+    const gray1BitPng = await makeMinimalPng({
+      width: 2,
+      height: 1,
+      bitDepth: 1,
+      colorType: 0,
+      rawScanlines: new Uint8Array([0, 0x80]),
+    });
+    expect((await decodePngImage(gray1BitPng))?.colorSpace).toBe('/DeviceGray');
+
+    const rgba16Png = await makeMinimalPng({
+      width: 1,
+      height: 1,
+      bitDepth: 16,
+      colorType: 6,
+      rawScanlines: new Uint8Array([0, 0xff, 0x00, 0x80, 0x00, 0x40, 0x00, 0x80, 0x00]),
+    });
+    expect((await decodePngImage(rgba16Png))?.smask).toBeDefined();
+
+    // Invalid PNG rejected cleanly
+    expect(await decodePngImage(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+
+    // Now test full HTTP export without compileTypstPdf: JPEG + PNG + Unicode + TOC page numbers + headers
+    const repo = new InMemoryRecipesRepository();
+    const siteConfig = parseKinloomConfig({
+      site: {
+        title: 'Kowalski Family Archive',
+        familyName: 'Kowalski',
+        gedcomSourceName: 'SYNTH_TEST',
+      },
+    });
+    const ports = createInMemoryServerPorts(siteConfig);
+
+    const jpgBytes = makeMinimalJpeg(320, 240, 3);
+    const jpgSha = await sha256Hex(jpgBytes);
+    await ports.mediaStore.put({
+      key: 'plugins/recipes/photos/zurek.jpg',
+      body: jpgBytes,
+      contentType: 'image/jpeg',
+      sha256: jpgSha,
+    });
+    const pngSha = await sha256Hex(rgbaPng);
+    await ports.mediaStore.put({
+      key: 'plugins/recipes/photos/imam.png',
+      body: rgbaPng,
+      contentType: 'image/png',
+      sha256: pngSha,
+    });
+
+    await repo.createRecipe({
+      id: 'rec_pl',
+      data: {
+        title: 'Żurek Babci Zofii',
+        summary: 'Tradycyjna zupa z ½ szklanki zakwasu — Łukasz.',
+        story_md: 'Gotowana na Wielkanoc z ⅓ łyżeczki majeranku i ¾ litra bulionu.',
+        prep_minutes: 20,
+        cook_minutes: 40,
+        servings: '6',
+        course: 'soup_salad',
+        source_era: '1930s',
+        provenance_note: 'Karta z Krakowa',
+        attributed_person_id: null,
+        tags: ['polish'],
+        ingredients: [{ id: 'i1', quantity: '½', unit: 'cup', item: 'zakwas żytni', note: '', group: '' }],
+        steps: [{ id: 's1', instruction: 'Dodaj ⅓ łyżeczki soli i ¾ szklanki śmietany.', note: '' }],
+      },
+      actor: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:00:00Z',
+    });
+    await repo.addPhoto({
+      id: 'pho_pl',
+      recipe_id: 'rec_pl',
+      r2_key: 'plugins/recipes/photos/zurek.jpg',
+      mime_type: 'image/jpeg',
+      size_bytes: jpgBytes.byteLength,
+      sha256: jpgSha,
+      width: 320,
+      height: 240,
+      orientation: 1,
+      caption: 'Karta przepisu — Żurek',
+      card_side: 'front',
+      uploaded_by: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:00:00Z',
+    });
+
+    await repo.createRecipe({
+      id: 'rec_intl',
+      data: {
+        title: 'İmam Bayıldı · Μουσακάς · 红烧肉',
+        summary: 'Prepared by Şefika, Ελένη, and 张伟 with ½ tsp spice.',
+        story_md: 'Shared across generations.',
+        prep_minutes: 30,
+        cook_minutes: 60,
+        servings: '4',
+        course: 'main',
+        source_era: '1950s',
+        provenance_note: 'Notebook',
+        attributed_person_id: null,
+        tags: ['heirloom'],
+        ingredients: [{ id: 'i2', quantity: '¾', unit: 'kg', item: 'eggplant', note: '', group: '' }],
+        steps: [{ id: 's2', instruction: 'Simmer slowly with ⅓ cup olive oil.', note: '' }],
+      },
+      actor: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:00:00Z',
+    });
+    await repo.addPhoto({
+      id: 'pho_intl',
+      recipe_id: 'rec_intl',
+      r2_key: 'plugins/recipes/photos/imam.png',
+      mime_type: 'image/png',
+      size_bytes: rgbaPng.byteLength,
+      sha256: pngSha,
+      width: 2,
+      height: 5,
+      orientation: 1,
+      caption: 'Scanned card with transparency',
+      card_side: 'front',
+      uploaded_by: { id: 'usr_1', name: 'Steward' },
+      nowIso: '2026-04-01T12:00:00Z',
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: 'test-session-secret-0123456789',
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo })],
+      },
+    });
+
+    const res = await server.fetch(
+      new Request(
+        'https://archive.example.org/api/plugins/recipes/export/cookbook?format=pdf&include_photos=true&include_stories=true&title=Kowalski+Żurek+%26+红烧肉'
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-kinloom-cookbook-engine')).toBe('pure-ts-folio');
+    expect(res.headers.get('x-kinloom-cookbook-embedded-photos')).toBe('2');
+    expect(res.headers.get('x-kinloom-cookbook-skipped-photos')).toBe('0');
+
+    const pdfBytes = new Uint8Array(await res.arrayBuffer());
+    const pdfLatin1 = new TextDecoder('latin1').decode(pdfBytes);
+
+    // Verify Type0 Identity-H + CIDFontType2 + FontFile2 + ToUnicode + CJK F4 + Image XObjects (JPEG DCTDecode & PNG FlateDecode + SMask)
+    expect(pdfLatin1).toContain('/Subtype /Type0');
+    expect(pdfLatin1).toContain('/Encoding /Identity-H');
+    expect(pdfLatin1).toContain('/Subtype /CIDFontType2');
+    expect(pdfLatin1).toContain('/FontFile2');
+    expect(pdfLatin1).toContain('/ToUnicode');
+    expect(pdfLatin1).toContain('/Encoding /UniGB-UTF16-H');
+    expect(pdfLatin1).toContain('/Subtype /Image');
+    expect(pdfLatin1).toContain('/Filter /DCTDecode');
+    expect(pdfLatin1).toContain('/Filter /FlateDecode');
+    expect(pdfLatin1).toContain('/SMask');
+
+    // Decode ToUnicode CMaps and verify every Unicode script & fraction is preserved with zero space substitution
+    const cmapMatches = [...pdfLatin1.matchAll(/beginbfchar\n([\s\S]*?)\nendbfchar/g)];
+    const allMappedUnicode = new Set<number>();
+    for (const m of cmapMatches) {
+      for (const line of (m[1] ?? '').split('\n')) {
+        const pair = /^<[0-9A-F]{4}>\s+<([0-9A-F]{4})>$/.exec(line.trim());
+        if (pair?.[1]) {
+          allMappedUnicode.add(Number.parseInt(pair[1], 16));
+        }
+      }
+    }
+    for (const ch of ['½', '⅓', '¾', 'Ż', 'Ł', 'İ', 'Ş', 'ı', 'Μ', 'ς', '红', '烧', '肉', '张', '伟']) {
+      expect(allMappedUnicode.has(ch.codePointAt(0) ?? 0)).toBe(true);
+    }
+
+    // Verify two-pass TOC page numbers: 5 pages total (1=Cover, 2=TOC, 3=Chapter I Soup, 4=Chapter II Main, 5=Colophon)
+    expect(pdfLatin1).toContain('/Type /Pages /Count 5');
+    // Parse font ToUnicode maps by object ID and decode TOC page (page 2) text
+    const objMap = new Map<number, string>();
+    for (const m of pdfLatin1.matchAll(/(\d+) 0 obj\n([\s\S]*?)\nendobj/g)) {
+      objMap.set(Number.parseInt(m[1] ?? '0', 10), m[2] ?? '');
+    }
+    const fontToUnicode = new Map<string, Map<string, string>>();
+    const firstPageObj = [...objMap.values()].find((v) => v.includes('/Type /Page '));
+    const fontDictMatch = /\/Font << ([^>]+) >>/.exec(firstPageObj ?? '');
+    for (const ref of (fontDictMatch?.[1] ?? '').matchAll(/\/(F\d+) (\d+) 0 R/g)) {
+      const fName = ref[1] ?? '';
+      const fObj = objMap.get(Number.parseInt(ref[2] ?? '0', 10)) ?? '';
+      const tuRef = /\/ToUnicode (\d+) 0 R/.exec(fObj);
+      if (tuRef?.[1]) {
+        const tuStream = objMap.get(Number.parseInt(tuRef[1], 10)) ?? '';
+        const map = new Map<string, string>();
+        for (const bm of tuStream.matchAll(/beginbfchar\n([\s\S]*?)\nendbfchar/g)) {
+          for (const line of (bm[1] ?? '').split('\n')) {
+            const pair = /^<([0-9A-F]{4})>\s+<([0-9A-F]{4})>$/.exec(line.trim());
+            if (pair?.[1] && pair[2]) {
+              map.set(pair[1], String.fromCodePoint(Number.parseInt(pair[2], 16)));
+            }
+          }
+        }
+        fontToUnicode.set(fName, map);
+      }
+    }
+    const decodeStreamText = (contentObjId: number): string => {
+      const raw = objMap.get(contentObjId) ?? '';
+      let activeFont = 'F1';
+      const blocks: string[] = [];
+      let curBlock = '';
+      for (const line of raw.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed === 'BT') {
+          curBlock = '';
+          continue;
+        }
+        if (trimmed === 'ET') {
+          if (curBlock) {
+            blocks.push(curBlock);
+          }
+          continue;
+        }
+        const tf = /^\/(F\d+)\s+[\d.]+\s+Tf$/.exec(trimmed);
+        if (tf?.[1]) {
+          activeFont = tf[1];
+          continue;
+        }
+        const tj = /^<([0-9A-F]+)>\s+Tj$/.exec(trimmed);
+        if (tj?.[1]) {
+          const map = fontToUnicode.get(activeFont);
+          for (let i = 0; i < tj[1].length; i += 4) {
+            const hex = tj[1].slice(i, i + 4);
+            curBlock += map?.get(hex) ?? '';
+          }
+        }
+      }
+      return blocks.join(' | ');
+    };
+
+    const pagesObj = [...objMap.values()].find((v) => v.includes('/Type /Pages '));
+    const kidsMatch = /\/Kids \[([^\]]+)\]/.exec(pagesObj ?? '');
+    const pageObjIds = [...(kidsMatch?.[1] ?? '').matchAll(/(\d+) 0 R/g)].map((m) =>
+      Number.parseInt(m[1] ?? '0', 10)
+    );
+    const pageTexts = pageObjIds.map((pid) => {
+      const pObj = objMap.get(pid) ?? '';
+      const cRef = /\/Contents (\d+) 0 R/.exec(pObj);
+      return decodeStreamText(Number.parseInt(cRef?.[1] ?? '0', 10));
+    });
+
+    // Page 2 (index 1) is TOC: Chapter I (Soups & Salads) starts on page 3, Chapter II (Main Courses) starts on page 4
+    expect(pageTexts[1]).toContain('TABLE OF CONTENTS');
+    expect(pageTexts[1]).toContain('I. Soups & Salads | 3');
+    expect(pageTexts[1]).toContain('Żurek Babci Zofii | 3');
+    expect(pageTexts[1]).toContain('II. Main Courses | 4');
+    expect(pageTexts[1]).toContain('İmam Bayıldı · Μουσακάς · 红烧肉 | 4');
+    // Verify Page 3 actually contains Chapter I and Żurek, and Page 4 contains Chapter II and İmam Bayıldı
+    expect(pageTexts[2]).toContain('CHAPTER I');
+    expect(pageTexts[2]).toContain('Żurek Babci Zofii');
+    expect(pageTexts[2]).toContain('½ cup zakwas żytni');
+    expect(pageTexts[3]).toContain('CHAPTER II');
+    expect(pageTexts[3]).toContain('İmam Bayıldı · Μουσακάς · 红烧肉');
+    expect(pageTexts[3]).toContain('¾ kg eggplant');
   });
 });
