@@ -1,4 +1,4 @@
-import type { AgentTokenScope, UserRole } from '@kinloom/core';
+import { type AgentTokenScope, joinPwaBasePath, type UserRole } from '@kinloom/core';
 
 export type AdminConfirmState =
   | { readonly kind: 'demote'; readonly email: string; readonly targetRole?: UserRole | undefined }
@@ -9,9 +9,10 @@ export function formatTokenScopeLabel(scope: AgentTokenScope): string {
   return scope === 'read_backup' ? 'Read-only backup' : 'Research updates';
 }
 
-export function buildInviteUrl(token: string): string {
+export function buildInviteUrl(token: string, baseUrl?: string): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return `${origin}/invite/${token}`;
+  const path = joinPwaBasePath(baseUrl ?? '/', `/invite/${encodeURIComponent(token)}`);
+  return `${origin}${path}`;
 }
 
 /**

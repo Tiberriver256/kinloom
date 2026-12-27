@@ -2148,7 +2148,7 @@ describe('AdminPage branch coverage', () => {
         inviteForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       });
       await flushUi();
-      expect(okMount.container.textContent).toContain('https://alder.example.com/invite/inv_new');
+      expect(okMount.container.textContent).toContain(`${window.location.origin}/invite/inv_new`);
     }
 
     // Copy invite without navigator.clipboard (honest no-op), then with rejecting clipboard, then with resolving clipboard

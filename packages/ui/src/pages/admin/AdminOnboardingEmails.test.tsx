@@ -394,4 +394,96 @@ describe('Admin onboarding welcome & invite emails', () => {
     expect(invitesSection?.textContent).toContain('Uncle Arthur');
     expect(invitesSection?.textContent).toContain('Provider rejected recipient');
   });
+
+  it('InvitesSection renders Expired badge and hides Copy Link, Share, and Send Email on expired non-revoked rows', () => {
+    const originalShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () => {}),
+    });
+    cleanups.push(() => {
+      if (originalShare) {
+        Object.defineProperty(navigator, 'share', originalShare);
+      } else {
+        Reflect.deleteProperty(navigator, 'share');
+      }
+    });
+
+    const activeInvite: InviteRecord = {
+      token: 'inv_active_row',
+      label: 'Spring Reunion Pass',
+      created_by: 'admin@alder.example.com',
+      created_at: '2026-06-01T00:00:00Z',
+      expires_at: '2099-06-01T00:00:00Z',
+      revoked_at: null,
+      uses: 1,
+      last_used_at: null,
+    };
+    const expiredInvite: InviteRecord = {
+      token: 'inv_expired_row',
+      label: 'Winter Reunion Pass',
+      created_by: 'admin@alder.example.com',
+      created_at: '2020-01-01T00:00:00Z',
+      expires_at: '2020-02-01T00:00:00Z',
+      revoked_at: null,
+      uses: 2,
+      last_used_at: null,
+    };
+    const revokedAndExpiredInvite: InviteRecord = {
+      token: 'inv_revoked_expired_row',
+      label: 'Archived Reunion Pass',
+      created_by: 'admin@alder.example.com',
+      created_at: '2020-01-01T00:00:00Z',
+      expires_at: '2020-02-01T00:00:00Z',
+      revoked_at: '2020-01-15T00:00:00Z',
+      uses: 0,
+      last_used_at: null,
+    };
+
+    const container = mount(
+      <InvitesSection
+        invites={[activeInvite, expiredInvite, revokedAndExpiredInvite]}
+        inviteLabel=""
+        inviteDays="30"
+        createdInviteUrl={null}
+        emailConfigured={true}
+        busyKey={null}
+        copiedKey={null}
+        pendingConfirm={null}
+        onInviteLabelChange={vi.fn()}
+        onInviteDaysChange={vi.fn()}
+        onCreateInvite={vi.fn(async () => {})}
+        onSendInviteEmail={vi.fn(async () => true)}
+        onDismissCreatedInvite={vi.fn()}
+        onCopyText={vi.fn()}
+        onSetPendingConfirm={vi.fn()}
+        onRevokeInvite={vi.fn(async () => {})}
+      />
+    );
+
+    const rows = [...container.querySelectorAll('tbody tr')];
+    expect(rows.length).toBe(3);
+
+    const getRowButtons = (row: Element | undefined): string[] =>
+      row ? [...row.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '') : [];
+    const getStatusBadgeText = (row: Element | undefined): string =>
+      row?.querySelectorAll('td')[1]?.textContent?.trim() ?? '';
+
+    // Active row shows Active badge and all sharing/revoke actions
+    expect(getStatusBadgeText(rows[0])).toBe('Active');
+    expect(getRowButtons(rows[0])).toEqual(['Share', 'Send Email', 'Copy Link', 'Revoke']);
+
+    // Expired non-revoked row shows Expired badge and omits Share, Send Email, and Copy Link while keeping Revoke
+    expect(getStatusBadgeText(rows[1])).toBe('Expired');
+    const expiredButtons = getRowButtons(rows[1]);
+    expect(expiredButtons).not.toContain('Copy Link');
+    expect(expiredButtons).not.toContain('Share');
+    expect(expiredButtons).not.toContain('Send Email');
+    expect(expiredButtons).toContain('Revoke');
+
+    // Revoked takes precedence over expired and renders no actions
+    expect(getStatusBadgeText(rows[2])).toBe('Revoked');
+    expect(getRowButtons(rows[2])).toEqual([]);
+  });
 });
