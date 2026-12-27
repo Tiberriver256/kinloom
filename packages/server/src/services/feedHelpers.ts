@@ -21,6 +21,7 @@ import type {
   StoredEntityRow,
   UserRecord,
 } from '@kinloom/core';
+import { matchesIfNoneMatch } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 import type { FeedTokenCodec } from './feedToken.js';
 
@@ -191,6 +192,81 @@ export function createFeedTokenLifecycle<TPurpose extends string>(
       }
       return { email: user.email, nonce: expectedNonce };
     },
+  };
+}
+
+export type ConditionalFeedResult =
+  | {
+      readonly status: 'not_modified';
+      readonly etag: string;
+      readonly headRevisionId: RevisionId;
+      readonly isPrivateCache: boolean;
+    }
+  | {
+      readonly status: 'ok';
+      readonly etag: string;
+      readonly headRevisionId: RevisionId;
+      readonly body: string;
+      readonly isPrivateCache: boolean;
+    };
+
+export type FeedNotModifiedResult = Extract<ConditionalFeedResult, { readonly status: 'not_modified' }>;
+
+export interface FeedReadAccessResult {
+  readonly verifiedToken: string | null;
+  readonly isPrivateCache: boolean;
+}
+
+export async function assertFeedReadAccess(params: {
+  readonly mode: 'public' | 'private';
+  readonly origin: string;
+  readonly token: string | null;
+  readonly authenticatedUserEmail: string | null;
+  readonly feedLabel: string;
+  readonly resourceLabel: string;
+  readonly verifyToken: (input: {
+    readonly token: string;
+    readonly expectedOrigin: string;
+  }) => Promise<unknown>;
+}): Promise<FeedReadAccessResult> {
+  let isAuthenticatedUser = params.authenticatedUserEmail !== null;
+  let verifiedToken: string | null = null;
+
+  if (params.token !== null && params.token.trim().length > 0) {
+    await params.verifyToken({
+      token: params.token,
+      expectedOrigin: params.origin,
+    });
+    verifiedToken = params.token.trim();
+    isAuthenticatedUser = true;
+  } else if (params.mode === 'private' && !isAuthenticatedUser) {
+    throw new KinloomHttpError(
+      401,
+      'UNAUTHORIZED',
+      `Authentication or a valid ${params.feedLabel} feed token is required for private archive ${params.resourceLabel}.`
+    );
+  }
+
+  return {
+    verifiedToken,
+    isPrivateCache: params.mode === 'private' || isAuthenticatedUser,
+  };
+}
+
+export function checkFeedNotModified(params: {
+  readonly ifNoneMatch: string | null;
+  readonly etag: string;
+  readonly headRevisionId: RevisionId;
+  readonly isPrivateCache: boolean;
+}): FeedNotModifiedResult | null {
+  if (!matchesIfNoneMatch(params.ifNoneMatch, params.etag)) {
+    return null;
+  }
+  return {
+    status: 'not_modified',
+    etag: params.etag,
+    headRevisionId: params.headRevisionId,
+    isPrivateCache: params.isPrivateCache,
   };
 }
 

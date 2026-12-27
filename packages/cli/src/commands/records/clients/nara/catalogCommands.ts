@@ -1,11 +1,10 @@
 import path from 'node:path';
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { runWithConcurrency } from '../../runtime/primitives.js';
 import {
@@ -56,20 +55,20 @@ import {
 } from './types.js';
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nara url [QUERY] [options]',
-          summary: 'Build and print a verified NARA Catalog search URL.',
-          options: URL_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    URL_PARSE_SPEC,
+    {
+      usage: 'kinloom nara url [QUERY] [options]',
+      summary: 'Build and print a verified NARA Catalog search URL.',
+      options: URL_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0] ?? null;
   const filters = extractCommonSearchOptions(parsed);
   const forApi = getBooleanOption(parsed, 'forApi');
@@ -83,20 +82,20 @@ export async function runSearch(
   ctx: RecordCommandContext,
   overrides: NaraBrowserOverrides
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nara search [QUERIES...] [options]',
-          summary: 'Search the NARA Catalog. Accepts one or multiple queries.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_PARSE_SPEC,
+    {
+      usage: 'kinloom nara search [QUERIES...] [options]',
+      summary: 'Search the NARA Catalog. Accepts one or multiple queries.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const queries: readonly (string | null)[] = parsed.positionals.length > 0 ? parsed.positionals : [null];
   const filters = extractCommonSearchOptions(parsed);
@@ -249,20 +248,20 @@ export async function runGet(
   ctx: RecordCommandContext,
   overrides: NaraBrowserOverrides
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GET_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nara get <NAID...> [options]',
-          summary: 'Inspect one or more NARA records by NAID (compact metadata by default).',
-          options: GET_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    GET_PARSE_SPEC,
+    {
+      usage: 'kinloom nara get <NAID...> [options]',
+      summary: 'Inspect one or more NARA records by NAID (compact metadata by default).',
+      options: GET_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const naids = parsed.positionals;
   const apiKey = getStringOption(parsed, 'apiKey') ?? ctx.env['NARA_API_KEY'];
@@ -308,20 +307,20 @@ export async function runDownload(
   ctx: RecordCommandContext,
   overrides: NaraBrowserOverrides
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom nara download <NAID_OR_URL> [options]',
-          summary: 'Download digitized files for a NARA record (NAID) or a direct NARA/S3 URL.',
-          options: DOWNLOAD_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    DOWNLOAD_PARSE_SPEC,
+    {
+      usage: 'kinloom nara download <NAID_OR_URL> [options]',
+      summary: 'Download digitized files for a NARA record (NAID) or a direct NARA/S3 URL.',
+      options: DOWNLOAD_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const target = parsed.positionals[0];
   const rawOutDir = getStringOption(parsed, 'outDir');

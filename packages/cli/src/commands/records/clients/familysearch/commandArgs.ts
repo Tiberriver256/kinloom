@@ -1,5 +1,6 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
+  type CommandHelpInput,
   type CommandParseSpec,
   formatCommandUsage,
   jsonOptionSpec,
@@ -1045,7 +1046,7 @@ export function parseFamilySearchArgs(argv: readonly string[], spec: CommandPars
 export function parseFamilySearchArgsOrHelp(
   argv: readonly string[],
   spec: CommandParseSpec,
-  usage: Parameters<typeof parseCommandArgsOrHelp>[2],
+  usage: CommandHelpInput,
   ctx: Pick<RecordCommandContext, 'io'>
 ): ParseOrHelpResult {
   try {

@@ -1,4 +1,10 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
   {
@@ -18,8 +24,15 @@ const CACHE_OPTIONS: readonly OptionSpec[] = [
 ];
 
 export const SURNAME_OPTIONS: readonly OptionSpec[] = [
-  { key: 'limit', kind: 'integer', flags: ['--limit'], min: 0, default: 25, help: 'Max results to show.' },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  limitOptionSpec({
+    flags: ['--limit'],
+    min: 0,
+    max: undefined,
+    default: 25,
+    metavar: undefined,
+    help: 'Max results to show.',
+  }),
+  jsonOptionSpec({ help: 'Emit JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -40,7 +53,7 @@ export const LOCATION_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'County name (optional; leave blank for statewide).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  jsonOptionSpec({ help: 'Emit JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -74,8 +87,15 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'COUNTY',
     help: 'County name (used with --state).',
   },
-  { key: 'limit', kind: 'integer', flags: ['--limit'], min: 0, default: 25, help: 'Max results to show.' },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  limitOptionSpec({
+    flags: ['--limit'],
+    min: 0,
+    max: undefined,
+    default: 25,
+    metavar: undefined,
+    help: 'Max results to show.',
+  }),
+  jsonOptionSpec({ help: 'Emit JSON.' }),
   ...CACHE_OPTIONS,
 ];
 

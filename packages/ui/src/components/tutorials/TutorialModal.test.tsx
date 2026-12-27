@@ -32,7 +32,7 @@ import {
   handleTutorialRailKeyDown,
   isStepKeyInteractiveElement,
   resolveTutorialModalDerivedState,
-} from './TutorialModalParts.js';
+} from './tutorialModalState.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;

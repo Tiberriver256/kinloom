@@ -8,8 +8,10 @@ import {
   getNumberOption,
   getStringListOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../runtime/args.js';
 import {
   atomicWriteFileSync,
@@ -73,15 +75,12 @@ export const PDF_GREP_OPTIONS: readonly OptionSpec[] = [
     metavar: 'CHARS',
     help: 'Context characters on each side of a match (default: 160).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['-n', '--limit'],
-    min: 1,
+    max: undefined,
     default: 25,
-    metavar: 'N',
     help: 'Maximum matches returned per PDF source (default: 25).',
-  },
+  }),
   {
     key: 'pages',
     kind: 'string',
@@ -118,12 +117,7 @@ export const PDF_GREP_OPTIONS: readonly OptionSpec[] = [
     metavar: 'SECONDS',
     help: `Timeout in seconds for HTTP downloads and pdftotext (default: ${DEFAULT_PDF_GREP_TIMEOUT_S}).`,
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit deterministic structured JSON output.',
-  },
+  jsonOptionSpec({ help: 'Emit deterministic structured JSON output.' }),
 ];
 
 export const PDF_GREP_PARSE_SPEC: CommandParseSpec = {
@@ -459,10 +453,11 @@ export const runPdfGrepCommand: RecordHandler = async (args, ctx): Promise<Recor
     if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
       return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPdfGrepHelp()) };
     }
-    const parsed = parseCommandArgs(args, PDF_GREP_PARSE_SPEC);
-    if (parsed.helpRequested) {
-      return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderPdfGrepHelp()) };
+    const argResult = parseCommandArgsOrHelp(args, PDF_GREP_PARSE_SPEC, renderPdfGrepHelp, ctx);
+    if (!argResult.ok) {
+      return argResult.outcome;
     }
+    const { parsed } = argResult;
 
     const rawPatterns = getStringListOption(parsed, 'patterns')
       .map((p) => p.trim())

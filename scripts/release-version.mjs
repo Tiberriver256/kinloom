@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { syncBuiltinModuleChangelogs } from './sync-changelogs.mjs';
+import { BUILTIN_MODULE_CHANGELOGS_PATH, syncBuiltinModuleChangelogs } from './sync-changelogs.mjs';
 
 const GIT_FORMAT = '%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%s%x1f%b%x1f';
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
@@ -380,6 +380,21 @@ export function listPackageJsons(root) {
 }
 
 export const SOURCE_PATHS = SOURCE_RULES.map((rule) => rule.path);
+
+export function listReleaseBumpFiles(root) {
+  const files = new Set([
+    ...listPackageJsons(root),
+    ...TEMPLATE_DEPENDENCY_PACKAGE_JSONS.filter((rel) => fs.existsSync(path.join(root, rel))),
+    ...SOURCE_PATHS,
+  ]);
+  if (fs.existsSync(path.join(root, BUILTIN_MODULE_CHANGELOGS_PATH))) {
+    files.add(BUILTIN_MODULE_CHANGELOGS_PATH);
+  }
+  if (fs.existsSync(path.join(root, 'package-lock.json'))) {
+    files.add('package-lock.json');
+  }
+  return [...files].sort();
+}
 
 function kinloomBareVersion(range) {
   const match = /^([\^~])?(\d+\.\d+\.\d+)$/.exec(range);

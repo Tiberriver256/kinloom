@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
   resolveSubcommandAlias,
 } from '../runtime/args.js';
 import { DEFAULT_USER_AGENT, httpRequest, type UrlSecurityPolicy } from '../runtime/http.js';
@@ -51,37 +54,20 @@ const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
   url: 'urls',
 };
 
-const INSPECT_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
-];
+const INSPECT_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec()];
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
-    metavar: 'QUERY',
-    help: 'Person name or obituary query.',
-  },
+  queryOptionSpec({ help: 'Person name or obituary query.' }),
   { key: 'year', kind: 'string', flags: ['--year'], metavar: 'YYYY', help: 'Optional 4-digit year filter.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum open memorial texts to return (1..50, default: 10).',
-  },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  limitOptionSpec({ max: 50, help: 'Maximum open memorial texts to return (1..50, default: 10).' }),
+  jsonOptionSpec(),
 ];
 
 const URLS_OPTIONS: readonly OptionSpec[] = [
   { key: 'city', kind: 'string', flags: ['--city'], metavar: 'CITY', help: 'Optional city.' },
   { key: 'state', kind: 'string', flags: ['--state'], metavar: 'STATE', help: 'Optional state.' },
   { key: 'year', kind: 'string', flags: ['--year'], metavar: 'YYYY', help: 'Optional death year.' },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 const INSPECT_SPEC: CommandParseSpec = {
@@ -271,20 +257,20 @@ export function parseObituarySearchPayload(payload: unknown): {
 }
 
 async function runInspect(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, INSPECT_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom obituaries inspect <url> [--json]',
-          summary: 'Extract structured metadata and portrait URLs from an open public memorial page.',
-          options: INSPECT_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    INSPECT_SPEC,
+    {
+      usage: 'kinloom obituaries inspect <url> [--json]',
+      summary: 'Extract structured metadata and portrait URLs from an open public memorial page.',
+      options: INSPECT_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const rawUrl = (parsed.positionals[0] ?? '').trim();
   const asJson = getBooleanOption(parsed, 'asJson');
 
@@ -328,20 +314,20 @@ async function runInspect(argv: readonly string[], ctx: RecordCommandContext): P
 }
 
 async function runSearch(argv: readonly string[], ctx: RecordCommandContext): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom obituaries search [QUERY...] [--query Q] [--year YYYY] [--limit N] [--json]',
-          summary: 'Search open public obituary and memorial texts on Internet Archive.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage: 'kinloom obituaries search [QUERY...] [--query Q] [--year YYYY] [--limit N] [--json]',
+      summary: 'Search open public obituary and memorial texts on Internet Archive.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const parts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
   const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
   if (queryOpt) {
@@ -403,20 +389,20 @@ async function runSearch(argv: readonly string[], ctx: RecordCommandContext): Pr
 }
 
 function runUrls(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URLS_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom obituaries urls <NAME> [--city CITY] [--state STATE] [--year YYYY] [--json]',
-          summary: 'Build offline public search URLs for obituary and memorial portals.',
-          options: URLS_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    URLS_SPEC,
+    {
+      usage: 'kinloom obituaries urls <NAME> [--city CITY] [--state STATE] [--year YYYY] [--json]',
+      summary: 'Build offline public search URLs for obituary and memorial portals.',
+      options: URLS_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const name = parsed.positionals.join(' ').trim();
   const city = getStringOption(parsed, 'city')?.trim();
   const state = getStringOption(parsed, 'state')?.trim();

@@ -1,4 +1,14 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  endYearOptionSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+  queryOptionSpec,
+  startYearOptionSpec,
+} from '../../runtime/args.js';
 import { GENUKI_PARISHES } from './domain.js';
 
 export const CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -19,13 +29,7 @@ export const CACHE_OPTIONS: readonly OptionSpec[] = [
 ];
 
 export const TNA_SEARCH_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
-    metavar: 'QUERY',
-    help: 'Search query text (alias for positional QUERY).',
-  },
+  queryOptionSpec({ help: 'Search query text (alias for positional QUERY).' }),
   {
     key: 'heldBy',
     kind: 'string',
@@ -54,27 +58,14 @@ export const TNA_SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'REF',
     help: 'Series or department reference filter (e.g. "PROB 11"). Appended to query and post-filtered.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
-    default: 10,
+    max: undefined,
+    metavar: undefined,
     help: 'Maximum records to return (default: 10).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
-    help: '1-based page number sent as sps.page.',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON with boolean cache_hit.',
-  },
+  }),
+  pageOptionSpec({ default: undefined, metavar: undefined, help: '1-based page number sent as sps.page.' }),
+  jsonOptionSpec({ help: 'Output compact structured JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -86,12 +77,7 @@ export const TNA_SEARCH_SPEC: CommandParseSpec = {
 };
 
 export const TNA_GET_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON with boolean cache_hit.',
-  },
+  jsonOptionSpec({ help: 'Output compact structured JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -156,19 +142,14 @@ export const FREEREG_SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'TEXT',
     help: 'Keep only hits whose register column contains this text.',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
+    max: undefined,
+    default: undefined,
+    metavar: undefined,
     help: 'Maximum rows after --place-contains. Does not change the cache key.',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON.',
-  },
+  }),
+  jsonOptionSpec({ help: 'Output compact structured JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -208,33 +189,19 @@ export const FREEBMD_SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'DISTRICT',
     help: 'Registration district name or numeric FreeBMD district ID.',
   },
-  {
-    key: 'startYear',
-    kind: 'string',
+  startYearOptionSpec({
     flags: ['--start-year', '--from-year', '--date-from'],
-    metavar: 'YYYY',
     help: 'Start year (1837 or later).',
-  },
-  {
-    key: 'endYear',
-    kind: 'string',
-    flags: ['--end-year', '--to-year', '--date-to'],
-    metavar: 'YYYY',
-    help: 'End year (1837 or later).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
+  }),
+  endYearOptionSpec({ flags: ['--end-year', '--to-year', '--date-to'], help: 'End year (1837 or later).' }),
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
+    max: undefined,
+    default: undefined,
+    metavar: undefined,
     help: 'Maximum rows to return. Does not change the cache key.',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON with boolean cache_hit.',
-  },
+  }),
+  jsonOptionSpec({ help: 'Output compact structured JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -244,20 +211,12 @@ export const FREEBMD_SEARCH_SPEC: CommandParseSpec = {
 };
 
 export const NRO_SEARCH_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
-    metavar: 'QUERY',
-    help: 'Search query text (alias for positional QUERY).',
-  },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
+  queryOptionSpec({ help: 'Search query text (alias for positional QUERY).' }),
+  pageOptionSpec({
+    default: undefined,
+    metavar: undefined,
     help: '1-based page number for AtoM browse pagination.',
-  },
+  }),
   {
     key: 'level',
     kind: 'string',
@@ -265,20 +224,14 @@ export const NRO_SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'LEVEL',
     help: 'Filter returned catalogue rows by archival level (e.g. Fonds, Series, Item).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
+    max: undefined,
     default: 15,
+    metavar: undefined,
     help: 'Maximum records to return (default: 15).',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON with boolean cache_hit.',
-  },
+  }),
+  jsonOptionSpec({ help: 'Output compact structured JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -290,27 +243,15 @@ export const NRO_SEARCH_SPEC: CommandParseSpec = {
 };
 
 export const LINCOLNSHIRE_SEARCH_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
-    metavar: 'QUERY',
-    help: 'Search query text (alias for positional QUERY).',
-  },
-  {
-    key: 'limit',
-    kind: 'integer',
+  queryOptionSpec({ help: 'Search query text (alias for positional QUERY).' }),
+  limitOptionSpec({
     flags: ['--limit'],
-    min: 1,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Maximum records to return (default: 20).',
-  },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Output compact structured JSON with boolean cache_hit.',
-  },
+  }),
+  jsonOptionSpec({ help: 'Output compact structured JSON with boolean cache_hit.' }),
   ...CACHE_OPTIONS,
 ];
 

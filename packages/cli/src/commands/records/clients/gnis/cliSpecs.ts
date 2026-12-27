@@ -1,4 +1,10 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+} from '../../runtime/args.js';
 
 export const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
   {
@@ -51,14 +57,13 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     flags: ['--historical'],
     help: 'Search the national Historical Features file instead of a state file (defunct places, post offices).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
+  limitOptionSpec({
     min: 0,
+    max: undefined,
     default: 20,
+    metavar: undefined,
     help: 'Max matches to return (default: 20).',
-  },
+  }),
   {
     key: 'refresh',
     kind: 'boolean',
@@ -73,12 +78,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'HOURS',
     help: 'Override query cache TTL in hours (default: 720 or $KINLOOM_GNIS_QUERY_TTL_HOURS).',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON instead of compact text.',
-  },
+  jsonOptionSpec({ help: 'Emit JSON instead of compact text.' }),
 ];
 
 export const SEARCH_SPEC: CommandParseSpec = {
@@ -109,12 +109,7 @@ export const GET_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Re-download the underlying GNIS file before lookup.',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Emit JSON.',
-  },
+  jsonOptionSpec({ help: 'Emit JSON.' }),
 ];
 
 export const GET_SPEC: CommandParseSpec = {

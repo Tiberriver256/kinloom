@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import { CliValidationError } from '../../../../errors.js';
-import { getBooleanOption, getNumberOption, getStringOption, parseCommandArgs } from '../../runtime/args.js';
+import {
+  getBooleanOption,
+  getNumberOption,
+  getStringOption,
+  parseCommandArgsOrHelp,
+} from '../../runtime/args.js';
 import { atomicWriteFileSync, cachedJsonCall } from '../../runtime/cache.js';
 import {
   emitJsonStdout,
@@ -56,10 +61,11 @@ export async function runRecord(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, RECORD_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderRecordHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, RECORD_SPEC, renderRecordHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const cleanId = parseRegisterId(parsed.positionals[0] ?? '');
   const ttlHours = resolveTtlHours(getNumberOption(parsed, 'cacheTtlHours'), ctx);
   const { value: result, cacheHit } = await cachedJsonCall<RegisterDetailResult>({
@@ -93,10 +99,11 @@ export async function runCollection(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, COLLECTION_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCollectionHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, COLLECTION_SPEC, renderCollectionHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const cleanId = parseArchiveId(parsed.positionals[0] ?? '');
   const ttlHours = resolveTtlHours(getNumberOption(parsed, 'cacheTtlHours'), ctx);
   const { value: result, cacheHit } = await cachedJsonCall<IiifCollectionResult>({
@@ -130,10 +137,11 @@ export async function runManifest(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, MANIFEST_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderManifestHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, MANIFEST_SPEC, renderManifestHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const limit = getNumberOption(parsed, 'limit') ?? 30;
   if (limit < 1) {
     throw new CliValidationError('--limit must be >= 1.');
@@ -171,10 +179,11 @@ export async function runDownload(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DOWNLOAD_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDownloadHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DOWNLOAD_SPEC, renderDownloadHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const target = parsed.positionals[0];
   const out = getStringOption(parsed, 'out') ?? '';
   const page = getNumberOption(parsed, 'page');
@@ -265,10 +274,11 @@ export async function runDownload(
 }
 
 export function runCensus(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, CENSUS_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderCensusHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, CENSUS_SPEC, renderCensusHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
 
   const surname = (getStringOption(parsed, 'surname') ?? '').trim();
   const given = (getStringOption(parsed, 'given') ?? '').trim();

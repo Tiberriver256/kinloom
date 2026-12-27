@@ -1,10 +1,9 @@
 import { CliValidationError } from '../../../../errors.js';
 import {
-  formatCommandUsage,
   getBooleanOption,
   getNumberOption,
   getStringOption,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import {
   emitJsonStdout,
@@ -100,20 +99,20 @@ export async function runSurname(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SURNAME_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom persi surname <SURNAME> [options]',
-          summary: 'Search PERSI by surname, e.g. persi surname Lincoln.',
-          options: SURNAME_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SURNAME_SPEC,
+    {
+      usage: 'kinloom persi surname <SURNAME> [options]',
+      summary: 'Search PERSI by surname, e.g. persi surname Lincoln.',
+      options: SURNAME_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   return executeSurname(
     ctx,
     parsed.positionals[0] ?? '',
@@ -128,20 +127,20 @@ export async function runTitle(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, TITLE_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom persi title <KEYWORD> [options]',
-          summary: 'Search PERSI by article-title keyword, e.g. persi title Lincoln.',
-          options: SURNAME_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    TITLE_SPEC,
+    {
+      usage: 'kinloom persi title <KEYWORD> [options]',
+      summary: 'Search PERSI by article-title keyword, e.g. persi title Lincoln.',
+      options: SURNAME_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   return executeTitle(
     ctx,
     parsed.positionals[0] ?? '',
@@ -156,20 +155,20 @@ export async function runLocation(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, LOCATION_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom persi location --state <ST> [--county <COUNTY>] [options]',
-          summary: 'List PERSI article counts by category for a state/county.',
-          options: LOCATION_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    LOCATION_SPEC,
+    {
+      usage: 'kinloom persi location --state <ST> [--county <COUNTY>] [options]',
+      summary: 'List PERSI article counts by category for a state/county.',
+      options: LOCATION_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   return executeLocation(
     ctx,
     getStringOption(parsed, 'state') ?? '',
@@ -184,20 +183,20 @@ export async function runSearch(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, SEARCH_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom persi search [QUERY] [options]',
-          summary: 'Convenience router to `surname`, `title`, or `location` search.',
-          options: SEARCH_OPTIONS,
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    SEARCH_SPEC,
+    {
+      usage: 'kinloom persi search [QUERY] [options]',
+      summary: 'Convenience router to `surname`, `title`, or `location` search.',
+      options: SEARCH_OPTIONS,
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const query = parsed.positionals[0];
   const surnameOpt = getStringOption(parsed, 'surnameOpt');
   const titleOpt = getStringOption(parsed, 'titleOpt');
@@ -227,19 +226,19 @@ export async function runSearch(
 }
 
 export function runUrl(argv: readonly string[], ctx: RecordCommandContext): RecordCommandOutcome {
-  const parsed = parseCommandArgs(argv, URL_SPEC);
-  if (parsed.helpRequested) {
-    return {
-      exitCode: 0,
-      bytesOut: emitStdout(
-        ctx.io,
-        formatCommandUsage({
-          usage: 'kinloom persi url <surname|title|location>',
-          summary: 'Print the PERSI website search page for a mode.',
-        })
-      ),
-    };
+  const argResult = parseCommandArgsOrHelp(
+    argv,
+    URL_SPEC,
+    {
+      usage: 'kinloom persi url <surname|title|location>',
+      summary: 'Print the PERSI website search page for a mode.',
+    },
+    ctx
+  );
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const mode = parsed.positionals[0] ?? '';
   const page = PERSI_MODE_PAGES[mode];
   if (!page) {

@@ -5,8 +5,11 @@ import {
   getBooleanOption,
   getNumberOption,
   getStringOption,
+  jsonOptionSpec,
+  limitOptionSpec,
   type OptionSpec,
-  parseCommandArgs,
+  parseCommandArgsOrHelp,
+  queryOptionSpec,
 } from '../../runtime/args.js';
 import {
   AntiBotChallengeError,
@@ -113,13 +116,7 @@ export interface GemeenteHistory {
 }
 
 const DELPHER_OPTIONS: readonly OptionSpec[] = [
-  {
-    key: 'queryOpt',
-    kind: 'string',
-    flags: ['--query', '-q'],
-    metavar: 'QUERY',
-    help: 'Search query string.',
-  },
+  queryOptionSpec({ help: 'Search query string.' }),
   {
     key: 'collection',
     kind: 'string',
@@ -143,16 +140,7 @@ const DELPHER_OPTIONS: readonly OptionSpec[] = [
     metavar: 'DATE',
     help: 'End year or date (YYYY or YYYY-MM-DD).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    max: 50,
-    default: 10,
-    metavar: 'N',
-    help: 'Maximum records to return (1..50, default: 10).',
-  },
+  limitOptionSpec({ max: 50, help: 'Maximum records to return (1..50, default: 10).' }),
   {
     key: 'start',
     kind: 'integer',
@@ -168,7 +156,7 @@ const DELPHER_OPTIONS: readonly OptionSpec[] = [
     flags: ['--ocr'],
     help: 'Fetch full normalized OCR text from resolver.kb.nl for each hit with a URN.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
+  jsonOptionSpec(),
 ];
 
 export const DELPHER_PARSE_SPEC: CommandParseSpec = {
@@ -176,9 +164,7 @@ export const DELPHER_PARSE_SPEC: CommandParseSpec = {
   allowPositionals: true,
 };
 
-const DELPHER_OCR_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
-];
+const DELPHER_OCR_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec()];
 
 export const DELPHER_OCR_PARSE_SPEC: CommandParseSpec = {
   options: DELPHER_OCR_OPTIONS,
@@ -188,9 +174,7 @@ export const DELPHER_OCR_PARSE_SPEC: CommandParseSpec = {
   positionalLabel: 'urn',
 };
 
-const GEMEENTE_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit structured JSON output.' },
-];
+const GEMEENTE_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec()];
 
 export const GEMEENTE_PARSE_SPEC: CommandParseSpec = {
   options: GEMEENTE_OPTIONS,
@@ -588,10 +572,11 @@ export async function runDelpher(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DELPHER_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDelpherHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DELPHER_PARSE_SPEC, renderDelpherHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const queryParts = parsed.positionals.map((p) => p.trim()).filter(Boolean);
   const queryOpt = getStringOption(parsed, 'queryOpt')?.trim();
   if (queryOpt) {
@@ -690,10 +675,11 @@ export async function runDelpherOcr(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, DELPHER_OCR_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderDelpherOcrHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, DELPHER_OCR_PARSE_SPEC, renderDelpherOcrHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const rawUrn = parsed.positionals[0] ?? '';
   const asJson = getBooleanOption(parsed, 'asJson');
   const { urn, ocrUrl, document } = await fetchDelpherOcr(ctx, rawUrn);
@@ -719,10 +705,11 @@ export async function runGemeente(
   argv: readonly string[],
   ctx: RecordCommandContext
 ): Promise<RecordCommandOutcome> {
-  const parsed = parseCommandArgs(argv, GEMEENTE_PARSE_SPEC);
-  if (parsed.helpRequested) {
-    return { exitCode: 0, bytesOut: emitStdout(ctx.io, renderGemeenteHelp()) };
+  const argResult = parseCommandArgsOrHelp(argv, GEMEENTE_PARSE_SPEC, renderGemeenteHelp, ctx);
+  if (!argResult.ok) {
+    return argResult.outcome;
   }
+  const { parsed } = argResult;
   const name = parsed.positionals.join(' ').trim();
   if (!name) {
     throw new CliValidationError(

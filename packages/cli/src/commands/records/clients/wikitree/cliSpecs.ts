@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 import { DEFAULT_FIELDS } from './domain.js';
 
 export const SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = {
@@ -81,15 +88,11 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     choices: ['both', 'neither'],
     help: "'both' requires dates on matches.",
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['-n', '--limit', '--rows'],
-    min: 1,
-    max: 100,
-    default: 10,
+    metavar: undefined,
     help: 'Results to return (1-100).',
-  },
+  }),
   {
     key: 'start',
     kind: 'integer',
@@ -97,13 +100,11 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     min: 0,
     help: '0-based result offset for paging (default: 0).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    min: 1,
+  pageOptionSpec({
+    default: undefined,
+    metavar: undefined,
     help: '1-based page number (alternative to --start/--offset).',
-  },
+  }),
   {
     key: 'fields',
     kind: 'string',
@@ -111,7 +112,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: DEFAULT_FIELDS,
     help: "Comma-separated profile fields, or '*'.",
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print raw JSON.' },
+  jsonOptionSpec({ help: 'Print raw JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -136,7 +137,7 @@ export const PERSON_OPTIONS: readonly OptionSpec[] = [
     flags: ['--resolve-redirect'],
     help: 'Follow merged-profile redirects.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print raw JSON.' },
+  jsonOptionSpec({ help: 'Print raw JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -157,7 +158,7 @@ export const ANCESTORS_OPTIONS: readonly OptionSpec[] = [
     default: DEFAULT_FIELDS,
     help: "Comma-separated profile fields, or '*'.",
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print raw JSON.' },
+  jsonOptionSpec({ help: 'Print raw JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -170,7 +171,7 @@ export const BIO_OPTIONS: readonly OptionSpec[] = [
     default: 'wiki',
     help: 'Biography format.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Print raw JSON.' },
+  jsonOptionSpec({ help: 'Print raw JSON.' }),
   ...CACHE_OPTIONS,
 ];
 

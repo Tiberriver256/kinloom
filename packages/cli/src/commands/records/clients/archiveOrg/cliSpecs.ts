@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  pageOptionSpec,
+} from '../../runtime/args.js';
 import {
   DEFAULT_TIMEOUT_SECONDS,
   DOWNLOAD_TIMEOUT_SECONDS,
@@ -37,14 +44,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Results per page (default: 10).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    default: 1,
-    metavar: 'N',
-    help: 'Results page (default: 1).',
-  },
+  pageOptionSpec({ min: undefined, help: 'Results page (default: 1).' }),
   {
     key: 'sorts',
     kind: 'string',
@@ -82,12 +82,7 @@ export const SEARCH_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass local cache and fetch fresh results.',
   },
-  {
-    key: 'asJson',
-    kind: 'boolean',
-    flags: ['--json'],
-    help: 'Full JSON output.',
-  },
+  jsonOptionSpec({ help: 'Full JSON output.' }),
 ];
 
 export const SEARCH_PARSE_SPEC: CommandParseSpec = {
@@ -96,7 +91,7 @@ export const SEARCH_PARSE_SPEC: CommandParseSpec = {
 };
 
 export const GET_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Full JSON output.' },
+  jsonOptionSpec({ help: 'Full JSON output.' }),
   { key: 'files', kind: 'boolean', flags: ['--files'], help: "List the item's files." },
   {
     key: 'timeout',
@@ -176,14 +171,7 @@ export const FULLTEXT_OPTIONS: readonly OptionSpec[] = [
     metavar: 'N',
     help: 'Hits per page (default: 10).',
   },
-  {
-    key: 'page',
-    kind: 'integer',
-    flags: ['--page'],
-    default: 1,
-    metavar: 'N',
-    help: 'Results page, 1-based (default: 1).',
-  },
+  pageOptionSpec({ min: undefined, help: 'Results page, 1-based (default: 1).' }),
   {
     key: 'timeout',
     kind: 'number',
@@ -205,7 +193,7 @@ export const FULLTEXT_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass local cache and fetch fresh results.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Full JSON output.' },
+  jsonOptionSpec({ help: 'Full JSON output.' }),
 ];
 
 export const FULLTEXT_PARSE_SPEC: CommandParseSpec = {
@@ -238,14 +226,13 @@ export const GREP_OPTIONS: readonly OptionSpec[] = [
     metavar: 'CHARS',
     help: 'Context characters per hit snippet (default: 240).',
   },
-  {
-    key: 'limit',
-    kind: 'integer',
+  limitOptionSpec({
     flags: ['--limit', '-m', '-n', '--max', '--max-count'],
+    min: undefined,
+    max: undefined,
     default: 25,
-    metavar: 'N',
     help: 'Maximum hits returned (default: 25).',
-  },
+  }),
   {
     key: 'ignoreCase',
     kind: 'boolean',
@@ -266,7 +253,7 @@ export const GREP_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass local cache and re-fetch metadata, scandata, and OCR text.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Structured JSON output.' },
+  jsonOptionSpec({ help: 'Structured JSON output.' }),
 ];
 
 export const GREP_PARSE_SPEC: CommandParseSpec = {
@@ -347,7 +334,7 @@ export const PAGE_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass local cache and re-fetch index and page JPEG.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Structured JSON output.' },
+  jsonOptionSpec({ help: 'Structured JSON output.' }),
 ];
 
 export const PAGE_PARSE_SPEC: CommandParseSpec = {
@@ -408,7 +395,7 @@ export const TEXT_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass local cache and re-fetch metadata, scandata, and OCR text.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Structured JSON output.' },
+  jsonOptionSpec({ help: 'Structured JSON output.' }),
 ];
 
 export const TEXT_PARSE_SPEC: CommandParseSpec = {
@@ -453,7 +440,7 @@ export const LOOKUP_OPTIONS: readonly OptionSpec[] = [
     flags: ['--refresh'],
     help: 'Bypass local cache and re-fetch metadata and scandata.',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Structured JSON output.' },
+  jsonOptionSpec({ help: 'Structured JSON output.' }),
 ];
 
 export const LOOKUP_PARSE_SPEC: CommandParseSpec = {

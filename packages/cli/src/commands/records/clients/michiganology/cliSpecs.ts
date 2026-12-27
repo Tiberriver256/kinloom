@@ -1,4 +1,11 @@
-import { type CommandParseSpec, formatCommandUsage, type OptionSpec } from '../../runtime/args.js';
+import {
+  type CommandParseSpec,
+  formatCommandUsage,
+  jsonOptionSpec,
+  limitOptionSpec,
+  type OptionSpec,
+  queryOptionSpec,
+} from '../../runtime/args.js';
 import { DEFAULT_DOWNLOAD_TIMEOUT_SEC, DEFAULT_TEXT_TIMEOUT_SEC } from './domain.js';
 
 const CACHE_OPTIONS: readonly OptionSpec[] = [
@@ -19,15 +26,8 @@ const CACHE_OPTIONS: readonly OptionSpec[] = [
 ];
 
 const SEARCH_OPTIONS: readonly OptionSpec[] = [
-  { key: 'queryOpt', kind: 'string', flags: ['--query', '-q'], help: 'Search query string.' },
-  {
-    key: 'limit',
-    kind: 'integer',
-    flags: ['--limit', '-n'],
-    min: 1,
-    default: 10,
-    help: 'Max results to show (first page only).',
-  },
+  queryOptionSpec({ metavar: undefined, help: 'Search query string.' }),
+  limitOptionSpec({ max: undefined, metavar: undefined, help: 'Max results to show (first page only).' }),
   {
     key: 'timeout',
     kind: 'number',
@@ -35,7 +35,7 @@ const SEARCH_OPTIONS: readonly OptionSpec[] = [
     default: DEFAULT_TEXT_TIMEOUT_SEC,
     help: 'Total timeout budget in seconds (retries fit within this budget).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  jsonOptionSpec({ help: 'Emit JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -47,7 +47,7 @@ const GET_OPTIONS: readonly OptionSpec[] = [
     default: DEFAULT_TEXT_TIMEOUT_SEC,
     help: 'Total timeout budget in seconds (retries fit within this budget).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  jsonOptionSpec({ help: 'Emit JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
@@ -72,13 +72,11 @@ const DOWNLOAD_OPTIONS: readonly OptionSpec[] = [
     default: DEFAULT_DOWNLOAD_TIMEOUT_SEC,
     help: 'Total timeout budget in seconds (retries fit within this budget).',
   },
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
+  jsonOptionSpec({ help: 'Emit JSON.' }),
   ...CACHE_OPTIONS,
 ];
 
-const COLLECTIONS_OPTIONS: readonly OptionSpec[] = [
-  { key: 'asJson', kind: 'boolean', flags: ['--json'], help: 'Emit JSON.' },
-];
+const COLLECTIONS_OPTIONS: readonly OptionSpec[] = [jsonOptionSpec({ help: 'Emit JSON.' })];
 
 export const SEARCH_SPEC: CommandParseSpec = { options: SEARCH_OPTIONS, allowPositionals: true };
 
