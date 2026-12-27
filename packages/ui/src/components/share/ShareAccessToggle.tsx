@@ -5,10 +5,15 @@ import styles from '../ShareInviteModal.module.css';
 
 interface ShareAccessToggleProps {
   readonly plainLinkOnly: boolean;
+  readonly objectPhrase?: string | undefined;
   readonly onSelect: (nextPlainOnly: boolean) => void;
 }
 
-export const ShareAccessToggle: React.FC<ShareAccessToggleProps> = ({ plainLinkOnly, onSelect }) => {
+export const ShareAccessToggle: React.FC<ShareAccessToggleProps> = ({
+  plainLinkOnly,
+  objectPhrase = 'this page',
+  onSelect,
+}) => {
   const accessDescId = useId();
   const guestPassBtnRef = useRef<HTMLButtonElement | null>(null);
   const memberLinkBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -64,8 +69,8 @@ export const ShareAccessToggle: React.FC<ShareAccessToggleProps> = ({ plainLinkO
       </div>
       <p id={accessDescId} className={cx(styles, 'share-toggle-help')}>
         {plainLinkOnly
-          ? 'Sends a regular page link — they’ll sign in with their existing account.'
-          : 'Includes a temporary read-only guest pass so they can open this page right away — no account or password needed.'}
+          ? `Sends a direct link to ${objectPhrase} — they’ll sign in with their existing account.`
+          : `Includes a temporary read-only guest pass so they can open ${objectPhrase} right away — no account or password needed.`}
       </p>
     </div>
   );

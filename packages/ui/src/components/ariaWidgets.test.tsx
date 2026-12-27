@@ -44,7 +44,6 @@ import { SourceReaderFooter } from './sourceReader/SourceReaderFooter.js';
 import { SourceReaderToolbar } from './sourceReader/SourceReaderToolbar.js';
 import { TogglePillGroup } from './TogglePillGroup.js';
 import { TreeAnchorPickerPopover } from './tree/TreeAnchorPickerPopover.js';
-import { KinshipLoomHeaderBar } from './tree/TreeKinshipLoomParts.js';
 import { TreePersonSearchDesktop } from './tree/TreePersonSearchParts.js';
 
 declare global {
@@ -1753,11 +1752,10 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
     expect(politeRegion?.textContent).toBe('');
   });
 
-  it('stays silent on initial mount and announces debounced tree search, anchor search, and KinshipLoomHeaderBar updates after interaction', async () => {
+  it('stays silent on initial mount and announces debounced tree search and anchor search updates after interaction', async () => {
     vi.useFakeTimers();
     try {
       const inputRef = createRef<HTMLInputElement>();
-      const person = makeSyntheticPerson('p_sidney', 'Sidney Jones', 1862, 1938);
 
       // Mounting with a pre-populated query must stay silent even after debounce elapses
       const searchMount = await mount(
@@ -1874,52 +1872,6 @@ describe('Surface 5: Shared StatusAnnouncer adoption & alert separation', () => 
         vi.advanceTimersByTime(250);
       });
       expect(anchorStatus?.textContent).toBe('No matching people for “nobody”.');
-
-      // KinshipLoomHeaderBar stays silent on mount even with an initial active trace, and debounces updates
-      const loomMount = await mount(
-        <KinshipLoomHeaderBar
-          minYear={1850}
-          maxYear={1950}
-          nodeCount={4}
-          activeTracePerson={person}
-          spotlight={{
-            focusPersonId: person.id,
-            highlightedPersonIds: new Set([person.id]),
-            ancestorCount: 1,
-            descendantCount: 1,
-          }}
-          isCompactViewport={false}
-        />
-      );
-      const loomStatus = loomMount.container.querySelector('[role="status"]');
-      expect(loomStatus).toBeTruthy();
-      await act(async () => {
-        vi.advanceTimersByTime(500);
-      });
-      expect(loomStatus?.textContent).toBe('');
-
-      await loomMount.rerender(
-        <KinshipLoomHeaderBar
-          minYear={1850}
-          maxYear={1950}
-          nodeCount={4}
-          activeTracePerson={person}
-          spotlight={{
-            focusPersonId: person.id,
-            highlightedPersonIds: new Set([person.id]),
-            ancestorCount: 2,
-            descendantCount: 3,
-          }}
-          isCompactViewport={false}
-        />
-      );
-      expect(loomStatus?.textContent).toBe('');
-      await act(async () => {
-        vi.advanceTimersByTime(250);
-      });
-      expect(loomStatus?.textContent).toContain('Sidney Jones');
-      expect(loomStatus?.textContent).toContain('1862-1938');
-      expect(loomStatus?.textContent).toContain('2 ancestors, 3 descendants');
     } finally {
       vi.useRealTimers();
     }

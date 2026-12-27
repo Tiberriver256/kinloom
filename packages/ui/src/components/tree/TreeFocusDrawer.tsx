@@ -1,6 +1,6 @@
 import type { Person, Place } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ArchivalTreeModel, LineageSpotlight, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import canvasSurfaceStyles from '../CanvasSurfacePrimitives.module.css';
@@ -11,7 +11,6 @@ import {
   TreeFocusBreadcrumb,
   TreeFocusHeader,
   TreeFocusIdentityAndMeta,
-  TreeFocusLoomBar,
 } from './TreeFocusDrawerParts.js';
 
 export interface TreeFocusDrawerProps {
@@ -46,10 +45,6 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
   onResetAnchor,
 }) => {
   const drawerRef = useRef<HTMLElement | null>(null);
-  const loomStateKey = `${person.id}:${surface}`;
-  const [openedLoomKey, setOpenedLoomKey] = useState<string | null>(null);
-  const loomDetailsOpen = openedLoomKey === loomStateKey;
-  const isLoomCompactBar = surface === 'loom' && !loomDetailsOpen;
 
   useEffect(() => {
     if (focusRequestSeq > 0) {
@@ -73,29 +68,10 @@ export const TreeFocusDrawer: React.FC<TreeFocusDrawerProps> = ({
       tabIndex={-1}
       className={joinClasses(
         cx(canvasSurfaceStyles, 'tree-popover'),
-        cx(
-          treeFocusStyles,
-          `tree-focus-drawer tree-focus-drawer-${surface}${isLoomCompactBar ? ' is-loom-compact' : ''}`
-        )
+        cx(treeFocusStyles, `tree-focus-drawer tree-focus-drawer-${surface}`)
       )}
       aria-label={`Lineage focus for ${person.full_name}`}
     >
-      {surface === 'loom' && (
-        <TreeFocusLoomBar
-          person={person}
-          resolvedThumb={data.resolvedThumb}
-          vitalDates={data.vitalDates}
-          loomDetailsOpen={loomDetailsOpen}
-          firstParent={data.firstParent}
-          firstChild={data.firstChild}
-          onToggleDetails={() => {
-            setOpenedLoomKey((prev) => (prev === loomStateKey ? null : loomStateKey));
-          }}
-          onClearFocus={onClearFocus}
-          onSelectPerson={onSelectPerson}
-        />
-      )}
-
       <TreeFocusHeader
         gen={data.gen}
         isEarlyLoss={data.isEarlyLoss}

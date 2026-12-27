@@ -391,6 +391,7 @@ export const PodcastPage: React.FC = () => {
         const copy = buildShareCopy({
           archiveTitle: siteConfig.site.title,
           mode: 'page',
+          kind: 'episode',
           pageTitle: episode.title,
           isLiving: false,
           isPrivate: false,
@@ -512,6 +513,7 @@ export const PodcastPage: React.FC = () => {
             setShareRequest(null);
           }}
           mode="page"
+          shareKind="episode"
           targetPath={shareRequest.targetPath}
           pageTitle={shareRequest.pageTitle}
           isLiving={false}

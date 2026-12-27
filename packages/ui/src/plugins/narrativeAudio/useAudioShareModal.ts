@@ -128,6 +128,7 @@ export function useAudioShareModal(archiveData: ArchiveDataContextValue | null):
           const copy = buildShareCopy({
             archiveTitle,
             mode: 'page',
+            kind: 'episode',
             pageTitle: request.pageTitle,
             isLiving: request.isLiving,
             isPrivate: false,

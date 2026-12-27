@@ -223,7 +223,7 @@ export function reconcileTreeViewportLayout(p: ReconcileTreeViewportParams): voi
       totalVisibleCount: p.model.totalVisibleCount,
       generationCount: p.model.generations.length,
     });
-  } else if (p.surface === 'fan' || p.surface === 'loom') {
+  } else if (p.surface === 'fan') {
     p.lastFitKeyRef.current = fitKey;
   }
 }
