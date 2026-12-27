@@ -1585,7 +1585,7 @@
   }
 
   .index-view-btn {
-    padding: 0 8px;
+    padding: 0 5px;
   }
 
   .index-directory-toggle-all {
@@ -1594,7 +1594,7 @@
 
   .index-filter-bar .index-toolbar-primary button.index-filters-toggle-btn {
     gap: 4px;
-    padding: 0 8px;
+    padding: 0 7px;
   }
 }
 
