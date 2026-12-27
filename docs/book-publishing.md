@@ -223,6 +223,10 @@ When an archive splits into two or more EPUB volumes, Kinloom keeps spouse pairs
 
 On `/books`, Kinloom lists individual **Volume 1** through **Volume N** `.epub` download buttons first and places **Download All Volumes (.zip)** as a secondary button underneath. Readers must unzip the `.zip` file on a computer or in Files first because Send to Kindle rejects `.zip` uploads.
 
+### Optional Family Kitchen recipe chapter (EPUB)
+
+Hosted admin EPUB compilation supports an optional **Include Family Kitchen Recipe Chapter (EPUB)** setting (`include_heirloom_recipes`, default `false`). When enabled and **Family Recipe Sharing** is active, `loadHeirloomRecipesForBook()` loads up to `150` recipes (`MAX_COOKBOOK_RECIPES`) and appends a privacy-checked **Family Kitchen** chapter to compiled EPUB 3.0 Family Books (`memberCompileEpub.ts`). This setting applies to EPUB Family Book builds only and does not add a recipe chapter to hosted PDF Family Books.
+
 ## Configure Lulu Print API credentials
 
 Lulu Print API provides a free sandbox at `https://api.sandbox.lulu.com` and production fulfillment at `https://api.lulu.com` using OAuth2 `client_credentials` authentication and `Lulu-HMAC-SHA256` webhook signing.
@@ -231,7 +235,7 @@ Lulu Print API provides a free sandbox at `https://api.sandbox.lulu.com` and pro
 
 `createBookPublishingServerPlugin()` declares a [declarative plugin settings schema](plugin-settings.md) rendered automatically in **Site Administration**:
 
-- **Non-secret configuration:** `publisher_provider` (`mock` or `lulu`), `environment` (`sandbox` or `production`), `default_trim_preset`, `default_binding`, `default_paper_stock`, `default_shipping_level`, `contact_email`, and `cloudflare_account_id` (optional fallback when `env.BROWSER` is not bound).
+- **Non-secret configuration:** `publisher_provider` (`mock` or `lulu`), `environment` (`sandbox` or `production`), `default_trim_preset`, `default_binding`, `default_paper_stock`, `default_shipping_level`, `contact_email`, `include_heirloom_recipes` (boolean, default `false`; appends up to `MAX_COOKBOOK_RECIPES` = `150` privacy-checked heirloom recipes as a **Family Kitchen** chapter to compiled EPUB Family Books when **Family Recipe Sharing** is active), and `cloudflare_account_id` (optional fallback when `env.BROWSER` is not bound).
 - **Write-only masked secrets (`{ type: 'string', secret: true }`):** `lulu_client_id`, `lulu_client_secret`, `lulu_webhook_secret`, and `cloudflare_browser_api_token` (optional fallback when `env.BROWSER` is not bound).
 
 All secrets are stored isolated in `plugin_setting_secrets`, masked in the Admin UI, preserved on partial saves, and never echoed in `GET /api/admin/plugin-settings`, diagnostics, or HTML responses.
