@@ -737,11 +737,24 @@ export function scanPublicLivingNames(input: {
   }
 
   for (const source of sortByIdIfNeeded(input.sources)) {
-    if (source.citation && mayMatchLivingNameMatcher(matcher, source.citation)) {
+    const citationHit = Boolean(source.citation && mayMatchLivingNameMatcher(matcher, source.citation));
+    const repositoryHit = Boolean(source.repository && mayMatchLivingNameMatcher(matcher, source.repository));
+    if (!citationHit && !repositoryHit) {
+      continue;
+    }
+    const sourceMaxYear = ensureEventAndSourceYears().sourceMaxYearById.get(source.id) ?? null;
+    if (citationHit) {
       targets.push({
         location: `source:${source.id}:citation`,
         text: source.citation,
-        maxYear: ensureEventAndSourceYears().sourceMaxYearById.get(source.id) ?? null,
+        maxYear: sourceMaxYear,
+      });
+    }
+    if (repositoryHit && source.repository) {
+      targets.push({
+        location: `source:${source.id}:repository`,
+        text: source.repository,
+        maxYear: sourceMaxYear,
       });
     }
   }
