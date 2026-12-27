@@ -160,6 +160,11 @@ export const PROSE_RULE_MANIFEST = {
         replacement: 'descriptive link text',
         jsMessage: (match) => `Use descriptive link text instead of '${match[0]}'.`,
       },
+      {
+        pattern: 'double-click',
+        replacement: 'select',
+        jsMessage: (match) => `Use input-neutral verb 'select' instead of '${match[0]}'.`,
+      },
     ],
   },
   ubiquitousLanguage: {

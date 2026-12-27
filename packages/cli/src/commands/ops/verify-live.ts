@@ -938,6 +938,7 @@ async function runPwaChecks(input: {
 
   const assets: VerifyLivePwaAssetStatus[] = [];
   const violations: string[] = [];
+  const manifestIconSources: Array<{ readonly src: string; readonly declaredType?: string | undefined }> = [];
 
   const fetchAsset = async (
     assetPath: string,
@@ -973,10 +974,162 @@ async function runPwaChecks(input: {
     }
   };
 
+  const fetchBinaryIconAsset = async (iconEntry: {
+    readonly src: string;
+    readonly declaredType?: string | undefined;
+  }): Promise<void> => {
+    const { src: rawIconSrc, declaredType } = iconEntry;
+    const baseOrigin = new URL(input.baseUrl).origin;
+    let resolvedUrl: URL;
+    try {
+      resolvedUrl = new URL(rawIconSrc, `${input.baseUrl}/`);
+    } catch {
+      const detail = `invalid icon URL "${rawIconSrc}"`;
+      assets.push({ path: rawIconSrc, ok: false, httpStatus: null, detail });
+      violations.push(`PWA check failed for ${rawIconSrc}: ${detail}.`);
+      return;
+    }
+
+    const assetPath = resolvedUrl.pathname;
+    if (resolvedUrl.origin !== baseOrigin) {
+      const detail = `icon URL points outside target origin (${resolvedUrl.origin})`;
+      assets.push({ path: assetPath, ok: false, httpStatus: null, detail });
+      violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+      return;
+    }
+
+    try {
+      const response = await fetchWithTimeout(
+        input.fetchImpl,
+        resolvedUrl.toString(),
+        { method: 'GET', headers },
+        input.timeoutMs
+      );
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
+        const detail = `HTTP ${response.status} (expected 200)`;
+        assets.push({ path: assetPath, ok: false, httpStatus: response.status, detail });
+        violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+        return;
+      }
+
+      const contentType = response.headers.get('content-type') ?? '';
+      const normalizedMime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+      const declaredMime = declaredType?.split(';')[0]?.trim().toLowerCase() ?? '';
+      const bytes = new Uint8Array(await response.arrayBuffer());
+
+      if (normalizedMime.includes('text/html')) {
+        const detail = `received HTML fallback (${normalizedMime}) instead of binary icon`;
+        assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+        violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+        return;
+      }
+
+      const lowerPath = assetPath.toLowerCase();
+      const isIcoPath =
+        lowerPath.endsWith('.ico') ||
+        declaredMime === 'image/x-icon' ||
+        declaredMime === 'image/vnd.microsoft.icon' ||
+        declaredMime === 'image/ico';
+      const isSvgIcon = lowerPath.endsWith('.svg') || declaredMime === 'image/svg+xml';
+
+      if (isSvgIcon) {
+        if (normalizedMime !== 'image/svg+xml') {
+          const detail = `unexpected Content-Type "${contentType || '(missing)'}" (expected image/svg+xml)`;
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+        const svgText = new TextDecoder().decode(bytes);
+        if (!svgText.toLowerCase().includes('<svg')) {
+          const detail = 'response body does not contain an SVG document';
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+      } else if (isIcoPath) {
+        const validIcoMime =
+          normalizedMime === 'image/x-icon' ||
+          normalizedMime === 'image/vnd.microsoft.icon' ||
+          normalizedMime === 'image/ico';
+        if (!validIcoMime) {
+          const detail = `unexpected Content-Type "${contentType || '(missing)'}" (expected image/x-icon)`;
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+        const frameCount = bytes.byteLength >= 6 ? (bytes[4] ?? 0) | ((bytes[5] ?? 0) << 8) : 0;
+        const validIcoMagic =
+          bytes.byteLength >= 6 &&
+          bytes[0] === 0x00 &&
+          bytes[1] === 0x00 &&
+          bytes[2] === 0x01 &&
+          bytes[3] === 0x00 &&
+          frameCount >= 1;
+        if (!validIcoMagic) {
+          const detail = 'response body does not have a valid ICO signature';
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+      } else {
+        if (normalizedMime !== 'image/png') {
+          const detail = `unexpected Content-Type "${contentType || '(missing)'}" (expected image/png)`;
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+        const validPngMagic =
+          bytes.byteLength >= 8 &&
+          bytes[0] === 0x89 &&
+          bytes[1] === 0x50 &&
+          bytes[2] === 0x4e &&
+          bytes[3] === 0x47 &&
+          bytes[4] === 0x0d &&
+          bytes[5] === 0x0a &&
+          bytes[6] === 0x1a &&
+          bytes[7] === 0x0a;
+        if (!validPngMagic) {
+          const detail = 'response body does not have a valid PNG signature';
+          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
+          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
+          return;
+        }
+      }
+
+      assets.push({ path: assetPath, ok: true, httpStatus: 200, detail: 'ok' });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      assets.push({ path: assetPath, ok: false, httpStatus: null, detail: message });
+      violations.push(`PWA check failed for ${assetPath}: ${message}`);
+    }
+  };
+
   await fetchAsset('/site.webmanifest', (body) => {
     const manifestCheck = checkWebManifestDrift(body, input.expectedBrandkit);
     if (manifestCheck.parseError) {
       return manifestCheck.parseError;
+    }
+    try {
+      const parsed = JSON.parse(body) as { icons?: unknown };
+      if (Array.isArray(parsed.icons)) {
+        for (const entry of parsed.icons) {
+          if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+            const rawSrc = (entry as { src?: unknown }).src;
+            const rawType = (entry as { type?: unknown }).type;
+            if (typeof rawSrc === 'string' && rawSrc.trim().length > 0) {
+              manifestIconSources.push({
+                src: rawSrc.trim(),
+                ...(typeof rawType === 'string' && rawType.trim().length > 0
+                  ? { declaredType: rawType.trim() }
+                  : {}),
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Handled by manifestCheck.parseError above.
     }
     const hasName = manifestCheck.manifestName !== null || manifestCheck.manifestShortName !== null;
     if (!hasName || !manifestCheck.hasIcons) {
@@ -1018,6 +1171,25 @@ async function runPwaChecks(input: {
       }
       return null;
     });
+  }
+
+  const seenIconTargets = new Set<string>();
+  const rasterIconTargets: Array<{ readonly src: string; readonly declaredType?: string | undefined }> = [];
+  for (const candidate of [...manifestIconSources, { src: 'apple-touch-icon.png' }, { src: 'favicon.ico' }]) {
+    let dedupeKey = candidate.src;
+    try {
+      dedupeKey = new URL(candidate.src, `${input.baseUrl}/`).href;
+    } catch {
+      // Keep raw string so fetchBinaryIconAsset reports the invalid URL.
+    }
+    if (!seenIconTargets.has(dedupeKey)) {
+      seenIconTargets.add(dedupeKey);
+      rasterIconTargets.push(candidate);
+    }
+  }
+
+  for (const iconTarget of rasterIconTargets) {
+    await fetchBinaryIconAsset(iconTarget);
   }
 
   return {

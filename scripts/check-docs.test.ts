@@ -18,6 +18,7 @@ import {
   checkSyntheticEmailDomains,
   checkUiPluginSlotParity,
   collectArchitectureRuleIds,
+  collectBuildSitemapXmlOptionKeys,
   collectCheckedDocFiles,
   collectCheckGates,
   collectCliBookSubcommands,
@@ -26,6 +27,7 @@ import {
   collectCliRecordCommands,
   collectCoreD1Migrations,
   collectCorePackageExports,
+  collectParameterizedDynamicOgRoutes,
   collectPluginRegistries,
   collectPluginSdkExports,
   collectPrerenderStaticJsonKeys,
@@ -1647,6 +1649,128 @@ describe('scripts/check-docs.mjs', () => {
     expect(checkAdminConfigParity(repoRoot)).toEqual([]);
   });
 
+  it('collects parameterized dynamic Open Graph routes and passes when documented in brand.dynamicOg', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/lightboxDeepLink.ts':
+        "export const LIGHTBOX_CALLOUT_QUERY_PARAM = 'callout' as const;\n",
+      'packages/server/src/http/routes/og/ogPathAndCache.ts': [
+        'export function computeNormalizedOgQueryHash(kind: string, siteConfig: unknown, searchParams?: URLSearchParams): string | null {',
+        '  if (!searchParams) return null;',
+        '  const entries: Array<readonly [string, string]> = [];',
+        "  if (kind === 'tree') {",
+        "    entries.push(['anchor', 'a']);",
+        "    entries.push(['branch', 'b']);",
+        "    entries.push(['focus', 'f']);",
+        "    entries.push(['surface', 'fan']);",
+        "  } else if (kind === 'evidence') {",
+        "    entries.push(['page', '1']);",
+        "    entries.push(['read', 'r']);",
+        "    entries.push(['tab', 't']);",
+        "  } else if (kind === 'media') {",
+        "    entries.push([LIGHTBOX_CALLOUT_QUERY_PARAM, 'c']);",
+        "  } else if (kind === 'podcast') {",
+        "    entries.push(['audio', 'ep1']);",
+        "    entries.push(['t', '30']);",
+        '  }',
+        '  return entries.length > 0 ? "q-1" : null;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `brand.dynamicOg` | `boolean` | Default `false` | Parameterized cards include `/og/tree.png?surface=fan&anchor=&focus=&branch=`, `/og/evidence.png?read=&page=`, `/og/evidence.png?tab=`, `/og/media/:id.png?callout=`, and `/og/podcast.png?audio=&t=`. |',
+      ].join('\n'),
+    });
+
+    expect(collectParameterizedDynamicOgRoutes(repoDir)).toEqual([
+      { kind: 'tree', routePath: '/og/tree.png', params: ['anchor', 'branch', 'focus', 'surface'] },
+      { kind: 'evidence', routePath: '/og/evidence.png', params: ['page', 'read', 'tab'] },
+      { kind: 'media', routePath: '/og/media/:id.png', params: ['callout'] },
+      { kind: 'podcast', routePath: '/og/podcast.png', params: ['audio', 't'] },
+    ]);
+    expect(checkAdminConfigParity(repoDir)).toEqual([]);
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
+  it('flags omitted parameterized dynamic Open Graph routes or query params in docs/admin/configuration.md', () => {
+    const repoDir = createTempRepo({
+      'packages/server/src/http/routes/og/ogPathAndCache.ts': [
+        'export function computeNormalizedOgQueryHash(kind: string, siteConfig: unknown, searchParams?: URLSearchParams): string | null {',
+        '  if (!searchParams) return null;',
+        '  const entries: Array<readonly [string, string]> = [];',
+        "  if (kind === 'tree') {",
+        "    entries.push(['anchor', 'a']);",
+        "    entries.push(['branch', 'b']);",
+        "    entries.push(['focus', 'f']);",
+        "    entries.push(['surface', 'fan']);",
+        "  } else if (kind === 'evidence') {",
+        "    entries.push(['page', '1']);",
+        "    entries.push(['read', 'r']);",
+        "  } else if (kind === 'podcast') {",
+        "    entries.push(['audio', 'ep1']);",
+        "    entries.push(['t', '30']);",
+        '  }',
+        '  return entries.length > 0 ? "q-1" : null;',
+        '}',
+      ].join('\n'),
+      'docs/admin/configuration.md': [
+        '# Configure a Kinloom archive',
+        '',
+        '## `kinloom.config.yaml` reference',
+        '',
+        '| Key | Type | Required or default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `brand.dynamicOg` | `boolean` | Default `false` | Parameterized cards include `/og/tree.png?surface=fan&anchor=&focus=&branch=` and `/og/evidence.png?read=`. |',
+      ].join('\n'),
+    });
+
+    const violations = checkAdminConfigParity(repoDir);
+    expect(violations).toEqual([
+      {
+        rule: 'missing-dynamic-og-route-doc',
+        file: 'docs/admin/configuration.md',
+        line: 7,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' is missing parameterized dynamic Open Graph route documentation for '/og/evidence.png?page=&read=' (missing query param(s): page; source: packages/server/src/http/routes/og/ogPathAndCache.ts).",
+      },
+      {
+        rule: 'missing-dynamic-og-route-doc',
+        file: 'docs/admin/configuration.md',
+        line: 7,
+        message:
+          "Admin configuration reference 'docs/admin/configuration.md' is missing parameterized dynamic Open Graph route documentation for '/og/podcast.png?audio=&t=' (missing query param(s): audio, t; source: packages/server/src/http/routes/og/ogPathAndCache.ts).",
+      },
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(result.violations).toHaveLength(2);
+  });
+
+  it('verifies live parameterized dynamic Open Graph route parity against ogPathAndCache.ts', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const routes = collectParameterizedDynamicOgRoutes(repoRoot);
+    expect(routes.map((route) => route.routePath)).toEqual(
+      expect.arrayContaining([
+        '/og/tree.png',
+        '/og/map.png',
+        '/og/kinship.png',
+        '/og/time.png',
+        '/og/evidence.png',
+        '/og/media/:id.png',
+        '/og/books.png',
+        '/og/podcast.png',
+      ])
+    );
+    expect(checkAdminConfigParity(repoRoot)).toEqual([]);
+  });
+
   it('collects SEO runtime exports and prerender-static --json fields and passes when documented', () => {
     const repoDir = createTempRepo({
       'packages/core/src/seo.ts': [
@@ -2266,5 +2390,134 @@ describe('scripts/check-docs.mjs', () => {
         expect.objectContaining({ rule: 'missing-podcast-doc-feature' }),
       ])
     );
+  });
+
+  it('passes parity for includePodcastRoute, prerendered DigitalDocument/PodcastSeries JSON-LD, and static podcast outputs', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export interface BuildSitemapXmlOptions {',
+        '  readonly canonicalOrigin: string;',
+        '  readonly includePodcastRoute?: boolean;',
+        '}',
+        'export function buildSitemapXml() { return ""; }',
+        'export function buildPodcastSeriesJsonLd() { return null; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly secondaryRoutesWritten: number;',
+        '}',
+        "const htmlPath = path.join(distDir, 'podcast', 'index.html');",
+        "const ogPath = path.join(distDir, 'og', 'podcast.png');",
+        'const jsonLd = buildRouteJsonLd({ readingDocument: doc, podcastEpisodes });',
+      ].join('\n'),
+      'docs/README.md': '[Podcast feeds](./podcast-feeds.md)\n',
+      'docs/developers/core-sdk-reference.md':
+        '`buildSitemapXml` (`includePodcastRoute`) and `buildPodcastSeriesJsonLd`.',
+      'docs/admin/operations.md': [
+        'Emits `DigitalDocument` and `PodcastSeries` on static `dist/podcast/index.html`.',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `secondaryRoutesWritten` | `number` | Includes conditional `/podcast`. |',
+      ].join('\n'),
+      'docs/admin/installation.md': 'Emits conditional `dist/podcast/index.html` and `dist/og/podcast.png`.',
+      'docs/podcast-feeds.md':
+        'Uses `ShareInviteModal`, `buildNarrativeAudioTargetPath`, `buildPlainUrl`, `buildPodcastSeriesJsonLd`, `dist/podcast/index.html`, and `dist/og/podcast.png`.',
+      'docs/plans/historical-podcast-plan.md':
+        'Historical plan mentioning `buildNarrativeAudioShareUrl` and `buildPodcastShowcaseUrl`.',
+    });
+
+    expect(collectBuildSitemapXmlOptionKeys(repoDir)).toEqual(['canonicalOrigin', 'includePodcastRoute']);
+    expect(checkDocInventoryParity(repoDir)).toEqual([]);
+    expect(checkFeedDocsParity(repoDir)).toEqual([]);
+    expect(runDocsCheck({ rootDir: repoDir }).ok).toBe(true);
+  });
+
+  it('flags drift for missing includePodcastRoute, DigitalDocument/PodcastSeries JSON-LD, static podcast outputs, and removed sharing helpers', () => {
+    const repoDir = createTempRepo({
+      'packages/core/src/seo.ts': [
+        'export interface BuildSitemapXmlOptions {',
+        '  readonly canonicalOrigin: string;',
+        '  readonly includePodcastRoute?: boolean;',
+        '}',
+        'export function buildSitemapXml() { return ""; }',
+      ].join('\n'),
+      'packages/cli/src/commands/prerenderStatic.ts': [
+        'export interface PrerenderStaticCommandResult {',
+        '  readonly secondaryRoutesWritten: number;',
+        '}',
+        "const htmlPath = path.join(distDir, 'podcast', 'index.html');",
+        "const ogPath = path.join(distDir, 'og', 'podcast.png');",
+        'const jsonLd = buildRouteJsonLd({ readingDocument: doc, podcastEpisodes });',
+      ].join('\n'),
+      'docs/developers/core-sdk-reference.md': '`buildSitemapXml` builds an XML urlset.',
+      'docs/admin/operations.md': [
+        'Emits `WebSite` JSON-LD.',
+        '',
+        '| Field | Type | Description |',
+        '| --- | --- | --- |',
+        '| `secondaryRoutesWritten` | `number` | Top-level view shells. |',
+      ].join('\n'),
+      'docs/admin/installation.md': 'Emits `dist/index.html` and `dist/og/site.png`.',
+      'docs/podcast-feeds.md': 'Uses `buildNarrativeAudioShareUrl` and `buildPodcastShowcaseUrl`.',
+    });
+
+    const inventoryViolations = checkDocInventoryParity(repoDir);
+    expect(inventoryViolations).toEqual([
+      expect.objectContaining({
+        rule: 'missing-seo-option-doc',
+        file: 'docs/developers/core-sdk-reference.md',
+        message: expect.stringContaining('includePodcastRoute'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-jsonld-doc',
+        file: 'docs/admin/operations.md',
+        message: expect.stringContaining('DigitalDocument'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-jsonld-doc',
+        file: 'docs/admin/operations.md',
+        message: expect.stringContaining('PodcastSeries'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-jsonld-doc',
+        file: 'docs/admin/operations.md',
+        message: expect.stringContaining('dist/podcast/index.html'),
+      }),
+    ]);
+
+    const feedViolations = checkFeedDocsParity(repoDir);
+    expect(feedViolations).toEqual([
+      expect.objectContaining({
+        rule: 'missing-prerender-doc-artifact',
+        file: 'docs/admin/installation.md',
+        message: expect.stringContaining('dist/og/podcast.png'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-prerender-doc-artifact',
+        file: 'docs/admin/installation.md',
+        message: expect.stringContaining('dist/podcast/index.html'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-podcast-doc-feature',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('dist/og/podcast.png'),
+      }),
+      expect.objectContaining({
+        rule: 'missing-podcast-doc-feature',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('dist/podcast/index.html'),
+      }),
+      expect.objectContaining({
+        rule: 'stale-podcast-doc-helper',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('buildNarrativeAudioShareUrl'),
+      }),
+      expect.objectContaining({
+        rule: 'stale-podcast-doc-helper',
+        file: 'docs/podcast-feeds.md',
+        message: expect.stringContaining('buildPodcastShowcaseUrl'),
+      }),
+    ]);
   });
 });

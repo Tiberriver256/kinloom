@@ -268,7 +268,6 @@ export function useTreePageActions({
       setExpandedUnionIds: state.setExpandedUnionIds,
       handleFocusAndCenterPerson,
       centerDiagramOnPerson: viewport.centerDiagramOnPerson,
-      scrollRollToPerson: viewport.scrollRollToPerson,
       applyInitialViewport: viewport.applyInitialViewport,
     });
   }, [
@@ -277,7 +276,6 @@ export function useTreePageActions({
     state,
     focusRequestSeq,
     viewport.centerDiagramOnPerson,
-    viewport.scrollRollToPerson,
     handleFocusAndCenterPerson,
     viewport.applyInitialViewport,
   ]);

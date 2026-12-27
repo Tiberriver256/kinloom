@@ -51,6 +51,7 @@ export * from './gedcom/citations.js';
 export * from './gedcom/export.js';
 export * from './gedcom/parse.js';
 export * from './gedcom/slice.js';
+export * from './ico.js';
 export * from './inlineMediaStrip.js';
 export * from './lightboxDeepLink.js';
 // Zero-Dependency State Machine Guards & Entity Lifecycle Table

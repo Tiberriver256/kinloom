@@ -994,13 +994,8 @@ export function collectSeoRuntimeExports(rootDir = DEFAULT_ROOT) {
   return [...exportsSet].toSorted();
 }
 
-export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
-  const prerenderSourcePath = path.join(rootDir, 'packages/cli/src/commands/prerenderStatic.ts');
-  if (!fs.existsSync(prerenderSourcePath)) {
-    return [];
-  }
-  const source = fs.readFileSync(prerenderSourcePath, 'utf8');
-  const needle = 'export interface PrerenderStaticCommandResult';
+function extractInterfacePropertyKeys(source, interfaceName) {
+  const needle = `export interface ${interfaceName}`;
   let searchFrom = 0;
   let declIdx = -1;
   while (searchFrom < source.length) {
@@ -1073,6 +1068,43 @@ export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
   return [...keys].toSorted();
 }
 
+export function collectPrerenderStaticJsonKeys(rootDir = DEFAULT_ROOT) {
+  const prerenderSourcePath = path.join(rootDir, 'packages/cli/src/commands/prerenderStatic.ts');
+  if (!fs.existsSync(prerenderSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(prerenderSourcePath, 'utf8');
+  return extractInterfacePropertyKeys(source, 'PrerenderStaticCommandResult');
+}
+
+export function collectBuildSitemapXmlOptionKeys(rootDir = DEFAULT_ROOT) {
+  const seoSourcePath = path.join(rootDir, 'packages/core/src/seo.ts');
+  if (!fs.existsSync(seoSourcePath)) {
+    return [];
+  }
+  const source = fs.readFileSync(seoSourcePath, 'utf8');
+  return extractInterfacePropertyKeys(source, 'BuildSitemapXmlOptions');
+}
+
+function collectPrerenderJsonLdTypes(rootDir) {
+  const prerenderSourcePath = path.join(rootDir, 'packages/cli/src/commands/prerenderStatic.ts');
+  if (!fs.existsSync(prerenderSourcePath)) {
+    return [];
+  }
+  const source = stripJsComments(fs.readFileSync(prerenderSourcePath, 'utf8'));
+  if (!/\bbuildRouteJsonLd\b/.test(source)) {
+    return [];
+  }
+  const types = [];
+  if (/\breadingDocument\s*:/.test(source)) {
+    types.push('DigitalDocument');
+  }
+  if (/\bpodcastEpisodes\b/.test(source)) {
+    types.push('PodcastSeries');
+  }
+  return types;
+}
+
 function extractMarkdownTableFirstColumnKeys(content) {
   const keys = new Set();
   let fence = null;
@@ -1118,7 +1150,10 @@ export function checkDocInventoryParity(
   const vitestProjects = collectVitestProjects(rootDir);
   const coreExports = collectCorePackageExports(rootDir);
   const seoExports = collectSeoRuntimeExports(rootDir);
+  const sitemapOptionKeys = collectBuildSitemapXmlOptionKeys(rootDir);
   const prerenderJsonKeys = collectPrerenderStaticJsonKeys(rootDir);
+  const prerenderJsonLdTypes = collectPrerenderJsonLdTypes(rootDir);
+  const staticPodcastPrerenderOutputs = collectStaticPodcastPrerenderOutputs(rootDir);
   const pluginSdkExports = collectPluginSdkExports(rootDir);
   const architectureRuleIds = collectArchitectureRuleIds(rootDir);
   const contentCache = new Map();
@@ -1253,19 +1288,32 @@ export function checkDocInventoryParity(
           });
         }
       }
+      if (
+        sitemapOptionKeys.includes('includePodcastRoute') &&
+        !mentionsToken(content, 'includePodcastRoute')
+      ) {
+        violations.push({
+          rule: 'missing-seo-option-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' does not document buildSitemapXml option 'includePodcastRoute' (packages/core/src/seo.ts).`,
+        });
+      }
     }
   }
 
-  if (prerenderJsonKeys.length > 0) {
+  if (prerenderJsonKeys.length > 0 || prerenderJsonLdTypes.length > 0) {
     for (const relFile of prerenderJsonDocs) {
       const content = readDoc(relFile);
       if (content === null) {
-        violations.push({
-          rule: 'missing-inventory-doc',
-          file: relFile,
-          line: 1,
-          message: `Core doc '${relFile}' is missing for kinloom prerender-static --json field verification.`,
-        });
+        if (prerenderJsonKeys.length > 0) {
+          violations.push({
+            rule: 'missing-inventory-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' is missing for kinloom prerender-static --json field verification.`,
+          });
+        }
         continue;
       }
       const tableKeys = extractMarkdownTableFirstColumnKeys(content);
@@ -1278,6 +1326,28 @@ export function checkDocInventoryParity(
             message: `Core doc '${relFile}' does not document kinloom prerender-static --json field '${fieldName}' in its result table (packages/cli/src/commands/prerenderStatic.ts).`,
           });
         }
+      }
+      for (const jsonLdType of prerenderJsonLdTypes) {
+        if (!mentionsToken(content, jsonLdType)) {
+          violations.push({
+            rule: 'missing-prerender-jsonld-doc',
+            file: relFile,
+            line: 1,
+            message: `Core doc '${relFile}' does not document prerendered JSON-LD type '${jsonLdType}' (packages/cli/src/commands/prerenderStatic.ts).`,
+          });
+        }
+      }
+      if (
+        prerenderJsonLdTypes.includes('PodcastSeries') &&
+        staticPodcastPrerenderOutputs.includes('dist/podcast/index.html') &&
+        !content.includes('dist/podcast/index.html')
+      ) {
+        violations.push({
+          rule: 'missing-prerender-jsonld-doc',
+          file: relFile,
+          line: 1,
+          message: `Core doc '${relFile}' does not document static 'dist/podcast/index.html' for PodcastSeries JSON-LD (packages/cli/src/commands/prerenderStatic.ts).`,
+        });
       }
     }
   }
@@ -3718,10 +3788,139 @@ function extractAdminConfigTableEntries(content) {
   return { entries, configSectionLine, workerSectionLine };
 }
 
+const OG_PATH_AND_CACHE_SOURCE = 'packages/server/src/http/routes/og/ogPathAndCache.ts';
+const LIGHTBOX_DEEP_LINK_SOURCE = 'packages/core/src/lightboxDeepLink.ts';
+
+function resolveLightboxCalloutQueryParam(rootDir) {
+  const absPath = path.join(rootDir, LIGHTBOX_DEEP_LINK_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return 'callout';
+  }
+  const cleaned = stripJsComments(fs.readFileSync(absPath, 'utf8'));
+  const match = /LIGHTBOX_CALLOUT_QUERY_PARAM[ \t]*=[ \t]*['"]([A-Za-z0-9_-]+)['"]/.exec(cleaned);
+  return match ? match[1] : 'callout';
+}
+
+function dynamicOgKindToRoutePath(kind) {
+  if (kind === 'person' || kind === 'place' || kind === 'media') {
+    return `/og/${kind}/:id.png`;
+  }
+  if (kind === 'story' || kind === 'recipe') {
+    return `/og/${kind}/:slug.png`;
+  }
+  return `/og/${kind}.png`;
+}
+
+export function collectParameterizedDynamicOgRoutes(rootDir = DEFAULT_ROOT) {
+  const absPath = path.join(rootDir, OG_PATH_AND_CACHE_SOURCE);
+  if (!fs.existsSync(absPath)) {
+    return [];
+  }
+  const cleaned = stripJsComments(fs.readFileSync(absPath, 'utf8'));
+  const fnIdx = cleaned.indexOf('function computeNormalizedOgQueryHash(');
+  if (fnIdx === -1) {
+    return [];
+  }
+  const openParen = cleaned.indexOf('(', fnIdx);
+  const closeParen = findMatchingDelimiter(cleaned, openParen, '(', ')');
+  if (closeParen === -1) {
+    return [];
+  }
+  const openBrace = cleaned.indexOf('{', closeParen);
+  if (openBrace === -1) {
+    return [];
+  }
+  const closeBrace = findMatchingDelimiter(cleaned, openBrace, '{', '}');
+  if (closeBrace === -1) {
+    return [];
+  }
+
+  const fnBody = cleaned.slice(openBrace + 1, closeBrace);
+  const lightboxCalloutParam = resolveLightboxCalloutQueryParam(rootDir);
+  const routes = [];
+  const kindRe = /\bkind === ['"]([a-z0-9_-]+)['"]/g;
+
+  for (let match = kindRe.exec(fnBody); match !== null; match = kindRe.exec(fnBody)) {
+    const kind = match[1];
+    const branchOpen = fnBody.indexOf('{', match.index + match[0].length);
+    if (branchOpen === -1) {
+      continue;
+    }
+    const branchClose = findMatchingDelimiter(fnBody, branchOpen, '{', '}');
+    if (branchClose === -1) {
+      continue;
+    }
+    const branchBody = fnBody.slice(branchOpen + 1, branchClose);
+    const params = [];
+    const seen = new Set();
+    let pushIdx = branchBody.indexOf('entries.push([');
+    while (pushIdx !== -1) {
+      const tupleStart = pushIdx + 'entries.push(['.length;
+      const commaIdx = branchBody.indexOf(',', tupleStart);
+      if (commaIdx !== -1) {
+        const rawKey = branchBody.slice(tupleStart, commaIdx).trim();
+        let paramName = null;
+        if (
+          (rawKey.startsWith("'") && rawKey.endsWith("'")) ||
+          (rawKey.startsWith('"') && rawKey.endsWith('"'))
+        ) {
+          paramName = rawKey.slice(1, -1);
+        } else if (rawKey === 'LIGHTBOX_CALLOUT_QUERY_PARAM') {
+          paramName = lightboxCalloutParam;
+        }
+        if (paramName && !seen.has(paramName)) {
+          seen.add(paramName);
+          params.push(paramName);
+        }
+      }
+      pushIdx = branchBody.indexOf('entries.push([', tupleStart);
+    }
+    if (params.length > 0) {
+      routes.push({
+        kind,
+        routePath: dynamicOgKindToRoutePath(kind),
+        params,
+      });
+    }
+  }
+
+  return routes;
+}
+
+function extractDocumentedParameterizedOgRoutes(descriptionCell) {
+  const tokens = extractInlineBacktickTokens(descriptionCell);
+  const routes = new Map();
+  for (const token of tokens) {
+    if (!token.startsWith('/og/')) {
+      continue;
+    }
+    const qIdx = token.indexOf('?');
+    if (qIdx === -1) {
+      continue;
+    }
+    const routePath = token.slice(0, qIdx);
+    const query = token.slice(qIdx + 1);
+    let paramSet = routes.get(routePath);
+    if (!paramSet) {
+      paramSet = new Set();
+      routes.set(routePath, paramSet);
+    }
+    for (const segment of query.split('&')) {
+      const eqIdx = segment.indexOf('=');
+      const paramName = (eqIdx === -1 ? segment : segment.slice(0, eqIdx)).trim();
+      if (paramName) {
+        paramSet.add(paramName);
+      }
+    }
+  }
+  return routes;
+}
+
 export function checkAdminConfigParity(rootDir = DEFAULT_ROOT) {
   const siteConfigEntries = collectSiteConfigSchemaInventory(rootDir);
   const workerEnvProps = collectWorkerEnvProperties(rootDir);
-  if (siteConfigEntries.length === 0 && workerEnvProps.length === 0) {
+  const dynamicOgRoutes = collectParameterizedDynamicOgRoutes(rootDir);
+  if (siteConfigEntries.length === 0 && workerEnvProps.length === 0 && dynamicOgRoutes.length === 0) {
     return [];
   }
 
@@ -3776,6 +3975,36 @@ export function checkAdminConfigParity(rootDir = DEFAULT_ROOT) {
         line: workerSectionLine,
         message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' does not document KinloomWorkerEnv property '${envName}' (${WORKER_ENV_TYPES_SOURCE}).`,
       });
+    }
+  }
+
+  if (dynamicOgRoutes.length > 0) {
+    const dynamicOgDoc = entries.get('brand.dynamicOg');
+    if (!dynamicOgDoc) {
+      for (const route of dynamicOgRoutes) {
+        const expectedPattern = `${route.routePath}?${route.params.map((p) => `${p}=`).join('&')}`;
+        violations.push({
+          rule: 'missing-dynamic-og-route-doc',
+          file: ADMIN_CONFIG_REFERENCE_DOC,
+          line: configSectionLine,
+          message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' does not document parameterized dynamic Open Graph route '${expectedPattern}' (${OG_PATH_AND_CACHE_SOURCE}).`,
+        });
+      }
+    } else {
+      const documentedRoutes = extractDocumentedParameterizedOgRoutes(dynamicOgDoc.cells[3] ?? '');
+      for (const route of dynamicOgRoutes) {
+        const documentedParams = documentedRoutes.get(route.routePath);
+        const missingParams = route.params.filter((param) => !documentedParams?.has(param));
+        if (missingParams.length > 0) {
+          const expectedPattern = `${route.routePath}?${route.params.map((p) => `${p}=`).join('&')}`;
+          violations.push({
+            rule: 'missing-dynamic-og-route-doc',
+            file: ADMIN_CONFIG_REFERENCE_DOC,
+            line: dynamicOgDoc.line,
+            message: `Admin configuration reference '${ADMIN_CONFIG_REFERENCE_DOC}' is missing parameterized dynamic Open Graph route documentation for '${expectedPattern}' (missing query param(s): ${missingParams.join(', ')}; source: ${OG_PATH_AND_CACHE_SOURCE}).`,
+          });
+        }
+      }
     }
   }
 
@@ -4057,12 +4286,16 @@ export function checkCliFlagParity(rootDir = DEFAULT_ROOT) {
 }
 
 const FEED_ACCESS_PRIVACY_DOC = 'docs/admin/access-and-privacy.md';
+const INSTALLATION_DOC = 'docs/admin/installation.md';
 const PODCAST_FEEDS_DOC = 'docs/podcast-feeds.md';
 const PRERENDER_STATIC_SOURCE = 'packages/cli/src/commands/prerenderStatic.ts';
 const KINLOOM_APP_SOURCE = 'packages/ui/src/KinloomApp.tsx';
 const CORE_SEO_SOURCE = 'packages/core/src/seo.ts';
 
 const STATIC_FEED_OUTPUT_RE = /path\.join\(\s*distDir\s*,\s*['"]([a-z0-9._-]+\.(?:ics|xml))['"]\s*\)/g;
+const STATIC_PODCAST_HTML_RE = /path\.join\(\s*distDir\s*,\s*['"]podcast['"]\s*,\s*['"]index\.html['"]\s*\)/;
+const STATIC_PODCAST_OG_RE = /path\.join\(\s*distDir\s*,\s*['"]og['"]\s*,\s*['"]podcast\.png['"]\s*\)/;
+const REMOVED_PODCAST_SHARE_HELPERS = ['buildNarrativeAudioShareUrl', 'buildPodcastShowcaseUrl'];
 const EXPORTED_PODCAST_JSONLD_RE = /\bexport\s+function\s+buildPodcastSeriesJsonLd\b/;
 const PODCAST_ROUTE_DOC_RE = /(?:^|[^A-Za-z0-9_/.-])\/podcast(?=$|[^A-Za-z0-9_/-])/;
 
@@ -4082,8 +4315,25 @@ function collectStaticFeedOutputs(rootDir) {
   return [...outputs].sort();
 }
 
+function collectStaticPodcastPrerenderOutputs(rootDir) {
+  const sourcePath = path.join(rootDir, PRERENDER_STATIC_SOURCE);
+  if (!fs.existsSync(sourcePath)) {
+    return [];
+  }
+  const source = stripJsComments(fs.readFileSync(sourcePath, 'utf8'));
+  const outputs = [];
+  if (STATIC_PODCAST_HTML_RE.test(source)) {
+    outputs.push('dist/podcast/index.html');
+  }
+  if (STATIC_PODCAST_OG_RE.test(source)) {
+    outputs.push('dist/og/podcast.png');
+  }
+  return outputs.toSorted();
+}
+
 export function checkFeedDocsParity(rootDir = DEFAULT_ROOT) {
   const staticFeedOutputs = collectStaticFeedOutputs(rootDir);
+  const staticPodcastPrerenderOutputs = collectStaticPodcastPrerenderOutputs(rootDir);
   const appPath = path.join(rootDir, KINLOOM_APP_SOURCE);
   const hasPodcastRoute =
     fs.existsSync(appPath) &&
@@ -4095,8 +4345,15 @@ export function checkFeedDocsParity(rootDir = DEFAULT_ROOT) {
   const hasPodcastJsonLd =
     fs.existsSync(seoPath) &&
     EXPORTED_PODCAST_JSONLD_RE.test(stripJsComments(fs.readFileSync(seoPath, 'utf8')));
+  const podcastDocPath = path.join(rootDir, PODCAST_FEEDS_DOC);
 
-  if (staticFeedOutputs.length === 0 && !hasPodcastRoute && !hasPodcastJsonLd) {
+  if (
+    staticFeedOutputs.length === 0 &&
+    staticPodcastPrerenderOutputs.length === 0 &&
+    !hasPodcastRoute &&
+    !hasPodcastJsonLd &&
+    !fs.existsSync(podcastDocPath)
+  ) {
     return [];
   }
 
@@ -4117,7 +4374,21 @@ export function checkFeedDocsParity(rootDir = DEFAULT_ROOT) {
     }
   }
 
-  const podcastDocPath = path.join(rootDir, PODCAST_FEEDS_DOC);
+  const installationDocPath = path.join(rootDir, INSTALLATION_DOC);
+  if (staticPodcastPrerenderOutputs.length > 0 && fs.existsSync(installationDocPath)) {
+    const content = fs.readFileSync(installationDocPath, 'utf8');
+    for (const outputPath of staticPodcastPrerenderOutputs) {
+      if (!content.includes(outputPath)) {
+        violations.push({
+          rule: 'missing-prerender-doc-artifact',
+          file: INSTALLATION_DOC,
+          line: 1,
+          message: `Doc '${INSTALLATION_DOC}' does not document static podcast prerender output '${outputPath}' (${PRERENDER_STATIC_SOURCE}).`,
+        });
+      }
+    }
+  }
+
   if (fs.existsSync(podcastDocPath)) {
     const content = fs.readFileSync(podcastDocPath, 'utf8');
     for (const filename of staticFeedOutputs.filter((name) => name.endsWith('.xml'))) {
@@ -4127,6 +4398,16 @@ export function checkFeedDocsParity(rootDir = DEFAULT_ROOT) {
           file: PODCAST_FEEDS_DOC,
           line: 1,
           message: `Doc '${PODCAST_FEEDS_DOC}' does not document static podcast feed output '${filename}' (${PRERENDER_STATIC_SOURCE}).`,
+        });
+      }
+    }
+    for (const outputPath of staticPodcastPrerenderOutputs) {
+      if (!content.includes(outputPath)) {
+        violations.push({
+          rule: 'missing-podcast-doc-feature',
+          file: PODCAST_FEEDS_DOC,
+          line: 1,
+          message: `Doc '${PODCAST_FEEDS_DOC}' does not document static podcast prerender output '${outputPath}' (${PRERENDER_STATIC_SOURCE}).`,
         });
       }
     }
@@ -4145,6 +4426,16 @@ export function checkFeedDocsParity(rootDir = DEFAULT_ROOT) {
         line: 1,
         message: `Doc '${PODCAST_FEEDS_DOC}' does not document 'buildPodcastSeriesJsonLd' (${CORE_SEO_SOURCE}).`,
       });
+    }
+    for (const removedHelper of REMOVED_PODCAST_SHARE_HELPERS) {
+      if (mentionsToken(content, removedHelper)) {
+        violations.push({
+          rule: 'stale-podcast-doc-helper',
+          file: PODCAST_FEEDS_DOC,
+          line: 1,
+          message: `Doc '${PODCAST_FEEDS_DOC}' references removed sharing helper '${removedHelper}'; use ShareInviteModal, buildNarrativeAudioTargetPath, and buildPlainUrl instead.`,
+        });
+      }
     }
   }
 
