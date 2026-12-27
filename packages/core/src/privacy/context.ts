@@ -67,6 +67,7 @@ export interface BuildCompiledPrivacyContextOptions {
 const EMPTY_LIVING_NAME_MATCHER: CompiledLivingNameMatcher = {
   exactPattern: null,
   derivedRules: [],
+  deceasedSupersetPattern: null,
 };
 
 const cachedLivingNameMatchers = new WeakMap<CompiledPrivacyContext, CompiledLivingNameMatcher>();
