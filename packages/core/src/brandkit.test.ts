@@ -248,6 +248,48 @@ describe('brandkit core primitives', () => {
       '/kinloom/icon-512.png',
       '/kinloom/icon-maskable-512.png',
     ]);
+
+    expect(manifest.share_target).toEqual({
+      action: '/share-target',
+      method: 'POST',
+      enctype: 'multipart/form-data',
+      params: {
+        title: 'title',
+        text: 'text',
+        url: 'url',
+        files: [
+          {
+            name: 'media',
+            accept: [
+              'image/jpeg',
+              'image/png',
+              'image/webp',
+              'application/pdf',
+              'video/mp4',
+              'video/webm',
+              'audio/mpeg',
+              'audio/mp4',
+              'audio/ogg',
+              'audio/wav',
+            ],
+          },
+        ],
+      },
+    });
+    expect(manifest.shortcuts.map((s) => `${s.name}:${s.url}`)).toEqual([
+      'Family Tree:/tree',
+      'Family Map:/map',
+      'Evidence:/evidence',
+      'Recipes:/recipes',
+    ]);
+
+    expect(subpathManifest.share_target.action).toBe('/kinloom/share-target');
+    expect(subpathManifest.shortcuts.map((s) => `${s.name}:${s.url}`)).toEqual([
+      'Family Tree:/kinloom/tree',
+      'Family Map:/kinloom/map',
+      'Evidence:/kinloom/evidence',
+      'Recipes:/kinloom/recipes',
+    ]);
   });
 
   it('renders complete head tags with standalone PWA meta tags, color-scheme, pre-paint init, light/dark favicons, OG tags, and manifest', () => {

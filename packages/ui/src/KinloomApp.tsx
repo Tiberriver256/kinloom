@@ -24,9 +24,11 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { installBrowserCompat } from './browser/browserCompat.js';
+import { ensurePwaInstallCapture } from './browser/pwaInstallCapture.js';
 import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 
 installBrowserCompat();
+ensurePwaInstallCapture();
 
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
@@ -111,6 +113,10 @@ const ResearchQueuePage = lazyImport(async () => {
   const module = await import('./pages/research/ResearchQueuePage.js');
   return { default: module.ResearchQueuePage };
 });
+const ShareTargetPage = lazyImport(async () => {
+  const module = await import('./pages/ShareTargetPage.js');
+  return { default: module.ShareTargetPage };
+});
 const TimePage = lazyImport(async () => {
   const module = await import('./pages/TimePage.js');
   return { default: module.TimePage };
@@ -118,11 +124,6 @@ const TimePage = lazyImport(async () => {
 const TreePage = lazyImport(async () => {
   const module = await import('./pages/TreePage.js');
   return { default: module.TreePage };
-});
-const loadGlobalSearchModal = () => import('./components/GlobalSearchModal.js');
-const LazyGlobalSearchModal = lazyImport(async () => {
-  const module = await loadGlobalSearchModal();
-  return { default: module.GlobalSearchModal };
 });
 const LazyAuthStatusBanner = lazyImport(async () => {
   const module = await import('./components/wiki/AuthStatusBanner.js');
@@ -136,25 +137,9 @@ const LazyPrivateArchiveGate = lazyImport(async () => {
   const module = await import('./components/wiki/PrivateArchiveGate.js');
   return { default: module.PrivateArchiveGate };
 });
-const LazySourceReaderDrawer = lazyImport(async () => {
-  const module = await import('./components/SourceReaderDrawer.js');
-  return { default: module.SourceReaderDrawer };
-});
-const LazySourceInspectorDrawer = lazyImport(async () => {
-  const module = await import('./components/SourceInspectorDrawer.js');
-  return { default: module.SourceInspectorDrawer };
-});
-const LazyKeyboardShortcutsDialog = lazyImport(async () => {
-  const module = await import('./components/GuideOverlays.js');
-  return { default: module.KeyboardShortcutsDialog };
-});
-const LazyTutorialModal = lazyImport(async () => {
-  const module = await import('./components/tutorials/TutorialModal.js');
-  return { default: module.TutorialModal };
-});
-const LazyOnboardingChecklistDrawer = lazyImport(async () => {
-  const module = await import('./components/OnboardingChecklistDrawer.js');
-  return { default: module.OnboardingChecklistDrawer };
+const LazyShellOverlaysContent = lazyImport(async () => {
+  const module = await import('./components/ShellOverlaysContent.js');
+  return { default: module.ShellOverlaysContent };
 });
 
 export interface KinloomAppProps {
@@ -193,14 +178,33 @@ const RouteLoading: React.FC = () => (
 const ShellOverlays: React.FC = () => {
   const { searchOpen, sourceReader, sourceInspector } = useArchiveUiState();
   const onboarding = useOptionalOnboarding();
+  const sourceReaderOpen = sourceReader !== null;
+  const sourceInspectorOpen = sourceInspector !== null;
+  const checklistOpen = onboarding?.state.checklist_visibility === 'open';
+  const shortcutsDialogOpen = Boolean(onboarding?.shortcutsDialogOpen);
+  const tutorialModalOpen = Boolean(onboarding?.tutorialModalOpen);
+
+  if (
+    !searchOpen &&
+    !sourceReaderOpen &&
+    !sourceInspectorOpen &&
+    !checklistOpen &&
+    !shortcutsDialogOpen &&
+    !tutorialModalOpen
+  ) {
+    return null;
+  }
+
   return (
     <Suspense fallback={null}>
-      {searchOpen && <LazyGlobalSearchModal />}
-      {sourceReader !== null && <LazySourceReaderDrawer />}
-      {sourceInspector !== null && <LazySourceInspectorDrawer />}
-      {onboarding?.state.checklist_visibility === 'open' && <LazyOnboardingChecklistDrawer />}
-      {onboarding?.shortcutsDialogOpen && <LazyKeyboardShortcutsDialog />}
-      {onboarding?.tutorialModalOpen && <LazyTutorialModal />}
+      <LazyShellOverlaysContent
+        searchOpen={searchOpen}
+        sourceReaderOpen={sourceReaderOpen}
+        sourceInspectorOpen={sourceInspectorOpen}
+        checklistOpen={checklistOpen}
+        shortcutsDialogOpen={shortcutsDialogOpen}
+        tutorialModalOpen={tutorialModalOpen}
+      />
     </Suspense>
   );
 };
@@ -228,6 +232,7 @@ const BUILT_IN_ROUTE_TITLES: readonly BuiltInRouteTitleEntry[] = [
   { path: '/ai-assistants', pageTitle: 'Use with an AI Assistant' },
   { path: '/podcast', pageTitle: 'Family Podcast' },
   { path: '/privacy', pageTitle: 'Privacy Policy' },
+  { path: '/share-target', pageTitle: 'Shared with Kinloom' },
 ];
 
 type ResolvedRouteTitle =
@@ -520,6 +525,7 @@ const ArchiveRoutes: React.FC = () => {
       <Route path="/ai-assistants" element={<AiAssistantsPage />} />
       <Route path="/podcast" element={<PodcastPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
+      <Route path="/share-target" element={<ShareTargetPage />} />
       {pluginRoutes.map((route) => {
         const PluginComponent = route.component;
         return (
@@ -551,6 +557,12 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
 
   const isGated = gateOutcome?.kind === 'gate';
   const isPrivacyRoute = Boolean(matchPath('/privacy', location.pathname));
+
+  useEffect(() => {
+    void import('./browser/shareIntakeStore.js')
+      .then((module) => module.pruneExpiredShareIntake())
+      .catch(() => {});
+  }, []);
 
   useRouteOnboardingSignals(location.pathname);
   useTutorialAutoOpen(sessionKey, searchOpen || isGated);

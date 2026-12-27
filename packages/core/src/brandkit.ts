@@ -25,7 +25,12 @@ import {
 import { edtfYear } from './edtf.js';
 import type { PodcastEpisodeKind } from './podcast/extractEpisodes.js';
 import { isPersonLivingPublic, resolveEffectiveLiving } from './privacy.js';
-import { joinPwaBasePath, normalizePwaBaseUrl } from './pwa.js';
+import {
+  joinPwaBasePath,
+  normalizePwaBaseUrl,
+  PWA_SHARE_TARGET_ACCEPT_TYPES,
+  PWA_SHARE_TARGET_FIELD_NAME,
+} from './pwa.js';
 import { DEFAULT_MIGRATION_ERAS, type KinloomSiteConfig, type PrivacyConfig } from './schemas/config.js';
 import type { MediaItem, Place, RawPerson } from './schemas/entities.js';
 import {
@@ -101,6 +106,37 @@ export interface WebManifestIcon {
   readonly purpose: 'any' | 'maskable';
 }
 
+export interface WebManifestShareTargetFile {
+  readonly name: string;
+  readonly accept: readonly string[];
+}
+
+export interface WebManifestShareTarget {
+  readonly action: string;
+  readonly method: 'POST';
+  readonly enctype: 'multipart/form-data';
+  readonly params: {
+    readonly title: string;
+    readonly text: string;
+    readonly url: string;
+    readonly files: readonly WebManifestShareTargetFile[];
+  };
+}
+
+export interface WebManifestShortcutIcon {
+  readonly src: string;
+  readonly sizes: string;
+  readonly type: string;
+}
+
+export interface WebManifestShortcut {
+  readonly name: string;
+  readonly short_name: string;
+  readonly description: string;
+  readonly url: string;
+  readonly icons?: readonly WebManifestShortcutIcon[];
+}
+
 export interface KinloomWebManifest {
   readonly id: string;
   readonly name: string;
@@ -113,6 +149,8 @@ export interface KinloomWebManifest {
   readonly background_color: string;
   readonly theme_color: string;
   readonly icons: readonly WebManifestIcon[];
+  readonly share_target: WebManifestShareTarget;
+  readonly shortcuts: readonly WebManifestShortcut[];
 }
 
 export type OgRouteKind =
@@ -546,6 +584,14 @@ export function buildWebManifest(
   const spec = resolveBrandSpec(config, overrides);
   const baseUrl = normalizePwaBaseUrl(overrides?.baseUrl);
   const surfaceColor = spec.surface === 'navy' ? spec.themeColorDark : spec.themeColorLight;
+  const icon192Src = joinPwaBasePath(baseUrl, 'icon-192.png');
+  const shortcutIcons: readonly WebManifestShortcutIcon[] = [
+    {
+      src: icon192Src,
+      sizes: '192x192',
+      type: 'image/png',
+    },
+  ];
   return {
     id: baseUrl,
     name: spec.title,
@@ -559,7 +605,7 @@ export function buildWebManifest(
     theme_color: surfaceColor,
     icons: [
       {
-        src: joinPwaBasePath(baseUrl, 'icon-192.png'),
+        src: icon192Src,
         sizes: '192x192',
         type: 'image/png',
         purpose: 'any',
@@ -575,6 +621,52 @@ export function buildWebManifest(
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',
+      },
+    ],
+    share_target: {
+      action: joinPwaBasePath(baseUrl, 'share-target'),
+      method: 'POST',
+      enctype: 'multipart/form-data',
+      params: {
+        title: 'title',
+        text: 'text',
+        url: 'url',
+        files: [
+          {
+            name: PWA_SHARE_TARGET_FIELD_NAME,
+            accept: [...PWA_SHARE_TARGET_ACCEPT_TYPES],
+          },
+        ],
+      },
+    },
+    shortcuts: [
+      {
+        name: 'Family Tree',
+        short_name: 'Tree',
+        description: 'Open the interactive family tree',
+        url: joinPwaBasePath(baseUrl, 'tree'),
+        icons: shortcutIcons,
+      },
+      {
+        name: 'Family Map',
+        short_name: 'Map',
+        description: 'Explore family places and migrations',
+        url: joinPwaBasePath(baseUrl, 'map'),
+        icons: shortcutIcons,
+      },
+      {
+        name: 'Evidence',
+        short_name: 'Evidence',
+        description: 'Review archival sources and documents',
+        url: joinPwaBasePath(baseUrl, 'evidence'),
+        icons: shortcutIcons,
+      },
+      {
+        name: 'Recipes',
+        short_name: 'Recipes',
+        description: 'Browse the family recipe box',
+        url: joinPwaBasePath(baseUrl, 'recipes'),
+        icons: shortcutIcons,
       },
     ],
   };

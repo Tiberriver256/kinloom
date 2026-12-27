@@ -57,6 +57,22 @@ export const PodcastIcon: React.FC<{ size?: number; strokeWidth?: number }> = ({
   </svg>
 );
 
+export const InstallAppIcon: React.FC<{ size?: number; strokeWidth?: number }> = ({
+  size = 15,
+  strokeWidth = 1.6,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    strokeWidth={strokeWidth}
+    aria-hidden="true"
+    {...SVG_BASE}
+  >
+    <path d="M8 2.25v7.5M5.25 7.25L8 10l2.75-2.75M2.75 11.25v1.5A1.25 1.25 0 0 0 4 14h8a1.25 1.25 0 0 0 1.25-1.25v-1.5" />
+  </svg>
+);
+
 export const CaretDownIcon: React.FC<{ className?: string }> = ({ className }) => (
   <svg
     className={className}

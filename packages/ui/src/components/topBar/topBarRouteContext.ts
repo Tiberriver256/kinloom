@@ -86,6 +86,7 @@ export function hasActiveTopBarOverlay(params: {
       menus.shareModalMode !== null ||
       menus.calendarModalOpen ||
       menus.podcastModalOpen ||
+      menus.iosInstallGuideOpen ||
       ui.searchOpen ||
       ui.sourceReader !== null ||
       ui.sourceInspector !== null ||

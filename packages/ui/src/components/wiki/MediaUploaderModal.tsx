@@ -26,8 +26,33 @@ export interface MediaUploaderModalProps {
   defaultPersonId?: string;
   defaultEventId?: string;
   allowAudioVideo?: boolean;
+  initialFile?: File | null | undefined;
+  initialCaption?: string | undefined;
   onClose: () => void;
   onUploaded?: (mediaId: string) => void;
+}
+
+function inferArchivalMediaKind(file: File | null | undefined): ArchivalMediaKind {
+  if (!file) {
+    return 'family_photo';
+  }
+  if (file.type.startsWith('video/')) {
+    return 'video_story';
+  }
+  if (file.type.startsWith('audio/')) {
+    return 'audio_oral_history';
+  }
+  if (file.type === 'application/pdf') {
+    return 'document_scan';
+  }
+  return 'family_photo';
+}
+
+function deriveCaptionFromFilename(fileName: string): string {
+  return fileName
+    .replace(/\.[^.]+$/, '')
+    .replaceAll(/[-_]+/g, ' ')
+    .trim();
 }
 
 function getBusyStageLabel(snapshot: {
@@ -45,11 +70,13 @@ function getBusyStageLabel(snapshot: {
   return '';
 }
 
-export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
+const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
   open,
   defaultPersonId,
   defaultEventId,
   allowAudioVideo = true,
+  initialFile = null,
+  initialCaption,
   onClose,
   onUploaded,
 }) => {
@@ -59,10 +86,16 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
   const dateFeedbackId = useId();
   const formRef = useRef<HTMLFormElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(() => initialFile ?? null);
   const [personId, setPersonId] = useState(defaultPersonId ?? '');
-  const [kind, setKind] = useState<ArchivalMediaKind>('family_photo');
-  const [caption, setCaption] = useState('');
+  const [kind, setKind] = useState<ArchivalMediaKind>(() => inferArchivalMediaKind(initialFile));
+  const [caption, setCaption] = useState(() => {
+    const trimmed = initialCaption?.trim();
+    if (trimmed) {
+      return trimmed;
+    }
+    return initialFile ? deriveCaptionFromFilename(initialFile.name) : '';
+  });
   const [dateEdtf, setDateEdtf] = useState('');
   const [dateTouched, setDateTouched] = useState(false);
   const [summary, setSummary] = useState('Added family photo');
@@ -233,6 +266,7 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
             <MediaUploadFormFields
               allowAudioVideo={allowAudioVideo}
               isBusy={isBusy}
+              selectedFile={selectedFile}
               kind={kind}
               personId={personId}
               people={bundle?.people ?? []}
@@ -276,4 +310,14 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
       </div>
     </dialog>
   );
+};
+
+export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = (props) => {
+  if (!props.open) {
+    return null;
+  }
+  const initialKey = props.initialFile
+    ? `${props.initialFile.name}:${props.initialFile.size}:${props.initialCaption ?? ''}`
+    : 'default';
+  return <MediaUploaderModalContent key={initialKey} {...props} />;
 };
