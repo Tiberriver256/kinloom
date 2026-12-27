@@ -17,6 +17,7 @@ import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import {
   buildRidgelineGeometry,
@@ -61,7 +62,7 @@ const TimePageHeader: React.FC<TimePageHeaderProps> = ({
         <div className={cx(timeStyles, 'time-header-top')}>
           <div className={'time-header-copy'}>
             <h1 className={cx(atomStyles, 'folio-title')}>
-              Historical Snapshot{' '}
+              {KINLOOM_VOCABULARY.time.heading}{' '}
               <span className={cx(timeStyles, 'handwritten-year-hero')} aria-live="polite">
                 {activeYear}
               </span>
@@ -136,6 +137,10 @@ export const TimePage: React.FC = () => {
   );
 
   const activeYear = urlYear ?? defaultYear ?? suggestedYears[0]?.year ?? 1860;
+
+  useDocumentTitle(`${KINLOOM_VOCABULARY.time.heading} ${activeYear}`, {
+    siteTitle: siteConfig.site.title,
+  });
 
   useEffect(() => {
     if (!bundle || urlYear !== null) {

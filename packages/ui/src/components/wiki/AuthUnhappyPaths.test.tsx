@@ -1191,7 +1191,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'A relative shared the family tree with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/time', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared the family timeline with you.'
+      'A relative shared a Historical Snapshot with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/map', 'Alder Family Archive', 'invite')).toBe(
       'A relative shared the family map with you.'
@@ -1203,7 +1203,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'A relative shared family sources and evidence with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/changes?kind=story', 'Alder Family Archive', 'invite')).toBe(
-      'A relative shared recent archive changes with you.'
+      'A relative shared Revision History with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/unknown-route', 'Alder Family Archive', 'invite')).toBeNull();
     expect(
@@ -1217,7 +1217,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'Sign in to read this family story'
     );
     expect(resolvePrivateGateDestinationCopy('/changes?kind=story', 'Alder Family Archive')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('//evil.com/person/phish', 'Alder Family Archive')).toBeNull();
     expect(resolvePrivateGateDestinationCopy('/person/bad\\path', 'Alder Family Archive')).toBeNull();
@@ -1305,7 +1305,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(changesRender.container.textContent).toContain('Sign in to view Recent Changes');
+    expect(changesRender.container.textContent).toContain('Sign in to view Revision History');
     changesRender.unmount();
 
     window.history.replaceState(null, '', '/?next=%2F%2Fevil.com%2Fphish-text');
@@ -1338,13 +1338,13 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'A relative shared family places with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/changes/2026', 'Alder', 'invite')).toBe(
-      'A relative shared recent archive changes with you.'
+      'A relative shared Revision History with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/tree/per_1', 'Alder', 'invite')).toBe(
       'A relative shared the family tree with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/time/1900', 'Alder', 'invite')).toBe(
-      'A relative shared the family timeline with you.'
+      'A relative shared a Historical Snapshot with you.'
     );
     expect(resolvePrivateGateDestinationCopy('/map/region', 'Alder', 'invite')).toBe(
       'A relative shared the family map with you.'
@@ -1374,13 +1374,13 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
       'Sign in to explore family places'
     );
     expect(resolvePrivateGateDestinationCopy('/changes/recent', 'Alder', 'signin')).toBe(
-      'Sign in to view Recent Changes'
+      'Sign in to view Revision History'
     );
     expect(resolvePrivateGateDestinationCopy('/tree/root', 'Alder', 'signin')).toBe(
       'Sign in to explore the family tree'
     );
     expect(resolvePrivateGateDestinationCopy('/time/era', 'Alder', 'signin')).toBe(
-      'Sign in to explore the family timeline'
+      'Sign in to explore the Historical Snapshot'
     );
     expect(resolvePrivateGateDestinationCopy('/map/pins', 'Alder', 'signin')).toBe(
       'Sign in to explore the family map'
@@ -1580,7 +1580,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
         kind: 'time' as const,
         title: 'Historical Snapshot 1910',
         expectedKindLabel: 'Historical Snapshot',
-        expectedLeadCopy: 'A relative shared the family timeline with you.',
+        expectedLeadCopy: 'A relative shared a Historical Snapshot with you.',
       },
       {
         nextPath: '/podcast',

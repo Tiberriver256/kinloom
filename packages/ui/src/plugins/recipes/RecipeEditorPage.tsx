@@ -5,6 +5,8 @@ import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayo
 import { ArchivalEmptyState, ArchivalModal, ArchivalToast } from '../../components/ArchivalPrimitives.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
 import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
 import { useKinloomPluginContext } from '../PluginContext.js';
@@ -203,6 +205,7 @@ const RecipeEditorPageInner: React.FC<{
   const headingId = useId();
   const { client, basePath } = useRecipesPlugin();
   const { session, capabilities } = useKinloomPluginContext();
+  const archiveData = useOptionalArchiveData();
 
   const { detail, loading, notFound, error, clearError } = useRecipeEditorDetail(client, mode, slug);
   const editorDirtyRef = useRef<boolean>(false);
@@ -218,6 +221,11 @@ const RecipeEditorPageInner: React.FC<{
   const canCreate = mode === 'create' && Boolean(client.createRecipe) && isSignedInMember;
   const canEdit = mode === 'edit' && Boolean(client.updateRecipe) && Boolean(detail?.permissions.can_edit);
   const copy = resolveEditorCopy(mode, detail, basePath);
+
+  useDocumentTitle(copy.bannerTitle, {
+    siteTitle: archiveData?.siteConfig.site.title,
+    enabled: mode === 'create' || !loading,
+  });
 
   const handleSaved = (savedSlug: string): void => {
     editorDirtyRef.current = false;

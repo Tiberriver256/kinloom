@@ -3,6 +3,8 @@ import { useId, useMemo } from 'react';
 import { ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import { ExplorerTopBar } from '../../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../../components/KinloomFooter.js';
+import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 import { cx } from '../../lib/cx.js';
 import type { UiOpenFinancePublicSummary } from '../../lib/openFinanceModel.js';
 import layoutStyles from '../../styles/Layout.module.css';
@@ -81,7 +83,16 @@ const OpenFinancePublishedContent: React.FC<{
 
 export const OpenFinanceSupportPage: React.FC = () => {
   const { summary, loading, error, refreshPublicSummary } = useOpenFinanceContext();
+  const archiveData = useOptionalArchiveData();
   const idPrefix = useId();
+
+  const publishedPageTitle = summary?.visibility.show_support_page
+    ? summary.page_title.trim() || 'Open Finance & Support'
+    : undefined;
+  useDocumentTitle(publishedPageTitle, {
+    siteTitle: archiveData?.siteConfig.site.title,
+    enabled: Boolean(publishedPageTitle),
+  });
 
   let content: React.ReactNode;
   if (loading && !summary) {

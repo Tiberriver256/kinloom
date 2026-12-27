@@ -151,7 +151,8 @@ export const KINLOOM_VOCABULARY = {
     filterAria: 'Filter places by name or person',
   },
   time: {
-    lead: 'See where each living relative stood in this year.',
+    heading: 'Historical Snapshot',
+    lead: 'See where relatives alive in this year stood.',
     unlocatedHeadingPrefix: 'Also Alive in',
     unlocatedHeadingSuffix: 'Place Unrecorded',
     unlocatedAria: 'Relatives alive in this year without a documented place',
