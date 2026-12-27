@@ -1,26 +1,10 @@
-import { KinloomHttpError } from '../../errors.js';
 import type { CalendarService } from '../../services/calendarService.js';
-import { enforceCsrfOrigin, requireMinRole } from '../authMiddleware.js';
-import { type HttpRequestContext, type HttpRouteHandler, jsonResponse } from '../httpPrimitives.js';
+import type { HttpRequestContext, HttpRouteHandler } from '../httpPrimitives.js';
 import { timeSpan } from '../pluginLifecycle.js';
+import { buildConditionalFeedResponse, handleFeedTokenRoutes } from './feedRouteHelpers.js';
 
 export interface CalendarRouteHandlerDeps {
   readonly calendarService: CalendarService;
-}
-
-function requireSignedInUserEmail(ctx: HttpRequestContext): string {
-  requireMinRole(ctx.auth.principal, 'viewer', {
-    telemetry: ctx.telemetry,
-    bearerRejected: ctx.auth.bearerRejected,
-  });
-  if (ctx.auth.principal.kind !== 'user') {
-    throw new KinloomHttpError(
-      403,
-      'FORBIDDEN',
-      'Personal calendar tokens require a signed-in user account.'
-    );
-  }
-  return ctx.auth.principal.email;
 }
 
 export function createCalendarRouteHandler(deps: CalendarRouteHandlerDeps): HttpRouteHandler {
@@ -29,35 +13,14 @@ export function createCalendarRouteHandler(deps: CalendarRouteHandlerDeps): Http
   return async (ctx: HttpRequestContext): Promise<Response | null> => {
     const { request, url, pathname, method, auth, telemetry } = ctx;
 
-    if (method === 'GET' && pathname === '/api/calendar/token') {
-      const email = requireSignedInUserEmail(ctx);
-      const result = await timeSpan(telemetry, 'd1', () =>
-        calendarService.getCalendarToken({
-          email,
-          origin: url.origin,
-        })
-      );
-      return jsonResponse(result, 200, {
-        'cache-control': 'no-store',
-        'x-robots-tag': 'noindex, nofollow',
-        'referrer-policy': 'no-referrer',
-      });
-    }
-
-    if (method === 'POST' && pathname === '/api/calendar/token/rotate') {
-      enforceCsrfOrigin(request, url, auth.authMethod, telemetry);
-      const email = requireSignedInUserEmail(ctx);
-      const result = await timeSpan(telemetry, 'd1', () =>
-        calendarService.rotateCalendarToken({
-          email,
-          origin: url.origin,
-        })
-      );
-      return jsonResponse(result, 200, {
-        'cache-control': 'no-store',
-        'x-robots-tag': 'noindex, nofollow',
-        'referrer-policy': 'no-referrer',
-      });
+    const tokenResponse = await handleFeedTokenRoutes(ctx, {
+      basePath: '/api/calendar/token',
+      feedLabel: 'calendar',
+      getToken: (params) => calendarService.getCalendarToken(params),
+      rotateToken: (params) => calendarService.rotateCalendarToken(params),
+    });
+    if (tokenResponse) {
+      return tokenResponse;
     }
 
     if (method === 'GET' && pathname === '/api/calendar/milestones.ics') {
@@ -72,28 +35,12 @@ export function createCalendarRouteHandler(deps: CalendarRouteHandlerDeps): Http
         })
       );
 
-      const headers: Record<string, string> = {
-        etag: feed.etag,
-        'x-kinloom-revision': String(feed.headRevisionId),
-        'cache-control': feed.isPrivateCache ? 'private, no-cache' : 'public, max-age=300, must-revalidate',
-        vary: 'Cookie, Authorization',
-        'x-robots-tag': 'noindex, nofollow',
-        'referrer-policy': 'no-referrer',
-      };
-
-      if (feed.status === 'not_modified') {
-        telemetry?.setCacheStatus('not_modified');
-        return new Response(null, { status: 304, headers });
-      }
-
-      telemetry?.setCacheStatus('hit');
-      return new Response(feed.body, {
-        status: 200,
-        headers: {
-          ...headers,
-          'content-type': 'text/calendar; charset=utf-8',
+      return buildConditionalFeedResponse(feed, {
+        contentType: 'text/calendar; charset=utf-8',
+        extraHeaders: {
           'content-disposition': 'inline; filename="family-milestones.ics"',
         },
+        telemetry,
       });
     }
 

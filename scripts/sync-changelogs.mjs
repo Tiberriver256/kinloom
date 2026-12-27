@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const BUILTIN_MODULE_CHANGELOGS_PATH = 'packages/core/src/changelogs/builtinModuleChangelogs.ts';
+
 export function syncBuiltinModuleChangelogs(root, version) {
-  const rel = 'packages/core/src/changelogs/builtinModuleChangelogs.ts';
-  const full = path.join(root, rel);
+  const full = path.join(root, BUILTIN_MODULE_CHANGELOGS_PATH);
   let source;
   try {
     source = fs.readFileSync(full, 'utf8');

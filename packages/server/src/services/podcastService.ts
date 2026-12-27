@@ -40,7 +40,6 @@ import {
   type PodcastEpisodeKind,
   type PodcastTokenResponse,
   type PodcastTranscriptRecord,
-  type RevisionId,
   type RevisionLogStore,
   renderPodcastArtworkSvg,
   resolveBrandSpec,
@@ -49,13 +48,17 @@ import {
   serializePodcastChaptersJson,
   serializePodcastFeedXml,
 } from '@kinloom/core';
-import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
+import { sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 import type { OgImageCache, OgImageRasterizer } from '../http/pluginLifecycle.js';
 import {
+  assertFeedReadAccess,
+  type ConditionalFeedResult,
+  checkFeedNotModified,
   createFeedRevisionCache,
   createFeedTokenErrors,
   createFeedTokenLifecycle,
+  type FeedReadAccessResult,
   type FeedRevisionCache,
   type FeedTokenLifecycle,
   parseCommaSeparatedEnumFilter,
@@ -96,20 +99,7 @@ export type PodcastArtworkResult =
       readonly isPrivateCache: boolean;
     };
 
-export type PodcastFeedResult =
-  | {
-      readonly status: 'not_modified';
-      readonly etag: string;
-      readonly headRevisionId: RevisionId;
-      readonly isPrivateCache: boolean;
-    }
-  | {
-      readonly status: 'ok';
-      readonly etag: string;
-      readonly headRevisionId: RevisionId;
-      readonly body: string;
-      readonly isPrivateCache: boolean;
-    };
+export type PodcastFeedResult = ConditionalFeedResult;
 
 export interface PodcastAudioResult {
   readonly status: 200 | 206;
@@ -531,34 +521,18 @@ export class PodcastService {
     return cached.data;
   }
 
-  private async assertReadAccess(params: {
+  private assertReadAccess(params: {
     readonly origin: string;
     readonly token: string | null;
     readonly authenticatedUserEmail: string | null;
     readonly resourceLabel: string;
-  }): Promise<{ readonly verifiedToken: string | null; readonly isPrivateCache: boolean }> {
-    let isAuthenticatedUser = params.authenticatedUserEmail !== null;
-    let verifiedToken: string | null = null;
-
-    if (params.token !== null && params.token.trim().length > 0) {
-      await this.verifyFeedToken({
-        token: params.token,
-        expectedOrigin: params.origin,
-      });
-      verifiedToken = params.token.trim();
-      isAuthenticatedUser = true;
-    } else if (this.mode === 'private' && !isAuthenticatedUser) {
-      throw new KinloomHttpError(
-        401,
-        'UNAUTHORIZED',
-        `Authentication or a valid podcast feed token is required for private archive ${params.resourceLabel}.`
-      );
-    }
-
-    return {
-      verifiedToken,
-      isPrivateCache: this.mode === 'private' || isAuthenticatedUser,
-    };
+  }): Promise<FeedReadAccessResult> {
+    return assertFeedReadAccess({
+      ...params,
+      mode: this.mode,
+      feedLabel: 'podcast',
+      verifyToken: (input) => this.verifyFeedToken(input),
+    });
   }
 
   async getFeedXml(params: {
@@ -583,13 +557,14 @@ export class PodcastService {
     const tokenTag = verifiedToken ? (await sha256Hex(verifiedToken)).slice(0, 16) : 'anon';
     const etag = `W/"pod2-r${headRevisionId}-${this.mode}-${kindsKey}-${referenceYear}-${tokenTag}"`;
 
-    if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
-      return {
-        status: 'not_modified',
-        etag,
-        headRevisionId,
-        isPrivateCache,
-      };
+    const notModified = checkFeedNotModified({
+      ifNoneMatch: params.ifNoneMatch,
+      etag,
+      headRevisionId,
+      isPrivateCache,
+    });
+    if (notModified) {
+      return notModified;
     }
 
     const cached = await this.episodeCache.load(headRevisionId, referenceYear, params.origin);
