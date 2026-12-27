@@ -255,7 +255,9 @@ describe('TopBarAccountMenu install affordance and sign-out share intake purge',
 
     await act(async () => {
       triggerBtn?.click();
-      await new Promise((r) => setTimeout(r, 40));
+      await vi.waitFor(() => {
+        expect(logout).toHaveBeenCalledTimes(1);
+      });
     });
 
     expect(postMessage).toHaveBeenCalledTimes(1);
