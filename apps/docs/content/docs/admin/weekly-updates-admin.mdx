@@ -42,7 +42,7 @@ Members manage their own sign-up from the home page banner or **Account menu**; 
 | Field | Purpose |
 | --- | --- |
 | **Resend API key (write-only fallback)** | Service credential for Resend email; saved key stays hidden after entry. |
-| **Resend Svix webhook secret (write-only fallback)** | Signing secret for Svix automated delivery notification events, hidden after entry. |
+| **Resend Svix webhook secret (write-only fallback)** | Signing secret for Svix (Resend's automated delivery notification service) that verifies incoming delivery events; saved key stays hidden after entry. |
 | **Unsubscribe HMAC secret** | Tamper-proof signing key for unsubscribe links. |
 | **Previous unsubscribe HMAC secret (rotation)** | Prior signing key kept for a short time while rotating keys so recent opt-out links keep working. |
 
