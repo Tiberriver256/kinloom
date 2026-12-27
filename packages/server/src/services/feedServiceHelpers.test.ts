@@ -15,6 +15,8 @@ import { KinloomHttpError } from '../errors.js';
 import { parseRequestedCalendarCategories } from './calendarService.js';
 import { signCalendarToken, verifyCalendarToken } from './calendarToken.js';
 import {
+  assertFeedReadAccess,
+  checkFeedNotModified,
   createFeedRevisionCache,
   createFeedTokenErrors,
   createFeedTokenLifecycle,
@@ -540,5 +542,205 @@ describe('createFeedRevisionCache', () => {
     expect(second.data).toBe(2);
     expect(negative.data).toBe(3);
     expect(loadByTypesSpy).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('assertFeedReadAccess', () => {
+  it('allows anonymous access in public mode and treats whitespace-only tokens as absent', async () => {
+    const verifyToken = vi.fn(async () => ({ email: 'relative@example.org', nonce: 1 }));
+
+    const noToken = await assertFeedReadAccess({
+      mode: 'public',
+      origin: ORIGIN,
+      token: null,
+      authenticatedUserEmail: null,
+      feedLabel: 'calendar',
+      resourceLabel: 'calendars',
+      verifyToken,
+    });
+    expect(noToken).toEqual({ verifiedToken: null, isPrivateCache: false });
+
+    const whitespaceToken = await assertFeedReadAccess({
+      mode: 'public',
+      origin: ORIGIN,
+      token: '   \t\n  ',
+      authenticatedUserEmail: null,
+      feedLabel: 'podcast',
+      resourceLabel: 'podcasts',
+      verifyToken,
+    });
+    expect(whitespaceToken).toEqual({ verifiedToken: null, isPrivateCache: false });
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
+  it('verifies non-empty tokens in public mode, trims verifiedToken, sets isPrivateCache, and propagates 401 on invalid tokens', async () => {
+    const verifyToken = vi.fn(async () => ({ email: 'relative@example.org', nonce: 1 }));
+
+    const validResult = await assertFeedReadAccess({
+      mode: 'public',
+      origin: ORIGIN,
+      token: '  v2.valid-token  ',
+      authenticatedUserEmail: null,
+      feedLabel: 'podcast',
+      resourceLabel: 'podcasts',
+      verifyToken,
+    });
+    expect(verifyToken).toHaveBeenCalledWith({
+      token: '  v2.valid-token  ',
+      expectedOrigin: ORIGIN,
+    });
+    expect(validResult).toEqual({ verifiedToken: 'v2.valid-token', isPrivateCache: true });
+
+    const rejectingVerify = vi.fn(async () => {
+      throw new KinloomHttpError(401, 'INVALID_PODCAST_TOKEN', 'Podcast feed token is invalid or malformed.');
+    });
+    await expect(
+      assertFeedReadAccess({
+        mode: 'public',
+        origin: ORIGIN,
+        token: 'bad-token',
+        authenticatedUserEmail: null,
+        feedLabel: 'podcast',
+        resourceLabel: 'podcasts',
+        verifyToken: rejectingVerify,
+      })
+    ).rejects.toMatchObject({
+      status: 401,
+      code: 'INVALID_PODCAST_TOKEN',
+    });
+  });
+
+  it('sets isPrivateCache for signed-in users in public mode without requiring a token', async () => {
+    const verifyToken = vi.fn(async () => ({ email: 'relative@example.org', nonce: 1 }));
+
+    const result = await assertFeedReadAccess({
+      mode: 'public',
+      origin: ORIGIN,
+      token: null,
+      authenticatedUserEmail: 'relative@example.org',
+      feedLabel: 'calendar',
+      resourceLabel: 'calendars',
+      verifyToken,
+    });
+    expect(result).toEqual({ verifiedToken: null, isPrivateCache: true });
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
+  it('rejects unauthenticated and whitespace-only token requests in private mode with exact per-resource error message', async () => {
+    const verifyToken = vi.fn(async () => ({ email: 'relative@example.org', nonce: 1 }));
+
+    await expect(
+      assertFeedReadAccess({
+        mode: 'private',
+        origin: ORIGIN,
+        token: null,
+        authenticatedUserEmail: null,
+        feedLabel: 'calendar',
+        resourceLabel: 'calendars',
+        verifyToken,
+      })
+    ).rejects.toMatchObject({
+      status: 401,
+      code: 'UNAUTHORIZED',
+      message: 'Authentication or a valid calendar feed token is required for private archive calendars.',
+    });
+
+    await expect(
+      assertFeedReadAccess({
+        mode: 'private',
+        origin: ORIGIN,
+        token: '   ',
+        authenticatedUserEmail: null,
+        feedLabel: 'podcast',
+        resourceLabel: 'podcast artwork',
+        verifyToken,
+      })
+    ).rejects.toMatchObject({
+      status: 401,
+      code: 'UNAUTHORIZED',
+      message:
+        'Authentication or a valid podcast feed token is required for private archive podcast artwork.',
+    });
+    expect(verifyToken).not.toHaveBeenCalled();
+  });
+
+  it('allows private mode access via signed-in session or verified token', async () => {
+    const verifyToken = vi.fn(async () => ({ email: 'relative@example.org', nonce: 1 }));
+
+    const sessionResult = await assertFeedReadAccess({
+      mode: 'private',
+      origin: ORIGIN,
+      token: null,
+      authenticatedUserEmail: 'relative@example.org',
+      feedLabel: 'podcast',
+      resourceLabel: 'audio',
+      verifyToken,
+    });
+    expect(sessionResult).toEqual({ verifiedToken: null, isPrivateCache: true });
+    expect(verifyToken).not.toHaveBeenCalled();
+
+    const tokenResult = await assertFeedReadAccess({
+      mode: 'private',
+      origin: ORIGIN,
+      token: 'v2.private-token',
+      authenticatedUserEmail: null,
+      feedLabel: 'podcast',
+      resourceLabel: 'podcasts',
+      verifyToken,
+    });
+    expect(tokenResult).toEqual({ verifiedToken: 'v2.private-token', isPrivateCache: true });
+    expect(verifyToken).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('checkFeedNotModified', () => {
+  it('returns not_modified result when If-None-Match matches the ETag and null otherwise', () => {
+    const etag = 'W/"cal-v2-r7-public-anniversary.birthday.memorial-2026"';
+
+    expect(
+      checkFeedNotModified({
+        ifNoneMatch: etag,
+        etag,
+        headRevisionId: 7 as RevisionId,
+        isPrivateCache: false,
+      })
+    ).toEqual({
+      status: 'not_modified',
+      etag,
+      headRevisionId: 7,
+      isPrivateCache: false,
+    });
+
+    expect(
+      checkFeedNotModified({
+        ifNoneMatch: `"other", ${etag}`,
+        etag,
+        headRevisionId: 7 as RevisionId,
+        isPrivateCache: true,
+      })
+    ).toEqual({
+      status: 'not_modified',
+      etag,
+      headRevisionId: 7,
+      isPrivateCache: true,
+    });
+
+    expect(
+      checkFeedNotModified({
+        ifNoneMatch: 'W/"cal-v2-r6-public-anniversary.birthday.memorial-2026"',
+        etag,
+        headRevisionId: 7 as RevisionId,
+        isPrivateCache: false,
+      })
+    ).toBeNull();
+
+    expect(
+      checkFeedNotModified({
+        ifNoneMatch: null,
+        etag,
+        headRevisionId: 7 as RevisionId,
+        isPrivateCache: false,
+      })
+    ).toBeNull();
   });
 });
