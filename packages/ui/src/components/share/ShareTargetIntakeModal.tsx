@@ -11,12 +11,11 @@ export interface ShareTargetIntakeModalProps {
   readonly intakeResult: ConsumeShareIntakeResult | null;
   readonly loading?: boolean | undefined;
   readonly canUploadArchive: boolean;
-  readonly canAddRecipe: boolean;
+  readonly isSignedInMember?: boolean | undefined;
   readonly needsSignIn: boolean;
   readonly onClose: () => void;
   readonly onRequestSignIn?: (() => void) | undefined;
   readonly onUploadToArchive: (file: File | null, caption: string) => void;
-  readonly onAddToRecipe: (file: File | null, caption: string) => void;
 }
 
 export function formatSharedFileSize(bytes: number): string {
@@ -98,7 +97,10 @@ function getFallbackStatusMessage(result: ConsumeShareIntakeResult): string {
     case 'expired':
       return 'This shared item expired after five minutes and was cleared automatically. Share it again or choose the file directly.';
     case 'too_large':
-      return `${result.fileName} (${formatSharedFileSize(result.fileSize)}) exceeds this archive’s upload limit of ${formatSharedFileSize(result.maxUploadBytes)}.`;
+      if (result.fileName && typeof result.fileSize === 'number') {
+        return `${result.fileName} (${formatSharedFileSize(result.fileSize)}) exceeds this archive’s upload limit of ${formatSharedFileSize(result.maxUploadBytes)}.`;
+      }
+      return `The shared file exceeds this archive’s upload limit of ${formatSharedFileSize(result.maxUploadBytes)}.`;
     case 'server_fallback':
       return 'Your browser sent the share before the app service worker was active. Select the file directly in the uploader to continue.';
     case 'missing':
@@ -117,12 +119,11 @@ interface ShareTargetReadyBodyProps {
   readonly caption: string;
   readonly captionInputId: string;
   readonly canUploadArchive: boolean;
-  readonly showRecipeOption: boolean;
+  readonly isSignedInMember: boolean;
   readonly needsSignIn: boolean;
   readonly onCaptionChange: (value: string) => void;
   readonly onRequestSignIn?: (() => void) | undefined;
   readonly onUploadToArchive: (file: File | null, caption: string) => void;
-  readonly onAddToRecipe: (file: File | null, caption: string) => void;
 }
 
 const ShareTargetReadyBody: React.FC<ShareTargetReadyBodyProps> = ({
@@ -132,12 +133,11 @@ const ShareTargetReadyBody: React.FC<ShareTargetReadyBodyProps> = ({
   caption,
   captionInputId,
   canUploadArchive,
-  showRecipeOption,
+  isSignedInMember,
   needsSignIn,
   onCaptionChange,
   onRequestSignIn,
   onUploadToArchive,
-  onAddToRecipe,
 }) => (
   <>
     {primaryFile && (
@@ -165,19 +165,21 @@ const ShareTargetReadyBody: React.FC<ShareTargetReadyBodyProps> = ({
       </div>
     )}
 
-    <div className={cx(styles, 'share-intake-field')}>
-      <label htmlFor={captionInputId} className={cx(styles, 'share-intake-label')}>
-        Caption
-      </label>
-      <input
-        id={captionInputId}
-        type="text"
-        className={cx(styles, 'share-intake-input')}
-        placeholder="Add a caption for this shared item…"
-        value={caption}
-        onChange={(e) => onCaptionChange(e.target.value)}
-      />
-    </div>
+    {(canUploadArchive || needsSignIn) && (
+      <div className={cx(styles, 'share-intake-field')}>
+        <label htmlFor={captionInputId} className={cx(styles, 'share-intake-label')}>
+          Caption
+        </label>
+        <input
+          id={captionInputId}
+          type="text"
+          className={cx(styles, 'share-intake-input')}
+          placeholder="Add a caption for this shared item…"
+          value={caption}
+          onChange={(e) => onCaptionChange(e.target.value)}
+        />
+      </div>
+    )}
 
     {needsSignIn ? (
       <div className={cx(styles, 'share-intake-actions-section')}>
@@ -193,31 +195,30 @@ const ShareTargetReadyBody: React.FC<ShareTargetReadyBodyProps> = ({
           </button>
         )}
       </div>
+    ) : !canUploadArchive ? (
+      <div className={cx(styles, 'share-intake-actions-section')}>
+        <p
+          className={cx(styles, 'share-intake-status')}
+          role="status"
+          data-testid="share-intake-readonly-status"
+        >
+          {isSignedInMember
+            ? 'Your account has read-only access to this archive. Ask an archive steward for editor permissions to upload shared files.'
+            : 'This archive is read-only and does not accept direct file uploads.'}
+        </p>
+      </div>
     ) : (
       <div className={cx(styles, 'share-intake-actions-section')}>
         <p className={cx(styles, 'share-intake-prompt')}>Where should this file go?</p>
-        {canUploadArchive && (
-          <button
-            type="button"
-            className={cx(styles, 'share-intake-btn-primary')}
-            data-testid="share-intake-upload-archive"
-            onClick={() => onUploadToArchive(primaryFile, caption.trim())}
-          >
-            <span className={cx(styles, 'share-intake-btn-label')}>Upload to Family Archive</span>
-            <span className={cx(styles, 'share-intake-btn-desc')}>Attach to a person, event, or story</span>
-          </button>
-        )}
-        {showRecipeOption && (
-          <button
-            type="button"
-            className={cx(styles, 'share-intake-btn-secondary')}
-            data-testid="share-intake-add-recipe"
-            onClick={() => onAddToRecipe(primaryFile, caption.trim())}
-          >
-            <span className={cx(styles, 'share-intake-btn-label')}>Add to Family Recipe</span>
-            <span className={cx(styles, 'share-intake-btn-desc')}>Attach as a recipe card or dish photo</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className={cx(styles, 'share-intake-btn-primary')}
+          data-testid="share-intake-upload-archive"
+          onClick={() => onUploadToArchive(primaryFile, caption.trim())}
+        >
+          <span className={cx(styles, 'share-intake-btn-label')}>Upload to Family Archive</span>
+          <span className={cx(styles, 'share-intake-btn-desc')}>Attach to a person, event, or story</span>
+        </button>
       </div>
     )}
   </>
@@ -228,12 +229,11 @@ export const ShareTargetIntakeModal: React.FC<ShareTargetIntakeModalProps> = ({
   intakeResult,
   loading = false,
   canUploadArchive,
-  canAddRecipe,
+  isSignedInMember = false,
   needsSignIn,
   onClose,
   onRequestSignIn,
   onUploadToArchive,
-  onAddToRecipe,
 }) => {
   const titleId = useId();
   const captionInputId = useId();
@@ -249,11 +249,11 @@ export const ShareTargetIntakeModal: React.FC<ShareTargetIntakeModalProps> = ({
     intakeResult?.status === 'ready' ? Math.max(0, intakeResult.payload.files.length - 1) : 0;
 
   const initialCaption = useMemo(() => deriveInitialShareCaption(intakeResult), [intakeResult]);
-  const [caption, setCaption] = useState(initialCaption);
-
-  useEffect(() => {
-    setCaption(initialCaption);
-  }, [initialCaption]);
+  const [captionOverride, setCaptionOverride] = useState<{
+    readonly result: ConsumeShareIntakeResult | null;
+    readonly value: string;
+  } | null>(null);
+  const caption = captionOverride?.result === intakeResult ? captionOverride.value : initialCaption;
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -279,7 +279,6 @@ export const ShareTargetIntakeModal: React.FC<ShareTargetIntakeModalProps> = ({
   }
 
   const isReady = intakeResult?.status === 'ready';
-  const showRecipeOption = canAddRecipe && (!primaryFile || primaryFile.type.startsWith('image/'));
 
   return (
     <dialog
@@ -299,9 +298,9 @@ export const ShareTargetIntakeModal: React.FC<ShareTargetIntakeModalProps> = ({
       />
       <section className={cx(styles, 'share-intake-card')}>
         <div className={cx(styles, 'share-intake-header')}>
-          <h1 id={titleId} className={cx(styles, 'share-intake-title')}>
+          <h2 id={titleId} className={cx(styles, 'share-intake-title')}>
             Shared with Kinloom
-          </h1>
+          </h2>
           <button
             ref={closeBtnRef}
             type="button"
@@ -348,12 +347,11 @@ export const ShareTargetIntakeModal: React.FC<ShareTargetIntakeModalProps> = ({
             caption={caption}
             captionInputId={captionInputId}
             canUploadArchive={canUploadArchive}
-            showRecipeOption={showRecipeOption}
+            isSignedInMember={isSignedInMember}
             needsSignIn={needsSignIn}
-            onCaptionChange={setCaption}
+            onCaptionChange={(value) => setCaptionOverride({ result: intakeResult, value })}
             onRequestSignIn={onRequestSignIn}
             onUploadToArchive={onUploadToArchive}
-            onAddToRecipe={onAddToRecipe}
           />
         )}
 

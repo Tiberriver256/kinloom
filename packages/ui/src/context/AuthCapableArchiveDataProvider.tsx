@@ -399,14 +399,15 @@ export const AuthCapableArchiveDataProvider: React.FC<ArchiveDataProviderInnerPr
   }, [resolvedDataSource]);
 
   const signOut = useCallback((): void => {
-    void clearShareIntakeStore();
     clearPersistedArchiveCacheIfSupported(resolvedDataSource);
-    if (controllerRef.current) {
-      controllerRef.current.signOut();
-      return;
-    }
-    pendingSignOutRef.current = true;
-    void loadAuthActorRuntime();
+    void clearShareIntakeStore().finally(() => {
+      if (controllerRef.current) {
+        controllerRef.current.signOut();
+        return;
+      }
+      pendingSignOutRef.current = true;
+      void loadAuthActorRuntime();
+    });
   }, [resolvedDataSource]);
 
   const value = useAssembleArchiveDataContextValue({

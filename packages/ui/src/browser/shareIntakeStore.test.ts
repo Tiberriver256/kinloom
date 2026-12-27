@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   clearShareIntakeStore,
   consumeShareIntakePayload,
+  pruneExpiredShareIntake,
   type ShareIntakeRecord,
 } from './shareIntakeStore.js';
 
@@ -194,6 +195,12 @@ describe('shareIntakeStore', () => {
     });
     expect(records.size).toBe(0);
 
+    expect(
+      await consumeShareIntakePayload('too-large', { maxUploadBytes: 1024, indexedDbFactory: idb })
+    ).toEqual({
+      status: 'too_large',
+      maxUploadBytes: 1024,
+    });
     expect(await consumeShareIntakePayload('server-fallback', { indexedDbFactory: idb })).toEqual({
       status: 'server_fallback',
     });
@@ -237,5 +244,122 @@ describe('shareIntakeStore', () => {
 
     expect(postMessage).toHaveBeenCalledWith({ type: PWA_CLEAR_SHARE_INTAKE_MESSAGE });
     expect(records.size).toBe(0);
+  });
+
+  it('prunes expired records on startup without removing valid records and handles tx.onabort', async () => {
+    const now = 1_700_000_000_000;
+    const records = new Map<string, ShareIntakeRecord>([
+      [
+        'expired-startup',
+        {
+          token: 'expired-startup',
+          createdAt: now - PWA_SHARE_INTAKE_TTL_MS - 1_000,
+          expiresAt: now - 1_000,
+          title: 'Stale',
+          text: '',
+          url: '',
+          files: [],
+        },
+      ],
+      [
+        'fresh-startup',
+        {
+          token: 'fresh-startup',
+          createdAt: now - 5_000,
+          expiresAt: now + PWA_SHARE_INTAKE_TTL_MS,
+          title: 'Fresh',
+          text: '',
+          url: '',
+          files: [],
+        },
+      ],
+    ]);
+
+    const pruneIdb = {
+      open: vi.fn(() => {
+        const req: { result?: unknown; onupgradeneeded?: () => void; onsuccess?: () => void } = {};
+        const db = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: vi.fn(),
+          close: vi.fn(),
+          transaction: () => {
+            const tx: { objectStore: () => unknown; oncomplete?: () => void } = {
+              objectStore: () => ({
+                openCursor: () => {
+                  const cursorReq: { result?: unknown; onsuccess?: () => void } = {};
+                  const entries = Array.from(records.entries());
+                  let idx = 0;
+                  const advance = () => {
+                    if (idx >= entries.length) {
+                      cursorReq.result = null;
+                      cursorReq.onsuccess?.();
+                      queueMicrotask(() => tx.oncomplete?.());
+                      return;
+                    }
+                    const entry = entries[idx++];
+                    if (!entry) return;
+                    const [key, value] = entry;
+                    cursorReq.result = {
+                      key,
+                      value,
+                      delete: () => {
+                        records.delete(key);
+                      },
+                      continue: () => {
+                        queueMicrotask(advance);
+                      },
+                    };
+                    cursorReq.onsuccess?.();
+                  };
+                  queueMicrotask(advance);
+                  return cursorReq;
+                },
+              }),
+            };
+            return tx;
+          },
+        };
+        req.result = db;
+        queueMicrotask(() => {
+          req.onupgradeneeded?.();
+          req.onsuccess?.();
+        });
+        return req;
+      }),
+    } as unknown as IDBFactory;
+
+    await pruneExpiredShareIntake({ now, indexedDbFactory: pruneIdb });
+    expect(records.has('expired-startup')).toBe(false);
+    expect(records.has('fresh-startup')).toBe(true);
+
+    // Aborted transaction resolves safely to 'unavailable' on consume.
+    const abortIdb = {
+      open: vi.fn(() => {
+        const req: { result?: unknown; onsuccess?: () => void } = {};
+        const db = {
+          objectStoreNames: { contains: () => true },
+          close: vi.fn(),
+          transaction: () => {
+            const tx: { objectStore: () => unknown; onabort?: () => void; error?: Error } = {
+              error: new Error('Aborted'),
+              objectStore: () => ({
+                get: () => {
+                  queueMicrotask(() => tx.onabort?.());
+                  return {};
+                },
+              }),
+            };
+            return tx;
+          },
+        };
+        req.result = db;
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      }),
+    } as unknown as IDBFactory;
+
+    expect(await consumeShareIntakePayload('tok-abort', { indexedDbFactory: abortIdb })).toEqual({
+      status: 'unavailable',
+    });
   });
 });

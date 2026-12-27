@@ -70,7 +70,7 @@ function getBusyStageLabel(snapshot: {
   return '';
 }
 
-export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
+const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
   open,
   defaultPersonId,
   defaultEventId,
@@ -99,24 +99,6 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
   const [dateEdtf, setDateEdtf] = useState('');
   const [dateTouched, setDateTouched] = useState(false);
   const [summary, setSummary] = useState('Added family photo');
-
-  const appliedInitialKeyRef = useRef<string | null>(
-    initialFile ? `${initialFile.name}:${initialFile.size}:${initialCaption ?? ''}` : null
-  );
-  useEffect(() => {
-    if (!open || !initialFile) {
-      return;
-    }
-    const nextKey = `${initialFile.name}:${initialFile.size}:${initialCaption ?? ''}`;
-    if (appliedInitialKeyRef.current === nextKey) {
-      return;
-    }
-    appliedInitialKeyRef.current = nextKey;
-    setSelectedFile(initialFile);
-    setKind(inferArchivalMediaKind(initialFile));
-    const trimmed = initialCaption?.trim();
-    setCaption(trimmed || deriveCaptionFromFilename(initialFile.name));
-  }, [open, initialFile, initialCaption]);
 
   const [snapshot, send, actorRef] = useMachine(mediaUploadMachine, {
     input: {
@@ -328,4 +310,14 @@ export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = ({
       </div>
     </dialog>
   );
+};
+
+export const MediaUploaderModal: React.FC<MediaUploaderModalProps> = (props) => {
+  if (!props.open) {
+    return null;
+  }
+  const initialKey = props.initialFile
+    ? `${props.initialFile.name}:${props.initialFile.size}:${props.initialCaption ?? ''}`
+    : 'default';
+  return <MediaUploaderModalContent key={initialKey} {...props} />;
 };

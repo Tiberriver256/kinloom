@@ -11,9 +11,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ShareIntakeRecord } from '../../browser/shareIntakeStore.js';
+import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { KinloomApp } from '../../KinloomApp.js';
-import { createRecipesUiPlugin } from '../../plugins/recipesPlugin.js';
 import { TopBarAccountMenu, type TopBarAccountMenuProps } from '../topBar/TopBarAccountMenu.js';
 import { MediaUploaderModal } from '../wiki/MediaUploaderModal.js';
 import { ShareTargetIntakeModal } from './ShareTargetIntakeModal.js';
@@ -135,6 +135,15 @@ function makeAccountMenuProps(overrides: Partial<TopBarAccountMenuProps> = {}): 
   };
 }
 
+const SignOutTrigger: React.FC = () => {
+  const { signOut } = useArchiveData();
+  return (
+    <button type="button" data-testid="trigger-signout" onClick={signOut}>
+      Trigger Sign Out
+    </button>
+  );
+};
+
 describe('TopBarAccountMenu install affordance and sign-out share intake purge', () => {
   it('renders Install App for native mode, Add to Home Screen for ios mode, and hides both in hidden mode', () => {
     const config = makeConfig();
@@ -199,10 +208,13 @@ describe('TopBarAccountMenu install affordance and sign-out share intake purge',
     expect(domNative.querySelector('[data-testid="account-menu-install-app"]')).toBeNull();
   });
 
-  it('purges kinloom-share-intake via CLEAR_SHARE_INTAKE before completing Sign Out', () => {
+  it('awaits kinloom-share-intake purge once via AuthCapableArchiveDataProvider before calling dataSource.logout', async () => {
     const config = makeConfig();
     const bundle = makeBundle();
-    const postMessage = vi.fn();
+    const callOrder: string[] = [];
+    const postMessage = vi.fn(() => {
+      callOrder.push('clearShareIntake');
+    });
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: {
@@ -210,26 +222,46 @@ describe('TopBarAccountMenu install affordance and sign-out share intake purge',
         getRegistration: vi.fn(),
       },
     });
-    const onLogout = vi.fn();
+    const logout = vi.fn(async () => {
+      callOrder.push('logout');
+    });
 
     const dom = renderNode(
       <MemoryRouter>
-        <ArchiveProvider siteConfig={config} initialBundle={bundle}>
-          <TopBarAccountMenu {...makeAccountMenuProps({ onLogout })} />
+        <ArchiveProvider
+          siteConfig={config}
+          initialBundle={bundle}
+          dataSource={{
+            loadArchive: async () => ({ bundle, etag: null, notModified: false }),
+            loadReadings: async () => null,
+            loadPronunciations: async () => undefined,
+            logout,
+          }}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            role: 'editor',
+            email: 'alex@example.com',
+            displayName: 'Alex Garcia',
+          }}
+        >
+          <SignOutTrigger />
         </ArchiveProvider>
       </MemoryRouter>
     );
-    const signOutBtn = Array.from(dom.querySelectorAll('button')).find(
-      (btn) => btn.textContent?.trim() === 'Sign Out'
-    );
-    expect(signOutBtn).toBeTruthy();
 
-    act(() => {
-      signOutBtn?.click();
+    const triggerBtn = dom.querySelector<HTMLButtonElement>('[data-testid="trigger-signout"]');
+    expect(triggerBtn).toBeTruthy();
+
+    await act(async () => {
+      triggerBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
     });
 
+    expect(postMessage).toHaveBeenCalledTimes(1);
     expect(postMessage).toHaveBeenCalledWith({ type: PWA_CLEAR_SHARE_INTAKE_MESSAGE });
-    expect(onLogout).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual(['clearShareIntake', 'logout']);
   });
 });
 
@@ -262,10 +294,9 @@ describe('MediaUploaderModal pre-fill and ShareTargetIntakeModal handoff', () =>
     expect(submitBtn?.disabled).toBe(false);
   });
 
-  it('renders ShareTargetIntakeModal preview, editable caption, and archive/recipe actions', () => {
+  it('renders ShareTargetIntakeModal preview with h2 heading, editable caption, and archive upload action', () => {
     const photo = new File([new Uint8Array(2400)], 'grandma-porch-1954.jpg', { type: 'image/jpeg' });
     const onUploadToArchive = vi.fn();
-    const onAddToRecipe = vi.fn();
 
     const dom = renderNode(
       <ShareTargetIntakeModal
@@ -280,33 +311,71 @@ describe('MediaUploaderModal pre-fill and ShareTargetIntakeModal handoff', () =>
           },
         }}
         canUploadArchive={true}
-        canAddRecipe={true}
+        isSignedInMember={true}
         needsSignIn={false}
         onClose={vi.fn()}
         onUploadToArchive={onUploadToArchive}
-        onAddToRecipe={onAddToRecipe}
       />
     );
 
-    expect(dom.textContent).toContain('Shared with Kinloom');
+    expect(dom.querySelector('h1')).toBeNull();
+    expect(dom.querySelector('h2')?.textContent).toBe('Shared with Kinloom');
     expect(dom.textContent).toContain('grandma-porch-1954.jpg');
     expect(dom.textContent).toContain('JPEG Photo');
     expect(dom.textContent).toContain('Temporary handoff clears automatically after upload or sign-out.');
 
     const uploadBtn = dom.querySelector<HTMLButtonElement>('[data-testid="share-intake-upload-archive"]');
-    const recipeBtn = dom.querySelector<HTMLButtonElement>('[data-testid="share-intake-add-recipe"]');
     expect(uploadBtn?.textContent).toContain('Upload to Family Archive');
-    expect(recipeBtn?.textContent).toContain('Add to Family Recipe');
+    expect(dom.querySelector('[data-testid="share-intake-add-recipe"]')).toBeNull();
 
     act(() => {
       uploadBtn?.click();
     });
     expect(onUploadToArchive).toHaveBeenCalledWith(photo, 'Grandma on the porch, 1954');
+  });
+
+  it('shows read-only permission message and hides upload button for signed-in viewers and static archives', () => {
+    const photo = new File([new Uint8Array(1024)], 'porch.jpg', { type: 'image/jpeg' });
+    const readyResult = {
+      status: 'ready' as const,
+      payload: { title: 'Porch', text: '', url: '', files: [photo] },
+    };
+
+    const dom = renderNode(
+      <ShareTargetIntakeModal
+        open={true}
+        intakeResult={readyResult}
+        canUploadArchive={false}
+        isSignedInMember={true}
+        needsSignIn={false}
+        onClose={vi.fn()}
+        onUploadToArchive={vi.fn()}
+      />
+    );
+
+    expect(dom.querySelector('[data-testid="share-intake-upload-archive"]')).toBeNull();
+    expect(dom.querySelector('[data-testid="share-intake-readonly-status"]')?.textContent).toContain(
+      'read-only access'
+    );
 
     act(() => {
-      recipeBtn?.click();
+      root?.render(
+        <ShareTargetIntakeModal
+          open={true}
+          intakeResult={readyResult}
+          canUploadArchive={false}
+          isSignedInMember={false}
+          needsSignIn={false}
+          onClose={vi.fn()}
+          onUploadToArchive={vi.fn()}
+        />
+      );
     });
-    expect(onAddToRecipe).toHaveBeenCalledWith(photo, 'Grandma on the porch, 1954');
+
+    expect(dom.querySelector('[data-testid="share-intake-upload-archive"]')).toBeNull();
+    expect(dom.querySelector('[data-testid="share-intake-readonly-status"]')?.textContent).toContain(
+      'does not accept direct file uploads'
+    );
   });
 
   it('consumes /share-target?handoff=<token> in KinloomApp, deletes the IndexedDB record, and opens MediaUploaderModal pre-filled', async () => {
@@ -390,7 +459,6 @@ describe('MediaUploaderModal pre-fill and ShareTargetIntakeModal handoff', () =>
         <KinloomApp
           siteConfig={config}
           initialBundle={bundle}
-          plugins={[createRecipesUiPlugin({ staticRecipes: [] })]}
           session={{
             authenticated: true,
             principal_kind: 'user',

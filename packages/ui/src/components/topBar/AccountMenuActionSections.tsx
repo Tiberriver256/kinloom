@@ -1,5 +1,4 @@
 import type React from 'react';
-import { clearShareIntakeStore } from '../../browser/shareIntakeStore.js';
 import type { ArchiveSession } from '../../context/ArchiveDataContext.js';
 import type { PwaInstallMode } from '../../hooks/usePwaInstallPrompt.js';
 import { cx } from '../../lib/cx.js';
@@ -195,10 +194,7 @@ export const AccountSignOutItem: React.FC<{
         type="button"
         className={cx(wikiChromeStyles, 'topbar-account-item is-danger')}
         disabled={signingOut}
-        onClick={() => {
-          void clearShareIntakeStore();
-          onLogout();
-        }}
+        onClick={onLogout}
       >
         {signingOut ? 'Signing out…' : 'Sign Out'}
       </button>

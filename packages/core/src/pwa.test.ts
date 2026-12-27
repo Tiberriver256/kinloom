@@ -486,5 +486,75 @@ describe('standalone PWA primitives and privacy-safe service worker', () => {
     await clearPromise;
     expect(records.size).toBe(0);
     expect(portPostMessage).toHaveBeenCalledWith({ ok: true });
+
+    // Sanitize control characters, bound string length and file count, and reject oversized files before writing to IndexedDB.
+    const oversizedFormData = new FormData();
+    oversizedFormData.set('title', 'Too big');
+    const hugeFakeFile = {
+      name: 'huge.mp4',
+      size: 101 * 1024 * 1024,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    };
+    const oversizedEvent = {
+      request: {
+        url: 'https://archive.example.test/kinloom/share-target',
+        method: 'POST',
+        mode: 'navigate',
+        formData: async () => ({
+          getAll: () => [hugeFakeFile],
+          get: (k: string) => (k === 'title' ? 'Too big' : null),
+          values: () => [hugeFakeFile][Symbol.iterator](),
+        }),
+      },
+      respondWith: vi.fn(),
+    };
+    fetchHandler?.(oversizedEvent);
+    const oversizedRes = (await oversizedEvent.respondWith.mock.calls[0]?.[0]) as Response;
+    expect(oversizedRes.status).toBe(303);
+    expect(oversizedRes.headers.get('location')).toBe('/kinloom/share-target?handoff=too-large');
+    expect(oversizedRes.headers.get('cache-control')).toBe('no-store');
+    expect(records.size).toBe(0);
+
+    // Control characters stripped, strings bounded to 2000 chars, file count capped at 10.
+    const noisyFiles = Array.from(
+      { length: 12 },
+      (_, idx) => new File([new Uint8Array([idx])], `photo-${idx}.jpg`, { type: 'image/jpeg' })
+    );
+    const noisyFormData = new FormData();
+    noisyFormData.set('title', `Hello\u0000\u0007World\n${'x'.repeat(2500)}`);
+    for (const file of noisyFiles) {
+      noisyFormData.append('media', file);
+    }
+    const noisyEvent = {
+      request: {
+        url: 'https://archive.example.test/kinloom/share-target',
+        method: 'POST',
+        mode: 'navigate',
+        formData: async () => noisyFormData,
+      },
+      respondWith: vi.fn(),
+    };
+    fetchHandler?.(noisyEvent);
+    const noisyRes = (await noisyEvent.respondWith.mock.calls[0]?.[0]) as Response;
+    const noisyToken = decodeURIComponent(
+      (noisyRes.headers.get('location') ?? '').split('handoff=')[1] ?? ''
+    );
+    const noisyStored = records.get(noisyToken);
+    expect(String(noisyStored?.['title'] ?? '').length).toBeLessThanOrEqual(2000);
+    expect(String(noisyStored?.['title'] ?? '')).toMatch(/^Hello World x+/);
+    expect((noisyStored?.['files'] as File[] | undefined)?.length).toBe(10);
+
+    // Activate event prunes expired records from IndexedDB.
+    records.set('stale-on-activate', { token: 'stale-on-activate', createdAt: 1, expiresAt: 2 });
+    let activatePromise: Promise<unknown> | undefined;
+    listeners.get('activate')?.({
+      waitUntil: (p: Promise<unknown>) => {
+        activatePromise = p;
+      },
+    });
+    // Ensure cursor completion fires oncomplete in this mock when no add/clear is queued.
+    await Promise.race([activatePromise, new Promise((r) => setTimeout(r, 20))]);
+    expect(records.has('stale-on-activate')).toBe(false);
+    expect(records.has(noisyToken)).toBe(true);
   });
 });

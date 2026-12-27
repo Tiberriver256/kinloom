@@ -31,14 +31,19 @@ export type ConsumeShareIntakeResult =
   | {
       readonly status: 'too_large';
       readonly maxUploadBytes: number;
-      readonly fileName: string;
-      readonly fileSize: number;
+      readonly fileName?: string | undefined;
+      readonly fileSize?: number | undefined;
     }
   | { readonly status: 'server_fallback' }
   | { readonly status: 'unavailable' };
 
 export interface ConsumeShareIntakeOptions {
   readonly maxUploadBytes?: number | undefined;
+  readonly now?: number | undefined;
+  readonly indexedDbFactory?: IDBFactory | null | undefined;
+}
+
+export interface PruneShareIntakeOptions {
   readonly now?: number | undefined;
   readonly indexedDbFactory?: IDBFactory | null | undefined;
 }
@@ -117,6 +122,10 @@ export async function consumeShareIntakePayload(
   options?: ConsumeShareIntakeOptions
 ): Promise<ConsumeShareIntakeResult> {
   const trimmed = token?.trim() ?? '';
+  const maxUploadBytes =
+    typeof options?.maxUploadBytes === 'number' && options.maxUploadBytes > 0
+      ? options.maxUploadBytes
+      : DEFAULT_SHARE_MAX_UPLOAD_BYTES;
   if (!trimmed) {
     return { status: 'missing' };
   }
@@ -126,6 +135,9 @@ export async function consumeShareIntakePayload(
   if (trimmed === 'unavailable') {
     return { status: 'unavailable' };
   }
+  if (trimmed === 'too-large') {
+    return { status: 'too_large', maxUploadBytes };
+  }
 
   const idb = resolveIdbFactory(options?.indexedDbFactory);
   if (!idb) {
@@ -133,10 +145,6 @@ export async function consumeShareIntakePayload(
   }
 
   const now = options?.now ?? Date.now();
-  const maxUploadBytes =
-    typeof options?.maxUploadBytes === 'number' && options.maxUploadBytes > 0
-      ? options.maxUploadBytes
-      : DEFAULT_SHARE_MAX_UPLOAD_BYTES;
 
   let db: IDBDatabase | null = null;
   try {
@@ -164,6 +172,9 @@ export async function consumeShareIntakePayload(
       };
       tx.onerror = () => {
         reject(tx.error ?? new Error('Share intake transaction failed.'));
+      };
+      tx.onabort = () => {
+        reject(tx.error ?? new Error('Share intake transaction aborted.'));
       };
     });
 
@@ -198,6 +209,35 @@ export async function consumeShareIntakePayload(
     };
   } catch {
     return { status: 'unavailable' };
+  } finally {
+    db?.close();
+  }
+}
+
+/**
+ * Best-effort startup cleanup that prunes any expired entries in `kinloom-share-intake`
+ * (for example, payloads abandoned behind `PrivateArchiveGate`).
+ */
+export async function pruneExpiredShareIntake(options?: PruneShareIntakeOptions): Promise<void> {
+  const idb = resolveIdbFactory(options?.indexedDbFactory);
+  if (!idb) {
+    return;
+  }
+  const now = options?.now ?? Date.now();
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openShareIntakeDatabase(idb);
+    const activeDb = db;
+    await new Promise<void>((resolve, reject) => {
+      const tx = activeDb.transaction(PWA_SHARE_INTAKE_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(PWA_SHARE_INTAKE_STORE_NAME);
+      pruneExpiredCursor(store, now);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Unable to prune share intake store.'));
+      tx.onabort = () => reject(tx.error ?? new Error('Share intake prune transaction aborted.'));
+    });
+  } catch {
+    // Best-effort cleanup when IndexedDB is restricted.
   } finally {
     db?.close();
   }
@@ -246,6 +286,7 @@ export async function clearShareIntakeStore(options?: ClearShareIntakeOptions): 
       store.clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Unable to clear share intake store.'));
+      tx.onabort = () => reject(tx.error ?? new Error('Share intake clear transaction aborted.'));
     });
   } catch {
     // Best-effort wipe when IndexedDB is restricted.

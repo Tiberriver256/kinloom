@@ -181,6 +181,10 @@ export const PWA_SHARE_TARGET_FIELD_NAME = 'media';
 export const PWA_SHARE_INTAKE_DB_NAME = 'kinloom-share-intake';
 export const PWA_SHARE_INTAKE_STORE_NAME = 'kinloom-share-intake';
 export const PWA_SHARE_INTAKE_TTL_MS = 5 * 60 * 1000;
+export const PWA_SHARE_INTAKE_MAX_FILES = 10;
+export const PWA_SHARE_INTAKE_MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const PWA_SHARE_INTAKE_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+export const PWA_SHARE_INTAKE_MAX_STRING_LENGTH = 2000;
 export const PWA_CLEAR_SHARE_INTAKE_MESSAGE = 'CLEAR_SHARE_INTAKE';
 
 export const PWA_SHARE_TARGET_ACCEPT_TYPES = [
@@ -302,6 +306,10 @@ const SHARE_TARGET_PATH = ${JSON.stringify(shareTargetPath)};
 const SHARE_INTAKE_DB = ${JSON.stringify(PWA_SHARE_INTAKE_DB_NAME)};
 const SHARE_INTAKE_STORE = ${JSON.stringify(PWA_SHARE_INTAKE_STORE_NAME)};
 const SHARE_INTAKE_TTL_MS = ${String(PWA_SHARE_INTAKE_TTL_MS)};
+const SHARE_INTAKE_MAX_FILES = ${String(PWA_SHARE_INTAKE_MAX_FILES)};
+const SHARE_INTAKE_MAX_FILE_BYTES = ${String(PWA_SHARE_INTAKE_MAX_FILE_BYTES)};
+const SHARE_INTAKE_MAX_TOTAL_BYTES = ${String(PWA_SHARE_INTAKE_MAX_TOTAL_BYTES)};
+const SHARE_INTAKE_MAX_STRING_LENGTH = ${String(PWA_SHARE_INTAKE_MAX_STRING_LENGTH)};
 const SHARE_TARGET_FIELD = ${JSON.stringify(PWA_SHARE_TARGET_FIELD_NAME)};
 const CLEAR_SHARE_INTAKE_MSG = ${JSON.stringify(PWA_CLEAR_SHARE_INTAKE_MESSAGE)};
 const NEVER_CACHE_PREFIXES = ${excludedPrefixes};
@@ -369,6 +377,51 @@ function openShareIntakeDb() {
   });
 }
 
+function pruneExpiredInStore(store, now) {
+  if (typeof store.openCursor !== 'function') {
+    return;
+  }
+  const cursorReq = store.openCursor();
+  cursorReq.onsuccess = function () {
+    const cursor = cursorReq.result;
+    if (!cursor) {
+      return;
+    }
+    const val = cursor.value;
+    if (!val || typeof val.expiresAt !== 'number' || val.expiresAt <= now) {
+      cursor.delete();
+    }
+    cursor.continue();
+  };
+}
+
+function pruneExpiredShareIntake() {
+  const now = Date.now();
+  return openShareIntakeDb()
+    .then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(SHARE_INTAKE_STORE, 'readwrite');
+        const store = tx.objectStore(SHARE_INTAKE_STORE);
+        pruneExpiredInStore(store, now);
+        tx.oncomplete = function () {
+          db.close();
+          resolve();
+        };
+        tx.onerror = function () {
+          db.close();
+          reject(tx.error || new Error('Failed to prune share intake store'));
+        };
+        tx.onabort = function () {
+          db.close();
+          reject(tx.error || new Error('Share intake prune transaction aborted'));
+        };
+      });
+    })
+    .catch(function () {
+      // Ignore IndexedDB errors when unavailable.
+    });
+}
+
 function clearAllShareIntake() {
   return openShareIntakeDb()
     .then(function (db) {
@@ -384,6 +437,10 @@ function clearAllShareIntake() {
           db.close();
           reject(tx.error || new Error('Failed to clear share intake store'));
         };
+        tx.onabort = function () {
+          db.close();
+          reject(tx.error || new Error('Share intake clear transaction aborted'));
+        };
       });
     })
     .catch(function () {
@@ -396,20 +453,7 @@ function storeShareIntakeRecord(record) {
     return new Promise(function (resolve, reject) {
       const tx = db.transaction(SHARE_INTAKE_STORE, 'readwrite');
       const store = tx.objectStore(SHARE_INTAKE_STORE);
-      if (typeof store.openCursor === 'function') {
-        const cursorReq = store.openCursor();
-        cursorReq.onsuccess = function () {
-          const cursor = cursorReq.result;
-          if (!cursor) {
-            return;
-          }
-          const val = cursor.value;
-          if (!val || typeof val.expiresAt !== 'number' || val.expiresAt <= record.createdAt) {
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-      }
+      pruneExpiredInStore(store, record.createdAt);
       store.add(record);
       tx.oncomplete = function () {
         db.close();
@@ -419,6 +463,10 @@ function storeShareIntakeRecord(record) {
         db.close();
         reject(tx.error || new Error('Failed to store share intake record'));
       };
+      tx.onabort = function () {
+        db.close();
+        reject(tx.error || new Error('Share intake write transaction aborted'));
+      };
     });
   });
 }
@@ -427,9 +475,40 @@ function isFileLike(value) {
   return Boolean(value && typeof value === 'object' && typeof value.arrayBuffer === 'function' && typeof value.name === 'string');
 }
 
+function sanitizeShareString(value) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  let out = '';
+  let prevSpace = false;
+  for (let i = 0; i < value.length && out.length < SHARE_INTAKE_MAX_STRING_LENGTH; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 31 || (code >= 127 && code <= 159)) {
+      if (!prevSpace && out.length > 0) {
+        out += ' ';
+        prevSpace = true;
+      }
+      continue;
+    }
+    out += value.charAt(i);
+    prevSpace = code === 32;
+  }
+  return out.trim().slice(0, SHARE_INTAKE_MAX_STRING_LENGTH);
+}
+
 function readFormString(formData, key) {
   const value = formData.get(key);
-  return typeof value === 'string' ? value : '';
+  return sanitizeShareString(value);
+}
+
+function createShareRedirect(handoffValue) {
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: SHARE_TARGET_PATH + '?handoff=' + encodeURIComponent(handoffValue),
+      'Cache-Control': 'no-store',
+    },
+  });
 }
 
 function handleShareTargetPost(request) {
@@ -437,13 +516,28 @@ function handleShareTargetPost(request) {
     .formData()
     .then(function (formData) {
       const namedFiles = formData.getAll(SHARE_TARGET_FIELD).filter(isFileLike);
-      let files = namedFiles;
-      if (files.length === 0) {
-        files = [];
+      let rawFiles = namedFiles;
+      if (rawFiles.length === 0) {
+        rawFiles = [];
         for (const entry of formData.values()) {
           if (isFileLike(entry)) {
-            files.push(entry);
+            rawFiles.push(entry);
+            if (rawFiles.length >= SHARE_INTAKE_MAX_FILES) {
+              break;
+            }
           }
+        }
+      }
+      const files = rawFiles.slice(0, SHARE_INTAKE_MAX_FILES);
+      let totalBytes = 0;
+      for (let i = 0; i < files.length; i += 1) {
+        const size = typeof files[i].size === 'number' && Number.isFinite(files[i].size) ? files[i].size : 0;
+        if (size < 0 || size > SHARE_INTAKE_MAX_FILE_BYTES) {
+          return createShareRedirect('too-large');
+        }
+        totalBytes += size;
+        if (totalBytes > SHARE_INTAKE_MAX_TOTAL_BYTES) {
+          return createShareRedirect('too-large');
         }
       }
       const now = Date.now();
@@ -458,23 +552,11 @@ function handleShareTargetPost(request) {
         files: files,
       };
       return storeShareIntakeRecord(record).then(function () {
-        return new Response(null, {
-          status: 303,
-          headers: {
-            Location: SHARE_TARGET_PATH + '?handoff=' + encodeURIComponent(token),
-            'Cache-Control': 'no-store',
-          },
-        });
+        return createShareRedirect(token);
       });
     })
     .catch(function () {
-      return new Response(null, {
-        status: 303,
-        headers: {
-          Location: SHARE_TARGET_PATH + '?handoff=unavailable',
-          'Cache-Control': 'no-store',
-        },
-      });
+      return createShareRedirect('unavailable');
     });
 }
 
@@ -483,7 +565,7 @@ self.addEventListener('install', function () {
 });
 
 self.addEventListener('activate', function (event) {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(Promise.all([self.clients.claim(), pruneExpiredShareIntake()]));
 });
 
 self.addEventListener('message', function (event) {

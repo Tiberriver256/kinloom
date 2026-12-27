@@ -24,6 +24,7 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { installBrowserCompat } from './browser/browserCompat.js';
+import { pruneExpiredShareIntake } from './browser/shareIntakeStore.js';
 import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 
 installBrowserCompat();
@@ -557,6 +558,10 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
 
   const isGated = gateOutcome?.kind === 'gate';
   const isPrivacyRoute = Boolean(matchPath('/privacy', location.pathname));
+
+  useEffect(() => {
+    void pruneExpiredShareIntake();
+  }, []);
 
   useRouteOnboardingSignals(location.pathname);
   useTutorialAutoOpen(sessionKey, searchOpen || isGated);

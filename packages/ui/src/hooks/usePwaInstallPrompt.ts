@@ -103,7 +103,9 @@ export function usePwaInstallPrompt(): PwaInstallPromptState {
     if (typeof window.matchMedia === 'function') {
       try {
         mediaQuery = window.matchMedia('(display-mode: standalone)');
-        mediaQuery.addEventListener('change', handleDisplayModeChange);
+        if (typeof mediaQuery.addEventListener === 'function') {
+          mediaQuery.addEventListener('change', handleDisplayModeChange);
+        }
       } catch {
         mediaQuery = null;
       }
@@ -112,7 +114,9 @@ export function usePwaInstallPrompt(): PwaInstallPromptState {
     return (): void => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
-      mediaQuery?.removeEventListener('change', handleDisplayModeChange);
+      if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
+        mediaQuery.removeEventListener('change', handleDisplayModeChange);
+      }
     };
   }, []);
 

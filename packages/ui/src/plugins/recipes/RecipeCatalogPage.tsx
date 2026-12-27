@@ -1,6 +1,6 @@
 import type React from 'react';
 import { Suspense, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ArchivalBanner, ArchivalPageShell } from '../../components/ArchivalLayout.js';
 import {
   ArchivalCardGrid,
@@ -178,23 +178,6 @@ const RecipeCatalogBannerActions: React.FC<RecipeCatalogBannerActionsProps> = ({
   </div>
 );
 
-interface SharedRecipeMediaState {
-  readonly sharedMedia?: { readonly file?: File | null; readonly caption?: string };
-}
-
-const RecipeSharedMediaToast: React.FC = () => {
-  const location = useLocation();
-  const [dismissed, setDismissed] = useState(false);
-  const incoming = (location.state as SharedRecipeMediaState | null)?.sharedMedia;
-  if (!incoming || dismissed) {
-    return null;
-  }
-  const message = incoming.file
-    ? `Shared photo ready (${incoming.file.name}). Open a recipe card to attach it.`
-    : 'Shared item ready. Open a recipe card to attach a photo.';
-  return <ArchivalToast tone="info" message={message} onDismiss={() => setDismissed(true)} />;
-};
-
 export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab = 'all' }) => {
   const cat = useRecipeCatalog(initialTab);
   const [signInOpen, setSignInOpen] = useState<boolean>(false);
@@ -307,8 +290,6 @@ export const RecipeCatalogPage: React.FC<RecipeCatalogPageProps> = ({ initialTab
             {cat.tag && <ArchivalTagPill label={`#${cat.tag}`} onRemove={() => handleTagSelect('')} />}
           </div>
         )}
-
-        <RecipeSharedMediaToast />
 
         {cat.starError && (
           <ArchivalToast tone="error" message={cat.starError} onDismiss={() => cat.setStarError(null)} />

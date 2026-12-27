@@ -1,12 +1,11 @@
 import { PWA_SHARE_TARGET_HANDOFF_PARAM } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { type ConsumeShareIntakeResult, consumeShareIntakePayload } from '../browser/shareIntakeStore.js';
 import { lazyImport } from '../components/lazyImport.js';
 import { ShareTargetIntakeModal } from '../components/share/ShareTargetIntakeModal.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
-import { useKinloomPlugins } from '../plugins/PluginContext.js';
 import { IndexPage } from './IndexPage.js';
 
 const LazyMediaUploaderModal = lazyImport(async () => {
@@ -18,13 +17,6 @@ const LazySignInModal = lazyImport(async () => {
   const module = await import('../components/wiki/SignInModal.js');
   return { default: module.SignInModal };
 });
-
-export interface SharedMediaRouteState {
-  readonly sharedMedia?: {
-    readonly file: File | null;
-    readonly caption: string;
-  };
-}
 
 function stripHandoffQueryParam(search: string): string {
   const params = new URLSearchParams(search);
@@ -40,7 +32,6 @@ export const ShareTargetPage: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { siteConfig, session, capabilities, authProviders, dataSource } = useArchiveData();
-  const { routes: pluginRoutes } = useKinloomPlugins();
 
   const [loading, setLoading] = useState(true);
   const [intakeResult, setIntakeResult] = useState<ConsumeShareIntakeResult | null>(null);
@@ -97,22 +88,12 @@ export const ShareTargetPage: React.FC = () => {
     };
   }, [initialHandoff, navigate]);
 
-  const recipesRoute = useMemo(
-    () =>
-      pluginRoutes.find(
-        (route) =>
-          !route.path.includes(':') && (route.pluginId === 'kinloom-recipes-ui' || route.path === '/recipes')
-      ),
-    [pluginRoutes]
-  );
-
   const isSignedInMember = Boolean(session?.authenticated && session.principal_kind === 'user');
   const supportsAuth = Boolean(
     dataSource.requestMagicLink || authProviders.google || authProviders.magicLink
   );
   const canUploadArchive = Boolean(capabilities.canUploadMedia || capabilities.canEdit);
   const needsSignIn = !isSignedInMember && !canUploadArchive && supportsAuth;
-  const canAddRecipe = Boolean(recipesRoute);
 
   const handleCloseToHome = (): void => {
     navigate('/', { replace: true });
@@ -126,17 +107,6 @@ export const ShareTargetPage: React.FC = () => {
     });
   };
 
-  const handleAddToRecipe = (file: File | null, caption: string): void => {
-    const targetPath = recipesRoute?.path ?? '/recipes';
-    const nextState: SharedMediaRouteState = {
-      sharedMedia: {
-        file,
-        caption,
-      },
-    };
-    navigate(targetPath, { replace: true, state: nextState });
-  };
-
   return (
     <>
       <IndexPage />
@@ -145,13 +115,12 @@ export const ShareTargetPage: React.FC = () => {
         open={!uploaderState.open && !signInOpen}
         intakeResult={intakeResult}
         loading={loading}
-        canUploadArchive={canUploadArchive || !needsSignIn}
-        canAddRecipe={canAddRecipe}
+        canUploadArchive={canUploadArchive}
+        isSignedInMember={isSignedInMember}
         needsSignIn={needsSignIn}
         onClose={handleCloseToHome}
         onRequestSignIn={needsSignIn ? () => setSignInOpen(true) : undefined}
         onUploadToArchive={handleUploadToArchive}
-        onAddToRecipe={handleAddToRecipe}
       />
 
       <Suspense fallback={null}>
