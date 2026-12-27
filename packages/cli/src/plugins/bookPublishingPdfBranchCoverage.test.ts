@@ -212,8 +212,23 @@ describe('createPlaywrightPdfRenderer', () => {
       close: browserCloseMock,
     });
 
-    await Promise.all([renderPromise, closePromise]);
+    await expect(renderPromise).rejects.toThrow(/Playwright PDF renderer has been closed/);
+    await closePromise;
+    expect(browserFactory).toHaveBeenCalledTimes(1);
     expect(browserCloseMock).toHaveBeenCalledTimes(1);
+
+    // Subsequent renders after close() reject without launching another browser
+    await expect(renderer.renderCover(makeDoc())).rejects.toThrow(/Playwright PDF renderer has been closed/);
+    expect(browserFactory).toHaveBeenCalledTimes(1);
+
+    // close() before any launch is a safe no-op and prevents later launches
+    const idleFactory = vi.fn();
+    const idleRenderer = createPlaywrightPdfRenderer({ browserFactory: idleFactory });
+    await idleRenderer.close?.();
+    await expect(idleRenderer.renderInterior(makeDoc())).rejects.toThrow(
+      /Playwright PDF renderer has been closed/
+    );
+    expect(idleFactory).not.toHaveBeenCalled();
 
     // close() after a rejected launch is also a safe no-op
     let rejectLaunch: ((err: Error) => void) | undefined;
@@ -227,6 +242,38 @@ describe('createPlaywrightPdfRenderer', () => {
     const safeClose = failingRenderer.close?.();
     rejectLaunch?.(new Error('launch aborted'));
     await Promise.all([failedRender, safeClose]);
+  });
+
+  it('never relaunches when a render races with close() and isConnected() flips to false', async () => {
+    let connected = true;
+    const browserCloseMock = vi.fn(async () => {
+      connected = false;
+    });
+
+    const browserFactory = vi.fn<() => Promise<PlaywrightPdfBrowserHandle>>().mockResolvedValue({
+      newPage: vi.fn().mockResolvedValue({
+        setContent: vi.fn().mockResolvedValue(undefined),
+        pdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-connected')),
+        close: vi.fn().mockResolvedValue(undefined),
+      }),
+      isConnected: () => connected,
+      close: browserCloseMock,
+    });
+
+    const renderer = createPlaywrightPdfRenderer({ browserFactory });
+    await renderer.renderInterior(makeDoc());
+    expect(browserFactory).toHaveBeenCalledTimes(1);
+
+    // Start a render that awaits the cached browser promise while close() tears it down
+    // and flips isConnected() to false before the render resumes.
+    const racingRender = renderer.renderCover(makeDoc());
+    connected = false;
+    const closePromise = renderer.close?.();
+
+    await expect(racingRender).rejects.toThrow(/Playwright PDF renderer has been closed/);
+    await closePromise;
+    expect(browserFactory).toHaveBeenCalledTimes(1);
+    expect(browserCloseMock).toHaveBeenCalledTimes(1);
   });
 
   it('falls back across playwright-core and playwright importers and throws a clear error when neither is available', async () => {

@@ -355,19 +355,31 @@ describe('createBookPublishingCliPlugin (off-by-default CLI book publishing)', (
     expect(successLaunches).toBe(1);
     expect(successCloses).toBe(1);
 
-    // Failure path: browser is still closed in finally when rendering throws
+    // Failure path: waits for sibling render to settle before closing browser in finally
     let failureLaunches = 0;
     let failureCloses = 0;
+    let renderCallCount = 0;
+    let siblingSettledBeforeClose = false;
+    let resolveSiblingPdf: ((bytes: Uint8Array) => void) | undefined;
     const failurePlugin = createBookPublishingCliPlugin({
       nowIso: () => '2026-11-27T12:00:00.000Z',
       playwrightBrowserFactory: async () => {
         failureLaunches += 1;
         return {
           async newPage() {
+            const callIndex = ++renderCallCount;
             return {
               async setContent() {},
               async pdf() {
-                throw new Error('simulated pdf render crash');
+                if (callIndex === 1) {
+                  throw new Error('simulated pdf render crash');
+                }
+                return new Promise<Uint8Array>((resolve) => {
+                  resolveSiblingPdf = (bytes) => {
+                    siblingSettledBeforeClose = failureCloses === 0;
+                    resolve(bytes);
+                  };
+                });
               },
               async close() {},
             };
@@ -380,7 +392,7 @@ describe('createBookPublishingCliPlugin (off-by-default CLI book publishing)', (
     });
 
     const failureCap = makeCaptureIo();
-    const failureExit = await runCli(
+    const failureRunPromise = runCli(
       ['book', 'build', '--out', path.join(repoDir, 'dist-owned-fail'), '--renderer', 'playwright'],
       {
         cwd: repoDir,
@@ -388,8 +400,18 @@ describe('createBookPublishingCliPlugin (off-by-default CLI book publishing)', (
         plugins: [failurePlugin],
       }
     );
+
+    // Wait until sibling render is active; browser must still be open because sibling has not settled
+    while (!resolveSiblingPdf) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(failureCloses).toBe(0);
+    resolveSiblingPdf(new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n'));
+
+    const failureExit = await failureRunPromise;
     expect(failureExit).not.toBe(EXIT_OK);
     expect(failureCap.err.join('\n')).toContain('simulated pdf render crash');
+    expect(siblingSettledBeforeClose).toBe(true);
     expect(failureLaunches).toBe(1);
     expect(failureCloses).toBe(1);
   });

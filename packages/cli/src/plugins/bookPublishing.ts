@@ -253,10 +253,18 @@ async function runBookBuildSubcommand(
   let interiorPdf: Uint8Array;
   let coverPdf: Uint8Array;
   try {
-    [interiorPdf, coverPdf] = await Promise.all([
+    const [interiorResult, coverResult] = await Promise.allSettled([
       pdfRenderer.renderInterior(compiled),
       pdfRenderer.renderCover(compiled, compiled.report.coverDimensions),
     ]);
+    if (interiorResult.status === 'rejected') {
+      throw interiorResult.reason;
+    }
+    if (coverResult.status === 'rejected') {
+      throw coverResult.reason;
+    }
+    interiorPdf = interiorResult.value;
+    coverPdf = coverResult.value;
   } finally {
     if (ownsPdfRenderer) {
       await pdfRenderer.close?.();
