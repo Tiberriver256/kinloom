@@ -21,13 +21,12 @@ import {
   type CalendarTokenResponse,
   type Clock,
   type EntityReadStore,
-  extractCalendarMilestones,
   extractCollectionsFromEntityRows,
   type KinloomSiteConfig,
   type NonKinshipEntityType,
   type RevisionLogStore,
-  serializeMilestonesToIcs,
 } from '@kinloom/core';
+import { extractCalendarMilestonesFast, serializeMilestonesToIcsFast } from './calendarFastPath.js';
 import { signCalendarToken, verifyCalendarToken } from './calendarToken.js';
 import {
   assertFeedReadAccess,
@@ -105,7 +104,7 @@ export class CalendarService {
       buildData: ({ entities, referenceYear }) => {
         const collections = extractCollectionsFromEntityRows(entities, CALENDAR_ENTITY_TYPES);
         // Strictly deceased/historical milestones only (zero living people or living-named events).
-        return extractCalendarMilestones({
+        return extractCalendarMilestonesFast({
           people: collections.people,
           events: collections.events,
           privacy: this.siteConfig.privacy,
@@ -196,7 +195,7 @@ export class CalendarService {
     const calendarDescription =
       this.siteConfig.site.description?.trim() ||
       `Recurring historical birthdays, anniversaries, and memorials from ${this.siteConfig.site.title}.`;
-    const body = serializeMilestonesToIcs(milestones, {
+    const body = serializeMilestonesToIcsFast(milestones, {
       calendarName,
       calendarDescription,
       siteOrigin: params.origin,

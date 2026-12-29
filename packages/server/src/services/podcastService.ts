@@ -21,14 +21,15 @@
 import {
   type AccessControlStore,
   type AssetHandler,
+  buildDocumentaryChapterRecords,
+  buildDocumentaryWebVtt,
   buildPodcastArtworkUrl,
   type Clock,
   type DocumentaryStory,
   DocumentaryStorySchema,
   type EntityReadStore,
   extractCollectionsFromEntityRows,
-  extractPodcastChaptersAndTranscripts,
-  extractPodcastEpisodes,
+  fastLocaleCompare,
   KINLOOM_PODCAST_ARTWORK_SIZE,
   type KinloomSiteConfig,
   type NonKinshipEntityType,
@@ -42,11 +43,15 @@ import {
   type PodcastTranscriptRecord,
   type RevisionLogStore,
   renderPodcastArtworkSvg,
+  resolveAudioMimeTypeFromPath,
   resolveBrandSpec,
+  resolveEligiblePodcastSources,
   type StoredMediaObject,
   StoryManifestSchema,
+  scrubLivingNames,
   serializePodcastChaptersJson,
   serializePodcastFeedXml,
+  stripMarkdownToPlainText,
 } from '@kinloom/core';
 import { sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
@@ -125,6 +130,22 @@ const MAX_AUDIO_HEAD_CONCURRENCY = 8;
 const ALLOWED_PODCAST_ARTWORK_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const CONTENT_ADDRESSED_AUDIO_KEY_PATTERN = /^[0-9a-f]{64}\.[a-z0-9]+$/;
 const MAX_CONTENT_ADDRESSED_AUDIO_SIZE_CACHE_ENTRIES = 2048;
+const MAX_PODCAST_DESCRIPTION_LENGTH = 1000;
+
+function parsePodcastSortableTimestamp(iso: string | undefined): number {
+  if (!iso) {
+    return 0;
+  }
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function truncatePodcastDescription(scrubbed: string): string {
+  if (scrubbed.length <= MAX_PODCAST_DESCRIPTION_LENGTH) {
+    return scrubbed;
+  }
+  return `${scrubbed.slice(0, MAX_PODCAST_DESCRIPTION_LENGTH - 1).trimEnd()}…`;
+}
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -271,16 +292,153 @@ export class PodcastService {
       loadExtra: (origin: string) => this.loadDocumentaryStories(origin),
       buildData: async ({ entities, referenceYear, extra: stories }) => {
         const collections = extractCollectionsFromEntityRows(entities, PODCAST_ENTITY_TYPES);
-        const extractInput = {
+        // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives/stories).
+        // Resolve eligible sources once and extract episodes, chapters, and transcripts in a single pass
+        // so living-name pattern compilation, markdown stripping, and living-name scrubbing never run twice.
+        const { livingPattern, narratives, documentaries } = resolveEligiblePodcastSources({
           people: collections.people,
           narratives: collections.narratives,
           stories,
           privacy: this.siteConfig.privacy,
           referenceYear,
+        });
+
+        const rawEpisodes: PodcastEpisode[] = [];
+        const rawChaptersByEpisodeId = new Map<string, readonly PodcastChapterRecord[]>();
+        const rawTranscriptsByEpisodeId = new Map<string, PodcastTranscriptRecord>();
+
+        for (const { narrative, audioMeta, kind, subjectPerson } of narratives) {
+          const rawTitle = narrative.title.trim();
+          const title = livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle;
+
+          const plainBody = stripMarkdownToPlainText(narrative.body_md);
+          const scrubbedBody = plainBody
+            ? livingPattern
+              ? scrubLivingNames(plainBody, livingPattern)
+              : plainBody
+            : '';
+          const trimmedTranscript = scrubbedBody.trim();
+          const transcriptFormat = trimmedTranscript.length > 0 ? 'plain' : null;
+          if (trimmedTranscript.length > 0) {
+            rawTranscriptsByEpisodeId.set(narrative.id, {
+              format: 'plain',
+              content: trimmedTranscript,
+            });
+          }
+
+          const rawSummary = narrative.summary?.trim();
+          const scrubbedDescription = rawSummary
+            ? livingPattern
+              ? scrubLivingNames(rawSummary, livingPattern)
+              : rawSummary
+            : scrubbedBody;
+          const description = truncatePodcastDescription(scrubbedDescription);
+
+          const canonicalPath = subjectPerson
+            ? `/person/${encodeURIComponent(subjectPerson.slug)}`
+            : `/stories/${encodeURIComponent(narrative.slug)}`;
+
+          const artworkMediaKey = subjectPerson?.portrait_url
+            ? normalizePodcastMediaKey(subjectPerson.portrait_url)
+            : null;
+
+          rawEpisodes.push({
+            guid: `kinloom:podcast:${narrative.id}:${audioMeta.mediaKey}`,
+            narrativeId: narrative.id,
+            narrativeSlug: narrative.slug,
+            kind,
+            title,
+            description,
+            author: subjectPerson?.full_name.trim() || null,
+            canonicalPath,
+            mediaKey: audioMeta.mediaKey,
+            mimeType: audioMeta.mimeType,
+            sizeBytes: audioMeta.sizeBytes,
+            durationSeconds: audioMeta.durationSeconds ?? null,
+            pubDateIso: narrative.updated_at?.trim() || null,
+            artworkMediaKey,
+            hasChapters: false,
+            transcriptFormat,
+          });
+        }
+
+        for (const { story, mediaKey, subjectPerson } of documentaries) {
+          const rawTitle = story.title.trim();
+          const title = livingPattern ? scrubLivingNames(rawTitle, livingPattern) : rawTitle;
+          const rawSummary = story.summary.trim();
+          const scrubbedSummary = livingPattern ? scrubLivingNames(rawSummary, livingPattern) : rawSummary;
+          const description = truncatePodcastDescription(scrubbedSummary);
+          const rawAuthor = subjectPerson?.full_name.trim() || story.author?.trim() || '';
+          const author = rawAuthor
+            ? (livingPattern ? scrubLivingNames(rawAuthor, livingPattern).trim() : rawAuthor) || null
+            : null;
+          const durationSeconds =
+            typeof story.audio?.durationMs === 'number' &&
+            Number.isFinite(story.audio.durationMs) &&
+            story.audio.durationMs > 0
+              ? Math.round(story.audio.durationMs / 1000)
+              : null;
+
+          let artworkMediaKey: string | null = null;
+          for (const beat of story.beats) {
+            if (beat.media?.asset) {
+              const normalized = normalizePodcastMediaKey(beat.media.asset);
+              if (normalized) {
+                artworkMediaKey = normalized;
+                break;
+              }
+            }
+          }
+          if (!artworkMediaKey && subjectPerson?.portrait_url) {
+            artworkMediaKey = normalizePodcastMediaKey(subjectPerson.portrait_url);
+          }
+
+          const chapters = buildDocumentaryChapterRecords(story, livingPattern);
+          if (chapters.length > 0) {
+            rawChaptersByEpisodeId.set(story.id, chapters);
+          }
+          const vtt = buildDocumentaryWebVtt(story, livingPattern);
+          if (vtt) {
+            rawTranscriptsByEpisodeId.set(story.id, {
+              format: 'vtt',
+              content: vtt,
+            });
+          }
+
+          rawEpisodes.push({
+            guid: `kinloom:podcast:story:${story.id}:${mediaKey}`,
+            narrativeId: story.id,
+            narrativeSlug: story.slug,
+            kind: 'documentary',
+            title,
+            description,
+            author,
+            canonicalPath: `/stories/${encodeURIComponent(story.slug)}`,
+            mediaKey,
+            mimeType: resolveAudioMimeTypeFromPath(mediaKey),
+            sizeBytes: 0,
+            durationSeconds,
+            pubDateIso: story.publishedAt?.trim() || null,
+            artworkMediaKey,
+            hasChapters: story.beats.length > 0,
+            transcriptFormat: vtt !== null ? 'vtt' : null,
+          });
+        }
+
+        rawEpisodes.sort((a, b) => {
+          const timeDiff =
+            parsePodcastSortableTimestamp(b.pubDateIso ?? undefined) -
+            parsePodcastSortableTimestamp(a.pubDateIso ?? undefined);
+          if (timeDiff !== 0) {
+            return timeDiff;
+          }
+          return fastLocaleCompare(a.narrativeId, b.narrativeId);
+        });
+
+        const extractedExtras = {
+          chaptersByEpisodeId: rawChaptersByEpisodeId,
+          transcriptsByEpisodeId: rawTranscriptsByEpisodeId,
         };
-        // Strictly deceased/historical narrated episodes only (zero living people or living-linked narratives/stories).
-        const rawEpisodes = extractPodcastEpisodes(extractInput);
-        const extractedExtras = extractPodcastChaptersAndTranscripts(extractInput);
 
         const keysToHydrate = [
           ...new Set(rawEpisodes.filter((ep) => ep.sizeBytes <= 0).map((ep) => ep.mediaKey)),
