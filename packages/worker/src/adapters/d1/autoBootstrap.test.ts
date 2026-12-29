@@ -132,6 +132,8 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(tableNames.has('portrait_media_links_meta')).toBe(true);
     expect(tableNames.has('reading_source_links')).toBe(true);
     expect(tableNames.has('reading_source_links_meta')).toBe(true);
+    expect(tableNames.has('person_narrative_links')).toBe(true);
+    expect(tableNames.has('person_narrative_links_meta')).toBe(true);
     expect(tableNames.has('personal_share_email_log')).toBe(true);
     expect(indexNames.has('idx_entities_active_slug')).toBe(true);
     expect(indexNames.has('idx_revisions_entity_history')).toBe(true);
@@ -149,6 +151,7 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     expect(indexNames.has('idx_media_url_references_url')).toBe(true);
     expect(indexNames.has('idx_portrait_media_links_media')).toBe(true);
     expect(indexNames.has('idx_reading_source_links_entity')).toBe(true);
+    expect(indexNames.has('idx_person_narrative_links_narrative')).toBe(true);
     expect(indexNames.has('idx_discussion_comments_author_created')).toBe(true);
     expect(indexNames.has('idx_personal_share_email_log_sender_sent_at')).toBe(true);
 
@@ -179,6 +182,16 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
       )
       .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
     expect(seededReadingSourceMeta).toEqual({
+      id: 1,
+      backfilled_revision_id: 0,
+      backfill_complete: 1,
+    });
+    const seededPersonNarrativeMeta = await db
+      .prepare(
+        'SELECT id, backfilled_revision_id, backfill_complete FROM person_narrative_links_meta WHERE id = 1'
+      )
+      .first<{ id: number; backfilled_revision_id: number; backfill_complete: number }>();
+    expect(seededPersonNarrativeMeta).toEqual({
       id: 1,
       backfilled_revision_id: 0,
       backfill_complete: 1,

@@ -29,6 +29,10 @@ import {
   MEDIA_URL_REFERENCES_INIT_META_SQL,
 } from './mediaUrlReferences.js';
 import {
+  buildSyncPersonNarrativeLinksStatements,
+  PERSON_NARRATIVE_LINKS_INIT_META_SQL,
+} from './personNarrativeLinks.js';
+import {
   buildSyncPortraitMediaLinksStatements,
   PORTRAIT_MEDIA_LINKS_INIT_META_SQL,
 } from './portraitMediaLinks.js';
@@ -50,6 +54,7 @@ import {
   isInvalidChangeKindCheckError,
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
+  isMissingPersonNarrativeLinksSchemaError,
   isMissingPortraitMediaLinksSchemaError,
   isMissingReadingSourceLinksSchemaError,
   isSqliteConstraintError,
@@ -102,12 +107,14 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const includeMediaUrlReferences = getD1SchemaCapability(this.db, 'mediaUrlReferencesTable') !== false;
     const includePortraitMediaLinks = getD1SchemaCapability(this.db, 'portraitMediaLinksTable') !== false;
     const includeReadingSourceLinks = getD1SchemaCapability(this.db, 'readingSourceLinksTable') !== false;
+    const includePersonNarrativeLinks = getD1SchemaCapability(this.db, 'personNarrativeLinksTable') !== false;
     return this.executeCommitBatch(
       params,
       includeChangesetColumns,
       includeMediaUrlReferences,
       includePortraitMediaLinks,
-      includeReadingSourceLinks
+      includeReadingSourceLinks,
+      includePersonNarrativeLinks
     );
   }
 
@@ -116,7 +123,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     includeChangesetColumns: boolean,
     includeMediaUrlReferences: boolean,
     includePortraitMediaLinks: boolean,
-    includeReadingSourceLinks: boolean
+    includeReadingSourceLinks: boolean,
+    includePersonNarrativeLinks: boolean
   ): Promise<CommitMutationsResult> {
     const statements: D1PreparedStatement[] = [];
     const revisionResultEntries: RevisionResultEntry[] = [];
@@ -130,8 +138,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     );
     const hasMediaEntityOp = ops.some((op) => op.entity_type === 'media');
     const hasReadingSourceLinkEntityOp = ops.some((op) => isReadingSourceLinkEntityType(op.entity_type));
+    const hasNarrativeEntityOp = ops.some((op) => op.entity_type === 'narrative');
 
-    // Seed backfill watermark before inserting any new person/media/event rows so fresh archives
+    // Seed backfill watermark before inserting any new person/media/event/narrative rows so fresh archives
     // start with backfill_complete = 1 while pre-populated archives start with 0.
     if (
       includeMediaUrlReferences &&
@@ -156,6 +165,14 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       getD1SchemaCapability(this.db, 'readingSourceLinks') !== true
     ) {
       statements.push(prepareD1Statement(this.db, READING_SOURCE_LINKS_INIT_META_SQL).bind(params.nowIso));
+    }
+    if (
+      includePersonNarrativeLinks &&
+      hasNarrativeEntityOp &&
+      getD1SchemaCapability(this.db, 'personNarrativeLinksMetaSeeded') !== true &&
+      getD1SchemaCapability(this.db, 'personNarrativeLinks') !== true
+    ) {
+      statements.push(prepareD1Statement(this.db, PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(params.nowIso));
     }
 
     if (includeChangesetColumns && params.batch_id !== null && params.batchMetadata !== undefined) {
@@ -289,6 +306,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     if (includeReadingSourceLinks && hasReadingSourceLinkEntityOp) {
       statements.push(...buildSyncReadingSourceLinksStatements(this.db, ops));
     }
+    if (includePersonNarrativeLinks && hasNarrativeEntityOp) {
+      statements.push(...buildSyncPersonNarrativeLinksStatements(this.db, ops));
+    }
 
     try {
       const results = await withTransientD1Retry(() => this.db.batch(statements));
@@ -396,6 +416,10 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         setD1SchemaCapability(this.db, 'readingSourceLinksTable', true);
         setD1SchemaCapability(this.db, 'readingSourceLinksMetaSeeded', true);
       }
+      if (includePersonNarrativeLinks && hasNarrativeEntityOp) {
+        setD1SchemaCapability(this.db, 'personNarrativeLinksTable', true);
+        setD1SchemaCapability(this.db, 'personNarrativeLinksMetaSeeded', true);
+      }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
       this.readStore.notifyCommittedMutations?.(ops, headRevisionId);
       return {
@@ -411,7 +435,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           false,
           includeMediaUrlReferences,
           includePortraitMediaLinks,
-          includeReadingSourceLinks
+          includeReadingSourceLinks,
+          includePersonNarrativeLinks
         );
       }
       if (includeMediaUrlReferences && isMissingMediaUrlReferencesSchemaError(error)) {
@@ -423,7 +448,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           includeChangesetColumns,
           false,
           includePortraitMediaLinks,
-          includeReadingSourceLinks
+          includeReadingSourceLinks,
+          includePersonNarrativeLinks
         );
       }
       if (includePortraitMediaLinks && isMissingPortraitMediaLinksSchemaError(error)) {
@@ -435,7 +461,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           includeChangesetColumns,
           includeMediaUrlReferences,
           false,
-          includeReadingSourceLinks
+          includeReadingSourceLinks,
+          includePersonNarrativeLinks
         );
       }
       if (includeReadingSourceLinks && isMissingReadingSourceLinksSchemaError(error)) {
@@ -447,6 +474,20 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           includeChangesetColumns,
           includeMediaUrlReferences,
           includePortraitMediaLinks,
+          false,
+          includePersonNarrativeLinks
+        );
+      }
+      if (includePersonNarrativeLinks && isMissingPersonNarrativeLinksSchemaError(error)) {
+        // Cache negative observation with the bounded 30s TTL so unbootstrapped legacy databases
+        // avoid repeated batch retries while still detecting in-place table creation without restart.
+        setD1SchemaCapability(this.db, 'personNarrativeLinksTable', false);
+        return this.executeCommitBatch(
+          params,
+          includeChangesetColumns,
+          includeMediaUrlReferences,
+          includePortraitMediaLinks,
+          includeReadingSourceLinks,
           false
         );
       }

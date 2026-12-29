@@ -60,6 +60,12 @@ import {
   parseMediaUrlReferenceMetaRow,
 } from './mediaUrlReferences.js';
 import {
+  PERSON_NARRATIVE_LINKS_LOOKUP_SQL,
+  PERSON_NARRATIVE_LINKS_META_SQL,
+  parsePersonNarrativeLinksMetaRow,
+  trimNarrativePersonId,
+} from './personNarrativeLinks.js';
+import {
   PORTRAIT_MEDIA_LINKS_LOOKUP_SQL,
   PORTRAIT_MEDIA_LINKS_META_SQL,
   parsePortraitMediaLinksMetaRow,
@@ -96,6 +102,7 @@ import {
   extractErrorMessages,
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
+  isMissingPersonNarrativeLinksSchemaError,
   isMissingPortraitMediaLinksSchemaError,
   isMissingReadingSourceLinksSchemaError,
   prepareD1Statement,
@@ -127,6 +134,7 @@ const activeKinshipEdgesCaches = new WeakMap<D1Database, CachedActiveKinshipEdge
 const mediaRefsUnavailableUntilMs = new WeakMap<D1Database, number>();
 const portraitLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
 const readingSourceLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
+const personNarrativeLinksUnavailableUntilMs = new WeakMap<D1Database, number>();
 
 function buildLivingIdsCacheKey(livingPersonIds: ReadonlySet<string>): string {
   return [...livingPersonIds].toSorted().join('\0');
@@ -1441,7 +1449,71 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     return this.parsePortraitMediaRows(res.results, personId);
   }
 
+  private parseLinkedNarrativeRows(
+    rawRows: readonly unknown[],
+    personId: string
+  ): readonly LinkedNarrativeMetadataRow[] {
+    const items: LinkedNarrativeMetadataRow[] = [];
+    for (const rawRow of rawRows) {
+      const mapped = mapLinkedNarrativeRow(parseDbLinkedNarrativeRow(rawRow));
+      // Defense-in-depth against stale index rows: confirm authoritative metadata still links personId.
+      const matchesSubject =
+        mapped.subject_person_id !== null && trimNarrativePersonId(mapped.subject_person_id) === personId;
+      const matchesPersonIds = mapped.person_ids.some((pid) => trimNarrativePersonId(pid) === personId);
+      if (matchesSubject || matchesPersonIds) {
+        items.push(mapped);
+      }
+    }
+    return items;
+  }
+
+  /**
+   * Lists lightweight metadata for active `narrative` entities linked to `personId` (raw store output;
+   * callers must apply living-person privacy redaction). Uses the indexed `person_narrative_links`
+   * projection when backfilled and falls back to the legacy active-narrative scan otherwise.
+   */
   async listLinkedNarrativesForPerson(personId: string): Promise<readonly LinkedNarrativeMetadataRow[]> {
+    const linksCap = getD1SchemaCapability(this.db, 'personNarrativeLinks');
+    if (linksCap === true) {
+      personNarrativeLinksUnavailableUntilMs.delete(this.db);
+      const res = await prepareD1Statement(this.db, PERSON_NARRATIVE_LINKS_LOOKUP_SQL)
+        .bind(personId)
+        .all<unknown>();
+      return this.parseLinkedNarrativeRows(res.results, personId);
+    }
+
+    if ((personNarrativeLinksUnavailableUntilMs.get(this.db) ?? 0) > Date.now()) {
+      return this.listLinkedNarrativesForPersonLegacy(personId);
+    }
+
+    try {
+      const [lookupRes, metaRes] = await this.db.batch([
+        prepareD1Statement(this.db, PERSON_NARRATIVE_LINKS_LOOKUP_SQL).bind(personId),
+        prepareD1Statement(this.db, PERSON_NARRATIVE_LINKS_META_SQL),
+      ]);
+      const meta = parsePersonNarrativeLinksMetaRow(metaRes?.results[0] ?? null);
+      if (meta?.backfillComplete) {
+        personNarrativeLinksUnavailableUntilMs.delete(this.db);
+        setD1SchemaCapability(this.db, 'personNarrativeLinks', true);
+        setD1SchemaCapability(this.db, 'personNarrativeLinksTable', true);
+        setD1SchemaCapability(this.db, 'personNarrativeLinksMetaSeeded', true);
+        return this.parseLinkedNarrativeRows(lookupRes?.results ?? [], personId);
+      }
+      personNarrativeLinksUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+      setD1SchemaCapability(this.db, 'personNarrativeLinksTable', true);
+    } catch (error) {
+      if (!isMissingPersonNarrativeLinksSchemaError(error)) {
+        throw error;
+      }
+      personNarrativeLinksUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+    }
+
+    return this.listLinkedNarrativesForPersonLegacy(personId);
+  }
+
+  private async listLinkedNarrativesForPersonLegacy(
+    personId: string
+  ): Promise<readonly LinkedNarrativeMetadataRow[]> {
     const res = await prepareD1Statement(
       this.db,
       `SELECT entity_id,

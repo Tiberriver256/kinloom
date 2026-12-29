@@ -53,6 +53,7 @@ import {
 import { ensureD1SchemaBootstrapped } from './adapters/d1/autoBootstrap.js';
 import { D1DiscussionStore } from './adapters/d1/discussionStore.js';
 import { backfillMediaUrlReferences } from './adapters/d1/mediaUrlReferences.js';
+import { backfillPersonNarrativeLinks } from './adapters/d1/personNarrativeLinks.js';
 import { backfillPortraitMediaLinks } from './adapters/d1/portraitMediaLinks.js';
 import { backfillReadingSourceLinks } from './adapters/d1/readingSourceLinks.js';
 import {
@@ -357,6 +358,7 @@ export {
   CORE_BOOTSTRAP_STATEMENTS,
   ensureD1SchemaBootstrapped,
   ensureDiscussionsAndViewerRoleSchema,
+  ensurePersonNarrativeLinksSchema,
 } from './adapters/d1/autoBootstrap.js';
 export { D1DiscussionStore } from './adapters/d1/discussionStore.js';
 export {
@@ -364,6 +366,11 @@ export {
   type BackfillMediaUrlReferencesResult,
   backfillMediaUrlReferences,
 } from './adapters/d1/mediaUrlReferences.js';
+export {
+  type BackfillPersonNarrativeLinksOptions,
+  type BackfillPersonNarrativeLinksResult,
+  backfillPersonNarrativeLinks,
+} from './adapters/d1/personNarrativeLinks.js';
 export {
   type BackfillPortraitMediaLinksOptions,
   type BackfillPortraitMediaLinksResult,
@@ -536,6 +543,7 @@ const BACKGROUND_BACKFILL_MAX_BATCHES = 20;
 const mediaUrlRefsCatchupScheduledDbs = new WeakSet<D1Database>();
 const portraitMediaLinksCatchupScheduledDbs = new WeakSet<D1Database>();
 const readingSourceLinksCatchupScheduledDbs = new WeakSet<D1Database>();
+const personNarrativeLinksCatchupScheduledDbs = new WeakSet<D1Database>();
 
 function getOrCreateCloudflareAssetHandler(
   assets: KinloomWorkerEnv['ASSETS'],
@@ -573,7 +581,11 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
     !readingSourceLinksCatchupScheduledDbs.has(db) &&
     getD1SchemaCapability(db, 'readingSourceLinksTable') === true &&
     getD1SchemaCapability(db, 'readingSourceLinks') !== true;
-  if (!runMediaRefs && !runPortraitLinks && !runReadingSourceLinks) {
+  const runPersonNarrativeLinks =
+    !personNarrativeLinksCatchupScheduledDbs.has(db) &&
+    getD1SchemaCapability(db, 'personNarrativeLinksTable') === true &&
+    getD1SchemaCapability(db, 'personNarrativeLinks') !== true;
+  if (!runMediaRefs && !runPortraitLinks && !runReadingSourceLinks && !runPersonNarrativeLinks) {
     return;
   }
   if (runMediaRefs) {
@@ -584,6 +596,9 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
   }
   if (runReadingSourceLinks) {
     readingSourceLinksCatchupScheduledDbs.add(db);
+  }
+  if (runPersonNarrativeLinks) {
+    personNarrativeLinksCatchupScheduledDbs.add(db);
   }
   const nowIso = clock.nowIso();
   ctx.waitUntil(
@@ -619,6 +634,17 @@ function maybeScheduleBackgroundBackfill(db: D1Database, clock: Clock, ctx?: Exe
           });
         } catch {
           // Non-fatal: pre-0022 schemas or transient D1 errors fall back safely to legacy lookup.
+        }
+      }
+      if (runPersonNarrativeLinks) {
+        try {
+          await backfillPersonNarrativeLinks(db, {
+            batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+            maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+            nowIso,
+          });
+        } catch {
+          // Non-fatal: legacy schemas without person_narrative_links fall back safely to legacy lookup.
         }
       }
     })()
@@ -1066,6 +1092,15 @@ export function createCloudflareWorker(
         });
       } catch {
         // Non-fatal: pre-0022 schemas without reading_source_links fall back safely to legacy lookup.
+      }
+      try {
+        await backfillPersonNarrativeLinks(env.DB, {
+          batchSize: BACKGROUND_BACKFILL_BATCH_SIZE,
+          maxBatches: BACKGROUND_BACKFILL_MAX_BATCHES,
+          nowIso: clock.nowIso(),
+        });
+      } catch {
+        // Non-fatal: legacy schemas without person_narrative_links fall back safely to legacy lookup.
       }
       await ensureRuntimeConfigSavedOnce(env, clock);
       const persistedRuntime =

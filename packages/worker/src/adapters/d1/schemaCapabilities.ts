@@ -42,6 +42,12 @@ export interface D1SchemaCapabilities {
   readingSourceLinksTable?: boolean | undefined;
   /** Migration 0022_reading_source_links.sql (`reading_source_links_meta` watermark row has been seeded). */
   readingSourceLinksMetaSeeded?: boolean | undefined;
+  /** Projection table `person_narrative_links` exists and backfill is complete. */
+  personNarrativeLinks?: boolean | undefined;
+  /** Projection table `person_narrative_links` exists for atomic write-side sync. */
+  personNarrativeLinksTable?: boolean | undefined;
+  /** Projection table `person_narrative_links_meta` watermark row has been seeded. */
+  personNarrativeLinksMetaSeeded?: boolean | undefined;
 }
 
 export type D1SchemaCapabilityKey = keyof D1SchemaCapabilities;

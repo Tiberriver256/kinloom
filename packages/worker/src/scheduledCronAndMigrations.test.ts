@@ -508,6 +508,12 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
         .run();
       await db
         .prepare(
+          `INSERT INTO entities (entity_type, entity_id, slug, data_json, current_revision_id, has_primary_source, deleted_at, updated_at)
+           VALUES ('narrative', 'nar_bg_1', 'nar-bg-1', '{"id":"nar_bg_1","slug":"nar-bg-1","title":"BG Story","subject_person_id":"per_bg_1","person_ids":[],"event_ids":[],"body_md":"BG"}', 2, 0, NULL, '2026-12-06T12:00:00Z')`
+        )
+        .run();
+      await db
+        .prepare(
           `UPDATE media_url_references_meta SET backfill_complete = 0, entity_cursor_type = NULL, entity_cursor_id = NULL WHERE id = 1`
         )
         .run();
@@ -519,6 +525,11 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
       await db
         .prepare(
           `UPDATE reading_source_links_meta SET backfill_complete = 0, entity_cursor_type = NULL, entity_cursor_id = NULL WHERE id = 1`
+        )
+        .run();
+      await db
+        .prepare(
+          `UPDATE person_narrative_links_meta SET backfill_complete = 0, entity_cursor_id = NULL WHERE id = 1`
         )
         .run();
 
@@ -597,11 +608,25 @@ describe('P2a.3: Worker cron isolation, off-by-default mounting & lazy runtime p
         entity_cursor_id: null,
       });
 
+      const personNarrativeMeta = await db
+        .prepare('SELECT backfill_complete, entity_cursor_id FROM person_narrative_links_meta WHERE id = 1')
+        .first<{ backfill_complete: number; entity_cursor_id: string | null }>();
+      expect(personNarrativeMeta).toEqual({
+        backfill_complete: 1,
+        entity_cursor_id: null,
+      });
+
       const linkRow = await db
         .prepare('SELECT person_id, media_entity_id FROM portrait_media_links WHERE person_id = ?')
         .bind('per_bg_1')
         .first<{ person_id: string; media_entity_id: string }>();
       expect(linkRow).toEqual({ person_id: 'per_bg_1', media_entity_id: 'med_bg_1' });
+
+      const narrativeLinkRow = await db
+        .prepare('SELECT person_id, narrative_entity_id FROM person_narrative_links WHERE person_id = ?')
+        .bind('per_bg_1')
+        .first<{ person_id: string; narrative_entity_id: string }>();
+      expect(narrativeLinkRow).toEqual({ person_id: 'per_bg_1', narrative_entity_id: 'nar_bg_1' });
 
       // Second request on the same isolate schedules zero additional catch-up tasks
       const res2 = await worker.fetch(new Request('https://alder.example.org/api/health'), env, ctx);

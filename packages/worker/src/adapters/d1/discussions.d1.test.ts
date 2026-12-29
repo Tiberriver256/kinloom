@@ -13,8 +13,9 @@ import { createMiniflareWorker } from '../../testing/createMiniflareWorker.js';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import { createD1ArchiveRepository } from '../d1Repository.js';
 import { D1AccessAndTalkStore } from './accessAndTalkStore.js';
-import { ensureD1SchemaBootstrapped } from './autoBootstrap.js';
+import { ensureD1SchemaBootstrapped, ensurePersonNarrativeLinksSchema } from './autoBootstrap.js';
 import { D1DiscussionStore } from './discussionStore.js';
+import { extractPersonNarrativeLinkRows } from './personNarrativeLinks.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.resolve(THIS_DIR, '../../../migrations');
@@ -630,6 +631,16 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
         )
         .bind(entityType, entityId, slug, JSON.stringify(data), revId)
         .run();
+      if (entityType === 'narrative') {
+        for (const row of extractPersonNarrativeLinkRows(entityId, data)) {
+          await rawDb
+            .prepare(
+              'INSERT OR IGNORE INTO person_narrative_links (person_id, narrative_entity_id) VALUES (?, ?)'
+            )
+            .bind(row.person_id, row.narrative_entity_id)
+            .run();
+        }
+      }
     };
 
     await insertEntity(
@@ -1521,6 +1532,7 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
   it('filters linked narratives in SQLite without body_md, chunks listThreadsForEntities over 75 IDs, and keeps person discussion D1 round-trips constant', async () => {
     const rawDb = (await mf.getD1Database('NARRATIVE_BATCH_DB')) as unknown as D1Database;
     await applyMigrationsThrough(rawDb, 9999);
+    await ensurePersonNarrativeLinksSchema(rawDb);
 
     const clock: Clock = {
       now: () => new Date('2026-06-15T12:00:00.000Z'),
@@ -1743,7 +1755,7 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
             async all<T = Record<string, unknown>>() {
               d1RoundTrips += 1;
               const res = await inner.all<T>();
-              if (/FROM entities/i.test(sql) && /narrative/i.test(sql)) {
+              if (/FROM (?:entities|person_narrative_links)/i.test(sql) && /narrative/i.test(sql)) {
                 narrativeQueryBytes += Buffer.byteLength(JSON.stringify(res.results), 'utf8');
               }
               return res;
@@ -1762,7 +1774,7 @@ describe('D1 Migration 0017, D1DiscussionStore, and autoBootstrap (Miniflare SQL
         const results = await rawDb.batch<T>(unwrapped);
         for (let i = 0; i < statements.length; i += 1) {
           const sql = stmtSqlMap.get(statements[i]!) ?? '';
-          if (/FROM entities/i.test(sql) && /narrative/i.test(sql)) {
+          if (/FROM (?:entities|person_narrative_links)/i.test(sql) && /narrative/i.test(sql)) {
             narrativeQueryBytes += Buffer.byteLength(JSON.stringify(results[i]?.results ?? []), 'utf8');
           }
         }

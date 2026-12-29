@@ -5,6 +5,11 @@ import {
   parseMediaUrlReferenceMetaRow,
 } from './mediaUrlReferences.js';
 import {
+  PERSON_NARRATIVE_LINKS_INIT_META_SQL,
+  PERSON_NARRATIVE_LINKS_META_SQL,
+  parsePersonNarrativeLinksMetaRow,
+} from './personNarrativeLinks.js';
+import {
   PORTRAIT_MEDIA_LINKS_INIT_META_SQL,
   PORTRAIT_MEDIA_LINKS_META_SQL,
   parsePortraitMediaLinksMetaRow,
@@ -28,6 +33,7 @@ const verifiedMagicLinksNextPathColumnDbs = new WeakSet<D1Database>();
 const verifiedMediaUrlReferencesSchemaDbs = new WeakSet<D1Database>();
 const verifiedPortraitMediaLinksSchemaDbs = new WeakSet<D1Database>();
 const verifiedReadingSourceLinksSchemaDbs = new WeakSet<D1Database>();
+const verifiedPersonNarrativeLinksSchemaDbs = new WeakSet<D1Database>();
 const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 
 /**
@@ -474,6 +480,21 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_personal_share_email_log_sender_sent_at
     ON personal_share_email_log (sender_email, sent_at DESC)`,
+  // Indexed person -> narrative link projection table and backfill watermark
+  `CREATE TABLE IF NOT EXISTS person_narrative_links (
+    person_id TEXT NOT NULL,
+    narrative_entity_id TEXT NOT NULL,
+    PRIMARY KEY (person_id, narrative_entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_person_narrative_links_narrative
+    ON person_narrative_links (narrative_entity_id)`,
+  `CREATE TABLE IF NOT EXISTS person_narrative_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL,
+    entity_cursor_id TEXT
+  )`,
 ];
 
 export interface AutoBootstrapResult {
@@ -554,7 +575,8 @@ const BOOTSTRAP_PROBE_MASTER_SQL = `SELECT type, name, sql FROM sqlite_master
     'media_url_references', 'media_url_references_meta',
     'discussion_threads', 'discussion_comments',
     'portrait_media_links', 'portrait_media_links_meta',
-    'reading_source_links', 'reading_source_links_meta'
+    'reading_source_links', 'reading_source_links_meta',
+    'person_narrative_links', 'person_narrative_links_meta'
   ))
   OR (type = 'index' AND name IN (
     'idx_revisions_type_rev_entity',
@@ -593,7 +615,8 @@ function isBootstrapWarmVerified(db: D1Database): boolean {
     verifiedMediaUrlReferencesSchemaDbs.has(db) &&
     verifiedDiscussionsAndViewerRoleSchemaDbs.has(db) &&
     verifiedPortraitMediaLinksSchemaDbs.has(db) &&
-    verifiedReadingSourceLinksSchemaDbs.has(db)
+    verifiedReadingSourceLinksSchemaDbs.has(db) &&
+    verifiedPersonNarrativeLinksSchemaDbs.has(db)
   );
 }
 
@@ -624,12 +647,13 @@ async function runAllPostBootstrapEnsures(db: D1Database): Promise<void> {
     ensureMediaUrlReferencesSchema(db),
     ensurePortraitMediaLinksSchema(db),
     ensureReadingSourceLinksSchema(db),
+    ensurePersonNarrativeLinksSchema(db),
   ]);
 }
 
 function applyMetaCapabilitiesFromBatchRow(
   db: D1Database,
-  kind: 'media' | 'portrait' | 'reading',
+  kind: 'media' | 'portrait' | 'reading' | 'personNarrative',
   row: unknown
 ): void {
   if (kind === 'media') {
@@ -646,13 +670,20 @@ function applyMetaCapabilitiesFromBatchRow(
       setD1SchemaCapability(db, 'portraitMediaLinks', true);
     }
     verifiedPortraitMediaLinksSchemaDbs.add(db);
-  } else {
+  } else if (kind === 'reading') {
     setD1SchemaCapability(db, 'readingSourceLinksTable', true);
     setD1SchemaCapability(db, 'readingSourceLinksMetaSeeded', true);
     if (parseReadingSourceLinksMetaRow(row)?.backfillComplete) {
       setD1SchemaCapability(db, 'readingSourceLinks', true);
     }
     verifiedReadingSourceLinksSchemaDbs.add(db);
+  } else {
+    setD1SchemaCapability(db, 'personNarrativeLinksTable', true);
+    setD1SchemaCapability(db, 'personNarrativeLinksMetaSeeded', true);
+    if (parsePersonNarrativeLinksMetaRow(row)?.backfillComplete) {
+      setD1SchemaCapability(db, 'personNarrativeLinks', true);
+    }
+    verifiedPersonNarrativeLinksSchemaDbs.add(db);
   }
 }
 
@@ -813,7 +844,10 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     // Batch meta watermark initialization + read for all already-present auxiliary link tables in 1 roundtrip.
     const nowIso = new Date().toISOString();
     const metaBatchStmts: ReturnType<D1Database['prepare']>[] = [];
-    const metaKinds: Array<{ kind: 'media' | 'portrait' | 'reading'; selectIdx: number }> = [];
+    const metaKinds: Array<{
+      kind: 'media' | 'portrait' | 'reading' | 'personNarrative';
+      selectIdx: number;
+    }> = [];
 
     const mediaRefsReady =
       tableSqlByName.has('entities') &&
@@ -861,6 +895,20 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       tasks.push(ensureReadingSourceLinksSchema(db));
     }
 
+    const personNarrativeLinksReady =
+      tableSqlByName.has('entities') &&
+      tableSqlByName.has('person_narrative_links') &&
+      tableSqlByName.has('person_narrative_links_meta');
+    if (personNarrativeLinksReady) {
+      if (!verifiedPersonNarrativeLinksSchemaDbs.has(db)) {
+        metaBatchStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(nowIso));
+        metaKinds.push({ kind: 'personNarrative', selectIdx: metaBatchStmts.length });
+        metaBatchStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_META_SQL));
+      }
+    } else {
+      tasks.push(ensurePersonNarrativeLinksSchema(db));
+    }
+
     if (metaBatchStmts.length > 0) {
       tasks.push(
         (async () => {
@@ -877,7 +925,9 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
                   ? ensureMediaUrlReferencesSchema(db)
                   : entry.kind === 'portrait'
                     ? ensurePortraitMediaLinksSchema(db)
-                    : ensureReadingSourceLinksSchema(db)
+                    : entry.kind === 'reading'
+                      ? ensureReadingSourceLinksSchema(db)
+                      : ensurePersonNarrativeLinksSchema(db)
               )
             );
           }
@@ -910,6 +960,11 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       db.prepare(READING_SOURCE_LINKS_INIT_META_SQL).bind(nowIso),
       db.prepare(READING_SOURCE_LINKS_META_SQL)
     );
+    const personNarrativeSelectIdx = batchStmts.length + 1;
+    batchStmts.push(
+      db.prepare(PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(nowIso),
+      db.prepare(PERSON_NARRATIVE_LINKS_META_SQL)
+    );
 
     const results = await db.batch(batchStmts);
     setD1SchemaCapability(db, 'stewardReviews', true);
@@ -926,6 +981,11 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     applyMetaCapabilitiesFromBatchRow(db, 'media', results[mediaSelectIdx]?.results?.[0] ?? null);
     applyMetaCapabilitiesFromBatchRow(db, 'portrait', results[portraitSelectIdx]?.results?.[0] ?? null);
     applyMetaCapabilitiesFromBatchRow(db, 'reading', results[readingSelectIdx]?.results?.[0] ?? null);
+    applyMetaCapabilitiesFromBatchRow(
+      db,
+      'personNarrative',
+      results[personNarrativeSelectIdx]?.results?.[0] ?? null
+    );
     return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
   }
 
@@ -1427,6 +1487,59 @@ export async function ensureReadingSourceLinksSchema(db: D1Database): Promise<bo
       setD1SchemaCapability(db, 'readingSourceLinks', true);
     }
     verifiedReadingSourceLinksSchemaDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const PERSON_NARRATIVE_LINKS_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS person_narrative_links (
+    person_id TEXT NOT NULL,
+    narrative_entity_id TEXT NOT NULL,
+    PRIMARY KEY (person_id, narrative_entity_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_person_narrative_links_narrative
+    ON person_narrative_links (narrative_entity_id)`,
+  `CREATE TABLE IF NOT EXISTS person_narrative_links_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL,
+    entity_cursor_id TEXT
+  )`,
+];
+
+/**
+ * Idempotently ensures the `person_narrative_links` tables, index, and initial meta watermark row
+ * exist for fresh bootstraps and upgrades of pre-existing archives.
+ */
+export async function ensurePersonNarrativeLinksSchema(db: D1Database): Promise<boolean> {
+  if (verifiedPersonNarrativeLinksSchemaDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'person_narrative_links', 'person_narrative_links_meta')"
+      )
+      .all<{ name?: unknown }>();
+    const names = new Set((Array.isArray(info.results) ? info.results : []).map((row) => String(row.name)));
+    if (!names.has('entities')) {
+      return false;
+    }
+    if (!names.has('person_narrative_links') || !names.has('person_narrative_links_meta')) {
+      await runDdlStatementsBatched(db, PERSON_NARRATIVE_LINKS_DDL);
+    }
+    await db.prepare(PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(new Date().toISOString()).run();
+    setD1SchemaCapability(db, 'personNarrativeLinksTable', true);
+    setD1SchemaCapability(db, 'personNarrativeLinksMetaSeeded', true);
+    const metaRow = await db.prepare(PERSON_NARRATIVE_LINKS_META_SQL).first<unknown>();
+    const meta = parsePersonNarrativeLinksMetaRow(metaRow);
+    if (meta?.backfillComplete) {
+      setD1SchemaCapability(db, 'personNarrativeLinks', true);
+    }
+    verifiedPersonNarrativeLinksSchemaDbs.add(db);
     return true;
   } catch {
     return false;

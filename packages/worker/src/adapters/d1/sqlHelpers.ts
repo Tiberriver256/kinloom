@@ -288,6 +288,16 @@ export function isMissingReadingSourceLinksSchemaError(error: unknown): boolean 
   });
 }
 
+export function isMissingPersonNarrativeLinksSchemaError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      lower.includes('no such table') &&
+      (lower.includes('person_narrative_links') || lower.includes('person_narrative_links_meta'))
+    );
+  });
+}
+
 const TRANSIENT_SQLITE_LOCK_TOKENS: readonly string[] = [
   'SQLITE_BUSY',
   'SQLITE_LOCKED',
