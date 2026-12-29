@@ -25,22 +25,6 @@ const SAFE_COMMIT_SHA_PATTERN = /^[0-9a-zA-Z._-]{4,64}$/;
 const SAFE_COMPAT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DEFAULT_MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
-type BundleCacheHeadResult =
-  | {
-      status: 'hit';
-      revision_id?: number;
-      etag?: string;
-      byteLength?: number;
-      generated_at?: string;
-      object?: { revision_id?: number };
-    }
-  | { status: 'not_modified'; etag?: string }
-  | { status: 'miss' };
-
-type BundleCacheWithOptionalHead = KinloomServerPorts['bundleCache'] & {
-  headCached?: () => Promise<BundleCacheHeadResult>;
-};
-
 export interface KinloomServerDiagnosticsConfig {
   readonly workerVersion?: string | null;
   readonly buildCommitSha?: string | null;
@@ -457,35 +441,18 @@ export class SystemDiagnosticsService {
   }> {
     const startMs = readNowMs();
     try {
-      const bundleCache = this.deps.ports.bundleCache as BundleCacheWithOptionalHead;
+      const bundleCache = this.deps.ports.bundleCache;
       if (typeof bundleCache.headCached === 'function') {
         const headed = await bundleCache.headCached();
         const latencyMs = roundMs(readNowMs() - startMs);
         if (headed.status === 'hit') {
-          const revId =
-            typeof headed.revision_id === 'number'
-              ? headed.revision_id
-              : typeof headed.object?.revision_id === 'number'
-                ? headed.object.revision_id
-                : null;
           return {
             cacheStatus: 'hit',
             healthCheck: {
               name: 'bundle_cache',
               status: 'pass',
               latency_ms: latencyMs,
-              detail: revId !== null ? `Cached at r${revId}` : 'Cache warm',
-            },
-          };
-        }
-        if (headed.status === 'not_modified') {
-          return {
-            cacheStatus: 'hit',
-            healthCheck: {
-              name: 'bundle_cache',
-              status: 'pass',
-              latency_ms: latencyMs,
-              detail: 'Cache warm',
+              detail: `Cached at r${headed.metadata.revision_id}`,
             },
           };
         }

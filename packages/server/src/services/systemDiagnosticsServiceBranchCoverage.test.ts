@@ -353,8 +353,12 @@ describe('SystemDiagnosticsService behavioral branch coverage', () => {
     const getCachedSpy = vi.fn();
     const headCachedSpy = vi.fn().mockResolvedValue({
       status: 'hit',
-      revision_id: 42,
-      etag: '"r42"',
+      metadata: {
+        revision_id: 42,
+        etag: '"r42"',
+        byteLength: 1024,
+        generated_at: '2026-01-01T00:00:00.000Z',
+      },
     });
 
     const headService = new SystemDiagnosticsService({
