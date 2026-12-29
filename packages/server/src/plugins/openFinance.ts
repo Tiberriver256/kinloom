@@ -1,8 +1,10 @@
 import type {
+  Clock,
   KinloomServerPluginReadonlySettingsContext,
   PluginSettingField,
   PluginSettingScalarValue,
   PluginSettingsSchema,
+  PluginSettingsStore,
 } from '@kinloom/core';
 import { z } from 'zod';
 import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
@@ -100,6 +102,14 @@ export interface OpenFinancePluginOptions {
    * Defaults to 'archive_read' ('viewer' on private archives, 'public' on public archives).
    */
   readonly publicEndpointMinRole?: 'public' | 'archive_read' | 'viewer';
+  /** Optional deterministic clock override for settings TTL cache expiration. */
+  readonly clock?: Clock;
+  /**
+   * Optional TTL (ms) for reusing hydrated persisted plugin settings inside one isolate
+   * before re-reading `pluginSettingsStore.getSettings`. Invalidated synchronously on
+   * `onSettingsUpdated` and admin `PUT` saves. Defaults to 30,000 ms.
+   */
+  readonly settingsCacheTtlMs?: number;
 }
 
 function buildSettingsSchema(initialConfig: OpenFinanceConfig): PluginSettingsSchema {
@@ -370,7 +380,31 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
   let lastUpdatedBy: string | null = null;
 
   const publicEndpointMinRole = options.publicEndpointMinRole ?? 'archive_read';
+  const settingsCacheTtlMs = Math.max(0, options.settingsCacheTtlMs ?? 30_000);
+  let lastHydratedAtMs: number | null = null;
+  let lastHydratedStore: PluginSettingsStore | null = null;
+  let cachedPublicSummaryJson: string | null = null;
+  let cachedPublicEtag: string | null = null;
   const settingsSchema = buildSettingsSchema(runtimeConfig);
+
+  function resolveClock(ports: KinloomServerPorts | undefined): Clock | undefined {
+    return options.clock ?? ports?.clock;
+  }
+
+  function readCacheClockMs(clock: Clock | undefined): number {
+    if (clock) {
+      const parsed = Date.parse(clock.nowIso());
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    return Date.now();
+  }
+
+  function invalidateCachedPublicSummary(): void {
+    cachedPublicSummaryJson = null;
+    cachedPublicEtag = null;
+  }
 
   async function resolveCurrentState(ports: KinloomServerPorts): Promise<{
     readonly config: OpenFinanceConfig;
@@ -378,7 +412,8 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
     readonly updatedBy: string | null;
     readonly persistenceAvailable: boolean;
   }> {
-    if (!ports.pluginSettingsStore) {
+    const settingsStore = ports.pluginSettingsStore;
+    if (!settingsStore) {
       return {
         config: runtimeConfig,
         updatedAt: lastUpdatedAt,
@@ -387,20 +422,42 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
       };
     }
 
+    const clock = resolveClock(ports);
+    const nowMs = readCacheClockMs(clock);
+    const cacheFresh =
+      settingsCacheTtlMs > 0 &&
+      lastHydratedStore === settingsStore &&
+      lastHydratedAtMs !== null &&
+      nowMs >= lastHydratedAtMs &&
+      nowMs - lastHydratedAtMs < settingsCacheTtlMs;
+
+    if (cacheFresh) {
+      return {
+        config: runtimeConfig,
+        updatedAt: lastUpdatedAt,
+        updatedBy: lastUpdatedBy,
+        persistenceAvailable: true,
+      };
+    }
+
+    // Hydrate independently in the current request context; never share Promises across requests (Error 1101).
     try {
-      const stored = await ports.pluginSettingsStore.getSettings(OPEN_FINANCE_PLUGIN_ID);
+      const stored = await settingsStore.getSettings(OPEN_FINANCE_PLUGIN_ID);
       if (stored) {
         const resolved = settingsValuesToOpenFinanceConfig(stored.values, runtimeConfig);
         runtimeConfig = resolved;
         lastUpdatedAt = stored.updated_at;
         lastUpdatedBy = stored.updated_by;
-        return {
-          config: resolved,
-          updatedAt: stored.updated_at,
-          updatedBy: stored.updated_by,
-          persistenceAvailable: true,
-        };
+        invalidateCachedPublicSummary();
       }
+      lastHydratedStore = settingsStore;
+      lastHydratedAtMs = readCacheClockMs(clock);
+      return {
+        config: runtimeConfig,
+        updatedAt: lastUpdatedAt,
+        updatedBy: lastUpdatedBy,
+        persistenceAvailable: true,
+      };
     } catch {
       // Fall back to in-memory config when plugin settings table is unavailable.
     }
@@ -411,6 +468,22 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
       updatedBy: lastUpdatedBy,
       persistenceAvailable: true,
     };
+  }
+
+  async function resolveCachedPublicPayload(
+    config: OpenFinanceConfig,
+    updatedAt: string | null
+  ): Promise<{ readonly json: string; readonly etag: string }> {
+    if (cachedPublicSummaryJson !== null && cachedPublicEtag !== null) {
+      return { json: cachedPublicSummaryJson, etag: cachedPublicEtag };
+    }
+    const summary = buildOpenFinancePublicSummary(config, updatedAt);
+    const json = JSON.stringify(summary);
+    const hash = await sha256Hex(json);
+    const etag = `"of-${hash.slice(0, 24)}"`;
+    cachedPublicSummaryJson = json;
+    cachedPublicEtag = etag;
+    return { json, etag };
   }
 
   return {
@@ -444,6 +517,8 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
     },
     onSettingsUpdated: (event) => {
       runtimeConfig = settingsValuesToOpenFinanceConfig(event.values, runtimeConfig);
+      invalidateCachedPublicSummary();
+      lastHydratedAtMs = null;
     },
     routes: [
       {
@@ -456,10 +531,8 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
           }
           const serverPorts = ctx.ports as KinloomServerPorts;
           const state = await resolveCurrentState(serverPorts);
-          const summary = buildOpenFinancePublicSummary(state.config, state.updatedAt);
           const cacheControl = ctx.mode === 'public' ? 'no-cache' : 'private, no-cache';
-          const hash = await sha256Hex(JSON.stringify(summary));
-          const etag = `"of-${hash.slice(0, 24)}"`;
+          const { json, etag } = await resolveCachedPublicPayload(state.config, state.updatedAt);
           if (matchesIfNoneMatch(ctx.request.headers.get('if-none-match'), etag)) {
             return new Response(null, {
               status: 304,
@@ -469,9 +542,13 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
               },
             });
           }
-          return jsonResponse(summary, 200, {
-            'cache-control': cacheControl,
-            etag,
+          return new Response(json, {
+            status: 200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'cache-control': cacheControl,
+              etag,
+            },
           });
         },
       },
@@ -540,11 +617,14 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
             runtimeConfig = validated.config;
             lastUpdatedAt = saved.settings.updated_at;
             lastUpdatedBy = saved.settings.updated_by;
+            lastHydratedStore = serverPorts.pluginSettingsStore;
+            lastHydratedAtMs = readCacheClockMs(resolveClock(serverPorts));
           } else {
             runtimeConfig = validated.config;
             lastUpdatedAt = nowIso;
             lastUpdatedBy = updatedBy;
           }
+          invalidateCachedPublicSummary();
 
           const payload: OpenFinanceAdminConfigResponse = {
             config: runtimeConfig,

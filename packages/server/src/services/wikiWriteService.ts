@@ -31,7 +31,7 @@ import {
   assertEditSummaryValid,
   extractSlug,
   maybeGenerateEntityPronunciationAudio,
-  rowToPayload,
+  rowToPayloadView,
   rowToWorking,
   validateAndSanitizeEntityPayload,
 } from './wikiWrite/payloadPolicy.js';
@@ -189,10 +189,8 @@ export class WikiWriteService {
       );
     }
 
-    const existingPayload = rowToPayload(existing);
-    const mergedRaw: EntityPayload = params.merge
-      ? { ...existingPayload, ...structuredClone(params.data) }
-      : structuredClone(params.data);
+    const existingPayload = rowToPayloadView(existing);
+    const mergedRaw: EntityPayload = params.merge ? { ...existingPayload, ...params.data } : params.data;
 
     const { sanitized: initialSanitized } = await validateAndSanitizeEntityPayload(
       { repository: this.repository, clock: this.clock, siteConfig: this.siteConfig },
@@ -294,7 +292,7 @@ export class WikiWriteService {
       });
     }
 
-    const beforePayload = rowToPayload(existing);
+    const beforePayload = rowToPayloadView(existing);
     const changeset = resolveStandaloneEntityChangeset(
       params.entityType,
       'delete',
@@ -349,10 +347,8 @@ export class WikiWriteService {
       );
     }
 
-    const existingPayload = rowToPayload(existing);
-    const candidateRaw = params.data
-      ? { ...existingPayload, ...structuredClone(params.data) }
-      : existingPayload;
+    const existingPayload = rowToPayloadView(existing);
+    const candidateRaw = params.data ? { ...existingPayload, ...params.data } : existingPayload;
 
     const hasPrimary = 'edge' in existing ? true : existing.has_primary_source;
     const { sanitized } = await validateAndSanitizeEntityPayload(
@@ -424,7 +420,7 @@ export class WikiWriteService {
       this.repository.getEntity(targetRev.entity_type, targetRev.entity_id),
       this.repository.getHeadRevisionId(),
     ]);
-    const working = rowToWorking(existing);
+    const working = rowToWorking(existing, false);
 
     const outcome = transitionEntityLifecycle(
       working.lifecycle,

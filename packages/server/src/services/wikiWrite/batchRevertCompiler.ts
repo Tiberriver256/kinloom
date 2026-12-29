@@ -109,7 +109,7 @@ export async function compileBatchRevertOps(
     const key = entityLookupCompositeKey(rev.entity_type, rev.entity_id);
     if (!currentStatesByKey.has(key)) {
       const row = prefetchedRows.get(key) ?? null;
-      const working = rowToWorking(row);
+      const working = rowToWorking(row, false);
       currentStatesByKey.set(key, working.lifecycle);
       if (row) {
         initialRevisionByKey.set(key, row.current_revision_id);

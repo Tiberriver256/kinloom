@@ -4373,4 +4373,154 @@ describe('DiscussionService and researchCompletionEmail', () => {
     expect(fallbackRes.entity_revisions).toEqual(publicRes.entity_revisions);
     expect(fallbackRes.current_revision_id).toBe(publicRes.current_revision_id);
   });
+
+  it('bounds fallback narrative thread concurrency, skips obviously living narratives before thread lookup, and coalesces research-queue waves with zero per-item getEntity calls', async () => {
+    const { ports } = await seedFixtureArchive();
+    const ops = [];
+    for (let i = 0; i < 12; i += 1) {
+      const id = `nar_conc_${i}`;
+      const isLivingNar = i < 2;
+      ops.push({
+        action: 'create' as const,
+        entity_type: 'narrative' as const,
+        entity_id: id,
+        slug: `conc-story-${i}`,
+        expected_parent_revision_id: null,
+        summary: `Seed narrative ${i}`,
+        has_primary_source: true,
+        before_json: null,
+        after_json: {
+          id,
+          slug: `conc-story-${i}`,
+          title: `Concurrency Story ${i}`,
+          body_md: `Synthetic narrative body ${i}.`,
+          subject_person_id: 'per_deceased',
+          person_ids: isLivingNar ? ['per_deceased', 'per_living'] : ['per_deceased'],
+          event_ids: ['evt_deceased'],
+        },
+      });
+    }
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: {
+        author_id: ADMIN_PRINCIPAL.email,
+        author_name: ADMIN_PRINCIPAL.display_name,
+        author_type: 'human',
+      },
+      nowIso: '2026-06-11T12:00:00.000Z',
+      operations: ops,
+    });
+
+    const authorKey = await deriveUserActorKey(VIEWER_PRINCIPAL.email);
+    for (let i = 0; i < 12; i += 1) {
+      const tid = `thr_conc_${String(i).padStart(2, '0')}`;
+      await ports.discussionStore.createThreadWithOpeningComment({
+        thread_id: tid,
+        entity_type: 'narrative',
+        entity_id: `nar_conc_${i}`,
+        revision_id: 1,
+        anchor: { kind: 'whole_entity', revision_id: 1 },
+        thread_kind: 'research_request',
+        author_id: VIEWER_PRINCIPAL.email,
+        author_key: authorKey,
+        author_name: VIEWER_PRINCIPAL.display_name,
+        notify_on_complete: false,
+        created_at: `2026-06-11T12:${String(i).padStart(2, '0')}:00.000Z`,
+        opening_comment: {
+          comment_id: `cmt_${tid}`,
+          thread_id: tid,
+          author_id: VIEWER_PRINCIPAL.email,
+          author_key: authorKey,
+          author_name: VIEWER_PRINCIPAL.display_name,
+          author_role: 'viewer',
+          body_md: `Question for ${tid}`,
+          is_resolution: false,
+          created_at: `2026-06-11T12:${String(i).padStart(2, '0')}:00.000Z`,
+        },
+      });
+    }
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const requestedNarrativeIds: string[] = [];
+    const origListForEntity = ports.discussionStore.listThreadsForEntity.bind(ports.discussionStore);
+    const boundedFallbackStore = Object.assign(
+      Object.create(Object.getPrototypeOf(ports.discussionStore)),
+      ports.discussionStore,
+      {
+        listThreadsForEntities: undefined,
+        async listThreadsForEntity(entityType: Parameters<typeof origListForEntity>[0], entityId: string) {
+          if (entityType === 'narrative') {
+            requestedNarrativeIds.push(entityId);
+            inFlight += 1;
+            peakInFlight = Math.max(peakInFlight, inFlight);
+            await Promise.resolve();
+            try {
+              return await origListForEntity(entityType, entityId);
+            } finally {
+              inFlight -= 1;
+            }
+          }
+          return origListForEntity(entityType, entityId);
+        },
+      }
+    );
+
+    const publicBatched = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: ports.discussionStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+    const publicFallback = new DiscussionService({
+      repository: ports.repository,
+      discussionStore: boundedFallbackStore,
+      emailSender: ports.emailSender,
+      clock: ports.clock,
+      siteConfig: SITE_CONFIG,
+      sessionSecret: TEST_SECRET,
+      mode: 'public',
+    });
+
+    const [batchedList, fallbackList] = await Promise.all([
+      publicBatched.listEntityDiscussions({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        principal: { kind: 'anonymous' },
+      }),
+      publicFallback.listEntityDiscussions({
+        entityType: 'person',
+        entityId: 'per_deceased',
+        principal: { kind: 'anonymous' },
+      }),
+    ]);
+
+    expect(fallbackList).toEqual(batchedList);
+    expect(peakInFlight).toBeLessThanOrEqual(8);
+    expect(requestedNarrativeIds).not.toContain('nar_conc_0');
+    expect(requestedNarrativeIds).not.toContain('nar_conc_1');
+    expect(fallbackList.threads.map((t) => t.thread_id)).not.toContain('thr_conc_00');
+    expect(fallbackList.threads.map((t) => t.thread_id)).not.toContain('thr_conc_01');
+    expect(fallbackList.threads.length).toBeGreaterThanOrEqual(10);
+
+    const getEntitySpy = vi.spyOn(ports.repository, 'getEntity');
+    const getEntitiesBatchSpy = vi.spyOn(ports.repository, 'getEntitiesBatch');
+    const queue = await publicBatched.listResearchRequests({ principal: EDITOR_PRINCIPAL });
+    expect(getEntitySpy).toHaveBeenCalledTimes(0);
+    expect(getEntitiesBatchSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(queue.items.length).toBe(12);
+    const livingQueueItems = queue.items.filter(
+      (it) => it.entity_id === 'nar_conc_0' || it.entity_id === 'nar_conc_1'
+    );
+    expect(livingQueueItems.every((it) => it.is_living_linked)).toBe(true);
+    const deceasedQueueItems = queue.items.filter(
+      (it) => it.entity_id !== 'nar_conc_0' && it.entity_id !== 'nar_conc_1'
+    );
+    expect(deceasedQueueItems.every((it) => !it.is_living_linked)).toBe(true);
+    getEntitySpy.mockRestore();
+    getEntitiesBatchSpy.mockRestore();
+  });
 });

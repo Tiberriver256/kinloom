@@ -54,6 +54,40 @@ export function rowToPayload(row: StoredEntityRecord): EntityPayload {
   return storedRecordToEntityPayload(row);
 }
 
+/**
+ * Zero-clone read-only payload view over a freshly loaded `StoredEntityRecord`.
+ * Safe for callers that never mutate the returned object (or pass it into
+ * `validateAndSanitizeEntityPayload` / `commitAtomicMutations`).
+ */
+export function rowToPayloadView(row: StoredEntityRecord): EntityPayload {
+  return 'edge' in row ? toEntityPayload(row.edge) : row.data;
+}
+
+function clonePlainJsonValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      out[i] = clonePlainJsonValue(value[i]);
+    }
+    return out;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return structuredClone(value);
+  }
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key in src) {
+    if (Object.hasOwn(src, key)) {
+      out[key] = clonePlainJsonValue(src[key]);
+    }
+  }
+  return out;
+}
+
 export function rowToWorking(row: StoredEntityRecord | null, clonePayload = true): WorkingEntityRecord {
   if (!row) {
     return {
@@ -248,7 +282,7 @@ export async function validateAndSanitizeEntityPayload(
 ): Promise<{ entityId: string; sanitized: EntityPayload }> {
   const candidate: Record<string, unknown> = { ...params.rawPayload };
   if (candidate['extensions'] !== undefined) {
-    candidate['extensions'] = structuredClone(candidate['extensions']);
+    candidate['extensions'] = clonePlainJsonValue(candidate['extensions']);
   }
 
   if (params.entityType === 'kinship_edge') {

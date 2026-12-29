@@ -1,5 +1,15 @@
-import { type ArchiveRawSnapshot, asRevisionId, type BundleCache, type RevisionRecord } from '@kinloom/core';
+import {
+  type ArchiveRawSnapshot,
+  asBatchId,
+  asRevisionId,
+  type BundleCache,
+  type EntityPayload,
+  parseKinloomConfig,
+  type RevisionRecord,
+} from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
+import { createInMemoryServerPorts } from '../../adapters/inMemory.js';
+import { WikiWriteService } from '../wikiWriteService.js';
 import {
   buildInitialSnapshotFromRevisions,
   WikiCommitPipeline,
@@ -166,5 +176,134 @@ describe('wikiWrite commitPipeline seam', () => {
       expect(loadActiveSnapshot).toHaveBeenCalledTimes(1);
       expect(rebuildAndStore).toHaveBeenCalledWith(snapshot);
     }
+  });
+
+  it('preserves caller input immutability across updateEntity and restoreEntity and skips getLivingPersonIds on non-event/non-media batches', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'WIKI_IMMUTABILITY_TEST' },
+    });
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-11-30T12:00:00.000Z' });
+    const service = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock: ports.clock,
+      siteConfig,
+      plugins: [],
+    });
+    const author = {
+      author_id: 'steward@example.org',
+      author_name: 'Steward',
+      author_type: 'human' as const,
+    };
+
+    const created = await service.createEntity({
+      entityType: 'person',
+      entityId: 'per_immut_1',
+      data: {
+        id: 'per_immut_1',
+        slug: 'sidney-jones',
+        full_name: 'Sidney Jones',
+        given_name: 'Sidney',
+        surname: 'Jones',
+        alt_names: ['Sid'],
+        sex: 'U',
+        is_living: false,
+        lineage_group: 'ancestor',
+        birth_edtf: '1850',
+        death_edtf: '1920',
+        extensions: { notes: { tag: 'initial' } },
+      },
+      summary: 'Seed person',
+      hasPrimarySource: true,
+      author,
+    });
+
+    const callerPatch: EntityPayload = {
+      full_name: 'Sidney Arthur Jones',
+      alt_names: ['Sid', 'S. A. Jones'],
+      extensions: { notes: { tag: 'updated' } },
+    };
+    const callerBefore = JSON.stringify(callerPatch);
+    const updated = await service.updateEntity({
+      entityType: 'person',
+      entityId: 'per_immut_1',
+      expectedParentRevisionId: asRevisionId(created.revision.revision_id),
+      merge: true,
+      data: callerPatch,
+      summary: 'Update name and extensions',
+      hasPrimarySource: true,
+      author,
+    });
+
+    expect(JSON.stringify(callerPatch)).toBe(callerBefore);
+    // Mutating caller input after updateEntity must not leak into returned entity or repository state
+    (callerPatch['alt_names'] as string[]).push('MUTATED');
+    (
+      (callerPatch['extensions'] as Record<string, Record<string, string>>)['notes'] as Record<string, string>
+    )['tag'] = 'MUTATED';
+
+    expect(updated.entity['alt_names']).toEqual(['Sid', 'S. A. Jones']);
+    expect((updated.entity['extensions'] as Record<string, Record<string, string>>)['notes']?.['tag']).toBe(
+      'updated'
+    );
+    const storedAfterUpdate = await ports.repository.getEntity('person', 'per_immut_1');
+    expect(
+      storedAfterUpdate && !('edge' in storedAfterUpdate) ? storedAfterUpdate.data['alt_names'] : null
+    ).toEqual(['Sid', 'S. A. Jones']);
+
+    const deleted = await service.deleteEntity({
+      entityType: 'person',
+      entityId: 'per_immut_1',
+      expectedParentRevisionId: asRevisionId(updated.revision.revision_id),
+      summary: 'Soft delete for restore test',
+      author,
+    });
+
+    const restorePatch: EntityPayload = {
+      full_name: 'Sidney Restored Jones',
+      extensions: { notes: { tag: 'restored' } },
+    };
+    const restoreBefore = JSON.stringify(restorePatch);
+    const restored = await service.restoreEntity({
+      entityType: 'person',
+      entityId: 'per_immut_1',
+      expectedParentRevisionId: asRevisionId(deleted.revision.revision_id),
+      data: restorePatch,
+      summary: 'Restore person',
+      author,
+    });
+    expect(JSON.stringify(restorePatch)).toBe(restoreBefore);
+    (
+      (restorePatch['extensions'] as Record<string, Record<string, string>>)['notes'] as Record<
+        string,
+        string
+      >
+    )['tag'] = 'MUTATED_RESTORE';
+    expect((restored.entity['extensions'] as Record<string, Record<string, string>>)['notes']?.['tag']).toBe(
+      'restored'
+    );
+
+    const getLivingSpy = vi.spyOn(ports.repository, 'getLivingPersonIds');
+    await service.submitBatch({
+      submission: {
+        batch_id: asBatchId('batch_person_only_skip_living'),
+        author_type: 'agent',
+        change_kind: 'fix',
+        title: 'Person-only batch skips living lookup',
+        has_primary_source: true,
+        patches: [
+          {
+            action: 'update',
+            entity_type: 'person',
+            entity_id: 'per_immut_1',
+            merge: true,
+            data: { full_name: 'Sidney Batch Updated' },
+          },
+        ],
+      },
+      author,
+    });
+    expect(getLivingSpy).toHaveBeenCalledTimes(0);
+    getLivingSpy.mockRestore();
   });
 });

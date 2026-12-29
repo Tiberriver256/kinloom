@@ -327,12 +327,17 @@ export async function compileBatchSubmissionOps(
     headRevisionId = ctx.headRevisionId;
     prefetchedRows = ctx.entities;
   } else {
+    const needsLivingIds = parsed.patches.some(
+      (p) =>
+        p.entity_type === 'event' ||
+        (p.entity_type === 'media' && deps.siteConfig.privacy.stripLivingPortraits !== false)
+    );
     const dupCheckPromise = deps.repository.listRevisionBatchesByIds
       ? deps.repository.listRevisionBatchesByIds([batchId])
       : null;
     const [existingBatches, living, head, rows] = await Promise.all([
       dupCheckPromise,
-      deps.repository.getLivingPersonIds(),
+      needsLivingIds ? deps.repository.getLivingPersonIds() : Promise.resolve<ReadonlySet<string>>(new Set()),
       deps.repository.getHeadRevisionId(),
       prefetchEntitiesByKey(deps.repository, prefetchKeys),
     ]);
@@ -373,9 +378,8 @@ export async function compileBatchSubmissionOps(
   const operations: AtomicMutationOp[] = [];
   let syntheticRev = headRevisionId + 1;
 
-  const ownsPrefetchedRows = Boolean(deps.repository.prefetchWriteContext);
   for (const [key, row] of prefetchedRows.entries()) {
-    workingByKey.set(key, rowToWorking(row, !ownsPrefetchedRows));
+    workingByKey.set(key, rowToWorking(row, false));
   }
 
   const getWorking = async (entityType: EntityType, entityId: string): Promise<WorkingEntityRecord> => {
@@ -386,7 +390,7 @@ export async function compileBatchSubmissionOps(
     }
     const row = await deps.repository.getEntity(entityType, entityId);
     prefetchedRows.set(key, row);
-    const loaded = rowToWorking(row);
+    const loaded = rowToWorking(row, false);
     workingByKey.set(key, loaded);
     return loaded;
   };
@@ -583,7 +587,7 @@ export async function compileBatchSubmissionOps(
           lifecycle: {
             kind: 'softDeleted',
             currentRevisionId: syntheticRev,
-            lastData: structuredClone(previousData),
+            lastData: previousData,
             deletedAt: nowIso,
           },
           hasPrimarySource: current.hasPrimarySource,

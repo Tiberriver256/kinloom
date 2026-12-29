@@ -30,7 +30,7 @@ import {
 } from '@kinloom/core';
 import { readBodyToString } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
-import { extractSlug, rowToPayload } from './payloadPolicy.js';
+import { extractSlug, rowToPayloadView } from './payloadPolicy.js';
 
 export interface WikiCommitPipelineDeps {
   readonly repository: EntityReadStore & AtomicMutationStore & RevisionLogStore;
@@ -110,7 +110,7 @@ export class WikiCommitPipeline {
       limit: 1,
     });
     const lastAuthorName = history.items[0]?.author_name ?? 'Unknown editor';
-    const serverEntity = params.existing.deleted_at === null ? rowToPayload(params.existing) : null;
+    const serverEntity = params.existing.deleted_at === null ? rowToPayloadView(params.existing) : null;
     const conflict: OptimisticConflictError = {
       kind: 'conflict',
       entity_type: params.entityType,

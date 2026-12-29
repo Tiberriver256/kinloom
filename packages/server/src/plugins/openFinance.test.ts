@@ -1149,3 +1149,146 @@ describe('OpenFinance cost item receipt_url and incurred_date validation', () =>
     }
   });
 });
+
+describe('OpenFinance settings TTL cache and ETag invalidation', () => {
+  it('reuses hydrated settings and cached summary/ETag within TTL, invalidates on onSettingsUpdated and admin PUT, and re-hydrates after TTL expiry', async () => {
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-11-30T12:00:00.000Z' });
+    const clock = ports.clock;
+    await ports.repository.upsertUser({
+      email: 'steward@archive.example',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'system:bootstrap',
+      added_at: '2026-01-01T00:00:00.000Z',
+      last_login_at: null,
+    });
+
+    const initialConfig = parseOpenFinanceConfig({
+      page_title: 'Alder Archive Operating Costs',
+      platforms: [{ platform: 'ko_fi', handle: 'alderarchive' }],
+      cost_items: [
+        {
+          id: 'domain',
+          label: 'Domain (.org)',
+          category: 'domain',
+          cadence: 'annual',
+          amount_cents: 1200,
+          active: true,
+        },
+      ],
+    });
+    await ports.pluginSettingsStore.savePluginSettings({
+      pluginId: OPEN_FINANCE_PLUGIN_ID,
+      values: openFinanceConfigToSettingsValues(initialConfig),
+      secretMutations: [],
+      updatedBy: 'steward@archive.example',
+      updatedAt: clock.nowIso(),
+    });
+
+    let getSettingsCalls = 0;
+    const origGetSettings = ports.pluginSettingsStore.getSettings.bind(ports.pluginSettingsStore);
+    ports.pluginSettingsStore.getSettings = async (pluginId: string) => {
+      if (pluginId === OPEN_FINANCE_PLUGIN_ID) {
+        getSettingsCalls += 1;
+      }
+      return origGetSettings(pluginId);
+    };
+
+    const plugin = createOpenFinancePlugin({ settingsCacheTtlMs: 30_000 });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+      mode: 'public',
+    });
+
+    const firstRes = await server.fetch(new Request(`https://archive.example${OPEN_FINANCE_PUBLIC_ROUTE}`));
+    expect(firstRes.status).toBe(200);
+    const firstEtag = firstRes.headers.get('etag');
+    expect(firstEtag).toMatch(/^"of-[0-9a-f]{24}"$/);
+    expect(getSettingsCalls).toBe(1);
+
+    for (let i = 0; i < 10; i += 1) {
+      clock.advanceMs(1000);
+      const cachedRes = await server.fetch(
+        new Request(`https://archive.example${OPEN_FINANCE_PUBLIC_ROUTE}`, {
+          headers: i % 2 === 0 ? { 'if-none-match': firstEtag! } : {},
+        })
+      );
+      expect(cachedRes.status).toBe(i % 2 === 0 ? 304 : 200);
+      expect(cachedRes.headers.get('etag')).toBe(firstEtag);
+    }
+    expect(getSettingsCalls).toBe(1);
+
+    // Declarative plugin settings update invokes onSettingsUpdated and immediately invalidates ETag & cache
+    const adminCookie = await createSessionCookie({
+      clock,
+      email: 'steward@archive.example',
+      role: 'admin',
+      displayName: 'Archive Steward',
+    });
+    clock.advanceMs(1000);
+    const settingsPut = await server.fetch(
+      new Request(`https://archive.example/api/admin/plugin-settings/${OPEN_FINANCE_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          values: { page_title: 'Updated via Plugin Settings' },
+        }),
+      })
+    );
+    expect(settingsPut.status).toBe(200);
+    const callsAfterSettingsPut = getSettingsCalls;
+
+    const afterSettingsRes = await server.fetch(
+      new Request(`https://archive.example${OPEN_FINANCE_PUBLIC_ROUTE}`, {
+        headers: { 'if-none-match': firstEtag! },
+      })
+    );
+    expect(afterSettingsRes.status).toBe(200);
+    const secondEtag = afterSettingsRes.headers.get('etag');
+    expect(secondEtag).not.toBe(firstEtag);
+    const afterSettingsBody = (await afterSettingsRes.json()) as OpenFinancePublicSummary;
+    expect(afterSettingsBody.page_title).toBe('Updated via Plugin Settings');
+    expect(getSettingsCalls).toBe(callsAfterSettingsPut + 1);
+
+    // Admin PUT updates in-memory state + cache timestamp synchronously (0 extra getSettings calls)
+    clock.advanceMs(1000);
+    const adminPut = await server.fetch(
+      new Request(`https://archive.example${OPEN_FINANCE_ADMIN_ROUTE}`, {
+        method: 'PUT',
+        headers: {
+          cookie: adminCookie,
+          origin: 'https://archive.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          page_title: 'Updated via Admin PUT',
+          platforms: [{ platform: 'ko_fi', handle: 'alderarchive' }],
+        }),
+      })
+    );
+    expect(adminPut.status).toBe(200);
+    const afterAdminPutRes = await server.fetch(
+      new Request(`https://archive.example${OPEN_FINANCE_PUBLIC_ROUTE}`, {
+        headers: { 'if-none-match': secondEtag! },
+      })
+    );
+    expect(afterAdminPutRes.status).toBe(200);
+    const afterAdminPutBody = (await afterAdminPutRes.json()) as OpenFinancePublicSummary;
+    expect(afterAdminPutBody.page_title).toBe('Updated via Admin PUT');
+    expect(getSettingsCalls).toBe(callsAfterSettingsPut + 1);
+
+    // Advancing past the 30s TTL triggers a fresh hydration
+    clock.advanceMs(31_000);
+    const afterExpiryRes = await server.fetch(
+      new Request(`https://archive.example${OPEN_FINANCE_PUBLIC_ROUTE}`)
+    );
+    expect(afterExpiryRes.status).toBe(200);
+    expect(getSettingsCalls).toBe(callsAfterSettingsPut + 2);
+  });
+});
