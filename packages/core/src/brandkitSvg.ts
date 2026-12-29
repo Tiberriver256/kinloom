@@ -491,6 +491,21 @@ const NEWSREADER_MEDIUM_WIDTHS: Readonly<Record<string, number>> = {
 
 const MONO_ADVANCE_EM = 0.6;
 
+function buildAsciiWidthTable(table: Readonly<Record<string, number>>): Float64Array {
+  const out = new Float64Array(128);
+  out.fill(-1);
+  for (let code = 0; code < 128; code += 1) {
+    const w = table[String.fromCharCode(code)];
+    if (w !== undefined) {
+      out[code] = w;
+    }
+  }
+  return out;
+}
+
+const NEWSREADER_BOLD_ASCII_WIDTHS = buildAsciiWidthTable(NEWSREADER_BOLD_WIDTHS);
+const NEWSREADER_MEDIUM_ASCII_WIDTHS = buildAsciiWidthTable(NEWSREADER_MEDIUM_WIDTHS);
+
 type OgFontMeasureStyle = 'serif-bold' | 'serif-medium' | 'mono';
 
 function estimateTextWidthPx(
@@ -499,29 +514,62 @@ function estimateTextWidthPx(
   style: OgFontMeasureStyle,
   letterSpacing = 0
 ): number {
-  if (!text) {
+  const len = text.length;
+  if (len === 0) {
     return 0;
   }
-  const chars = Array.from(text);
   if (style === 'mono') {
-    const raw = chars.length * (fontSize * MONO_ADVANCE_EM) + Math.max(0, chars.length - 1) * letterSpacing;
+    let charCount = 0;
+    for (let i = 0; i < len; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i += 1;
+        }
+      }
+      charCount += 1;
+    }
+    const raw = charCount * (fontSize * MONO_ADVANCE_EM) + Math.max(0, charCount - 1) * letterSpacing;
     return raw * OG_WIDTH_SAFETY_FACTOR;
   }
   const table = style === 'serif-bold' ? NEWSREADER_BOLD_WIDTHS : NEWSREADER_MEDIUM_WIDTHS;
+  const asciiTable = style === 'serif-bold' ? NEWSREADER_BOLD_ASCII_WIDTHS : NEWSREADER_MEDIUM_ASCII_WIDTHS;
   let units = 0;
-  for (const ch of chars) {
+  let charCount = 0;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    charCount += 1;
+    if (code < 128) {
+      const w = asciiTable[code];
+      units += w !== undefined && w >= 0 ? w : 0.62;
+      continue;
+    }
+    let ch: string;
+    let cp = code;
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        ch = text.slice(i, i + 2);
+        cp = ((code - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+        i += 1;
+      } else {
+        ch = text[i] ?? '';
+      }
+    } else {
+      ch = text[i] ?? '';
+    }
     let w = table[ch];
     if (w === undefined) {
       const base = ch.normalize('NFD').replace(/\p{M}/gu, '');
       w = table[base];
     }
     if (w === undefined) {
-      const code = ch.codePointAt(0) ?? 0;
-      w = code >= 0x1100 ? 0.98 : 0.62;
+      w = cp >= 0x1100 ? 0.98 : 0.62;
     }
     units += w;
   }
-  const raw = units * fontSize + Math.max(0, chars.length - 1) * letterSpacing;
+  const raw = units * fontSize + Math.max(0, charCount - 1) * letterSpacing;
   return raw * OG_WIDTH_SAFETY_FACTOR;
 }
 

@@ -18,6 +18,7 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../cli/runCli.js';
 import {
+  assertPathWithinDir,
   assertSafeStaticRouteSegment,
   buildStaticCanonicalUrl,
   defaultRasterizeSvgToPng,
@@ -3033,5 +3034,179 @@ describe('kinloom prerender-static command', () => {
     });
     expect(expectedPersonOg).toBe('/og/person/arthur-alder-1850.png');
     expect(await exists(path.join(distDir, 'og', 'person', 'arthur-alder-1850.png'))).toBe(true);
+  });
+
+  it('enforces strict path containment against dot-dot traversal, sibling prefix collisions, and null bytes', () => {
+    const rootDir = path.resolve('/tmp/kinloom-out');
+    expect(assertPathWithinDir(rootDir, rootDir)).toBe(rootDir);
+    expect(assertPathWithinDir(rootDir, path.join(rootDir, 'person', 'arthur-1850', 'index.html'))).toBe(
+      path.join(rootDir, 'person', 'arthur-1850', 'index.html')
+    );
+    expect(assertPathWithinDir(rootDir, path.join(rootDir, 'og', 'alice..bob.png'))).toBe(
+      path.join(rootDir, 'og', 'alice..bob.png')
+    );
+    expect(assertPathWithinDir(rootDir, path.join(rootDir, '.hidden', 'index.html'))).toBe(
+      path.join(rootDir, '.hidden', 'index.html')
+    );
+    expect(assertPathWithinDir(rootDir, `${rootDir}${path.sep}og${path.sep}`)).toBe(path.join(rootDir, 'og'));
+
+    for (const escaped of [
+      `${rootDir}2`,
+      `${rootDir}2${path.sep}index.html`,
+      `${rootDir}-sibling${path.sep}og${path.sep}site.png`,
+      path.join(rootDir, '..', 'secret.txt'),
+      path.join(rootDir, 'person', '..', '..', 'etc', 'passwd'),
+      `${rootDir}${path.sep}person${path.sep}..${path.sep}..${path.sep}escape.html`,
+      `${rootDir}${path.sep}person${path.sep}bad\0name.html`,
+      path.resolve('/etc/passwd'),
+    ]) {
+      expect(() => assertPathWithinDir(rootDir, escaped)).toThrow(
+        /Refusing to write outside target directory/
+      );
+    }
+  });
+
+  it('scopes sharp.concurrency(1) during parallel default Sharp OG rasterization and restores prior concurrency', async () => {
+    const dir = await makeTempDir('kinloom-prerender-sharp-scope-');
+    const distDir = path.join(dir, 'dist');
+    await mkdir(distDir, { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+
+    let simulatedSharpConc = 8;
+    const setCalls: number[] = [];
+    const concurrencySpy = vi.spyOn(sharp, 'concurrency').mockImplementation((next?: number) => {
+      if (next !== undefined) {
+        setCalls.push(next);
+        simulatedSharpConc = next;
+      }
+      return simulatedSharpConc;
+    });
+
+    try {
+      const result = await runPrerenderStaticCommand({
+        cwd: dir,
+        distDir: 'dist',
+        dataDir,
+        configPath,
+        referenceYear: 2026,
+      });
+
+      expect(result.ogImagesWritten).toBeGreaterThanOrEqual(8);
+      expect(setCalls).toEqual([1, 8]);
+      expect(simulatedSharpConc).toBe(8);
+
+      const sitePng = await readFile(path.join(distDir, 'og', 'site.png'));
+      const personPng = await readFile(path.join(distDir, 'og', 'person', 'arthur-alder-1850.png'));
+      for (const png of [sitePng, personPng]) {
+        const meta = await sharp(png).metadata();
+        expect(meta.format).toBe('png');
+        expect(meta.width).toBe(KINLOOM_OG_DIMENSIONS.width);
+        expect(meta.height).toBe(KINLOOM_OG_DIMENSIONS.height);
+        expect(png.byteLength).toBeLessThanOrEqual(KINLOOM_OG_DIMENSIONS.recommendedMaxBytes);
+      }
+    } finally {
+      concurrencySpy.mockRestore();
+    }
+  });
+
+  it('preserves deterministic output across concurrent story, recipe, and stale directory cleanup runs', async () => {
+    const dir = await makeTempDir('kinloom-prerender-concurrent-sidecars-');
+    const distDir = path.join(dir, 'dist');
+    await mkdir(path.join(distDir, 'stories', 'stale-story-a'), { recursive: true });
+    await mkdir(path.join(distDir, 'stories', 'stale-story-b'), { recursive: true });
+    await mkdir(path.join(distDir, 'recipes', 'stale-recipe-a'), { recursive: true });
+    await writeFile(path.join(distDir, 'index.html'), SAMPLE_INDEX_HTML, 'utf8');
+    await writeFile(
+      path.join(distDir, 'stories', 'stale-story-a', 'index.html'),
+      '<html>stale</html>',
+      'utf8'
+    );
+    await writeFile(
+      path.join(distDir, 'stories', 'stale-story-b', 'index.html'),
+      '<html>stale</html>',
+      'utf8'
+    );
+    await writeFile(
+      path.join(distDir, 'recipes', 'stale-recipe-a', 'index.html'),
+      '<html>stale</html>',
+      'utf8'
+    );
+
+    const { dataDir, configPath } = await writeSampleYamlFixture(dir);
+    for (const slug of ['zeta-voyage', 'alpha-voyage', 'mid-voyage']) {
+      await writeFile(
+        path.join(distDir, 'stories', `${slug}.story.json`),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: `story_${slug}`,
+          slug,
+          format: 'scroll',
+          title: `Story ${slug}`,
+          summary: `Summary for ${slug}`,
+          personId: 'p_arthur_alder_1850',
+          citations: [],
+          beats: [
+            {
+              id: 'b1',
+              key: 'opening',
+              title: 'Opening',
+              body: 'Archival narrative.',
+              caption: 'Caption.',
+              citationIds: [],
+            },
+          ],
+        }),
+        'utf8'
+      );
+    }
+    for (const slug of ['walnut-cake', 'apple-pie', 'rye-bread']) {
+      await writeFile(
+        path.join(distDir, 'recipes', `${slug}.recipe.json`),
+        JSON.stringify({
+          slug,
+          title: `Heirloom ${slug}`,
+          summary: `Kitchen card for ${slug}`,
+          ingredients: ['2 cups flour'],
+          steps: ['Bake until golden.'],
+          attributed_person_id: 'p_arthur_alder_1850',
+        }),
+        'utf8'
+      );
+    }
+
+    const stubPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const res = await runPrerenderStaticCommand({
+      cwd: dir,
+      distDir: 'dist',
+      dataDir,
+      configPath,
+      canonicalOrigin: 'https://archive.example.com',
+      referenceYear: 2026,
+      rasterizeSvg: async () => stubPng,
+    });
+
+    expect(res.storyRoutesWritten).toBe(3);
+    expect(res.recipeRoutesWritten).toBe(3);
+    expect(await exists(path.join(distDir, 'stories', 'stale-story-a'))).toBe(false);
+    expect(await exists(path.join(distDir, 'stories', 'stale-story-b'))).toBe(false);
+    expect(await exists(path.join(distDir, 'recipes', 'stale-recipe-a'))).toBe(false);
+    expect(await exists(path.join(distDir, 'stories', 'alpha-voyage.story.json'))).toBe(true);
+    expect(await exists(path.join(distDir, 'recipes', 'apple-pie.recipe.json'))).toBe(true);
+
+    const sitemap = await readFile(path.join(distDir, 'sitemap.xml'), 'utf8');
+    const alphaIdx = sitemap.indexOf('/stories/alpha-voyage</loc>');
+    const midIdx = sitemap.indexOf('/stories/mid-voyage</loc>');
+    const zetaIdx = sitemap.indexOf('/stories/zeta-voyage</loc>');
+    expect(alphaIdx).toBeGreaterThan(-1);
+    expect(alphaIdx).toBeLessThan(midIdx);
+    expect(midIdx).toBeLessThan(zetaIdx);
+
+    const appleIdx = sitemap.indexOf('/recipes/apple-pie</loc>');
+    const ryeIdx = sitemap.indexOf('/recipes/rye-bread</loc>');
+    const walnutIdx = sitemap.indexOf('/recipes/walnut-cake</loc>');
+    expect(appleIdx).toBeGreaterThan(-1);
+    expect(appleIdx).toBeLessThan(ryeIdx);
+    expect(ryeIdx).toBeLessThan(walnutIdx);
   });
 });
