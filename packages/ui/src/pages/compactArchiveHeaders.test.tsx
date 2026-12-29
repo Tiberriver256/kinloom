@@ -10,7 +10,7 @@ import type React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
@@ -241,7 +241,7 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(topBarCss).not.toContain('inset: 52px 0 0 0;');
   });
 
-  it('omits persistent badge on desktop Guide trigger while retaining completion count inside Archive Guide menu item', () => {
+  it('omits persistent badge on desktop Guide trigger while retaining completion count inside Archive Guide menu item', async () => {
     const { siteConfig, bundle } = createFixture();
     const container = mountEl(
       <MemoryRouter initialEntries={['/']}>
@@ -258,8 +258,10 @@ describe('Compact archive headers and top bar disclosures', () => {
     expect(guideBtn?.querySelector('.topbar-guide-badge')).toBeNull();
     expect(guideBtn?.textContent?.trim()).toBe('Guide');
 
-    act(() => {
+    await act(async () => {
       guideBtn?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
     const tutorialsItem = Array.from(
       container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')

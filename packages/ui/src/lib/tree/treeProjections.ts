@@ -228,13 +228,13 @@ function getModelSurfaceIndex(model: ArchivalTreeModel): ModelSurfaceIndex {
     const visibleIds = new Set<string>();
     const collapsedUnionByPersonId = new Map<string, TreeUnion>();
     const earlyLossIds = model.earlyLossIds;
-    const hasEarlyLoss = earlyLossIds.size > 0;
+    const hasEarlyLoss = (earlyLossIds?.size ?? 0) > 0;
     const generations = model.generations;
     for (let gIdx = 0; gIdx < generations.length; gIdx += 1) {
       const pids = (generations[gIdx] as ArchivalTreeModel['generations'][number]).personIds;
       for (let i = 0; i < pids.length; i += 1) {
         const pid = pids[i] as string;
-        if (!hasEarlyLoss || !earlyLossIds.has(pid)) {
+        if (!hasEarlyLoss || !earlyLossIds?.has(pid)) {
           visibleIds.add(pid);
         }
       }
@@ -245,11 +245,11 @@ function getModelSurfaceIndex(model: ArchivalTreeModel): ModelSurfaceIndex {
       const hanging = u.hangingChildIds;
       for (let i = 0; i < hanging.length; i += 1) {
         const pid = hanging[i] as string;
-        if (!hasEarlyLoss || !earlyLossIds.has(pid)) {
+        if (!hasEarlyLoss || !earlyLossIds?.has(pid)) {
           visibleIds.add(pid);
         }
       }
-      if (hasEarlyLoss) {
+      if (hasEarlyLoss && earlyLossIds) {
         const early = u.earlyLossChildIds;
         for (let i = 0; i < early.length; i += 1) {
           const pid = early[i] as string;

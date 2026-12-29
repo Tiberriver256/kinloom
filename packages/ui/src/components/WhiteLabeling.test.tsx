@@ -163,7 +163,7 @@ test('KinloomApp applies white-label title, theme accent, custom loader, and qui
     () =>
       Boolean(container.querySelector('.brand-link')) &&
       Boolean(container.querySelector('footer.kinloom-footer')) &&
-      (container.textContent ?? '').includes('Clara Barton'),
+      Boolean(container.querySelector('details[data-directory-group]')),
     'white-label KinloomApp archive and footer render'
   );
 
@@ -178,8 +178,11 @@ test('KinloomApp applies white-label title, theme accent, custom loader, and qui
   assert.equal(appEl?.style.getPropertyValue('--accent-primary'), '');
   assert.equal(appEl?.style.getPropertyValue('--radar-copresence'), '');
 
-  // By Era section and person card rendered (while customSiteConfig.lineageSections stays backwards-compatible)
+  // Generation group starts collapsed by default and mounts person cards when expanded
   assert.match(container.textContent ?? '', /Generation I/);
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+  });
   assert.match(container.textContent ?? '', /Clara Barton/);
 
   // Quiet footer displays "Built with Kinloom" + SVG mark

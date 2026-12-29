@@ -1183,10 +1183,15 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     );
 
     expect(getMemberStatus).toHaveBeenCalledWith(expect.objectContaining({ lite: true }));
-    const personLink = appContainer.querySelector('a[href="/person/john-alder-1584"]');
+    const directoryGroup = appContainer.querySelector('details[data-directory-group]');
     const widgetSlot = appContainer.querySelector('[data-slot="indexWidgets"]');
-    expect(personLink).toBeTruthy();
+    expect(directoryGroup).toBeTruthy();
     expect(widgetSlot).toBeTruthy();
+    act(() => {
+      appContainer.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
+    const personLink = appContainer.querySelector('a[href="/person/john-alder-1584"]');
+    expect(personLink).toBeTruthy();
     // People directory card MUST precede indexWidgets in DOM order so secondary widgets never clutter above the fold
     expect((personLink!.compareDocumentPosition(widgetSlot!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(
       true
@@ -2351,6 +2356,8 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     // Clicking Share on EPUB Volume 2 opens ShareInviteModal with /books?format=epub&volume=2
     await act(async () => {
       shareEpubV2?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
     expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith(
       expect.objectContaining({ next: '/books?format=epub&volume=2' })

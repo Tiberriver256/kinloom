@@ -514,10 +514,18 @@ describe('Direct onboarding hooks, narrative audio controls, admin checklist con
     const guideBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Guide');
     await act(async () => {
       guideBtn?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
+    await waitForCondition(() =>
+      [...container.querySelectorAll('[role="menuitem"]')].some((b) =>
+        b.textContent?.includes('Reset Tutorial')
+      )
+    );
     const resetItem = [...container.querySelectorAll('[role="menuitem"]')].find((b) =>
       b.textContent?.includes('Reset Tutorial')
     ) as HTMLElement | undefined;
+    expect(resetItem).toBeDefined();
     await act(async () => {
       resetItem?.click();
       await new Promise((r) => setTimeout(r, 20));

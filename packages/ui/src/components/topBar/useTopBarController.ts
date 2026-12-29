@@ -99,7 +99,10 @@ export function useTopBarChromeEffects(params: {
   useEffect(() => {
     const scrollActiveNavLink = (): void => {
       const navEl = navLinksRef.current;
-      if (!navEl || navEl.dataset['overflowing'] === 'false') {
+      if (!navEl) {
+        return;
+      }
+      if (navEl.dataset['overflowing'] === 'false' && typeof ResizeObserver === 'function') {
         return;
       }
       const activeLink = navEl.querySelector<HTMLElement>('[aria-current="page"]');

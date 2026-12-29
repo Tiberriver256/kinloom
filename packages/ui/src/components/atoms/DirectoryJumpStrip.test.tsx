@@ -424,15 +424,29 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
   });
 
   it('remounts nav on view switch while preserving keyboard focus within the same view, and toggles data-overflowing across resizes (#103)', () => {
-    const resizeCallbacks: ResizeObserverCallback[] = [];
+    const callbacksByTarget = new Map<Element, ResizeObserverCallback>();
     const disconnectSpy = vi.fn();
     class MockResizeObserver implements ResizeObserver {
+      private readonly cb: ResizeObserverCallback;
+      private target: Element | null = null;
       constructor(cb: ResizeObserverCallback) {
-        resizeCallbacks.push(cb);
+        this.cb = cb;
       }
-      observe(): void {}
-      unobserve(): void {}
+      observe(target: Element): void {
+        this.target = target;
+        callbacksByTarget.set(target, this.cb);
+      }
+      unobserve(target: Element): void {
+        if (this.target === target) {
+          callbacksByTarget.delete(target);
+          this.target = null;
+        }
+      }
       disconnect(): void {
+        if (this.target) {
+          callbacksByTarget.delete(this.target);
+          this.target = null;
+        }
         disconnectSpy();
       }
     }
@@ -475,6 +489,9 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       });
       const eraNav = container.querySelector('nav') as HTMLElement;
       expect(eraNav).not.toBeNull();
+      act(() => {
+        callbacksByTarget.get(eraNav)?.([], {} as ResizeObserver);
+      });
       expect(eraNav.dataset['overflowing']).toBe('false');
 
       let mockScrollWidth = 477;
@@ -483,7 +500,7 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       Object.defineProperty(eraNav, 'clientWidth', { configurable: true, get: () => mockClientWidth });
 
       act(() => {
-        resizeCallbacks.at(-1)?.([], {} as ResizeObserver);
+        callbacksByTarget.get(eraNav)?.([], {} as ResizeObserver);
       });
       expect(eraNav.dataset['overflowing']).toBe('true');
 
@@ -500,7 +517,7 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       mockScrollWidth = 1128;
       mockClientWidth = 1128;
       act(() => {
-        resizeCallbacks.at(-1)?.([], {} as ResizeObserver);
+        callbacksByTarget.get(eraNav)?.([], {} as ResizeObserver);
       });
       expect(eraNav.dataset['overflowing']).toBe('false');
 
@@ -517,6 +534,9 @@ describe('DirectoryJumpStrip shared primitive (#85)', () => {
       });
       const azNav = container.querySelector('nav') as HTMLElement;
       expect(azNav).not.toBe(eraNav);
+      act(() => {
+        callbacksByTarget.get(azNav)?.([], {} as ResizeObserver);
+      });
       expect(azNav.dataset['overflowing']).toBe('false');
       expect(disconnectSpy).toHaveBeenCalledTimes(1);
 

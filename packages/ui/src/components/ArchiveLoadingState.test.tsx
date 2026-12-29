@@ -263,6 +263,11 @@ describe('ArchiveLoadingState', () => {
     });
 
     expect(container.querySelector('[data-testid="archive-loading-state"]')).toBeNull();
+    expect(container.querySelector('details[data-directory-group]')).not.toBeNull();
+    expect(container.textContent).toContain('Generation I');
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
     expect(container.textContent).toContain('Sidney Jones');
   });
 
@@ -276,6 +281,11 @@ describe('ArchiveLoadingState', () => {
     );
 
     expect(container.querySelector('[data-testid="archive-loading-state"]')).toBeNull();
+    expect(container.querySelector('details[data-directory-group]')).not.toBeNull();
+    expect(container.textContent).toContain('Generation I');
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
     expect(container.textContent).toContain('Sidney Jones');
   });
 });

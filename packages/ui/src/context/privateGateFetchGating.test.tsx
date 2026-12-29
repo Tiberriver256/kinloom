@@ -203,9 +203,13 @@ describe('Private Archive Gate & capability-gated fetches (Issue #106)', () => {
         );
       });
 
-      const archiveText = await waitForText(container, 'Henry Alder');
+      const archiveText = await waitForText(container, 'Generation I');
 
-      expect(archiveText).toContain('Henry Alder');
+      expect(archiveText).toContain('Generation I');
+      act(() => {
+        container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+      });
+      expect(container.textContent).toContain('Henry Alder');
       expect(requestedUrls).toContain('/api/auth/me');
       expect(requestedUrls).toContain('/api/bundle');
       expect(requestedUrls.some((u) => u.includes('readings.json'))).toBe(false);

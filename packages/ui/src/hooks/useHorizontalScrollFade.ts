@@ -29,7 +29,7 @@ export function useHorizontalScrollFade(
         if (isOverflowing !== wasOverflowing) {
           scroller.dataset['overflowing'] = isOverflowing ? 'true' : 'false';
         }
-        if (wasOverflowing !== null && (!isOverflowing || !wasOverflowing) && scroller.scrollLeft !== 0) {
+        if ((!isOverflowing || wasOverflowing === false) && scroller.scrollLeft !== 0) {
           scroller.scrollLeft = 0;
         }
         wasOverflowing = isOverflowing;
