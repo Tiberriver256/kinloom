@@ -389,6 +389,11 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
   it('scrolls active ExplorerTopBar nav link into view with inline: center and wires non-stuck edge-fade CSS', () => {
     const originalScrollIntoView = Element.prototype.scrollIntoView;
     const scrollIntoViewMock = vi.fn();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
     Element.prototype.scrollIntoView = scrollIntoViewMock;
 
     try {
@@ -400,10 +405,18 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
         </MemoryRouter>
       );
 
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
+      act(() => {
+        while (rafCallbacks.length > 0) {
+          rafCallbacks.shift()?.(16);
+        }
+      });
+
       expect(scrollIntoViewMock).toHaveBeenCalledWith(
         expect.objectContaining({ block: 'nearest', inline: 'center' })
       );
     } finally {
+      rafSpy.mockRestore();
       Element.prototype.scrollIntoView = originalScrollIntoView;
     }
 

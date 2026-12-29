@@ -123,5 +123,36 @@ describe('archivalMarkdownParser lookbehind-free Safari compatibility', () => {
     } finally {
       unmount();
     }
+
+    const nestedMd = '**Jan** visited *Göttingen* and **bold _italic_ Jan** in Göttingen.';
+    const first = renderMarkdown(
+      <ArchivalMarkdown
+        markdown={nestedMd}
+        peopleById={peopleById}
+        placesById={placesById}
+        linkedPersonIds={['p_jan']}
+        linkedPlaceIds={['pl_goettingen']}
+      />
+    );
+    const second = renderMarkdown(
+      <ArchivalMarkdown
+        markdown={nestedMd}
+        peopleById={peopleById}
+        placesById={placesById}
+        linkedPersonIds={['p_jan']}
+        linkedPlaceIds={['pl_goettingen']}
+      />
+    );
+    try {
+      expect(first.container.innerHTML).toBe(second.container.innerHTML);
+      expect([...first.container.querySelectorAll('a')].map((el) => el.textContent)).toEqual([
+        'Jan',
+        'Göttingen',
+      ]);
+      expect(ctx?.autoRegex?.lastIndex).toBe(0);
+    } finally {
+      first.unmount();
+      second.unmount();
+    }
   });
 });

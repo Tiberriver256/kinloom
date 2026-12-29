@@ -46,9 +46,36 @@ const VALID_TIME_CATEGORIES: ReadonlySet<TimeCategoryFilter> = new Set([
 
 const NBSP = '\u00A0';
 
+let cachedUsNumberFormat: Intl.NumberFormat | null = null;
+
+export function formatUsNumber(value: number): string {
+  if (!Number.isFinite(value)) {
+    return '0';
+  }
+  if (Number.isInteger(value)) {
+    if (value === 0) {
+      return Object.is(value, -0) ? '-0' : '0';
+    }
+    if (value > -1000 && value < 1000) {
+      return String(value);
+    }
+    if (Number.isSafeInteger(value)) {
+      const negative = value < 0;
+      const digits = String(negative ? -value : value);
+      const firstGroup = digits.length % 3 || 3;
+      let out = digits.slice(0, firstGroup);
+      for (let i = firstGroup; i < digits.length; i += 3) {
+        out += `,${digits.slice(i, i + 3)}`;
+      }
+      return negative ? `-${out}` : out;
+    }
+  }
+  cachedUsNumberFormat ??= new Intl.NumberFormat('en-US');
+  return cachedUsNumberFormat.format(value);
+}
+
 export function formatCountWithUnit(count: number, singular: string, plural = `${singular}s`): string {
-  const formattedCount = Number.isFinite(count) ? count.toLocaleString('en-US') : '0';
-  return `${formattedCount}${NBSP}${count === 1 ? singular : plural}`;
+  return `${formatUsNumber(count)}${NBSP}${count === 1 ? singular : plural}`;
 }
 
 export function formatYearSpan(

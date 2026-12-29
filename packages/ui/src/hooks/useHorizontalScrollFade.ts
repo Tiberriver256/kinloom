@@ -32,8 +32,8 @@ export function useHorizontalScrollFade(
         }
         wasOverflowing = isOverflowing;
       };
-      syncOverflow();
       if (typeof ResizeObserver !== 'function') {
+        syncOverflow();
         return;
       }
       const resizeObserver = new ResizeObserver(syncOverflow);

@@ -159,12 +159,16 @@ export function attachStickyScrubberObserver(
     if (!sentinel || !wrap) {
       return;
     }
+    if (window.scrollY <= 0) {
+      onStuckChange(false);
+      return;
+    }
     const computedTop =
       typeof window.getComputedStyle === 'function'
         ? Number.parseFloat(window.getComputedStyle(wrap).top)
         : 0;
     const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
-    const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
+    const nextStuck = sentinel.getBoundingClientRect().top <= stickyTop + 2;
     onStuckChange(nextStuck);
   };
 
@@ -179,7 +183,7 @@ export function attachStickyScrubberObserver(
     }
   };
 
-  updateStuck();
+  onStuckChange(false);
   window.addEventListener('scroll', scheduleUpdate, { passive: true });
   window.addEventListener('resize', scheduleUpdate, { passive: true });
   return (): void => {

@@ -15,6 +15,7 @@ import {
   formatArchivalProse,
   formatCountWithUnit,
   formatGeographicCoordinates,
+  formatUsNumber,
   formatYearSpan,
   parseTimeSearchParams,
 } from '../../lib/timeFormatting.js';
@@ -211,7 +212,12 @@ describe('timeFormatting typography, coordinates, pointer range math, and snapsh
   it('formats NBSP counts, year spans, straight-prime coordinates, curly prose, and pointer scrubbing', () => {
     expect(formatCountWithUnit(1, 'event')).toBe('1\u00A0event');
     expect(formatCountWithUnit(12, 'event')).toBe('12\u00A0events');
+    expect(formatCountWithUnit(12345, 'event')).toBe('12,345\u00A0events');
     expect(formatCountWithUnit(Number.NaN, 'person', 'people')).toBe('0\u00A0people');
+    for (const sample of [0, -0, 1, -1, 999, -999, 1000, -1000, 1234567, -1234567, 1234.5]) {
+      expect(formatUsNumber(sample)).toBe(sample.toLocaleString('en-US'));
+    }
+    expect(formatUsNumber(Number.POSITIVE_INFINITY)).toBe('0');
 
     expect(formatYearSpan(null, undefined, 'Undated')).toBe('Undated');
     expect(formatYearSpan(null, 1880)).toBe('1880');

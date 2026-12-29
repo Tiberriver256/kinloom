@@ -42,8 +42,21 @@ const SHORT_MONTH_NAMES = [
   'Dec',
 ] as const;
 
+const inlineTokenRegexPool: RegExp[] = [];
+
 export function createInlineMarkdownTokenRegex(): RegExp {
   return new RegExp(INLINE_MARKDOWN_TOKEN_TEMPLATE.source, 'g');
+}
+
+export function acquireInlineMarkdownTokenRegex(): RegExp {
+  const tokenRe = inlineTokenRegexPool.pop() ?? createInlineMarkdownTokenRegex();
+  tokenRe.lastIndex = 0;
+  return tokenRe;
+}
+
+export function releaseInlineMarkdownTokenRegex(tokenRe: RegExp): void {
+  tokenRe.lastIndex = 0;
+  inlineTokenRegexPool.push(tokenRe);
 }
 
 export function nextInlineMarkdownToken(tokenRe: RegExp, text: string): RegExpExecArray | null {
@@ -315,56 +328,60 @@ function extractInlinePlainText(
   peopleById?: ReadonlyMap<string, Person>,
   placesById?: ReadonlyMap<string, Place>
 ): string {
-  const tokenRe = createInlineMarkdownTokenRegex();
-  let out = '';
-  let lastIndex = 0;
-  let match: RegExpExecArray | null = nextInlineMarkdownToken(tokenRe, text);
+  const tokenRe = acquireInlineMarkdownTokenRegex();
+  try {
+    let out = '';
+    let lastIndex = 0;
+    let match: RegExpExecArray | null = nextInlineMarkdownToken(tokenRe, text);
 
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      out += text.slice(lastIndex, match.index);
-    }
-
-    if (match[2] !== undefined || match[3] !== undefined) {
-      out += extractInlinePlainText(match[2] ?? match[3] ?? '', peopleById, placesById);
-    } else if (match[4] !== undefined) {
-      out += match[4];
-    } else if (match[5] !== undefined) {
-      // Footnote citation marker is excluded from canonical prose text.
-    } else if (match[7] !== undefined && match[8] !== undefined) {
-      const entityKind = match[7] as 'person' | 'place';
-      const entityId = match[8];
-      const explicitLabel = match[9]?.trim() || undefined;
-      if (entityKind === 'person') {
-        const person = peopleById?.get(entityId);
-        if (person) {
-          out +=
-            person.is_living || person.full_name === 'Living'
-              ? 'Living'
-              : (explicitLabel ?? person.full_name);
-        } else {
-          out += explicitLabel ?? entityId;
-        }
-      } else {
-        const place = placesById?.get(entityId);
-        out += place ? (explicitLabel ?? place.name) : (explicitLabel ?? entityId);
+    while (match !== null) {
+      if (match.index > lastIndex) {
+        out += text.slice(lastIndex, match.index);
       }
-    } else if (match[10] !== undefined && match[11] !== undefined) {
-      out += match[10];
-    } else if (match[12] !== undefined || match[13] !== undefined) {
-      out += extractInlinePlainText(match[12] ?? match[13] ?? '', peopleById, placesById);
-    } else {
-      out += match[0];
+
+      if (match[2] !== undefined || match[3] !== undefined) {
+        out += extractInlinePlainText(match[2] ?? match[3] ?? '', peopleById, placesById);
+      } else if (match[4] !== undefined) {
+        out += match[4];
+      } else if (match[5] !== undefined) {
+        // Footnote citation marker is excluded from canonical prose text.
+      } else if (match[7] !== undefined && match[8] !== undefined) {
+        const entityKind = match[7] as 'person' | 'place';
+        const entityId = match[8];
+        const explicitLabel = match[9]?.trim() || undefined;
+        if (entityKind === 'person') {
+          const person = peopleById?.get(entityId);
+          if (person) {
+            out +=
+              person.is_living || person.full_name === 'Living'
+                ? 'Living'
+                : (explicitLabel ?? person.full_name);
+          } else {
+            out += explicitLabel ?? entityId;
+          }
+        } else {
+          const place = placesById?.get(entityId);
+          out += place ? (explicitLabel ?? place.name) : (explicitLabel ?? entityId);
+        }
+      } else if (match[10] !== undefined && match[11] !== undefined) {
+        out += match[10];
+      } else if (match[12] !== undefined || match[13] !== undefined) {
+        out += extractInlinePlainText(match[12] ?? match[13] ?? '', peopleById, placesById);
+      } else {
+        out += match[0];
+      }
+
+      lastIndex = match.index + match[0].length;
+      match = nextInlineMarkdownToken(tokenRe, text);
     }
 
-    lastIndex = match.index + match[0].length;
-    match = nextInlineMarkdownToken(tokenRe, text);
+    if (lastIndex < text.length) {
+      out += text.slice(lastIndex);
+    }
+    return out;
+  } finally {
+    releaseInlineMarkdownTokenRegex(tokenRe);
   }
-
-  if (lastIndex < text.length) {
-    out += text.slice(lastIndex);
-  }
-  return out;
 }
 
 /**

@@ -280,7 +280,6 @@ export function useTopBarScrollAutoHide(params: {
     if (typeof window === 'undefined') {
       return undefined;
     }
-    resetTracker(scrollTrackerRef.current, Math.max(0, window.scrollY));
     const hadOpenDialogRef = { current: false };
     let pendingFrame = false;
     let rafId: number | null = null;
@@ -316,7 +315,6 @@ export function useTopBarScrollAutoHide(params: {
       }
     };
 
-    evaluateScroll();
     document.addEventListener('pointerdown', markPointer, { capture: true, passive: true });
     document.addEventListener('touchstart', markPointer, { capture: true, passive: true });
     window.addEventListener('keydown', markKeyboard, { capture: true });

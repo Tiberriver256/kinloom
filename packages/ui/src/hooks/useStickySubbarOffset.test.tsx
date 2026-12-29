@@ -128,7 +128,9 @@ describe('useStickySubbarOffset', () => {
     vi.restoreAllMocks();
   });
 
-  function installMockResizeObserver(): void {
+  function installMockResizeObserver(options?: { readonly emitInitial?: boolean }): void {
+    const emitInitial = options?.emitInitial ?? true;
+
     class MockResizeObserver implements ResizeObserver {
       private readonly record: MockResizeObserverRecord;
 
@@ -143,6 +145,19 @@ describe('useStickySubbarOffset', () => {
 
       observe(target: Element): void {
         this.record.observed.push(target);
+        if (emitInitial) {
+          const rect = target.getBoundingClientRect();
+          this.record.callback(
+            [
+              {
+                target,
+                borderBoxSize: [{ blockSize: rect.height, inlineSize: rect.width }],
+                contentRect: { height: rect.height, width: rect.width } as DOMRectReadOnly,
+              } as unknown as ResizeObserverEntry,
+            ],
+            this
+          );
+        }
       }
 
       unobserve(): void {}
@@ -154,6 +169,39 @@ describe('useStickySubbarOffset', () => {
 
     globalThis.ResizeObserver = MockResizeObserver;
   }
+
+  it('defers initial measurement to ResizeObserver without forcing synchronous layout on mount', () => {
+    installMockResizeObserver({ emitInitial: false });
+    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle');
+    const getHeightSpy = vi.fn(() => 48);
+
+    const { container, unmount } = mountComponent(
+      <TestStickySubbar position="sticky" getHeight={getHeightSpy} />
+    );
+
+    expect(getComputedStyleSpy).not.toHaveBeenCalled();
+    expect(getHeightSpy).not.toHaveBeenCalled();
+    expect(document.documentElement.style.getPropertyValue('--sticky-subbar-height')).toBe('');
+
+    const barEl = container.querySelector('[data-testid="sticky-subbar"]') as HTMLDivElement;
+    act(() => {
+      observerRecords[0]?.callback(
+        [
+          {
+            target: barEl,
+            borderBoxSize: [{ blockSize: 54, inlineSize: 390 }],
+            contentRect: { height: 54 } as DOMRectReadOnly,
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver
+      );
+    });
+    expect(getHeightSpy).not.toHaveBeenCalled();
+    expect(document.documentElement.style.getPropertyValue('--sticky-subbar-height')).toBe('54px');
+
+    unmount();
+    expect(document.documentElement.style.getPropertyValue('--sticky-subbar-height')).toBe('');
+  });
 
   it('publishes --sticky-subbar-height, updates on ResizeObserver multi-row wrapping, and cleans up on unmount', () => {
     installMockResizeObserver();
@@ -240,6 +288,11 @@ describe('useStickySubbarOffset', () => {
         y: 58,
         toJSON: () => ({}),
       }) as DOMRect;
+
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
 
     act(() => {
       window.dispatchEvent(new Event('resize'));

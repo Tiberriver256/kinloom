@@ -97,8 +97,28 @@ export function useTopBarChromeEffects(params: {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: center active mobile nav item on route change
   useEffect(() => {
-    const activeLink = navLinksRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    activeLink?.scrollIntoView?.({ behavior: scrollBehaviorForMotion(), block: 'nearest', inline: 'center' });
+    const scrollActiveNavLink = (): void => {
+      const activeLink = navLinksRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+      activeLink?.scrollIntoView?.({
+        behavior: scrollBehaviorForMotion(),
+        block: 'nearest',
+        inline: 'center',
+      });
+    };
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      scrollActiveNavLink();
+      return undefined;
+    }
+    let innerRafId: number | null = null;
+    const outerRafId = window.requestAnimationFrame(() => {
+      innerRafId = window.requestAnimationFrame(scrollActiveNavLink);
+    });
+    return (): void => {
+      window.cancelAnimationFrame(outerRafId);
+      if (innerRafId !== null) {
+        window.cancelAnimationFrame(innerRafId);
+      }
+    };
   }, [pathname, navOverflowKey]);
 
   return { headerRef, navLinksRef, effectiveHidden, setTopbarHidden };

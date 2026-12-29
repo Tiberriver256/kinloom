@@ -56,9 +56,16 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
     activeEvent?.year !== null && activeEvent?.year !== undefined
       ? Math.floor(activeEvent.year / 10) * 10
       : null;
+  const firstScrubberDecade = scrubberItems[0]?.decade ?? null;
+  const lastCenteredDecadeRef = useRef<number | null>(activeDecade);
 
   useEffect(() => {
+    const prevDecade = lastCenteredDecadeRef.current;
+    lastCenteredDecadeRef.current = activeDecade;
     if (!hasSpine || activeDecade === null) {
+      return;
+    }
+    if (prevDecade === activeDecade && activeDecade === firstScrubberDecade) {
       return;
     }
     const list = scrubberListRef.current;
@@ -86,7 +93,7 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
     } else {
       list.scrollLeft = targetLeft;
     }
-  }, [hasSpine, activeDecade]);
+  }, [hasSpine, activeDecade, firstScrubberDecade]);
 
   useEffect(() => {
     if (!hasSpine || typeof window === 'undefined') {
@@ -95,28 +102,10 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
     let pendingFrame = false;
     let rafId: number | null = null;
 
-    const updateStuck = (): void => {
-      pendingFrame = false;
-      rafId = null;
+    const readStuckState = (): boolean => {
       const sentinel = spineSentinelRef.current;
       const spine = spineRef.current;
-      if (!sentinel || !spine) {
-        return;
-      }
-      const computedTop =
-        typeof window.getComputedStyle === 'function'
-          ? Number.parseFloat(window.getComputedStyle(spine).top)
-          : 0;
-      const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
-      const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
-      spine.setAttribute('data-stuck', nextStuck ? 'true' : 'false');
-      setIsSpineStuck((current) => (current === nextStuck ? current : nextStuck));
-    };
-
-    const syncStuckAttr = (): boolean => {
-      const sentinel = spineSentinelRef.current;
-      const spine = spineRef.current;
-      if (!sentinel || !spine) {
+      if (!sentinel || !spine || window.scrollY <= 0) {
         return false;
       }
       const computedTop =
@@ -124,13 +113,22 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
           ? Number.parseFloat(window.getComputedStyle(spine).top)
           : 0;
       const stickyTop = Number.isFinite(computedTop) ? computedTop : 0;
-      const nextStuck = window.scrollY > 0 && sentinel.getBoundingClientRect().top <= stickyTop + 2;
-      spine.setAttribute('data-stuck', nextStuck ? 'true' : 'false');
-      return nextStuck;
+      return sentinel.getBoundingClientRect().top <= stickyTop + 2;
     };
 
-    const scheduleUpdate = (): void => {
-      syncStuckAttr();
+    const updateStuck = (): void => {
+      pendingFrame = false;
+      rafId = null;
+      const spine = spineRef.current;
+      if (!spine) {
+        return;
+      }
+      const nextStuck = readStuckState();
+      spine.setAttribute('data-stuck', nextStuck ? 'true' : 'false');
+      setIsSpineStuck((current) => (current === nextStuck ? current : nextStuck));
+    };
+
+    const scheduleFrame = (): void => {
       if (pendingFrame) {
         return;
       }
@@ -141,7 +139,14 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
       }
     };
 
-    updateStuck();
+    const scheduleUpdate = (): void => {
+      const spine = spineRef.current;
+      if (spine) {
+        spine.setAttribute('data-stuck', readStuckState() ? 'true' : 'false');
+      }
+      scheduleFrame();
+    };
+
     window.addEventListener('scroll', scheduleUpdate, { passive: true });
     window.addEventListener('resize', scheduleUpdate, { passive: true });
     return (): void => {

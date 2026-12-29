@@ -7,7 +7,7 @@ import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.cs
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { StatusAnnouncer, useStatusAnnouncement } from '../components/StatusAnnouncer.js';
 import { cx, joinClasses } from '../lib/cx.js';
-import { formatCountWithUnit, formatYearSpan } from '../lib/timeFormatting.js';
+import { formatCountWithUnit, formatUsNumber, formatYearSpan } from '../lib/timeFormatting.js';
 import { KINLOOM_VOCABULARY, normalizeFamilyPrefix } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
 import mapStyles from './MapPage.module.css';
@@ -217,7 +217,7 @@ export const MapPage: React.FC = () => {
       : '—';
   const metricLabel = state.usePerPersonSegments
     ? formatCountWithUnit(state.visibleStops.length, 'stop')
-    : `${totalMiles.toLocaleString('en-US')}\u00A0mi`;
+    : `${formatUsNumber(totalMiles)}\u00A0mi`;
   const familyPrefix = normalizeFamilyPrefix(siteConfig.site.familyName);
   const pageHeading = familyPrefix
     ? `${familyPrefix} ${KINLOOM_VOCABULARY.map.title}`

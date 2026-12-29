@@ -1,7 +1,5 @@
 import type React from 'react';
-import { useEffect, useLayoutEffect } from 'react';
-
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+import { useEffect } from 'react';
 
 const STICKY_SUBBAR_CSS_VAR = '--sticky-subbar-height';
 
@@ -70,7 +68,7 @@ export function measureStickySubbarHeight(
  * subbars remain active.
  */
 export function useStickySubbarOffset(elementRef: React.RefObject<HTMLElement | null>, active = true): void {
-  useIsomorphicLayoutEffect(() => {
+  useEffect(() => {
     if (!active || typeof window === 'undefined' || typeof document === 'undefined') {
       return undefined;
     }
@@ -81,6 +79,8 @@ export function useStickySubbarOffset(elementRef: React.RefObject<HTMLElement | 
 
     const entryKey = Symbol('sticky-subbar');
     let cancelled = false;
+    let pendingResizeFrame = false;
+    let resizeRafId: number | null = null;
 
     const publishHeight = (observedBorderBoxHeight?: number, observedContentHeight?: number): void => {
       if (cancelled) {
@@ -95,28 +95,53 @@ export function useStickySubbarOffset(elementRef: React.RefObject<HTMLElement | 
     };
 
     const handleResize = (): void => {
-      publishHeight();
+      if (typeof window.requestAnimationFrame !== 'function') {
+        publishHeight();
+        return;
+      }
+      if (pendingResizeFrame) {
+        return;
+      }
+      pendingResizeFrame = true;
+      const id = window.requestAnimationFrame(() => {
+        pendingResizeFrame = false;
+        resizeRafId = null;
+        publishHeight();
+      });
+      if (pendingResizeFrame) {
+        resizeRafId = id;
+      }
     };
 
-    publishHeight();
-    void document.fonts?.ready?.then(handleResize);
-    window.addEventListener('resize', handleResize, { passive: true });
+    const handleFallbackMeasure = (): void => {
+      publishHeight();
+    };
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver((entries) => {
         const entry = entries[0];
-        const borderBoxHeight = entry?.borderBoxSize?.[0]?.blockSize;
+        const boxSizes = entry?.borderBoxSize;
+        const firstBox = Array.isArray(boxSizes) ? boxSizes[0] : boxSizes;
+        const borderBoxHeight = firstBox?.blockSize;
         const contentHeight = entry?.contentRect?.height;
         publishHeight(borderBoxHeight, contentHeight);
       });
-      observer.observe(el);
+      observer.observe(el, { box: 'border-box' });
+      window.addEventListener('resize', handleResize, { passive: true });
+    } else {
+      handleFallbackMeasure();
+      void document.fonts?.ready?.then(handleFallbackMeasure);
+      window.addEventListener('resize', handleFallbackMeasure, { passive: true });
     }
 
     return (): void => {
       cancelled = true;
+      if (resizeRafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(resizeRafId);
+      }
       observer?.disconnect();
-      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('resize', observer ? handleResize : handleFallbackMeasure);
       activeSubbarHeights.delete(entryKey);
       syncStickySubbarHeightVar();
     };
