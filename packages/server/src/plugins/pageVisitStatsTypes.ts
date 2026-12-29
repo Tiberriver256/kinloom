@@ -90,5 +90,7 @@ export type {
   ObservabilityCacheTotals,
   PageVisitIncrementInput,
   PageVisitStatsStore,
+  PageVisitStatsSummary,
+  PageVisitStatsSummaryRequest,
   PageVisitTopRow,
 } from '../services/pageVisitStatsPort.js';

@@ -13,6 +13,8 @@ import {
   type PluginSettingsStore,
   PluginSettingsUpdateRequestSchema,
   type SerializablePluginSettings,
+  type StoredPluginSecretMetadata,
+  type StoredPluginSettingsRecord,
   validatePluginSettingsSchemaDefinition,
   validatePluginSettingsUpdate,
 } from '@kinloom/core';
@@ -33,6 +35,31 @@ interface CompiledConfigurablePlugin {
   readonly plugin: KinloomServerPlugin;
   readonly schema: PluginSettingsSchema;
   readonly serializedSchema: SerializablePluginSettings;
+  readonly defaultValues: Readonly<Record<string, PluginSettingScalarValue>>;
+  readonly defaultReadonlyValues: Readonly<Record<string, PluginSettingScalarValue>>;
+  readonly editableKeys: readonly string[];
+  readonly readonlyKeys: readonly string[];
+  readonly secretKeys: readonly string[];
+  readonly preserveKeys: readonly string[];
+  readonly version: string;
+  readonly defaultStatus: PluginRuntimeStatus | null;
+  readonly staticFieldsValid: boolean;
+}
+
+const EMPTY_SECRET_METADATA: Readonly<Record<string, StoredPluginSecretMetadata>> = Object.freeze({});
+const EMPTY_VALUES: Readonly<Record<string, PluginSettingScalarValue>> = Object.freeze({});
+
+function isValidPluginSettingScalar(value: unknown): value is PluginSettingScalarValue {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    value === null ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+function isValidNonEmptyNullableString(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && value.length > 0);
 }
 
 function sanitizeReadonlyValue(value: PluginSettingScalarValue | undefined): PluginSettingScalarValue {
@@ -43,6 +70,15 @@ function sanitizeReadonlyValue(value: PluginSettingScalarValue | undefined): Plu
     return value;
   }
   return null;
+}
+
+function allScalarValuesValid(record: Readonly<Record<string, unknown>>): boolean {
+  for (const value of Object.values(record)) {
+    if (!isValidPluginSettingScalar(value)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export class PluginSettingsService {
@@ -58,10 +94,44 @@ export class PluginSettingsService {
         continue;
       }
       const serializedSchema = validatePluginSettingsSchemaDefinition(plugin.settingsSchema, plugin.id);
+      const {
+        values: defaultValues,
+        readonlyValues: defaultReadonlyValues,
+        secretKeys,
+      } = extractPluginSettingsDefaults(plugin.settingsSchema);
+
+      const editableKeys: string[] = [];
+      for (const field of iteratePluginSettingFields(plugin.settingsSchema)) {
+        if (field.type !== 'readonly' && !isSecretPluginSettingField(field)) {
+          editableKeys.push(field.key);
+        }
+      }
+
+      const readonlyKeys = Object.keys(defaultReadonlyValues);
+      const preserveKeys = plugin.settingsSchema.preserveKeys ? [...plugin.settingsSchema.preserveKeys] : [];
+      const version = plugin.version?.trim() ? plugin.version.trim() : 'unversioned';
+      const parsedDefaultStatus = PluginRuntimeStatusSchema.safeParse(plugin.status ?? 'active');
+      const staticFieldsValid =
+        plugin.id.length > 0 &&
+        plugin.name.length > 0 &&
+        version.length > 0 &&
+        parsedDefaultStatus.success &&
+        allScalarValuesValid(defaultValues) &&
+        allScalarValuesValid(defaultReadonlyValues);
+
       const entry: CompiledConfigurablePlugin = {
         plugin,
         schema: plugin.settingsSchema,
         serializedSchema,
+        defaultValues,
+        defaultReadonlyValues,
+        editableKeys,
+        readonlyKeys,
+        secretKeys,
+        preserveKeys,
+        version,
+        defaultStatus: parsedDefaultStatus.success ? parsedDefaultStatus.data : null,
+        staticFieldsValid,
       };
       compiled.push(entry);
       byId.set(plugin.id, entry);
@@ -112,15 +182,18 @@ export class PluginSettingsService {
       );
     }
 
-    const [storedSettings, storedSecretMetadata] = await Promise.all([
-      this.deps.store.getSettings(entry.plugin.id),
-      this.deps.store.getSecretMetadata(entry.plugin.id),
-    ]);
+    const [storedSettings, storedSecretMetadata] =
+      entry.secretKeys.length > 0
+        ? await Promise.all([
+            this.deps.store.getSettings(entry.plugin.id),
+            this.deps.store.getSecretMetadata(entry.plugin.id),
+          ])
+        : [await this.deps.store.getSettings(entry.plugin.id), EMPTY_SECRET_METADATA];
 
-    const currentSecrets = this.buildSecretStateMap(entry.schema, storedSecretMetadata);
+    const currentSecrets = this.buildSecretStateMap(entry, storedSecretMetadata);
     const validation = validatePluginSettingsUpdate({
       schema: entry.schema,
-      currentValues: storedSettings?.values ?? {},
+      currentValues: storedSettings?.values ?? EMPTY_VALUES,
       currentSecrets,
       update: parsedBody.data,
     });
@@ -141,7 +214,7 @@ export class PluginSettingsService {
       updatedAt: nowIso,
     });
 
-    const nextSecrets = this.buildSecretStateMap(entry.schema, saved.secretMetadata);
+    const nextSecrets = this.buildSecretStateMap(entry, saved.secretMetadata);
     const configuredSecrets = this.toConfiguredMap(nextSecrets);
 
     if (typeof entry.plugin.onSettingsUpdated === 'function') {
@@ -157,7 +230,8 @@ export class PluginSettingsService {
 
     return this.buildSnapshotFromState(
       entry,
-      saved.settings.values,
+      saved.settings,
+      saved.secretMetadata,
       nextSecrets,
       saved.settings.updated_at,
       saved.settings.updated_by
@@ -165,18 +239,13 @@ export class PluginSettingsService {
   }
 
   private buildSecretStateMap(
-    schema: PluginSettingsSchema,
-    storedMetadata: Readonly<
-      Record<string, { readonly configured: boolean; readonly updated_at: string | null }>
-    >
+    entry: CompiledConfigurablePlugin,
+    storedMetadata: Readonly<Record<string, StoredPluginSecretMetadata>>
   ): Record<string, PluginSecretFieldState> {
     const out: Record<string, PluginSecretFieldState> = {};
-    for (const field of iteratePluginSettingFields(schema)) {
-      if (!isSecretPluginSettingField(field)) {
-        continue;
-      }
-      const meta = storedMetadata[field.key];
-      out[field.key] = {
+    for (const key of entry.secretKeys) {
+      const meta = storedMetadata[key];
+      out[key] = {
         configured: meta?.configured === true,
         updated_at: meta?.configured === true ? (meta.updated_at ?? null) : null,
       };
@@ -194,18 +263,59 @@ export class PluginSettingsService {
     return out;
   }
 
+  /**
+   * Builds a strictly per-call ports view whose `pluginSettingsStore` serves the already-fetched
+   * settings and secret metadata for `pluginId`, eliminating duplicate storage reads when plugin
+   * `getStatus`/`getReadonlySettings` hooks hydrate their own settings during `listPluginSettings`.
+   */
+  private createScopedPorts(
+    pluginId: string,
+    storedSettings: StoredPluginSettingsRecord | null,
+    storedSecretMetadata: Readonly<Record<string, StoredPluginSecretMetadata>>,
+    hasLoadedSecretMetadata: boolean
+  ): KinloomServerPorts {
+    const baseStore = this.deps.ports.pluginSettingsStore;
+    if (!baseStore || baseStore !== this.deps.store) {
+      return this.deps.ports;
+    }
+    const baseGetSecretValue = baseStore.getSecretValue?.bind(baseStore);
+    const scopedStore: PluginSettingsStore = {
+      ...(baseStore.adapterKind !== undefined ? { adapterKind: baseStore.adapterKind } : {}),
+      getSettings: (requestedId) =>
+        requestedId === pluginId ? Promise.resolve(storedSettings) : baseStore.getSettings(requestedId),
+      getSecretMetadata: (requestedId) =>
+        requestedId === pluginId && hasLoadedSecretMetadata
+          ? Promise.resolve(storedSecretMetadata)
+          : baseStore.getSecretMetadata(requestedId),
+      ...(baseGetSecretValue ? { getSecretValue: baseGetSecretValue } : {}),
+      savePluginSettings: (params) => baseStore.savePluginSettings(params),
+    };
+    return {
+      ...this.deps.ports,
+      pluginSettingsStore: scopedStore,
+    };
+  }
+
   private async buildSnapshot(entry: CompiledConfigurablePlugin): Promise<PluginSettingsSnapshot> {
-    const [storedSettings, storedSecretMetadata] = this.deps.store
-      ? await Promise.all([
+    let storedSettings: StoredPluginSettingsRecord | null = null;
+    let storedSecretMetadata: Readonly<Record<string, StoredPluginSecretMetadata>> = EMPTY_SECRET_METADATA;
+
+    if (this.deps.store) {
+      if (entry.secretKeys.length > 0) {
+        [storedSettings, storedSecretMetadata] = await Promise.all([
           this.deps.store.getSettings(entry.plugin.id),
           this.deps.store.getSecretMetadata(entry.plugin.id),
-        ])
-      : [null, {}];
+        ]);
+      } else {
+        storedSettings = await this.deps.store.getSettings(entry.plugin.id);
+      }
+    }
 
-    const secrets = this.buildSecretStateMap(entry.schema, storedSecretMetadata);
+    const secrets = this.buildSecretStateMap(entry, storedSecretMetadata);
     return this.buildSnapshotFromState(
       entry,
-      storedSettings?.values ?? {},
+      storedSettings,
+      storedSecretMetadata,
       secrets,
       storedSettings?.updated_at ?? null,
       storedSettings?.updated_by ?? null
@@ -214,29 +324,44 @@ export class PluginSettingsService {
 
   private async buildSnapshotFromState(
     entry: CompiledConfigurablePlugin,
-    storedValues: Readonly<Record<string, PluginSettingScalarValue>>,
+    storedSettings: StoredPluginSettingsRecord | null,
+    storedSecretMetadata: Readonly<Record<string, StoredPluginSecretMetadata>>,
     secrets: Readonly<Record<string, PluginSecretFieldState>>,
     updatedAt: string | null,
     updatedBy: string | null
   ): Promise<PluginSettingsSnapshot> {
-    const { values: defaults, readonlyValues } = extractPluginSettingsDefaults(entry.schema);
-    const mergedValues: Record<string, PluginSettingScalarValue> = { ...defaults };
+    const storedValues = storedSettings?.values ?? EMPTY_VALUES;
+    const mergedValues: Record<string, PluginSettingScalarValue> = { ...entry.defaultValues };
+    let dynamicValuesValid = true;
 
-    for (const field of iteratePluginSettingFields(entry.schema)) {
-      if (field.type === 'readonly' || isSecretPluginSettingField(field)) {
-        continue;
-      }
-      if (Object.hasOwn(storedValues, field.key)) {
-        mergedValues[field.key] = storedValues[field.key] ?? null;
+    for (const key of entry.editableKeys) {
+      if (Object.hasOwn(storedValues, key)) {
+        const val = storedValues[key] ?? null;
+        if (!isValidPluginSettingScalar(val)) {
+          dynamicValuesValid = false;
+        }
+        mergedValues[key] = val;
       }
     }
 
     const configuredSecrets = this.toConfiguredMap(secrets);
-    const resolvedReadonly: Record<string, PluginSettingScalarValue> = { ...readonlyValues };
+    const resolvedReadonly: Record<string, PluginSettingScalarValue> = { ...entry.defaultReadonlyValues };
 
-    if (typeof entry.plugin.getReadonlySettings === 'function') {
+    const hasReadonlyHook = typeof entry.plugin.getReadonlySettings === 'function';
+    const hasStatusHook = typeof entry.plugin.getStatus === 'function';
+    const scopedPorts =
+      hasReadonlyHook || hasStatusHook
+        ? this.createScopedPorts(
+            entry.plugin.id,
+            storedSettings,
+            storedSecretMetadata,
+            entry.secretKeys.length > 0 || storedSecretMetadata !== EMPTY_SECRET_METADATA
+          )
+        : this.deps.ports;
+
+    if (hasReadonlyHook && entry.plugin.getReadonlySettings) {
       const readonlyCtxValues: Record<string, PluginSettingScalarValue> = { ...mergedValues };
-      for (const preserveKey of entry.schema.preserveKeys ?? []) {
+      for (const preserveKey of entry.preserveKeys) {
         if (!Object.hasOwn(readonlyCtxValues, preserveKey) && Object.hasOwn(storedValues, preserveKey)) {
           readonlyCtxValues[preserveKey] = storedValues[preserveKey] ?? null;
         }
@@ -244,14 +369,18 @@ export class PluginSettingsService {
       try {
         const dynamicReadonly = await entry.plugin.getReadonlySettings({
           siteConfig: this.deps.siteConfig,
-          ports: this.deps.ports,
+          ports: scopedPorts,
           mode: this.deps.mode,
           values: readonlyCtxValues,
           configuredSecrets,
         });
-        for (const key of Object.keys(readonlyValues)) {
+        for (const key of entry.readonlyKeys) {
           if (Object.hasOwn(dynamicReadonly, key)) {
-            resolvedReadonly[key] = sanitizeReadonlyValue(dynamicReadonly[key]);
+            const sanitized = sanitizeReadonlyValue(dynamicReadonly[key]);
+            if (!isValidPluginSettingScalar(sanitized)) {
+              dynamicValuesValid = false;
+            }
+            resolvedReadonly[key] = sanitized;
           }
         }
       } catch (error) {
@@ -259,12 +388,12 @@ export class PluginSettingsService {
       }
     }
 
-    let status: PluginRuntimeStatus = entry.plugin.status ?? 'active';
-    if (typeof entry.plugin.getStatus === 'function') {
+    let status: PluginRuntimeStatus | null = entry.defaultStatus;
+    if (hasStatusHook && entry.plugin.getStatus) {
       try {
         const probe = await entry.plugin.getStatus({
           siteConfig: this.deps.siteConfig,
-          ports: this.deps.ports,
+          ports: scopedPorts,
           mode: this.deps.mode,
         });
         const parsedStatus = PluginRuntimeStatusSchema.safeParse(probe.status);
@@ -275,20 +404,40 @@ export class PluginSettingsService {
         this.reportPluginError(entry.plugin.id, error);
       }
     }
-    const version = entry.plugin.version?.trim() ? entry.plugin.version.trim() : 'unversioned';
 
-    return PluginSettingsSnapshotSchema.parse({
+    let secretsValid = true;
+    for (const state of Object.values(secrets)) {
+      if (typeof state.configured !== 'boolean' || !isValidNonEmptyNullableString(state.updated_at)) {
+        secretsValid = false;
+        break;
+      }
+    }
+
+    const candidate = {
       plugin_id: entry.plugin.id,
       plugin_name: entry.plugin.name,
-      plugin_version: version,
-      status,
+      plugin_version: entry.version,
+      status: status ?? entry.plugin.status ?? 'active',
       schema: entry.serializedSchema,
       values: mergedValues,
       secrets,
       readonly_values: resolvedReadonly,
       updated_at: updatedAt,
       updated_by: updatedBy,
-    });
+    };
+
+    if (
+      entry.staticFieldsValid &&
+      status !== null &&
+      dynamicValuesValid &&
+      secretsValid &&
+      isValidNonEmptyNullableString(updatedAt) &&
+      isValidNonEmptyNullableString(updatedBy)
+    ) {
+      return candidate as PluginSettingsSnapshot;
+    }
+
+    return PluginSettingsSnapshotSchema.parse(candidate);
   }
 
   private reportPluginError(pluginId: string, error: unknown): void {

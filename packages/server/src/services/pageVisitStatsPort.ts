@@ -28,6 +28,28 @@ export interface ObservabilityCacheTotals {
   readonly not_modified: number;
 }
 
+export interface PageVisitStatsSummaryRequest {
+  readonly since7d: string;
+  readonly since30d: string;
+  readonly windowSince?: string | undefined;
+  readonly trendSince: string;
+  readonly trendUntil: string;
+  readonly topPagesLimit: number;
+  readonly topByKindLimit: number;
+}
+
+export interface PageVisitStatsSummary {
+  readonly views7d: number;
+  readonly views30d: number;
+  readonly viewsAllTime: number;
+  readonly dailySeries: readonly DailyVisitPoint[];
+  readonly topAll: readonly PageVisitTopRow[];
+  readonly topPeople: readonly PageVisitTopRow[];
+  readonly topPlaces: readonly PageVisitTopRow[];
+  readonly topNarratives: readonly PageVisitTopRow[];
+  readonly cacheTotals: ObservabilityCacheTotals;
+}
+
 export interface PageVisitStatsStore {
   readonly adapterKind?: string;
   incrementVisit(input: PageVisitIncrementInput): Promise<void>;
@@ -47,4 +69,5 @@ export interface PageVisitStatsStore {
   getTotalViews(params?: { readonly sinceDayUtc?: string | undefined }): Promise<number>;
   getPageTotalViews(routeKey: string): Promise<number>;
   getCacheTotals?(params?: { readonly sinceDayUtc?: string | undefined }): Promise<ObservabilityCacheTotals>;
+  getStatsSummary?(params: PageVisitStatsSummaryRequest): Promise<PageVisitStatsSummary>;
 }

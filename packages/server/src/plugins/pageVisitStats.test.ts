@@ -1420,4 +1420,310 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(loadSnapshotSpy).toHaveBeenCalledTimes(1);
     expect(legacyPayload).toEqual(batchPayload);
   });
+
+  it('matches legacy multi-query stats output across 7d, 30d, and all windows via getStatsSummary and O(1) route totals', async () => {
+    const store = new InMemoryPageVisitStatsStore();
+    const entries = [
+      { routeKey: '/', entityKind: 'route' as const, entitySlug: null, dayUtc: '2026-10-01', delta: 9 },
+      { routeKey: '/', entityKind: 'route' as const, entitySlug: null, dayUtc: '2026-11-25', delta: 4 },
+      {
+        routeKey: '/person/sidney-jones',
+        entityKind: 'person' as const,
+        entitySlug: 'sidney-jones',
+        dayUtc: '2026-11-10',
+        delta: 6,
+      },
+      {
+        routeKey: '/person/sidney-jones',
+        entityKind: 'person' as const,
+        entitySlug: 'sidney-jones',
+        dayUtc: '2026-11-27',
+        delta: 5,
+      },
+      {
+        routeKey: '/person/alex-garcia',
+        entityKind: 'person' as const,
+        entitySlug: 'alex-garcia',
+        dayUtc: '2026-11-27',
+        delta: 5,
+      },
+      {
+        routeKey: '/place/oakridge-ohio',
+        entityKind: 'place' as const,
+        entitySlug: 'oakridge-ohio',
+        dayUtc: '2026-11-26',
+        delta: 7,
+      },
+      {
+        routeKey: '/narrative/mill-story',
+        entityKind: 'narrative' as const,
+        entitySlug: 'mill-story',
+        dayUtc: '2026-11-20',
+        delta: 3,
+      },
+    ];
+    for (const e of entries) {
+      await store.incrementVisit(e);
+    }
+    await store.recordCacheEvent({ dayUtc: '2026-10-01', outcome: 'miss' });
+    await store.recordCacheEvent({ dayUtc: '2026-11-25', outcome: 'hit' });
+    await store.recordCacheEvent({ dayUtc: '2026-11-27', outcome: 'not_modified' });
+
+    expect(await store.getPageTotalViews('/')).toBe(13);
+    expect(await store.getPageTotalViews('/person/sidney-jones')).toBe(11);
+    expect(await store.getPageTotalViews('/missing')).toBe(0);
+
+    for (const windowSince of ['2026-11-21', '2026-10-29', undefined]) {
+      const summary = await store.getStatsSummary({
+        since7d: '2026-11-21',
+        since30d: '2026-10-29',
+        windowSince,
+        trendSince: windowSince === '2026-11-21' ? '2026-11-21' : '2026-10-29',
+        trendUntil: '2026-11-27',
+        topPagesLimit: 10,
+        topByKindLimit: 10,
+      });
+
+      expect(summary.views7d).toBe(await store.getTotalViews({ sinceDayUtc: '2026-11-21' }));
+      expect(summary.views30d).toBe(await store.getTotalViews({ sinceDayUtc: '2026-10-29' }));
+      expect(summary.viewsAllTime).toBe(await store.getTotalViews());
+      expect(summary.dailySeries).toEqual(
+        await store.getDailySeries({
+          sinceDayUtc: windowSince === '2026-11-21' ? '2026-11-21' : '2026-10-29',
+          untilDayUtc: '2026-11-27',
+        })
+      );
+      expect(summary.topAll).toEqual(await store.getTopPages({ sinceDayUtc: windowSince, limit: 10 }));
+      expect(summary.topPeople).toEqual(
+        await store.getTopPages({ sinceDayUtc: windowSince, entityKinds: ['person'], limit: 10 })
+      );
+      expect(summary.topPlaces).toEqual(
+        await store.getTopPages({ sinceDayUtc: windowSince, entityKinds: ['place'], limit: 10 })
+      );
+      expect(summary.topNarratives).toEqual(
+        await store.getTopPages({ sinceDayUtc: windowSince, entityKinds: ['narrative'], limit: 10 })
+      );
+      expect(summary.cacheTotals).toEqual(await store.getCacheTotals({ sinceDayUtc: windowSince }));
+    }
+  });
+
+  it('hydrates plugin settings once per TTL, invalidates synchronously on PUT, and skips getLivingPersonIds statelessly while remaining fail-closed for cutoff-living people', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-11-27T12:00:00.000Z' });
+    const clock = ports.clock;
+
+    await ports.repository.upsertUser({
+      email: 'steward@example.org',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'bootstrap',
+      added_at: clock.nowIso(),
+      last_login_at: null,
+    });
+    const adminCookie = await createUserCookie(clock, 'admin', 'steward@example.org');
+
+    const deceasedWithDeathDate = createSyntheticHistoricalPerson({
+      id: 'per_deceased_dated',
+      slug: 'sidney-dated',
+      full_name: 'Sidney Dated',
+      birth_edtf: '1840',
+      death_edtf: '1915',
+    });
+    // Undated death with recent birth_edtf and is_living: false -> living-cutoff heuristic MUST redact!
+    const cutoffLivingPerson = createSyntheticHistoricalPerson({
+      id: 'per_cutoff_living',
+      slug: 'alex-cutoff',
+      full_name: 'Alex Cutoff',
+      is_living: false,
+      birth_edtf: '1992',
+      death_edtf: '',
+    });
+    const place = createSyntheticPlace();
+    const unlinkedNarrative = createSyntheticNarrative({
+      id: 'nar_unlinked',
+      slug: 'unlinked-story',
+      title: 'Unlinked Archive Story',
+      person_ids: [],
+    });
+    const linkedCutoffNarrative = createSyntheticNarrative({
+      id: 'nar_linked_cutoff',
+      slug: 'linked-cutoff-story',
+      title: 'Linked Cutoff Story',
+      person_ids: ['per_cutoff_living'],
+    });
+
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'system:seed', author_name: 'Seed', author_type: 'system_seed' },
+      nowIso: clock.nowIso(),
+      operations: [
+        {
+          entity_type: 'person',
+          entity_id: deceasedWithDeathDate.id,
+          slug: deceasedWithDeathDate.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed dated deceased',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...deceasedWithDeathDate },
+        },
+        {
+          entity_type: 'person',
+          entity_id: cutoffLivingPerson.id,
+          slug: cutoffLivingPerson.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed cutoff living',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...cutoffLivingPerson },
+        },
+        {
+          entity_type: 'place',
+          entity_id: place.id,
+          slug: place.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed place',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...place },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: unlinkedNarrative.id,
+          slug: unlinkedNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed unlinked narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...unlinkedNarrative },
+        },
+        {
+          entity_type: 'narrative',
+          entity_id: linkedCutoffNarrative.id,
+          slug: linkedCutoffNarrative.slug,
+          action: 'create',
+          expected_parent_revision_id: null,
+          summary: 'Seed linked cutoff narrative',
+          has_primary_source: true,
+          before_json: null,
+          after_json: { ...linkedCutoffNarrative },
+        },
+      ],
+    });
+
+    const getLivingSpy = vi.spyOn(ports.repository, 'getLivingPersonIds');
+    const getSettingsSpy = vi.spyOn(ports.pluginSettingsStore, 'getSettings');
+    const store = new InMemoryPageVisitStatsStore();
+    const visitPlugin = createPageVisitStatsPlugin({
+      store,
+      clock,
+      publicVisitBadges: false,
+      settingsCacheTtlMs: 30_000,
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      ports: {
+        ...ports,
+        assetHandler: createHtmlAssetHandler(),
+        plugins: [visitPlugin],
+      },
+      sessionSecret: SECRET,
+    });
+
+    // Repeated config reads within TTL hit pluginSettingsStore.getSettings only once.
+    for (let i = 0; i < 5; i += 1) {
+      const cfg = await server.fetch(new Request(`${ORIGIN}${PAGE_VISIT_STATS_CONFIG_ROUTE}`));
+      expect(cfg.status).toBe(200);
+      expect((await cfg.json()) as { public_badges_enabled: boolean }).toMatchObject({
+        public_badges_enabled: false,
+      });
+    }
+    expect(getSettingsSpy).toHaveBeenCalledTimes(1);
+
+    // PUT updates settings synchronously via onSettingsUpdated without waiting for TTL expiry.
+    const putRes = await server.fetch(
+      new Request(`${ORIGIN}/api/admin/plugin-settings/${PAGE_VISIT_STATS_PLUGIN_ID}`, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: adminCookie,
+        },
+        body: JSON.stringify({ values: { show_public_visit_badges: true, default_window: '7d' } }),
+      })
+    );
+    expect(putRes.status).toBe(200);
+    const settingsCallsAfterPut = getSettingsSpy.mock.calls.length;
+
+    const cfgAfterPut = await server.fetch(new Request(`${ORIGIN}${PAGE_VISIT_STATS_CONFIG_ROUTE}`));
+    expect(cfgAfterPut.status).toBe(200);
+    expect((await cfgAfterPut.json()) as { public_badges_enabled: boolean }).toMatchObject({
+      public_badges_enabled: true,
+    });
+    expect(getSettingsSpy).toHaveBeenCalledTimes(settingsCallsAfterPut);
+
+    // Advancing past TTL triggers one fresh hydration read.
+    clock.advanceMs(31_000);
+    await server.fetch(new Request(`${ORIGIN}${PAGE_VISIT_STATS_CONFIG_ROUTE}`));
+    expect(getSettingsSpy).toHaveBeenCalledTimes(settingsCallsAfterPut + 1);
+
+    // Stateless getLivingPersonIds() avoidance: static route, place, dated deceased person,
+    // missing slug, and unlinked narrative make ZERO getLivingPersonIds() calls.
+    getLivingSpy.mockClear();
+    for (const path of [
+      '/',
+      '/tree',
+      `/place/${place.slug}`,
+      `/person/${deceasedWithDeathDate.slug}`,
+      '/person/unknown-slug',
+      `/narrative/${unlinkedNarrative.slug}`,
+    ]) {
+      const res = await server.fetch(
+        new Request(`${ORIGIN}${PAGE_VISIT_STATS_BEACON_ROUTE}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0' },
+          body: JSON.stringify({ path }),
+        })
+      );
+      expect(res.status).toBe(204);
+    }
+    expect(getLivingSpy).not.toHaveBeenCalled();
+    expect(await store.getPageTotalViews(`/person/${deceasedWithDeathDate.slug}`)).toBe(1);
+    expect(await store.getPageTotalViews(`/narrative/${unlinkedNarrative.slug}`)).toBe(1);
+
+    // Fail-closed privacy: cutoff-living person (no death_edtf) and linked narrative MUST call
+    // getLivingPersonIds(), record 0 visits, and return 404 on public count endpoint.
+    const cutoffBeacon = await server.fetch(
+      new Request(`${ORIGIN}${PAGE_VISIT_STATS_BEACON_ROUTE}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0' },
+        body: JSON.stringify({ path: `/person/${cutoffLivingPerson.slug}` }),
+      })
+    );
+    expect(cutoffBeacon.status).toBe(204);
+    expect(getLivingSpy).toHaveBeenCalledTimes(1);
+    expect(await store.getPageTotalViews(`/person/${cutoffLivingPerson.slug}`)).toBe(0);
+
+    const cutoffCount = await server.fetch(
+      new Request(
+        `${ORIGIN}${PAGE_VISIT_STATS_PUBLIC_COUNT_ROUTE}?kind=person&slug=${cutoffLivingPerson.slug}`
+      )
+    );
+    expect(cutoffCount.status).toBe(404);
+    expect(getLivingSpy).toHaveBeenCalledTimes(2);
+
+    const linkedCutoffCount = await server.fetch(
+      new Request(
+        `${ORIGIN}${PAGE_VISIT_STATS_PUBLIC_COUNT_ROUTE}?kind=narrative&slug=${linkedCutoffNarrative.slug}`
+      )
+    );
+    expect(linkedCutoffCount.status).toBe(404);
+    expect(getLivingSpy).toHaveBeenCalledTimes(3);
+  });
 });

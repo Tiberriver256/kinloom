@@ -6,6 +6,7 @@ import {
   type KinloomServerPluginReadonlySettingsContext,
   type PluginSettingScalarValue,
   type PluginSettingsSchema,
+  type PluginSettingsStore,
   parseEntityPayload,
   type StoredEntityRow,
 } from '@kinloom/core';
@@ -96,6 +97,8 @@ export {
   PageVisitEntityKindSchema,
   type PageVisitIncrementInput,
   type PageVisitStatsStore,
+  type PageVisitStatsSummary,
+  type PageVisitStatsSummaryRequest,
   type PageVisitTopRow,
   type PublicObservabilityConfigResponse,
   PublicObservabilityConfigResponseSchema,
@@ -135,6 +138,12 @@ export interface PageVisitStatsPluginOptions {
   readonly topPagesLimit?: number;
   /** Max rows returned per category in top_by_kind. Defaults to 10 (clamped 1..25). */
   readonly topByKindLimit?: number;
+  /**
+   * Optional TTL (ms) for reusing hydrated persisted plugin settings inside one isolate
+   * before re-reading `pluginSettingsStore.getSettings`. Updated synchronously by
+   * `onSettingsUpdated`. Defaults to 30,000 ms.
+   */
+  readonly settingsCacheTtlMs?: number;
 }
 
 interface SafeEntityInfo {
@@ -166,13 +175,7 @@ interface ParsedPersonRef {
   readonly slug: string;
   readonly full_name: string;
   readonly is_living: boolean;
-}
-
-interface ParsedPlaceRef {
-  readonly id: string;
-  readonly slug: string;
-  readonly name: string;
-  readonly full_name: string;
+  readonly death_edtf?: string | undefined;
 }
 
 interface ParsedNarrativeRef {
@@ -183,8 +186,23 @@ interface ParsedNarrativeRef {
   readonly person_ids?: readonly string[];
 }
 
+function isExplicitlyLivingPerson(person: ParsedPersonRef): boolean {
+  return person.is_living === true || person.full_name.trim() === 'Living';
+}
+
+function hasExplicitDeathDate(person: ParsedPersonRef): boolean {
+  return typeof person.death_edtf === 'string' && person.death_edtf.trim().length > 0;
+}
+
 function isLivingPersonEntity(person: ParsedPersonRef, livingIds: ReadonlySet<string>): boolean {
-  return livingIds.has(person.id) || person.is_living === true || person.full_name.trim() === 'Living';
+  return livingIds.has(person.id) || isExplicitlyLivingPerson(person);
+}
+
+function hasNarrativePersonLinks(narrative: {
+  readonly subject_person_id?: string | undefined;
+  readonly person_ids?: readonly string[] | undefined;
+}): boolean {
+  return narrative.subject_person_id !== undefined || (narrative.person_ids?.length ?? 0) > 0;
 }
 
 function isNarrativeLinkedToLiving(
@@ -208,8 +226,8 @@ async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<Sa
   ]);
 
   const allLivingIds = new Set<string>(livingIds);
-  const parsedPeople: ParsedPersonRef[] = [];
-  const parsedPlaces: ParsedPlaceRef[] = [];
+  const deceasedPeopleByKey = new Map<string, SafeEntityInfo>();
+  const placesByKey = new Map<string, SafeEntityInfo>();
   const parsedNarratives: ParsedNarrativeRef[] = [];
 
   for (const row of snapshot.entities) {
@@ -221,38 +239,26 @@ async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<Sa
       if (isLivingPersonEntity(person, allLivingIds)) {
         allLivingIds.add(person.id);
       } else {
-        parsedPeople.push(person);
+        const info: SafeEntityInfo = {
+          id: person.id,
+          slug: person.slug,
+          title: person.full_name.trim() || person.slug,
+        };
+        deceasedPeopleByKey.set(person.slug, info);
+        deceasedPeopleByKey.set(person.id, info);
       }
     } else if (row.entity_type === 'place') {
-      parsedPlaces.push(parseEntityPayload('place', row.data));
+      const place = parseEntityPayload('place', row.data);
+      const info: SafeEntityInfo = {
+        id: place.id,
+        slug: place.slug,
+        title: (place.full_name || place.name).trim() || place.slug,
+      };
+      placesByKey.set(place.slug, info);
+      placesByKey.set(place.id, info);
     } else if (row.entity_type === 'narrative') {
       parsedNarratives.push(parseEntityPayload('narrative', row.data));
     }
-  }
-
-  const deceasedPeopleByKey = new Map<string, SafeEntityInfo>();
-  for (const person of parsedPeople) {
-    if (isLivingPersonEntity(person, allLivingIds)) {
-      continue;
-    }
-    const info: SafeEntityInfo = {
-      id: person.id,
-      slug: person.slug,
-      title: person.full_name.trim() || person.slug,
-    };
-    deceasedPeopleByKey.set(person.slug, info);
-    deceasedPeopleByKey.set(person.id, info);
-  }
-
-  const placesByKey = new Map<string, SafeEntityInfo>();
-  for (const place of parsedPlaces) {
-    const info: SafeEntityInfo = {
-      id: place.id,
-      slug: place.slug,
-      title: (place.full_name || place.name).trim() || place.slug,
-    };
-    placesByKey.set(place.slug, info);
-    placesByKey.set(place.id, info);
   }
 
   const publicNarrativesByKey = new Map<string, SafeEntityInfo>();
@@ -285,25 +291,9 @@ async function resolveSafeSingleEntity(
   rawSlug: string
 ): Promise<SafeEntityInfo | null> {
   if (typeof repository.getEntityBySlug === 'function') {
-    const [row, livingIds] =
-      kind === 'place'
-        ? [await repository.getEntityBySlug(kind, rawSlug), null]
-        : await Promise.all([repository.getEntityBySlug(kind, rawSlug), repository.getLivingPersonIds()]);
-
+    const row = await repository.getEntityBySlug(kind, rawSlug);
     if (!row || row.deleted_at !== null) {
       return null;
-    }
-
-    if (kind === 'person') {
-      const person = parseEntityPayload('person', row.data);
-      if (isLivingPersonEntity(person, livingIds ?? new Set<string>())) {
-        return null;
-      }
-      return {
-        id: person.id,
-        slug: person.slug,
-        title: person.full_name.trim() || person.slug,
-      };
     }
 
     if (kind === 'place') {
@@ -315,9 +305,32 @@ async function resolveSafeSingleEntity(
       };
     }
 
+    if (kind === 'person') {
+      const person = parseEntityPayload('person', row.data);
+      if (isExplicitlyLivingPerson(person)) {
+        return null;
+      }
+      // Per resolveEffectiveLiving in @kinloom/core, an explicit death_edtf with is_living: false
+      // and a non-placeholder name is definitively deceased; skip getLivingPersonIds() statelessly.
+      if (!hasExplicitDeathDate(person)) {
+        const livingIds = await repository.getLivingPersonIds();
+        if (livingIds.has(person.id)) {
+          return null;
+        }
+      }
+      return {
+        id: person.id,
+        slug: person.slug,
+        title: person.full_name.trim() || person.slug,
+      };
+    }
+
     const narrative = parseEntityPayload('narrative', row.data);
-    if (livingIds && isNarrativeLinkedToLiving(narrative, livingIds)) {
-      return null;
+    if (hasNarrativePersonLinks(narrative)) {
+      const livingIds = await repository.getLivingPersonIds();
+      if (isNarrativeLinkedToLiving(narrative, livingIds)) {
+        return null;
+      }
     }
     const slug = narrative.slug || narrative.id;
     return {
@@ -751,40 +764,65 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
   const topPagesLimit = clampInt(options.topPagesLimit, 15, 1, 50);
   const topByKindLimit = clampInt(options.topByKindLimit, 10, 1, 25);
   const publicEndpointMinRole = options.publicEndpointMinRole ?? 'archive_read';
+  const settingsCacheTtlMs = Math.max(0, options.settingsCacheTtlMs ?? 30_000);
+  let lastHydratedAtMs: number | null = null;
+  let lastHydratedStore: PluginSettingsStore | null = null;
+  let lastHydratedClock: Clock | undefined = options.clock;
 
   const settingsSchema = buildSettingsSchema({
     publicVisitBadges,
     defaultWindow,
   });
 
+  function resolveClock(ports: KinloomServerPorts | undefined): Clock | undefined {
+    return options.clock ?? ports?.clock;
+  }
+
+  function readCacheClockMs(clock: Clock | undefined): number {
+    if (clock) {
+      const parsed = Date.parse(clock.nowIso());
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    return Date.now();
+  }
+
   async function resolvePersistedPreferences(ports: KinloomServerPorts): Promise<{
     readonly showPublicBadges: boolean;
     readonly preferredWindow: ObservabilityStatsWindow;
   }> {
-    let showPublicBadges = publicVisitBadges;
-    let preferredWindow = defaultWindow;
-    if (ports.pluginSettingsStore) {
-      try {
-        const stored = await ports.pluginSettingsStore.getSettings(PAGE_VISIT_STATS_PLUGIN_ID);
-        if (stored) {
-          if (typeof stored.values['show_public_visit_badges'] === 'boolean') {
-            showPublicBadges = stored.values['show_public_visit_badges'];
-            publicVisitBadges = showPublicBadges;
+    const settingsStore = ports.pluginSettingsStore;
+    if (settingsStore) {
+      const clock = resolveClock(ports);
+      const nowMs = readCacheClockMs(clock);
+      const cacheFresh =
+        settingsCacheTtlMs > 0 &&
+        lastHydratedStore === settingsStore &&
+        lastHydratedAtMs !== null &&
+        nowMs >= lastHydratedAtMs &&
+        nowMs - lastHydratedAtMs < settingsCacheTtlMs;
+      if (!cacheFresh) {
+        // Hydrate independently in the current request context; never share Promises across requests (Error 1101).
+        try {
+          const stored = await settingsStore.getSettings(PAGE_VISIT_STATS_PLUGIN_ID);
+          if (stored) {
+            if (typeof stored.values['show_public_visit_badges'] === 'boolean') {
+              publicVisitBadges = stored.values['show_public_visit_badges'];
+            }
+            if (isWindowValue(stored.values['default_window'])) {
+              defaultWindow = stored.values['default_window'];
+            }
           }
-          if (isWindowValue(stored.values['default_window'])) {
-            preferredWindow = stored.values['default_window'];
-            defaultWindow = preferredWindow;
-          }
+          lastHydratedStore = settingsStore;
+          lastHydratedClock = clock;
+          lastHydratedAtMs = readCacheClockMs(clock);
+        } catch {
+          // Fall back to in-memory options if plugin settings table is unavailable.
         }
-      } catch {
-        // Fall back to in-memory options if plugin settings table is unavailable.
       }
     }
-    return { showPublicBadges, preferredWindow };
-  }
-
-  function resolveClock(ports: KinloomServerPorts | undefined): Clock | undefined {
-    return options.clock ?? ports?.clock;
+    return { showPublicBadges: publicVisitBadges, preferredWindow: defaultWindow };
   }
 
   function readNowIso(ports: KinloomServerPorts | undefined): string {
@@ -847,6 +885,9 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
       if (isWindowValue(event.values['default_window'])) {
         defaultWindow = event.values['default_window'];
       }
+      if (lastHydratedStore !== null) {
+        lastHydratedAtMs = readCacheClockMs(lastHydratedClock);
+      }
     },
 
     routes: [
@@ -886,43 +927,83 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
           const trendSince = shiftUtcDay(todayUtc, -(trendDays - 1));
           const fetchOverprovision = 20;
 
-          const [
-            rawHeadRevisionId,
-            views7d,
-            views30d,
-            viewsAllTime,
-            sparseDaily,
-            rawTopAll,
-            rawTopPeople,
-            rawTopPlaces,
-            rawTopNarratives,
-            cacheTotals,
-          ] = await Promise.all([
-            serverPorts.repository.getHeadRevisionId(),
-            store.getTotalViews({ sinceDayUtc: since7d }),
-            store.getTotalViews({ sinceDayUtc: since30d }),
-            store.getTotalViews(),
-            store.getDailySeries({ sinceDayUtc: trendSince, untilDayUtc: todayUtc }),
-            store.getTopPages({ sinceDayUtc: windowSince, limit: topPagesLimit + fetchOverprovision }),
-            store.getTopPages({
-              sinceDayUtc: windowSince,
-              entityKinds: ['person'],
-              limit: topByKindLimit + fetchOverprovision,
-            }),
-            store.getTopPages({
-              sinceDayUtc: windowSince,
-              entityKinds: ['place'],
-              limit: topByKindLimit + fetchOverprovision,
-            }),
-            store.getTopPages({
-              sinceDayUtc: windowSince,
-              entityKinds: ['narrative'],
-              limit: topByKindLimit + fetchOverprovision,
-            }),
-            store.getCacheTotals
-              ? store.getCacheTotals({ sinceDayUtc: windowSince })
-              : Promise.resolve({ hits: 0, misses: 0, not_modified: 0 }),
-          ]);
+          let rawHeadRevisionId: unknown;
+          let views7d: number;
+          let views30d: number;
+          let viewsAllTime: number;
+          let sparseDaily: readonly { readonly day_utc: string; readonly views: number }[];
+          let rawTopAll: readonly PageVisitTopRow[];
+          let rawTopPeople: readonly PageVisitTopRow[];
+          let rawTopPlaces: readonly PageVisitTopRow[];
+          let rawTopNarratives: readonly PageVisitTopRow[];
+          let cacheTotals: {
+            readonly hits: number;
+            readonly misses: number;
+            readonly not_modified: number;
+          };
+
+          if (typeof store.getStatsSummary === 'function') {
+            const [headRev, summary] = await Promise.all([
+              serverPorts.repository.getHeadRevisionId(),
+              store.getStatsSummary({
+                since7d,
+                since30d,
+                windowSince,
+                trendSince,
+                trendUntil: todayUtc,
+                topPagesLimit: topPagesLimit + fetchOverprovision,
+                topByKindLimit: topByKindLimit + fetchOverprovision,
+              }),
+            ]);
+            rawHeadRevisionId = headRev;
+            views7d = summary.views7d;
+            views30d = summary.views30d;
+            viewsAllTime = summary.viewsAllTime;
+            sparseDaily = summary.dailySeries;
+            rawTopAll = summary.topAll;
+            rawTopPeople = summary.topPeople;
+            rawTopPlaces = summary.topPlaces;
+            rawTopNarratives = summary.topNarratives;
+            cacheTotals = summary.cacheTotals;
+          } else {
+            [
+              rawHeadRevisionId,
+              views7d,
+              views30d,
+              viewsAllTime,
+              sparseDaily,
+              rawTopAll,
+              rawTopPeople,
+              rawTopPlaces,
+              rawTopNarratives,
+              cacheTotals,
+            ] = await Promise.all([
+              serverPorts.repository.getHeadRevisionId(),
+              store.getTotalViews({ sinceDayUtc: since7d }),
+              store.getTotalViews({ sinceDayUtc: since30d }),
+              store.getTotalViews(),
+              store.getDailySeries({ sinceDayUtc: trendSince, untilDayUtc: todayUtc }),
+              store.getTopPages({ sinceDayUtc: windowSince, limit: topPagesLimit + fetchOverprovision }),
+              store.getTopPages({
+                sinceDayUtc: windowSince,
+                entityKinds: ['person'],
+                limit: topByKindLimit + fetchOverprovision,
+              }),
+              store.getTopPages({
+                sinceDayUtc: windowSince,
+                entityKinds: ['place'],
+                limit: topByKindLimit + fetchOverprovision,
+              }),
+              store.getTopPages({
+                sinceDayUtc: windowSince,
+                entityKinds: ['narrative'],
+                limit: topByKindLimit + fetchOverprovision,
+              }),
+              store.getCacheTotals
+                ? store.getCacheTotals({ sinceDayUtc: windowSince })
+                : Promise.resolve({ hits: 0, misses: 0, not_modified: 0 }),
+            ]);
+          }
 
           const lookupKeys = collectTopRowSlugLookupKeys([
             rawTopAll,

@@ -93,6 +93,18 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
     [changelogs, uiPlugins]
   );
 
+  const kindFilteredItems = useMemo(
+    () =>
+      merged.filter((item) =>
+        kindFilter === 'all'
+          ? true
+          : kindFilter === 'module'
+            ? item.kind === 'module'
+            : item.kind !== 'module'
+      ),
+    [merged, kindFilter]
+  );
+
   const visibleItems = useMemo(
     () =>
       filterAdminChangelogs({
@@ -179,19 +191,11 @@ export const ChangelogsSection: React.FC<ChangelogsSectionProps> = ({
               }}
             >
               <option value="all">All modules &amp; plugins ({merged.length})</option>
-              {merged
-                .filter((item) =>
-                  kindFilter === 'all'
-                    ? true
-                    : kindFilter === 'module'
-                      ? item.kind === 'module'
-                      : item.kind !== 'module'
-                )
-                .map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} (v{item.current_version})
-                  </option>
-                ))}
+              {kindFilteredItems.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} (v{item.current_version})
+                </option>
+              ))}
             </Select>
 
             <Select
