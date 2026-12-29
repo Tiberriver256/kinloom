@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 export interface UseDocumentTitleOptions {
   /** Site or archive title appended after an em-dash separator and restored on unmount. */
@@ -34,22 +34,30 @@ export function useDocumentTitle(
 ): void {
   const enabled = options?.enabled ?? true;
   const siteTitle = options?.siteTitle;
+  const normalizedSiteTitle = siteTitle?.trim() ?? '';
+  const latestSiteTitleRef = useRef(normalizedSiteTitle);
+  latestSiteTitleRef.current = normalizedSiteTitle;
+
+  useEffect(() => {
+    if (!enabled || typeof document === 'undefined') {
+      return;
+    }
+
+    const nextTitle = formatDocumentTitle(pageTitle, normalizedSiteTitle);
+    if (nextTitle && document.title !== nextTitle) {
+      document.title = nextTitle;
+    }
+  }, [enabled, pageTitle, normalizedSiteTitle]);
 
   useEffect(() => {
     if (!enabled || typeof document === 'undefined') {
       return undefined;
     }
 
-    const normalizedSiteTitle = siteTitle?.trim() ?? '';
-    const nextTitle = formatDocumentTitle(pageTitle, normalizedSiteTitle);
-    if (nextTitle) {
-      document.title = nextTitle;
-    }
-
     return () => {
-      if (typeof document !== 'undefined') {
-        document.title = normalizedSiteTitle;
+      if (typeof document !== 'undefined' && document.title !== latestSiteTitleRef.current) {
+        document.title = latestSiteTitleRef.current;
       }
     };
-  }, [enabled, pageTitle, siteTitle]);
+  }, [enabled]);
 }

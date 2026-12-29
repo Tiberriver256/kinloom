@@ -1021,4 +1021,71 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
       container.remove();
     }
   });
+
+  it('skips synchronous window.scrollY reads on same-pathname query updates and debounces rapid scroll bursts while preserving exact POP restoration', () => {
+    vi.useFakeTimers();
+    let scrollYReadCount = 0;
+    Object.defineProperty(window, 'scrollY', {
+      configurable: true,
+      get: () => {
+        scrollYReadCount += 1;
+        return scrollYValue;
+      },
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/']}>
+            <ArchiveProvider siteConfig={siteConfig} initialBundle={sampleBundle}>
+              <RouteHarness />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+
+      scrollYReadCount = 0;
+      act(() => {
+        scrollYValue = 200;
+        window.dispatchEvent(new Event('scroll'));
+        for (let i = 1; i <= 15; i += 1) {
+          scrollYValue = 200 + i * 20;
+          window.dispatchEvent(new Event('scroll'));
+        }
+      });
+      expect(scrollYReadCount).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(scrollYReadCount).toBe(2);
+
+      const readsBeforeSamePathQuery = scrollYReadCount;
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[data-testid="replace-query"]')?.click();
+      });
+      expect(scrollYReadCount).toBe(readsBeforeSamePathQuery);
+      expect(scrollYValue).toBe(500);
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[data-testid="go-detail"]')?.click();
+      });
+      expect(scrollYValue).toBe(0);
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[data-testid="go-back"]')?.click();
+      });
+      expect(scrollYValue).toBe(500);
+    } finally {
+      vi.useRealTimers();
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });

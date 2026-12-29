@@ -1,6 +1,6 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person, Place } from '@kinloom/core';
 import { buildPlacesDirectory, DEFAULT_MIGRATION_ERAS } from '@kinloom/core';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DIRECTORY_JUMP_STRIP_THRESHOLD } from '../../lib/peopleDirectoryModel.js';
 import {
@@ -14,6 +14,8 @@ import {
 } from '../../lib/placesDirectoryModel.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 
+const PLACES_QUERY_URL_COMMIT_MS = 160;
+
 export function usePlacesDirectoryState(options: {
   readonly siteConfig: KinloomSiteConfig;
   readonly bundle: ArchiveBundle | null;
@@ -23,6 +25,11 @@ export function usePlacesDirectoryState(options: {
   const { siteConfig, bundle, placesById, peopleById } = options;
   const [searchParams, setSearchParams] = useSearchParams();
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<string>>(() => new Set());
+  const [queryDraft, setQueryDraft] = useState<{
+    readonly baseUrlQuery: string;
+    readonly value: string;
+  } | null>(null);
+  const queryCommitTimerRef = useRef<number | null>(null);
 
   const migrationEras = useMemo(
     () => (siteConfig.migrationEras.length > 0 ? siteConfig.migrationEras : DEFAULT_MIGRATION_ERAS),
@@ -50,16 +57,37 @@ export function usePlacesDirectoryState(options: {
   const validStageIds = useMemo(() => new Set(stageFilters.map((f) => f.id)), [stageFilters]);
   const validRegionIds = useMemo(() => new Set(['all', ...regionFilters.map((r) => r.id)]), [regionFilters]);
 
-  const { view, stage, region, query } = useMemo(
+  const {
+    view,
+    stage,
+    region,
+    query: urlQuery,
+  } = useMemo(
     () => parsePlacesDirectorySearchParams(searchParams, validStageIds, validRegionIds),
     [searchParams, validStageIds, validRegionIds]
   );
+
+  const query = queryDraft !== null && queryDraft.baseUrlQuery === urlQuery ? queryDraft.value : urlQuery;
+
+  const clearPendingQueryCommit = useCallback(() => {
+    if (queryCommitTimerRef.current !== null) {
+      window.clearTimeout(queryCommitTimerRef.current);
+      queryCommitTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPendingQueryCommit, [clearPendingQueryCommit]);
+
+  const latestUrlStateRef = useRef({ view, stage, region, urlQuery });
+  latestUrlStateRef.current = { view, stage, region, urlQuery };
 
   const updateQueryState = useCallback(
     (
       patch: Partial<{ view: PlacesDirectoryView; stage: string; region: string; query: string }>,
       replace = false
     ) => {
+      clearPendingQueryCommit();
+      setQueryDraft(null);
       const next = buildPlacesDirectorySearchParams({
         view: patch.view ?? view,
         stage: patch.stage ?? stage,
@@ -68,7 +96,7 @@ export function usePlacesDirectoryState(options: {
       });
       setSearchParams(next, { replace });
     },
-    [view, stage, region, query, setSearchParams]
+    [clearPendingQueryCommit, view, stage, region, query, setSearchParams]
   );
 
   const handleViewChange = useCallback(
@@ -89,9 +117,26 @@ export function usePlacesDirectoryState(options: {
 
   const handleQueryChange = useCallback(
     (nextQuery: string) => {
-      updateQueryState({ query: nextQuery }, true);
+      const baseUrlQuery = latestUrlStateRef.current.urlQuery;
+      setQueryDraft({ baseUrlQuery, value: nextQuery });
+      clearPendingQueryCommit();
+      queryCommitTimerRef.current = window.setTimeout(() => {
+        queryCommitTimerRef.current = null;
+        const current = latestUrlStateRef.current;
+        if (nextQuery === current.urlQuery) {
+          setQueryDraft(null);
+          return;
+        }
+        const next = buildPlacesDirectorySearchParams({
+          view: current.view,
+          stage: current.stage,
+          region: current.region,
+          query: nextQuery,
+        });
+        setSearchParams(next, { replace: true });
+      }, PLACES_QUERY_URL_COMMIT_MS);
     },
-    [updateQueryState]
+    [clearPendingQueryCommit, setSearchParams]
   );
 
   const handleClearFilters = useCallback(() => {

@@ -32,6 +32,7 @@ interface TimeSliderRowProps {
   readonly familyName: string;
   readonly ridgeline: RidgelineGeometry;
   readonly onSelectYear: (nextYear: number, replace: boolean) => void;
+  readonly onCommitScrub?: (() => void) | undefined;
   readonly onRecordInteract: () => void;
 }
 
@@ -40,6 +41,7 @@ const TimeSliderRow: React.FC<TimeSliderRowProps> = ({
   familyName,
   ridgeline,
   onSelectYear,
+  onCommitScrub,
   onRecordInteract,
 }) => {
   const activePointerIdRef = useRef<number | null>(null);
@@ -77,19 +79,23 @@ const TimeSliderRow: React.FC<TimeSliderRowProps> = ({
     [scrubAt]
   );
 
-  const releasePointer = useCallback((event: React.PointerEvent<HTMLInputElement>) => {
-    if (activePointerIdRef.current !== event.pointerId) {
-      return;
-    }
-    activePointerIdRef.current = null;
-    try {
-      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-        event.currentTarget.releasePointerCapture?.(event.pointerId);
+  const releasePointer = useCallback(
+    (event: React.PointerEvent<HTMLInputElement>) => {
+      if (activePointerIdRef.current !== event.pointerId) {
+        return;
       }
-    } catch {
-      // Ignore if already released
-    }
-  }, []);
+      activePointerIdRef.current = null;
+      try {
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+          event.currentTarget.releasePointerCapture?.(event.pointerId);
+        }
+      } catch {
+        // Ignore if already released
+      }
+      onCommitScrub?.();
+    },
+    [onCommitScrub]
+  );
 
   return (
     <div className={cx(scrubberStyles, 'time-slider-row')}>
@@ -425,6 +431,7 @@ export interface TimeScrubberControlsProps {
   readonly showFilterRow: boolean;
   readonly availableErasInYear: readonly AvailableEraOption[];
   readonly onSelectYear: (nextYear: number, replace: boolean) => void;
+  readonly onCommitScrub?: (() => void) | undefined;
   readonly onCommitQuery: (patch: Partial<{ category: TimeCategoryFilter; era: string }>) => void;
   readonly onRecordInteract: () => void;
 }
@@ -442,6 +449,7 @@ export const TimeScrubberControls: React.FC<TimeScrubberControlsProps> = ({
   showFilterRow,
   availableErasInYear,
   onSelectYear,
+  onCommitScrub,
   onCommitQuery,
   onRecordInteract,
 }) => {
@@ -562,6 +570,7 @@ export const TimeScrubberControls: React.FC<TimeScrubberControlsProps> = ({
           familyName={familyName}
           ridgeline={ridgeline}
           onSelectYear={onSelectYear}
+          onCommitScrub={onCommitScrub}
           onRecordInteract={onRecordInteract}
         />
 

@@ -142,6 +142,9 @@ const PLACE_TYPE_ORDER: Readonly<Record<string, number>> = {
   homestead: 4,
 };
 
+const MAX_PARSED_REGION_CACHE_SIZE = 2048;
+const parsedRegionCache = new Map<string, ParsedPlaceRegion>();
+
 function slugifySectionKey(raw: string): string {
   const cleaned = raw
     .normalize('NFD')
@@ -159,51 +162,65 @@ function slugifySectionKey(raw: string): string {
 }
 
 export function parsePlaceRegion(place: Pick<Place, 'name' | 'full_name' | 'place_type'>): ParsedPlaceRegion {
+  const cached = parsedRegionCache.get(place.full_name);
+  if (cached) {
+    return cached;
+  }
+
   const parts = place.full_name
     .split(',')
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
 
+  let result: ParsedPlaceRegion;
   if (parts.length === 0) {
-    return { key: 'region-other', heading: 'Other Regions', shortLabel: 'Other' };
-  }
-
-  if (parts.length === 1) {
+    result = { key: 'region-other', heading: 'Other Regions', shortLabel: 'Other' };
+  } else if (parts.length === 1) {
     const single = parts[0] ?? '';
-    return {
+    result = {
       key: `region-${slugifySectionKey(single)}`,
       heading: single,
       shortLabel: single,
     };
-  }
+  } else {
+    const last = parts[parts.length - 1] ?? '';
+    const secondLast = parts[parts.length - 2] ?? '';
+    const lastLower = last.toLowerCase();
 
-  const last = parts[parts.length - 1] ?? '';
-  const secondLast = parts[parts.length - 2] ?? '';
-  const lastLower = last.toLowerCase();
-
-  if (KNOWN_COUNTRIES.has(lastLower)) {
-    const normalizedCountry =
-      lastLower === 'usa' || lastLower === 'u.s.a.' || lastLower === 'us' ? 'United States' : last;
-    if (parts.length >= 2 && secondLast.toLowerCase() !== lastLower) {
-      const heading = `${secondLast}, ${normalizedCountry}`;
-      return {
-        key: `region-${slugifySectionKey(normalizedCountry)}-${slugifySectionKey(secondLast)}`,
-        heading,
-        shortLabel: secondLast,
+    if (KNOWN_COUNTRIES.has(lastLower)) {
+      const normalizedCountry =
+        lastLower === 'usa' || lastLower === 'u.s.a.' || lastLower === 'us' ? 'United States' : last;
+      if (parts.length >= 2 && secondLast.toLowerCase() !== lastLower) {
+        const heading = `${secondLast}, ${normalizedCountry}`;
+        result = {
+          key: `region-${slugifySectionKey(normalizedCountry)}-${slugifySectionKey(secondLast)}`,
+          heading,
+          shortLabel: secondLast,
+        };
+      } else {
+        result = {
+          key: `region-${slugifySectionKey(normalizedCountry)}`,
+          heading: normalizedCountry,
+          shortLabel: normalizedCountry,
+        };
+      }
+    } else {
+      result = {
+        key: `region-${slugifySectionKey(last)}`,
+        heading: last,
+        shortLabel: last,
       };
     }
-    return {
-      key: `region-${slugifySectionKey(normalizedCountry)}`,
-      heading: normalizedCountry,
-      shortLabel: normalizedCountry,
-    };
   }
 
-  return {
-    key: `region-${slugifySectionKey(last)}`,
-    heading: last,
-    shortLabel: last,
-  };
+  if (parsedRegionCache.size >= MAX_PARSED_REGION_CACHE_SIZE) {
+    const oldestKey = parsedRegionCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      parsedRegionCache.delete(oldestKey);
+    }
+  }
+  parsedRegionCache.set(place.full_name, result);
+  return result;
 }
 
 export function computeRegionFilters(directory: readonly PlaceDirectoryEntry[]): PlaceRegionFilterOption[] {
@@ -249,6 +266,16 @@ export function classifyPlaceEraBand(minYear: number | null): PlaceEraBandId {
 export function getPlaceInitialLetter(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) {
+    return '#';
+  }
+  const code = trimmed.charCodeAt(0);
+  if (code >= 65 && code <= 90) {
+    return trimmed[0] ?? '#';
+  }
+  if (code >= 97 && code <= 122) {
+    return String.fromCharCode(code - 32);
+  }
+  if (code < 128) {
     return '#';
   }
   const normalized = trimmed.normalize('NFD').replaceAll(/\p{Diacritic}/gu, '');
@@ -306,6 +333,49 @@ export function computeStageCounts(
   return counts;
 }
 
+interface IndexedPlaceDirectoryEntry {
+  readonly entry: PlaceDirectoryEntry;
+  readonly regionKey: string;
+  readonly fullNameLower: string;
+  readonly peopleJoinedLower: string;
+}
+
+const directorySearchIndexCache = new WeakMap<
+  readonly PlaceDirectoryEntry[],
+  readonly IndexedPlaceDirectoryEntry[]
+>();
+
+function getOrBuildDirectorySearchIndex(
+  directory: readonly PlaceDirectoryEntry[]
+): readonly IndexedPlaceDirectoryEntry[] {
+  const cached = directorySearchIndexCache.get(directory);
+  if (cached && cached.length === directory.length) {
+    return cached;
+  }
+  const indexed: IndexedPlaceDirectoryEntry[] = [];
+  for (const entry of directory) {
+    const peopleCount = entry.people.length;
+    let peopleJoinedLower = '';
+    if (peopleCount === 1) {
+      peopleJoinedLower = entry.people[0]?.person.full_name.toLowerCase() ?? '';
+    } else if (peopleCount > 1) {
+      const names = new Array<string>(peopleCount);
+      for (let j = 0; j < peopleCount; j += 1) {
+        names[j] = entry.people[j]?.person.full_name.toLowerCase() ?? '';
+      }
+      peopleJoinedLower = names.join('\0');
+    }
+    indexed.push({
+      entry,
+      regionKey: parsePlaceRegion(entry.place).key,
+      fullNameLower: entry.place.full_name.toLowerCase(),
+      peopleJoinedLower,
+    });
+  }
+  directorySearchIndexCache.set(directory, indexed);
+  return indexed;
+}
+
 export function filterPlacesDirectory(params: {
   readonly directory: readonly PlaceDirectoryEntry[];
   readonly stage: string;
@@ -314,22 +384,32 @@ export function filterPlacesDirectory(params: {
 }): PlaceDirectoryEntry[] {
   const { directory, stage, region = 'all', query } = params;
   const q = query.trim().toLowerCase();
-  return directory.filter((entry) => {
-    if (stage !== 'all' && entry.stage !== stage) {
-      return false;
+  if (stage === 'all' && region === 'all' && !q) {
+    return [...directory];
+  }
+  const indexed = getOrBuildDirectorySearchIndex(directory);
+  const queryHasNull = q.includes('\0');
+  const results: PlaceDirectoryEntry[] = [];
+  for (const item of indexed) {
+    if (stage !== 'all' && item.entry.stage !== stage) {
+      continue;
     }
-    if (region !== 'all' && parsePlaceRegion(entry.place).key !== region) {
-      return false;
+    if (region !== 'all' && item.regionKey !== region) {
+      continue;
     }
     if (q) {
-      const matchPlace = entry.place.full_name.toLowerCase().includes(q);
-      const matchPerson = entry.people.some((p) => p.person.full_name.toLowerCase().includes(q));
-      if (!matchPlace && !matchPerson) {
-        return false;
+      if (!item.fullNameLower.includes(q)) {
+        const matchPerson = queryHasNull
+          ? item.entry.people.some((p) => p.person.full_name.toLowerCase().includes(q))
+          : item.peopleJoinedLower.includes(q);
+        if (!matchPerson) {
+          continue;
+        }
       }
     }
-    return true;
-  });
+    results.push(item.entry);
+  }
+  return results;
 }
 
 export function buildPlacesDirectorySections(params: {

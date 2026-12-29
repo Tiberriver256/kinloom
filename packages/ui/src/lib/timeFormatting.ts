@@ -185,6 +185,9 @@ function smartenProseSegment(segment: string): string {
     .replaceAll(/([\p{L}.!?])'(?=[\s,.;:!?)\]}—–]|$)/gu, '$1’');
 }
 
+const MAX_ARCHIVAL_PROSE_CACHE_SIZE = 512;
+const archivalProseCache = new Map<string, string>();
+
 /**
  * Formats prose with curly quotes/apostrophes, typographic en-dashes on year ranges,
  * period-free era designations, and Unicode ellipses while strictly preserving straight
@@ -193,6 +196,10 @@ function smartenProseSegment(segment: string): string {
 export function formatArchivalProse(text: string): string {
   if (!text) {
     return '';
+  }
+  const cached = archivalProseCache.get(text);
+  if (cached !== undefined) {
+    return cached;
   }
   let result = '';
   let lastIndex = 0;
@@ -208,6 +215,13 @@ export function formatArchivalProse(text: string): string {
   if (lastIndex < text.length) {
     result += smartenProseSegment(text.slice(lastIndex));
   }
+  if (archivalProseCache.size >= MAX_ARCHIVAL_PROSE_CACHE_SIZE) {
+    const oldestKey = archivalProseCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      archivalProseCache.delete(oldestKey);
+    }
+  }
+  archivalProseCache.set(text, result);
   return result;
 }
 
@@ -425,6 +439,80 @@ export function computeArchiveYearDensity(
   return points;
 }
 
+interface CachedRidgelineBase {
+  readonly areaPath: string;
+  readonly linePath: string;
+  readonly hasData: boolean;
+  readonly minYear: number;
+  readonly maxYear: number;
+}
+
+const ridgelineBaseMemo = new WeakMap<readonly ArchiveYearDensityPoint[], Map<string, CachedRidgelineBase>>();
+
+function computeRidgelineBase(
+  density: readonly ArchiveYearDensityPoint[],
+  width: number,
+  height: number
+): CachedRidgelineBase {
+  const key = `${width}:${height}`;
+  let byDims = ridgelineBaseMemo.get(density);
+  const cached = byDims?.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const minYear = density[0]?.year ?? 0;
+  const maxYear = density.at(-1)?.year ?? minYear + 1;
+
+  let maxWeight = 0;
+  const weights = new Float64Array(density.length);
+  for (let i = 0; i < density.length; i += 1) {
+    const pt = density[i];
+    const w = pt ? pt.aliveCount + pt.eventCount * 0.5 : 0;
+    weights[i] = w;
+    if (w > maxWeight) {
+      maxWeight = w;
+    }
+  }
+
+  let built: CachedRidgelineBase;
+  if (maxWeight <= 0) {
+    built = { areaPath: '', linePath: '', hasData: false, minYear, maxYear };
+  } else {
+    const bucketCount = Math.min(80, density.length);
+    const topPad = 3;
+    const baseline = height - 1;
+    const usableH = baseline - topPad;
+    const lineParts: string[] = new Array<string>(bucketCount);
+
+    for (let i = 0; i < bucketCount; i += 1) {
+      const startIdx = Math.floor((i * density.length) / bucketCount);
+      const endIdx = Math.max(startIdx + 1, Math.floor(((i + 1) * density.length) / bucketCount));
+      let peak = 0;
+      for (let j = startIdx; j < endIdx && j < weights.length; j += 1) {
+        const w = weights[j] ?? 0;
+        if (w > peak) {
+          peak = w;
+        }
+      }
+      const x = Number((bucketCount === 1 ? 0 : (i / (bucketCount - 1)) * width).toFixed(2));
+      const y = Number((baseline - (peak / maxWeight) * usableH).toFixed(2));
+      lineParts[i] = `${i === 0 ? 'M' : 'L'}${x},${y}`;
+    }
+
+    const linePath = lineParts.join(' ');
+    const areaPath = `${linePath} L${width},${baseline} L0,${baseline} Z`;
+    built = { areaPath, linePath, hasData: true, minYear, maxYear };
+  }
+
+  if (!byDims) {
+    byDims = new Map();
+    ridgelineBaseMemo.set(density, byDims);
+  }
+  byDims.set(key, built);
+  return built;
+}
+
 export function buildRidgelineGeometry(
   density: readonly ArchiveYearDensityPoint[],
   activeYear: number,
@@ -435,51 +523,17 @@ export function buildRidgelineGeometry(
     return { areaPath: '', linePath: '', activeX: 0, hasData: false };
   }
 
-  const minYear = density[0]?.year ?? 0;
-  const maxYear = density.at(-1)?.year ?? minYear + 1;
-  const span = Math.max(1, maxYear - minYear);
-  const clampedActive = Math.max(minYear, Math.min(maxYear, activeYear));
-  const activeX = Number((((clampedActive - minYear) / span) * width).toFixed(2));
+  const base = computeRidgelineBase(density, width, height);
+  const span = Math.max(1, base.maxYear - base.minYear);
+  const clampedActive = Math.max(base.minYear, Math.min(base.maxYear, activeYear));
+  const activeX = Number((((clampedActive - base.minYear) / span) * width).toFixed(2));
 
-  let maxWeight = 0;
-  const weights = density.map((pt) => {
-    const w = pt.aliveCount + pt.eventCount * 0.5;
-    if (w > maxWeight) {
-      maxWeight = w;
-    }
-    return w;
-  });
-
-  if (maxWeight <= 0) {
-    return { areaPath: '', linePath: '', activeX, hasData: false };
-  }
-
-  const bucketCount = Math.min(80, density.length);
-  const coords: { readonly x: number; readonly y: number }[] = [];
-  const topPad = 3;
-  const baseline = height - 1;
-  const usableH = baseline - topPad;
-
-  for (let i = 0; i < bucketCount; i += 1) {
-    const startIdx = Math.floor((i * density.length) / bucketCount);
-    const endIdx = Math.max(startIdx + 1, Math.floor(((i + 1) * density.length) / bucketCount));
-    let peak = 0;
-    for (let j = startIdx; j < endIdx && j < weights.length; j += 1) {
-      const w = weights[j] ?? 0;
-      if (w > peak) {
-        peak = w;
-      }
-    }
-    const x = bucketCount === 1 ? 0 : (i / (bucketCount - 1)) * width;
-    const y = baseline - (peak / maxWeight) * usableH;
-    coords.push({ x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) });
-  }
-
-  const lineParts = coords.map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt.x},${pt.y}`);
-  const linePath = lineParts.join(' ');
-  const areaPath = `${linePath} L${width},${baseline} L0,${baseline} Z`;
-
-  return { areaPath, linePath, activeX, hasData: true };
+  return {
+    areaPath: base.areaPath,
+    linePath: base.linePath,
+    activeX,
+    hasData: base.hasData,
+  };
 }
 
 export function parseTimeSearchParams(

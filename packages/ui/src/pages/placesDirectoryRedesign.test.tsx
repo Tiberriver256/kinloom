@@ -554,4 +554,37 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     );
     expect(regionContainer.querySelectorAll('article').length).toBe(2);
   });
+
+  it('decouples rapid Places filter typing from URL commits without dropping characters and settles ?q= after debounce', async () => {
+    const { siteConfig, bundle } = buildLargeArchive();
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/places']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <LocationSpy />
+          <PlacesIndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    for (const prefix of ['H', 'Hi', 'Hin', 'Hing', 'Hingh', 'Hingha', 'Hingham']) {
+      act(() => {
+        setter?.call(searchInput, prefix);
+        searchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+        searchInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+
+    expect(searchInput?.value).toBe('Hingham');
+    expect(container.querySelectorAll('article').length).toBe(1);
+    expect(container.querySelector('[data-testid="places-url"]')?.textContent).toBe('/places');
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(container.querySelector('[data-testid="places-url"]')?.textContent).toBe('/places?q=Hingham');
+  });
 });

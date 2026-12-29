@@ -3,12 +3,56 @@ import type React from 'react';
 
 export const RESULT_GROUP_ORDER: readonly SearchResultKind[] = ['person', 'place', 'event', 'reading'];
 
+export interface HighlightMatcher {
+  readonly regex: RegExp;
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function normalizeEllipsis(text: string): string {
-  return text.replace(/\.{3}/g, '…');
+  return text.includes('...') ? text.replaceAll('...', '…') : text;
+}
+
+export function compileHighlightMatcher(rawQuery: string): HighlightMatcher | null {
+  const normalizedQuery = rawQuery.trim().replace(/\s+/g, ' ');
+  if (normalizedQuery.length < 2) {
+    return null;
+  }
+  const longTerms = normalizedQuery.split(' ').filter((t) => t.length >= 2);
+  const terms = longTerms.length > 0 ? longTerms : [normalizedQuery];
+  return {
+    regex: new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi'),
+  };
+}
+
+export function renderHighlightedTextWithMatcher(
+  rawText: string,
+  matcher: HighlightMatcher | null,
+  markClassName: string
+): React.ReactNode {
+  const text = normalizeEllipsis(rawText);
+  if (!matcher) {
+    return text;
+  }
+  const parts = text.split(matcher.regex);
+  if (parts.length <= 1) {
+    return text;
+  }
+  let offset = 0;
+  return parts.map((part, idx) => {
+    const start = offset;
+    offset += part.length;
+    if ((idx & 1) === 1) {
+      return (
+        <mark key={`m-${start}-${part}`} className={markClassName}>
+          {part}
+        </mark>
+      );
+    }
+    return part;
+  });
 }
 
 export function renderHighlightedText(
@@ -16,31 +60,7 @@ export function renderHighlightedText(
   rawQuery: string,
   markClassName: string
 ): React.ReactNode {
-  const text = normalizeEllipsis(rawText);
-  const normalizedQuery = rawQuery.trim().replace(/\s+/g, ' ');
-  if (normalizedQuery.length < 2) {
-    return text;
-  }
-  const longTerms = normalizedQuery.split(' ').filter((t) => t.length >= 2);
-  const terms = longTerms.length > 0 ? longTerms : [normalizedQuery];
-  const regex = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
-  const parts = text.split(regex);
-  if (parts.length <= 1) {
-    return text;
-  }
-  let offset = 0;
-  return parts.map((part) => {
-    const start = offset;
-    offset += part.length;
-    const isMatch = terms.some((term) => term.toLowerCase() === part.toLowerCase());
-    return isMatch ? (
-      <mark key={`m-${start}-${part}`} className={markClassName}>
-        {part}
-      </mark>
-    ) : (
-      part
-    );
-  });
+  return renderHighlightedTextWithMatcher(rawText, compileHighlightMatcher(rawQuery), markClassName);
 }
 
 export function buildQuickQueries(

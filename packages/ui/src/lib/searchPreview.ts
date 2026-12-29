@@ -74,6 +74,110 @@ function formatPersonLifespan(person: Person): string {
   return `${birth}–${death}`;
 }
 
+interface BundlePreviewStats {
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly mediaRef: ArchiveBundle['media'];
+  readonly peopleRef: ArchiveBundle['people'];
+  readonly personEventCount: ReadonlyMap<string, number>;
+  readonly personCitedSourceCount: ReadonlyMap<string, number>;
+  readonly personMediaCount: ReadonlyMap<string, number>;
+  readonly placeEventCount: ReadonlyMap<string, number>;
+  readonly placeResidentCount: ReadonlyMap<string, number>;
+}
+
+const bundlePreviewStatsCache = new WeakMap<ArchiveBundle, BundlePreviewStats>();
+
+function getBundlePreviewStats(bundle: ArchiveBundle): BundlePreviewStats {
+  const cached = bundlePreviewStatsCache.get(bundle);
+  if (
+    cached &&
+    cached.eventsRef === bundle.events &&
+    cached.mediaRef === bundle.media &&
+    cached.peopleRef === bundle.people
+  ) {
+    return cached;
+  }
+
+  const personEventCount = new Map<string, number>();
+  const personSources = new Map<string, Set<string>>();
+  const placeEventCount = new Map<string, number>();
+
+  for (const ev of bundle.events) {
+    if (ev.place_id) {
+      placeEventCount.set(ev.place_id, (placeEventCount.get(ev.place_id) ?? 0) + 1);
+    }
+    const participants = ev.participants;
+    if (participants.length === 0) {
+      continue;
+    }
+    const seenPeople = participants.length > 1 ? new Set<string>() : null;
+    for (const pt of participants) {
+      const pid = pt.person_id;
+      if (seenPeople) {
+        if (seenPeople.has(pid)) {
+          continue;
+        }
+        seenPeople.add(pid);
+      }
+      personEventCount.set(pid, (personEventCount.get(pid) ?? 0) + 1);
+      if (ev.sources.length > 0) {
+        let srcSet = personSources.get(pid);
+        if (!srcSet) {
+          srcSet = new Set<string>();
+          personSources.set(pid, srcSet);
+        }
+        for (const src of ev.sources) {
+          srcSet.add(src.source_id);
+        }
+      }
+    }
+  }
+
+  const personCitedSourceCount = new Map<string, number>();
+  for (const [pid, srcSet] of personSources) {
+    personCitedSourceCount.set(pid, srcSet.size);
+  }
+
+  const personMediaCount = new Map<string, number>();
+  for (const media of bundle.media ?? []) {
+    const seen = new Set<string>();
+    if (media.person_id) {
+      seen.add(media.person_id);
+    }
+    if (media.person_ids) {
+      for (const pid of media.person_ids) {
+        seen.add(pid);
+      }
+    }
+    for (const pid of seen) {
+      personMediaCount.set(pid, (personMediaCount.get(pid) ?? 0) + 1);
+    }
+  }
+
+  const placeResidentCount = new Map<string, number>();
+  for (const person of bundle.people) {
+    if (person.primary_place_id) {
+      placeResidentCount.set(
+        person.primary_place_id,
+        (placeResidentCount.get(person.primary_place_id) ?? 0) + 1
+      );
+    }
+  }
+
+  const built: BundlePreviewStats = {
+    eventsRef: bundle.events,
+    mediaRef: bundle.media,
+    peopleRef: bundle.people,
+    personEventCount,
+    personCitedSourceCount,
+    personMediaCount,
+    placeEventCount,
+    placeResidentCount,
+  };
+  bundlePreviewStatsCache.set(bundle, built);
+  return built;
+}
+
 export function buildSearchPreviewSlip(params: {
   readonly item: ArchiveSearchResult | undefined;
   readonly bundle: ArchiveBundle | null;
@@ -106,25 +210,16 @@ export function buildSearchPreviewSlip(params: {
       ? placesById.get(person.primary_place_id)?.full_name
       : undefined;
 
-    const personEvents = bundle
-      ? bundle.events.filter((ev) => ev.participants.some((pt) => pt.person_id === person.id))
-      : [];
-    const citedSourceIds = new Set<string>();
-    for (const ev of personEvents) {
-      for (const src of ev.sources) {
-        citedSourceIds.add(src.source_id);
-      }
-    }
-
-    const mediaItems = (bundle?.media ?? []).filter(
-      (m) => m.person_id === person.id || m.person_ids?.includes(person.id)
-    );
-    const eventCount = Math.max(person.event_count, personEvents.length);
+    const stats = bundle ? getBundlePreviewStats(bundle) : null;
+    const personEventCount = stats?.personEventCount.get(person.id) ?? 0;
+    const citedSourceCount = stats?.personCitedSourceCount.get(person.id) ?? 0;
+    const mediaCount = stats?.personMediaCount.get(person.id) ?? 0;
+    const eventCount = Math.max(person.event_count, personEventCount);
 
     const summaryLines: string[] = [
-      `${pluralize(eventCount, 'event')} · ${pluralize(citedSourceIds.size, 'cited source')}`,
-      mediaItems.length > 0
-        ? formatPhotoDocumentCount(mediaItems.length)
+      `${pluralize(eventCount, 'event')} · ${pluralize(citedSourceCount, 'cited source')}`,
+      mediaCount > 0
+        ? formatPhotoDocumentCount(mediaCount)
         : person.portrait_url
           ? 'Archival portrait on file'
           : 'No photos or documents linked yet',
@@ -162,8 +257,9 @@ export function buildSearchPreviewSlip(params: {
       };
     }
 
-    const placeEventCount = bundle ? bundle.events.filter((ev) => ev.place_id === place.id).length : 0;
-    const residentCount = bundle ? bundle.people.filter((p) => p.primary_place_id === place.id).length : 0;
+    const stats = bundle ? getBundlePreviewStats(bundle) : null;
+    const placeEventCount = stats?.placeEventCount.get(place.id) ?? 0;
+    const residentCount = stats?.placeResidentCount.get(place.id) ?? 0;
     const coords = `${place.lat.toFixed(2)}°N, ${Math.abs(place.lng).toFixed(2)}°${place.lng >= 0 ? 'E' : 'W'}`;
 
     return {

@@ -9,7 +9,7 @@ import {
   TIME_MIN_YEAR,
 } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
@@ -107,11 +107,19 @@ const TimePageHeader: React.FC<TimePageHeaderProps> = ({
   );
 };
 
+const TIME_SCRUB_URL_COMMIT_MS = 160;
+
 export const TimePage: React.FC = () => {
   const { siteConfig, baseUrl, bundle, placesById, capabilities, loading, error, reloadArchive } =
     useArchiveData();
   const onboarding = useOptionalOnboarding();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [scrubState, setScrubState] = useState<{
+    readonly baseUrlYear: number | null;
+    readonly year: number;
+  } | null>(null);
+  const pendingScrubTimerRef = useRef<number | null>(null);
+  const pendingScrubYearRef = useRef<number | null>(null);
 
   const migrationEras = useMemo(
     () => (siteConfig.migrationEras.length > 0 ? siteConfig.migrationEras : DEFAULT_MIGRATION_ERAS),
@@ -136,11 +144,27 @@ export const TimePage: React.FC = () => {
     [bundle, placesById, siteConfig.anchorYears]
   );
 
-  const activeYear = urlYear ?? defaultYear ?? suggestedYears[0]?.year ?? 1860;
+  const committedYear = urlYear ?? defaultYear ?? suggestedYears[0]?.year ?? 1860;
+  const effectiveScrubYear =
+    scrubState !== null && scrubState.baseUrlYear === urlYear ? scrubState.year : null;
+  const activeYear = effectiveScrubYear ?? committedYear;
 
-  useDocumentTitle(`${KINLOOM_VOCABULARY.time.heading} ${activeYear}`, {
+  useDocumentTitle(`${KINLOOM_VOCABULARY.time.heading} ${committedYear}`, {
     siteTitle: siteConfig.site.title,
   });
+
+  const clearPendingScrubCommit = useCallback(() => {
+    if (pendingScrubTimerRef.current !== null) {
+      window.clearTimeout(pendingScrubTimerRef.current);
+      pendingScrubTimerRef.current = null;
+    }
+    pendingScrubYearRef.current = null;
+  }, []);
+
+  useEffect(() => clearPendingScrubCommit, [clearPendingScrubCommit]);
+
+  const latestQueryRef = useRef({ urlYear, activeYear, category, era });
+  latestQueryRef.current = { urlYear, activeYear, category, era };
 
   useEffect(() => {
     if (!bundle || urlYear !== null) {
@@ -151,28 +175,87 @@ export const TimePage: React.FC = () => {
 
   const commitTimeQuery = useCallback(
     (patch: Partial<{ year: number; category: TimeCategoryFilter; era: string }>, replace = false) => {
+      clearPendingScrubCommit();
+      setScrubState(null);
+      const current = latestQueryRef.current;
       setSearchParams(
         buildTimeSearchParams({
-          year: patch.year ?? activeYear,
-          category: patch.category ?? category,
-          era: patch.era ?? era,
+          year: patch.year ?? current.activeYear,
+          category: patch.category ?? current.category,
+          era: patch.era ?? current.era,
         }),
         { replace }
       );
     },
-    [activeYear, category, era, setSearchParams]
+    [clearPendingScrubCommit, setSearchParams]
   );
+
+  const flushScrubYear = useCallback(() => {
+    if (pendingScrubTimerRef.current !== null) {
+      window.clearTimeout(pendingScrubTimerRef.current);
+      pendingScrubTimerRef.current = null;
+    }
+    const targetYear = pendingScrubYearRef.current;
+    pendingScrubYearRef.current = null;
+    if (targetYear === null) {
+      return;
+    }
+    const current = latestQueryRef.current;
+    if (targetYear === current.urlYear) {
+      setScrubState(null);
+      return;
+    }
+    setSearchParams(
+      buildTimeSearchParams({
+        year: targetYear,
+        category: current.category,
+        era: current.era,
+      }),
+      { replace: true }
+    );
+  }, [setSearchParams]);
 
   const selectYear = useCallback(
     (nextYear: number, replace = false) => {
-      commitTimeQuery({ year: nextYear }, replace);
+      if (!replace) {
+        commitTimeQuery({ year: nextYear }, false);
+        return;
+      }
+      const baseUrlYear = latestQueryRef.current.urlYear;
+      setScrubState({ baseUrlYear, year: nextYear });
+      pendingScrubYearRef.current = nextYear;
+      if (pendingScrubTimerRef.current !== null) {
+        window.clearTimeout(pendingScrubTimerRef.current);
+      }
+      pendingScrubTimerRef.current = window.setTimeout(() => {
+        flushScrubYear();
+      }, TIME_SCRUB_URL_COMMIT_MS);
     },
-    [commitTimeQuery]
+    [commitTimeQuery, flushScrubYear]
   );
 
   const recordInteract = useCallback(() => {
     onboarding?.recordSignal('map_or_time_interact');
   }, [onboarding]);
+
+  const handleCommitQuery = useCallback(
+    (patch: Partial<{ category: TimeCategoryFilter; era: string }>) => {
+      commitTimeQuery(patch, false);
+    },
+    [commitTimeQuery]
+  );
+
+  const handleResetFilters = useCallback(() => {
+    commitTimeQuery({ category: 'all', era: 'all' }, false);
+  }, [commitTimeQuery]);
+
+  const handleSelectYearWithSignal = useCallback(
+    (year: number) => {
+      selectYear(year, false);
+      recordInteract();
+    },
+    [selectYear, recordInteract]
+  );
 
   const rawSnapshot = useMemo(
     () => (bundle ? computeTimeSnapshot(bundle, activeYear, placesById) : null),
@@ -230,9 +313,15 @@ export const TimePage: React.FC = () => {
   );
 
   const townCount = snapshot ? snapshot.lanes.length : 0;
-  const nearestSuggestedYears = [...suggestedYears].sort(
-    (a, b) => Math.abs(a.year - activeYear) - Math.abs(b.year - activeYear)
-  );
+  const fallbackAnchors = useMemo(() => {
+    if (!snapshot || snapshot.lanes.length > 0 || suggestedYears.length === 0) {
+      return { a: undefined, b: undefined };
+    }
+    const sorted = [...suggestedYears].sort(
+      (a, b) => Math.abs(a.year - activeYear) - Math.abs(b.year - activeYear)
+    );
+    return { a: sorted[0]?.year, b: sorted[1]?.year };
+  }, [snapshot, suggestedYears, activeYear]);
   const hasTimelineFilters = category !== 'all' || era !== 'all';
 
   return (
@@ -259,9 +348,8 @@ export const TimePage: React.FC = () => {
           showFilterRow={Boolean(rawSnapshot && (rawSnapshot.lanes.length > 0 || hasTimelineFilters))}
           availableErasInYear={availableErasInYear}
           onSelectYear={selectYear}
-          onCommitQuery={(patch) => {
-            commitTimeQuery(patch, false);
-          }}
+          onCommitScrub={flushScrubYear}
+          onCommitQuery={handleCommitQuery}
           onRecordInteract={recordInteract}
         />
 
@@ -292,18 +380,13 @@ export const TimePage: React.FC = () => {
             hasNoArchiveEvents={Boolean(bundle && bundle.events.length === 0 && suggestedYears.length === 0)}
             canEdit={capabilities.canEdit}
             onboarding={onboarding}
-            fallbackAnchorA={nearestSuggestedYears[0]?.year}
-            fallbackAnchorB={nearestSuggestedYears[1]?.year}
+            fallbackAnchorA={fallbackAnchors.a}
+            fallbackAnchorB={fallbackAnchors.b}
             personThumbMap={personThumbMap}
             eventsById={eventsById}
             baseUrl={baseUrl}
-            onResetFilters={() => {
-              commitTimeQuery({ category: 'all', era: 'all' }, false);
-            }}
-            onSelectYearWithSignal={(year) => {
-              selectYear(year, false);
-              recordInteract();
-            }}
+            onResetFilters={handleResetFilters}
+            onSelectYearWithSignal={handleSelectYearWithSignal}
           />
         )}
       </main>

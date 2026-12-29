@@ -797,4 +797,49 @@ describe('TimePage mobile bottom sheet scroll lock, filter indicator, and lane t
       document.body.style.width = '';
     }
   });
+
+  it('decouples continuous slider scrubbing from per-tick URL writes and commits ?year= on pointer release', () => {
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/time?year=1880']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TIME_BUNDLE}>
+          <TimeHistoryHarness />
+          <TimePage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const slider = container.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(slider).not.toBeNull();
+    if (slider) {
+      vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+        left: 100,
+        top: 200,
+        width: 400,
+        height: 44,
+        right: 500,
+        bottom: 244,
+        x: 100,
+        y: 200,
+        toJSON: () => ({}),
+      });
+      slider.setPointerCapture = vi.fn();
+      slider.releasePointerCapture = vi.fn();
+      slider.hasPointerCapture = () => true;
+
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, clientX: 105, clientY: 220 })
+        );
+      });
+      expect(container.querySelector('h1')?.textContent).toContain('1600');
+      expect(container.querySelector('[data-testid="time-url"]')?.textContent).toBe('/time?year=1880');
+
+      act(() => {
+        slider.dispatchEvent(
+          new PointerEvent('pointerup', { bubbles: true, pointerId: 9, clientX: 105, clientY: 220 })
+        );
+      });
+      expect(container.querySelector('[data-testid="time-url"]')?.textContent).toBe('/time?year=1600');
+    }
+  });
 });

@@ -277,4 +277,54 @@ describe('GlobalSearchModal command-bar input, keyboard scroll, & zero-results r
     expect(css).toMatch(/dialog:global\(\.global-search-backdrop\)\s*\{[^}]*flex-direction:\s*row;/);
     expect(css).toMatch(/dialog:global\(\.global-search-backdrop\)::before/);
   });
+
+  it('highlights multi-term queries with regex metacharacters and resets active index when query changes', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveDataProvider siteConfig={siteConfig} initialBundle={bundle} initialReadings={null}>
+            <ArchiveUiProvider>
+              <GlobalSearchModal />
+            </ArchiveUiProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+    });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    });
+
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    act(() => {
+      setter?.call(input, 'Alder');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(container.querySelectorAll('[role="option"]')[1]?.getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      setter?.call(input, 'Clara Alder');
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const options = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options.length).toBe(1);
+    expect(options[0]?.getAttribute('aria-selected')).toBe('true');
+    const marks = [...(options[0]?.querySelectorAll('mark') ?? [])].map((m) => m.textContent);
+    expect(marks).toContain('Clara');
+    expect(marks).toContain('Alder');
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

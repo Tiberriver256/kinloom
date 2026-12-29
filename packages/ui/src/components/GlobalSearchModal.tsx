@@ -118,14 +118,25 @@ export const GlobalSearchModal: React.FC = () => {
   const keyboardNavPendingRef = useRef(false);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [activeIdx, setActiveIdx] = useState(0);
-
   const searchKey = `${searchOpen}:${deferredQuery}`;
-  const [prevSearchKey, setPrevSearchKey] = useState(searchKey);
-  if (searchKey !== prevSearchKey) {
-    setPrevSearchKey(searchKey);
-    setActiveIdx(searchNavReset());
-  }
+  const searchKeyRef = useRef(searchKey);
+  searchKeyRef.current = searchKey;
+  const [selection, setSelection] = useState<{ readonly key: string; readonly idx: number }>({
+    key: '',
+    idx: 0,
+  });
+  const activeIdx = selection.key === searchKey ? selection.idx : searchNavReset();
+  const setActiveIdx = useCallback((next: React.SetStateAction<number>) => {
+    const currentKey = searchKeyRef.current;
+    setSelection((prev) => {
+      const currentIdx = prev.key === currentKey ? prev.idx : searchNavReset();
+      const nextIdx = typeof next === 'function' ? next(currentIdx) : next;
+      if (prev.key === currentKey && prev.idx === nextIdx) {
+        return prev;
+      }
+      return { key: currentKey, idx: nextIdx };
+    });
+  }, []);
 
   const dialogRef = useDialogFocusTrap({ open: searchOpen, onClose: closeSearch, initialFocusRef: inputRef });
 
@@ -149,16 +160,37 @@ export const GlobalSearchModal: React.FC = () => {
     [deferredQuery, bundle, placesById, readings]
   );
 
-  const grouped = useMemo(
-    () =>
-      RESULT_GROUP_ORDER.map((kind) => ({
-        kind,
-        items: rawResults.filter((r) => r.kind === kind),
-      })).filter((g) => g.items.length > 0),
-    [rawResults]
-  );
-
-  const results = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
+  const { grouped, results } = useMemo(() => {
+    if (rawResults.length === 0) {
+      return { grouped: [], results: [] as ArchiveSearchResult[] };
+    }
+    const buckets = new Map<ArchiveSearchResult['kind'], ArchiveSearchResult[]>();
+    for (const item of rawResults) {
+      const list = buckets.get(item.kind);
+      if (list) {
+        list.push(item);
+      } else {
+        buckets.set(item.kind, [item]);
+      }
+    }
+    const nextGrouped: {
+      readonly kind: ArchiveSearchResult['kind'];
+      readonly items: readonly ArchiveSearchResult[];
+      readonly startIndex: number;
+    }[] = [];
+    const nextResults: ArchiveSearchResult[] = [];
+    for (const kind of RESULT_GROUP_ORDER) {
+      const items = buckets.get(kind);
+      if (!items || items.length === 0) {
+        continue;
+      }
+      nextGrouped.push({ kind, items, startIndex: nextResults.length });
+      for (const item of items) {
+        nextResults.push(item);
+      }
+    }
+    return { grouped: nextGrouped, results: nextResults };
+  }, [rawResults]);
   const searchable = isSearchableQuery(deferredQuery);
 
   const previewSlip = useMemo(
@@ -219,16 +251,22 @@ export const GlobalSearchModal: React.FC = () => {
     activateShortcutAction: activateTarget,
   });
 
+  const selectQueryAndFocus = useCallback((nextQuery: string): void => {
+    setQuery(nextQuery);
+    inputRef.current?.focus();
+  }, []);
+
+  const handleResetQuery = useCallback((): void => {
+    setQuery('');
+    inputRef.current?.focus();
+  }, []);
+
   if (!searchOpen) {
     return null;
   }
 
   const trimmedQuery = deferredQuery.trim();
   const activeOptionId = searchable && results[activeIdx] ? `${listboxId}-option-${activeIdx}` : undefined;
-  const selectQueryAndFocus = (nextQuery: string): void => {
-    setQuery(nextQuery);
-    inputRef.current?.focus();
-  };
 
   return (
     <dialog
@@ -273,9 +311,7 @@ export const GlobalSearchModal: React.FC = () => {
               className={cx(searchModalStyles, 'global-search-clear-btn')}
               aria-label="Clear search"
               title="Clear search"
-              onClick={() => {
-                selectQueryAndFocus('');
-              }}
+              onClick={handleResetQuery}
             >
               ×
             </button>
@@ -309,9 +345,7 @@ export const GlobalSearchModal: React.FC = () => {
               <SearchEmptyState
                 trimmedQuery={trimmedQuery}
                 quickQueries={quickQueries}
-                onReset={() => {
-                  selectQueryAndFocus('');
-                }}
+                onReset={handleResetQuery}
                 onSelectQuery={selectQueryAndFocus}
               />
             ) : (

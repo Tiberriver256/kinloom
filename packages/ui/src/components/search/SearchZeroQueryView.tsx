@@ -1,4 +1,5 @@
 import type React from 'react';
+import { memo } from 'react';
 import type { RecentlyViewedItem } from '../../browser/recentlyViewed.js';
 import { cx } from '../../lib/cx.js';
 import { COMMAND_BAR_QUICK_ACTIONS } from '../../lib/searchPreview.js';
@@ -11,94 +12,96 @@ export const SearchZeroQueryView: React.FC<{
   readonly readingsLoading: boolean;
   readonly onNavigateRoute: (route: string) => void;
   readonly onSelectQuery: (q: string) => void;
-}> = ({
-  recentlyViewed,
-  totalSourcePages,
-  quickQueries,
-  readingsLoading,
-  onNavigateRoute,
-  onSelectQuery,
-}) => (
-  <div className={cx(searchModalStyles, 'global-search-zero-query')}>
-    {recentlyViewed.length > 0 && (
-      <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Recently viewed">
-        <div className={cx(searchModalStyles, 'global-search-section-label')}>Recently viewed</div>
-        <div className="kl-cluster">
-          {recentlyViewed.map((item) => (
+}> = memo(
+  ({ recentlyViewed, totalSourcePages, quickQueries, readingsLoading, onNavigateRoute, onSelectQuery }) => (
+    <div className={cx(searchModalStyles, 'global-search-zero-query')}>
+      {recentlyViewed.length > 0 && (
+        <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Recently viewed">
+          <div className={cx(searchModalStyles, 'global-search-section-label')}>Recently viewed</div>
+          <div className="kl-cluster">
+            {recentlyViewed.map((item) => (
+              <button
+                key={`${item.kind}:${item.slug}`}
+                type="button"
+                className={cx(searchModalStyles, 'global-search-suggestion-chip')}
+                onClick={() => {
+                  onNavigateRoute(item.kind === 'person' ? `/person/${item.slug}` : `/place/${item.slug}`);
+                }}
+              >
+                {item.label}
+                {item.meta ? ` (${item.meta})` : ''}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Archive shortcuts">
+        <div className={cx(searchModalStyles, 'global-search-section-label')}>Archive shortcuts</div>
+        <div className={cx(searchModalStyles, 'global-search-quick-actions')}>
+          {COMMAND_BAR_QUICK_ACTIONS.map((action) => (
             <button
-              key={`${item.kind}:${item.slug}`}
+              key={action.id}
               type="button"
-              className={cx(searchModalStyles, 'global-search-suggestion-chip')}
+              className={cx(searchModalStyles, 'global-search-quick-action-btn')}
               onClick={() => {
-                onNavigateRoute(item.kind === 'person' ? `/person/${item.slug}` : `/place/${item.slug}`);
+                onNavigateRoute(action.route);
               }}
             >
-              {item.label}
-              {item.meta ? ` (${item.meta})` : ''}
+              <span className={cx(searchModalStyles, 'global-search-quick-action-title')}>
+                {action.label}
+              </span>
+              <span className={cx(searchModalStyles, 'global-search-quick-action-desc')}>
+                {action.description}
+              </span>
             </button>
           ))}
         </div>
       </section>
-    )}
 
-    <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Archive shortcuts">
-      <div className={cx(searchModalStyles, 'global-search-section-label')}>Archive shortcuts</div>
-      <div className={cx(searchModalStyles, 'global-search-quick-actions')}>
-        {COMMAND_BAR_QUICK_ACTIONS.map((action) => (
-          <button
-            key={action.id}
-            type="button"
-            className={cx(searchModalStyles, 'global-search-quick-action-btn')}
-            onClick={() => {
-              onNavigateRoute(action.route);
-            }}
-          >
-            <span className={cx(searchModalStyles, 'global-search-quick-action-title')}>{action.label}</span>
-            <span className={cx(searchModalStyles, 'global-search-quick-action-desc')}>
-              {action.description}
-            </span>
-          </button>
-        ))}
-      </div>
-    </section>
+      <section
+        className={cx(searchModalStyles, 'global-search-zero-section')}
+        aria-label="Suggested searches"
+      >
+        <div className={cx(searchModalStyles, 'global-search-section-label')}>
+          {totalSourcePages > 0
+            ? `Try searching people, places, events, and ${totalSourcePages} source pages`
+            : 'Try searching people, places, events, and source pages'}
+        </div>
+        {quickQueries.length > 0 && (
+          <div className="kl-cluster">
+            {quickQueries.map((q) => (
+              <button
+                key={q}
+                type="button"
+                className={cx(searchModalStyles, 'global-search-suggestion-chip')}
+                onClick={() => {
+                  onSelectQuery(q);
+                }}
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
 
-    <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Suggested searches">
-      <div className={cx(searchModalStyles, 'global-search-section-label')}>
-        {totalSourcePages > 0
-          ? `Try searching people, places, events, and ${totalSourcePages} source pages`
-          : 'Try searching people, places, events, and source pages'}
-      </div>
-      {quickQueries.length > 0 && (
-        <div className="kl-cluster">
-          {quickQueries.map((q) => (
-            <button
-              key={q}
-              type="button"
-              className={cx(searchModalStyles, 'global-search-suggestion-chip')}
-              onClick={() => {
-                onSelectQuery(q);
-              }}
-            >
-              {q}
-            </button>
-          ))}
+      {readingsLoading && (
+        <div className={cx(searchModalStyles, 'global-search-loading-note')}>
+          Loading archival source transcriptions…
         </div>
       )}
-    </section>
-
-    {readingsLoading && (
-      <div className={cx(searchModalStyles, 'global-search-loading-note')}>
-        Loading archival source transcriptions…
-      </div>
-    )}
-  </div>
+    </div>
+  )
 );
+
+SearchZeroQueryView.displayName = 'SearchZeroQueryView';
 
 export const SearchModalFooter: React.FC<{
   readonly showResultShortcuts: boolean;
   readonly singleKeyShortcutsEnabled?: boolean;
   readonly countLabel: string;
-}> = ({ showResultShortcuts, singleKeyShortcutsEnabled = true, countLabel }) => (
+}> = memo(({ showResultShortcuts, singleKeyShortcutsEnabled = true, countLabel }) => (
   <div className={cx(searchModalStyles, 'global-search-footer')}>
     <span className={cx(searchModalStyles, 'global-search-kbd-hint')}>
       {showResultShortcuts && (
@@ -139,4 +142,6 @@ export const SearchModalFooter: React.FC<{
     </span>
     <span className={cx(searchModalStyles, 'global-search-count')}>{countLabel}</span>
   </div>
-);
+));
+
+SearchModalFooter.displayName = 'SearchModalFooter';
