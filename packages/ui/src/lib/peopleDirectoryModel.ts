@@ -1,9 +1,7 @@
 import type {
   ArchiveBundle,
-  ArchiveEvent,
   BranchConfig,
   KinloomSiteConfig,
-  Narrative,
   Person,
   Place,
   ResidenceSpan,
@@ -11,8 +9,10 @@ import type {
 import { fastLocaleCompare, resolveDefaultBranchId } from '@kinloom/core';
 import { formatGenerationNumeral } from './generationNumeral.js';
 import { isRedactedLivingPlaceholder } from './redactedLiving.js';
-import { buildKinshipAdjacencyMaps, inferGenerations } from './tree/generationInference.js';
+import { inferGenerations } from './tree/generationInference.js';
 import { isGenericFamilyName } from './vocabulary.js';
+
+const EMPTY_STRING_LIST: readonly string[] = [];
 
 export type PeopleDirectoryView = 'generation' | 'az';
 
@@ -183,14 +183,15 @@ function rankStoryEventCategory(category: string | null | undefined): number {
 const ABBREVIATION_BEFORE_PERIOD_RE =
   /(?:\b(?:Jr|Sr|Dr|Mr|Mrs|Ms|St|Capt|Maj|Gen|Rev|Col|Lt|Hon|Gov|Sen|Pres|No|Vol|p|pp)|[A-Z]\.[A-Z])$/i;
 
+const WHITESPACE_NORMALIZE_RE = /\s{2}|[^\S ]/;
+
 function cleanStoryHookText(raw: string, options?: { readonly firstSentenceOnly?: boolean }): string {
-  const stripped = raw
-    .replace(/\[\^[^\]]+\]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!stripped) {
+  const withoutFootnotes = raw.includes('[^') ? raw.replace(/\[\^[^\]]+\]/g, '') : raw;
+  const trimmed = withoutFootnotes.trim();
+  if (!trimmed) {
     return '';
   }
+  const stripped = WHITESPACE_NORMALIZE_RE.test(trimmed) ? trimmed.replace(/\s+/g, ' ') : trimmed;
   if (!options?.firstSentenceOnly) {
     return stripped;
   }
@@ -215,32 +216,14 @@ function stripLeadingPersonName(hook: string, fullName: string): string {
     return hook;
   }
   const rest = hook.slice(name.length + 1).trim();
-  if (rest.length < 12 || !/^[a-z]/.test(rest)) {
+  if (rest.length < 12) {
     return hook;
   }
-  return `${rest[0]?.toUpperCase() ?? ''}${rest.slice(1)}`;
-}
-
-function compareStoryNarratives(a: Narrative, b: Narrative): number {
-  const aBio = a.kind === 'biography' ? 0 : 1;
-  const bBio = b.kind === 'biography' ? 0 : 1;
-  if (aBio !== bBio) {
-    return aBio - bBio;
+  const firstCode = rest.charCodeAt(0);
+  if (firstCode < 97 || firstCode > 122) {
+    return hook;
   }
-  return fastLocaleCompare(a.id, b.id);
-}
-
-function compareStoryEvents(a: ArchiveEvent, b: ArchiveEvent): number {
-  const rankDiff = rankStoryEventCategory(a.category) - rankStoryEventCategory(b.category);
-  if (rankDiff !== 0) {
-    return rankDiff;
-  }
-  const aYear = a.year ?? Number.POSITIVE_INFINITY;
-  const bYear = b.year ?? Number.POSITIVE_INFINITY;
-  if (aYear !== bYear) {
-    return aYear - bYear;
-  }
-  return fastLocaleCompare(a.id, b.id);
+  return `${String.fromCharCode(firstCode - 32)}${rest.slice(1)}`;
 }
 
 function compareResidenceSpans(a: ResidenceSpan, b: ResidenceSpan): number {
@@ -256,48 +239,21 @@ function buildResidenceJourneyHook(
   spans: readonly ResidenceSpan[],
   placesById: ReadonlyMap<string, Place>
 ): string | null {
-  const ordered = spans.toSorted(compareResidenceSpans);
+  const ordered = spans.length > 1 ? spans.toSorted(compareResidenceSpans) : spans;
   const distinctPlaces = new Set<string>();
   for (const span of ordered) {
     const placeName = placesById.get(span.place_id)?.name.trim();
     if (placeName) {
       distinctPlaces.add(placeName);
+      if (distinctPlaces.size === 3) {
+        break;
+      }
     }
   }
   if (distinctPlaces.size < 2) {
     return null;
   }
-  return [...distinctPlaces].slice(0, 3).join(' → ');
-}
-
-function selectPersonStoryHookFromSlices(params: {
-  readonly person: Person;
-  readonly narratives: readonly Narrative[];
-  readonly events: readonly ArchiveEvent[];
-  readonly residenceSpans: readonly ResidenceSpan[];
-  readonly placesById: ReadonlyMap<string, Place>;
-}): string | null {
-  const { person, narratives, events, residenceSpans, placesById } = params;
-  // Never derive narrative, event, or residence hooks for living people.
-  if (person.is_living || isRedactedLivingPerson(person)) {
-    return null;
-  }
-
-  for (const narrative of narratives.toSorted(compareStoryNarratives)) {
-    const cleaned = cleanStoryHookText(narrative.summary ?? '', { firstSentenceOnly: true });
-    if (cleaned) {
-      return stripLeadingPersonName(cleaned, person.full_name);
-    }
-  }
-
-  for (const event of events.toSorted(compareStoryEvents)) {
-    const cleaned = cleanStoryHookText(event.title);
-    if (cleaned) {
-      return stripLeadingPersonName(cleaned, person.full_name);
-    }
-  }
-
-  return buildResidenceJourneyHook(residenceSpans, placesById);
+  return [...distinctPlaces].join(' → ');
 }
 
 export function buildPersonStoryHookMap(
@@ -305,81 +261,117 @@ export function buildPersonStoryHookMap(
   placesById: ReadonlyMap<string, Place>
 ): ReadonlyMap<string, string> {
   const hooks = new Map<string, string>();
-  if (!bundle) {
-    return hooks;
-  }
+  if (!bundle) return hooks;
 
-  const eligibleIds = new Set<string>();
+  // Never derive narrative, event, or residence hooks for living people.
+  const eligiblePeople: Person[] = [];
+  const slotById = new Map<string, number>();
   for (const person of bundle.people) {
     if (!person.is_living && !isRedactedLivingPerson(person)) {
-      eligibleIds.add(person.id);
+      slotById.set(person.id, eligiblePeople.length);
+      eligiblePeople.push(person);
     }
   }
+  const count = eligiblePeople.length;
+  if (count === 0) return hooks;
 
-  const narrativesByPerson = new Map<string, Narrative[]>();
-  for (const narrative of bundle.narratives ?? []) {
-    const subjectId = narrative.subject_person_id;
-    if (!subjectId || !eligibleIds.has(subjectId) || !narrative.summary?.trim()) {
-      continue;
-    }
-    const list = narrativesByPerson.get(subjectId);
-    if (list) {
-      list.push(narrative);
-    } else {
-      narrativesByPerson.set(subjectId, [narrative]);
-    }
-  }
+  const resolved = new Uint8Array(count);
+  let unresolved = count;
+  const commit = (slot: number, text: string): void => {
+    const person = eligiblePeople[slot] as Person;
+    hooks.set(person.id, stripLeadingPersonName(text, person.full_name));
+    resolved[slot] = 1;
+    unresolved -= 1;
+  };
 
-  const eventsByPerson = new Map<string, ArchiveEvent[]>();
-  for (const event of bundle.events) {
-    if (event.scope !== 'personal' && event.scope !== 'family') {
-      continue;
-    }
-    if (!event.title.trim()) {
-      continue;
-    }
-    for (const participant of event.participants) {
-      if (!eligibleIds.has(participant.person_id) || !STORY_PARTICIPANT_ROLES.has(participant.role)) {
+  if (bundle.narratives?.length) {
+    const bestBio = new Int8Array(count).fill(2);
+    const bestId: (string | undefined)[] = new Array(count);
+    const bestText: (string | undefined)[] = new Array(count);
+    for (const narrative of bundle.narratives) {
+      const slot = narrative.subject_person_id ? slotById.get(narrative.subject_person_id) : undefined;
+      if (slot === undefined || !narrative.summary) continue;
+      const bio = narrative.kind === 'biography' ? 0 : 1;
+      const prevBio = bestBio[slot] as number;
+      if (
+        bio > prevBio ||
+        (bio === prevBio && fastLocaleCompare(narrative.id, bestId[slot] as string) >= 0)
+      ) {
         continue;
       }
-      const list = eventsByPerson.get(participant.person_id);
-      if (list) {
-        list.push(event);
-      } else {
-        eventsByPerson.set(participant.person_id, [event]);
+      const cleaned = cleanStoryHookText(narrative.summary, { firstSentenceOnly: true });
+      if (cleaned) {
+        bestBio[slot] = bio;
+        bestId[slot] = narrative.id;
+        bestText[slot] = cleaned;
       }
     }
+    for (let s = 0; s < count; s += 1) {
+      const text = bestText[s];
+      if (text !== undefined) commit(s, text);
+    }
+    if (unresolved === 0) return hooks;
   }
 
-  const spansByPerson = new Map<string, ResidenceSpan[]>();
+  const events = bundle.events;
+  const bestRank = new Int8Array(count).fill(127);
+  const bestYear = new Float64Array(count);
+  const bestEvIdx = new Int32Array(count).fill(-1);
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev || (ev.scope !== 'personal' && ev.scope !== 'family') || !ev.title) continue;
+    let rank = -1;
+    let year = Number.POSITIVE_INFINITY;
+    let valid = false;
+    for (const pt of ev.participants) {
+      if (!STORY_PARTICIPANT_ROLES.has(pt.role)) continue;
+      const slot = slotById.get(pt.person_id);
+      if (slot === undefined || resolved[slot]) continue;
+      if (rank === -1) {
+        rank = rankStoryEventCategory(ev.category);
+        year = ev.year ?? Number.POSITIVE_INFINITY;
+      }
+      const prevRank = bestRank[slot] as number;
+      if (
+        prevRank !== 127 &&
+        (rank > prevRank ||
+          (rank === prevRank &&
+            (year > (bestYear[slot] as number) ||
+              (year === (bestYear[slot] as number) &&
+                fastLocaleCompare(ev.id, (events[bestEvIdx[slot] as number] as { id: string }).id) >= 0))))
+      ) {
+        continue;
+      }
+      if (!valid) {
+        if (ev.title.includes('[^') ? !cleanStoryHookText(ev.title) : !ev.title.trim()) break;
+        valid = true;
+      }
+      bestRank[slot] = rank;
+      bestYear[slot] = year;
+      bestEvIdx[slot] = i;
+    }
+  }
+  for (let s = 0; s < count; s += 1) {
+    const evIdx = bestEvIdx[s] as number;
+    if (evIdx !== -1) {
+      const cleaned = cleanStoryHookText((events[evIdx] as { title: string }).title);
+      if (cleaned) commit(s, cleaned);
+    }
+  }
+  if (unresolved === 0) return hooks;
+
+  const spansBySlot: (ResidenceSpan[] | undefined)[] = new Array(count);
   for (const span of bundle.residence_spans) {
-    if (!eligibleIds.has(span.person_id)) {
-      continue;
-    }
-    const list = spansByPerson.get(span.person_id);
-    if (list) {
-      list.push(span);
-    } else {
-      spansByPerson.set(span.person_id, [span]);
-    }
+    const slot = slotById.get(span.person_id);
+    if (slot === undefined || resolved[slot]) continue;
+    (spansBySlot[slot] ??= []).push(span);
   }
-
-  for (const person of bundle.people) {
-    if (!eligibleIds.has(person.id)) {
-      continue;
-    }
-    const hook = selectPersonStoryHookFromSlices({
-      person,
-      narratives: narrativesByPerson.get(person.id) ?? [],
-      events: eventsByPerson.get(person.id) ?? [],
-      residenceSpans: spansByPerson.get(person.id) ?? [],
-      placesById,
-    });
-    if (hook) {
-      hooks.set(person.id, hook);
-    }
+  for (let s = 0; s < count; s += 1) {
+    const spans = spansBySlot[s];
+    if (!spans) continue;
+    const hook = buildResidenceJourneyHook(spans, placesById);
+    if (hook) hooks.set((eligiblePeople[s] as Person).id, hook);
   }
-
   return hooks;
 }
 
@@ -402,24 +394,28 @@ export function compareByBirthThenName(a: Person, b: Person): number {
 
 export function extractSurnameSortKey(person: Person): string {
   const explicitSurname = person.surname.trim();
-  if (explicitSurname.length > 0) {
-    return explicitSurname;
-  }
-  const tokens = person.full_name.trim().split(/\s+/).filter(Boolean);
-  return tokens.at(-1) ?? '';
+  if (explicitSurname) return explicitSurname;
+  const full = person.full_name.trim();
+  const match = /\S+$/.exec(full);
+  return match ? match[0] : '';
+}
+
+function extractAlphabetBucketFromKey(key: string): string {
+  if (!key) return '#';
+  const c = key.charCodeAt(0);
+  if (c >= 65 && c <= 90) return key[0] as string;
+  if (c >= 97 && c <= 122) return String.fromCharCode(c - 32);
+  if (c < 128) return '#';
+  const initial =
+    key
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toUpperCase()[0] ?? '';
+  return /^[A-Z]$/.test(initial) ? initial : '#';
 }
 
 export function extractAlphabetBucket(person: Person): string {
-  const key = extractSurnameSortKey(person);
-  if (!key) {
-    return '#';
-  }
-  const normalized = key
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toUpperCase();
-  const initial = normalized[0] ?? '';
-  return /^[A-Z]$/.test(initial) ? initial : '#';
+  return extractAlphabetBucketFromKey(extractSurnameSortKey(person));
 }
 
 export function compareBySurnameThenGiven(a: Person, b: Person): number {
@@ -474,8 +470,7 @@ function computeDirectoryGenerations(bundle: ArchiveBundle | null): ReadonlyMap<
   if (!bundle || bundle.people.length === 0) {
     return new Map<string, number>();
   }
-  const { parentMap, childMap, spouseMap } = buildKinshipAdjacencyMaps(bundle.kinship);
-  return inferGenerations(bundle.people, bundle.kinship, parentMap, childMap, spouseMap);
+  return inferGenerations(bundle.people, bundle.kinship);
 }
 
 function formatGenerationYearRange(people: readonly Person[]): {
@@ -506,19 +501,38 @@ export function buildPeopleDirectoryArchiveBase(params: {
   readonly placesById: ReadonlyMap<string, Place>;
 }): PeopleDirectoryArchiveBase {
   const { bundle, siteConfig, placesById } = params;
-  const publicPeople = bundle
-    ? bundle.people.filter((p) => !isRedactedLivingPerson(p)).toSorted(compareBySurnameThenGiven)
-    : [];
+  const keyedPublic: { person: Person; surnameKey: string; givenKey: string }[] = [];
+  if (bundle) {
+    for (const person of bundle.people) {
+      if (!isRedactedLivingPerson(person)) {
+        keyedPublic.push({
+          person,
+          surnameKey: extractSurnameSortKey(person),
+          givenKey: person.given_name.trim(),
+        });
+      }
+    }
+    keyedPublic.sort(
+      (a, b) =>
+        fastLocaleCompare(a.surnameKey, b.surnameKey) ||
+        fastLocaleCompare(a.givenKey, b.givenKey) ||
+        compareByBirthThenName(a.person, b.person)
+    );
+  }
   const defaultBranchId = resolveDefaultBranchId(siteConfig);
   const storyHooks = buildPersonStoryHookMap(bundle, placesById);
   const genByPersonId = computeDirectoryGenerations(bundle);
 
-  const branchCounts: Record<string, number> = { all: publicPeople.length };
+  const publicPeople: Person[] = new Array(keyedPublic.length);
+  const branchCounts: Record<string, number> = { all: keyedPublic.length };
   const branchPhotoTallies: Record<string, number> = {};
-  const indexedPeople: PeopleDirectoryIndexedPerson[] = [];
+  const indexedPeople: PeopleDirectoryIndexedPerson[] = new Array(keyedPublic.length);
   let totalWithPhotos = 0;
 
-  for (const person of publicPeople) {
+  for (let i = 0; i < keyedPublic.length; i += 1) {
+    const entry = keyedPublic[i] as { person: Person; surnameKey: string; givenKey: string };
+    const { person, surnameKey } = entry;
+    publicPeople[i] = person;
     const branchId = person.branch || defaultBranchId;
     branchCounts[branchId] = (branchCounts[branchId] ?? 0) + 1;
     const hasPhoto = hasPersonPhotoOrMedia(person);
@@ -529,17 +543,20 @@ export function buildPeopleDirectoryArchiveBase(params: {
     const placeFullName = person.primary_place_id
       ? (placesById.get(person.primary_place_id)?.full_name ?? '')
       : '';
-    indexedPeople.push({
+    const altCount = person.alt_names.length;
+    const searchAltNames =
+      altCount === 0 ? EMPTY_STRING_LIST : person.alt_names.map((alt) => alt.toLowerCase());
+    indexedPeople[i] = {
       person,
       branchId,
       hasPhoto,
-      alphabetBucket: extractAlphabetBucket(person),
+      alphabetBucket: extractAlphabetBucketFromKey(surnameKey),
       genIndex: genByPersonId.get(person.id) ?? 0,
       searchFullName: person.full_name.toLowerCase(),
       searchSurname: person.surname.toLowerCase(),
-      searchAltNames: person.alt_names.map((alt) => alt.toLowerCase()),
+      searchAltNames,
       searchPlaceFullName: placeFullName.toLowerCase(),
-    });
+    };
   }
 
   const branchWithPhotosCounts: Record<string, number> = { all: totalWithPhotos, ...branchPhotoTallies };

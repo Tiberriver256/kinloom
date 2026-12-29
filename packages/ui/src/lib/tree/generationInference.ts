@@ -46,268 +46,31 @@ export function buildKinshipAdjacencyMaps(
 
 const DEFAULT_GENERATION_SPAN_YEARS = 28;
 
-function sortedUnique(items: readonly string[] | undefined): string[] {
-  if (!items || items.length === 0) {
-    return [];
+function dedupSortNums(arr: number[]): number[] {
+  if (arr.length <= 1) return arr;
+  arr.sort((a, b) => a - b);
+  let w = 1;
+  for (let i = 1; i < arr.length; i += 1) {
+    if (arr[i] !== arr[w - 1]) arr[w++] = arr[i] as number;
   }
-  if (items.length === 1) {
-    return items[0] !== undefined ? [items[0]] : [];
-  }
-  return [...new Set(items)].toSorted(fastLocaleCompare);
+  arr.length = w;
+  return arr;
 }
 
-function medianOf(values: readonly number[]): number {
-  if (values.length === 0) {
-    return 0;
+function insertSortedNum(arr: number[], val: number): void {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((arr[mid] as number) < val) lo = mid + 1;
+    else hi = mid;
   }
-  if (values.length === 1) {
-    return values[0] ?? 0;
-  }
-  const sorted = [...values].toSorted((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)] ?? 0;
-}
-
-function buildSpouseClusters(
-  componentIds: readonly string[],
-  compSet: ReadonlySet<string>,
-  sortedSpouseById: ReadonlyMap<string, readonly string[]>
-): string[][] {
-  const visited = new Set<string>();
-  const clusters: string[][] = [];
-
-  for (const id of componentIds) {
-    if (visited.has(id)) {
-      continue;
-    }
-    const cluster: string[] = [];
-    const queue = [id];
-    visited.add(id);
-    let qHead = 0;
-    while (qHead < queue.length) {
-      const cur = queue[qHead];
-      qHead += 1;
-      if (cur === undefined) continue;
-      cluster.push(cur);
-      const spouses = sortedSpouseById.get(cur);
-      if (spouses) {
-        for (const spId of spouses) {
-          if (compSet.has(spId) && !visited.has(spId)) {
-            visited.add(spId);
-            queue.push(spId);
-          }
-        }
-      }
-    }
-    clusters.push(cluster);
-  }
-
-  return clusters;
-}
-
-function pickComponentSeed(
-  componentIds: readonly string[],
-  peopleById: ReadonlyMap<string, Person>,
-  parentMap: ReadonlyMap<string, readonly string[]>
-): string {
-  for (const id of componentIds) {
-    if (peopleById.get(id)?.lineage_group === 'pivot_ancestor') {
-      return id;
-    }
-  }
-  const roots: string[] = [];
-  for (const id of componentIds) {
-    if ((parentMap.get(id)?.length ?? 0) === 0) {
-      roots.push(id);
-    }
-  }
-  const pool = roots.length > 0 ? roots : componentIds;
-  let best = pool[0] ?? '';
-  let bestYear = peopleById.get(best)?.birth_year ?? Number.POSITIVE_INFINITY;
-  for (let i = 1; i < pool.length; i += 1) {
-    const id = pool[i];
-    if (id === undefined) continue;
-    const year = peopleById.get(id)?.birth_year ?? Number.POSITIVE_INFINITY;
-    if (year < bestYear) {
-      best = id;
-      bestYear = year;
-    }
-  }
-  return best;
-}
-
-function assignComponentGenerations(params: {
-  readonly componentIds: readonly string[];
-  readonly peopleById: ReadonlyMap<string, Person>;
-  readonly parentMap: ReadonlyMap<string, readonly string[]>;
-  readonly childMap: ReadonlyMap<string, readonly string[]>;
-  readonly spouseMap: ReadonlyMap<string, readonly string[]>;
-  readonly sortedParentById: ReadonlyMap<string, readonly string[]>;
-  readonly sortedChildById: ReadonlyMap<string, readonly string[]>;
-  readonly sortedSpouseById: ReadonlyMap<string, readonly string[]>;
-}): Map<string, number> {
-  const {
-    componentIds,
-    peopleById,
-    parentMap,
-    childMap,
-    spouseMap,
-    sortedParentById,
-    sortedChildById,
-    sortedSpouseById,
-  } = params;
-  const compSet = new Set(componentIds);
-  const localGen = new Map<string, number>();
-
-  const seed = pickComponentSeed(componentIds, peopleById, parentMap);
-  localGen.set(seed, 0);
-  const queue: string[] = [seed];
-  let qHead = 0;
-  while (qHead < queue.length) {
-    const cur = queue[qHead];
-    qHead += 1;
-    if (cur === undefined) continue;
-    const curGen = localGen.get(cur) ?? 0;
-
-    const children = sortedChildById.get(cur);
-    if (children) {
-      for (const childId of children) {
-        if (compSet.has(childId) && !localGen.has(childId)) {
-          localGen.set(childId, curGen + 1);
-          queue.push(childId);
-        }
-      }
-    }
-    const parents = sortedParentById.get(cur);
-    if (parents) {
-      for (const parentId of parents) {
-        if (compSet.has(parentId) && !localGen.has(parentId)) {
-          localGen.set(parentId, curGen - 1);
-          queue.push(parentId);
-        }
-      }
-    }
-    const spouses = sortedSpouseById.get(cur);
-    if (spouses) {
-      for (const spId of spouses) {
-        if (compSet.has(spId) && !localGen.has(spId)) {
-          localGen.set(spId, curGen);
-          queue.push(spId);
-        }
-      }
-    }
-  }
-
-  const normalizeMinToZero = (): void => {
-    let minVal = Number.POSITIVE_INFINITY;
-    for (const val of localGen.values()) {
-      if (val < minVal) {
-        minVal = val;
-      }
-    }
-    if (Number.isFinite(minVal) && minVal !== 0) {
-      for (const id of componentIds) {
-        localGen.set(id, (localGen.get(id) ?? 0) - minVal);
-      }
-    }
-  };
-
-  normalizeMinToZero();
-
-  const maxForwardIter = Math.min(64, componentIds.length * 2 + 8);
-  for (let iter = 0; iter < maxForwardIter; iter += 1) {
-    let changed = false;
-    for (const id of componentIds) {
-      const parents = parentMap.get(id);
-      if (parents && parents.length > 0) {
-        let maxParent = Number.NEGATIVE_INFINITY;
-        for (const parentId of parents) {
-          const pg = localGen.get(parentId) ?? 0;
-          if (pg > maxParent) {
-            maxParent = pg;
-          }
-        }
-        const target = maxParent + 1;
-        if ((localGen.get(id) ?? 0) < target) {
-          localGen.set(id, target);
-          changed = true;
-        }
-      }
-    }
-    for (const id of componentIds) {
-      const spouses = spouseMap.get(id);
-      if (!spouses) {
-        continue;
-      }
-      for (const spId of spouses) {
-        if (!compSet.has(spId)) {
-          continue;
-        }
-        const ga = localGen.get(id) ?? 0;
-        const gb = localGen.get(spId) ?? 0;
-        if (ga !== gb) {
-          const synced = Math.max(ga, gb);
-          localGen.set(id, synced);
-          localGen.set(spId, synced);
-          changed = true;
-        }
-      }
-    }
-    if (!changed) {
-      break;
-    }
-  }
-
-  const spouseClusters = buildSpouseClusters(componentIds, compSet, sortedSpouseById);
-  const maxPullIter = Math.min(32, componentIds.length + 4);
-  for (let iter = 0; iter < maxPullIter; iter += 1) {
-    let changed = false;
-    for (const cluster of spouseClusters) {
-      let minChildGen = Number.POSITIVE_INFINITY;
-      let curGen = 0;
-      for (const [m, id] of cluster.entries()) {
-        const mg = localGen.get(id) ?? 0;
-        if (m === 0 || mg > curGen) {
-          curGen = mg;
-        }
-        const children = childMap.get(id);
-        if (!children) {
-          continue;
-        }
-        for (const cid of children) {
-          if (!compSet.has(cid)) {
-            continue;
-          }
-          const cg = localGen.get(cid);
-          if (cg !== undefined && cg < minChildGen) {
-            minChildGen = cg;
-          }
-        }
-      }
-      if (!Number.isFinite(minChildGen)) {
-        continue;
-      }
-      const targetGen = minChildGen - 1;
-      if (targetGen > curGen) {
-        for (const id of cluster) {
-          localGen.set(id, targetGen);
-        }
-        changed = true;
-      }
-    }
-    if (!changed) {
-      break;
-    }
-  }
-
-  normalizeMinToZero();
-  return localGen;
+  arr.splice(lo, 0, val);
 }
 
 function estimateRefYearForGen(targetGen: number, refMedians: ReadonlyMap<number, number>): number | null {
   const direct = refMedians.get(targetGen);
-  if (direct !== undefined) {
-    return direct;
-  }
+  if (direct !== undefined) return direct;
   let nearestGen: number | null = null;
   let nearestDist = Number.POSITIVE_INFINITY;
   for (const g of refMedians.keys()) {
@@ -317,178 +80,321 @@ function estimateRefYearForGen(targetGen: number, refMedians: ReadonlyMap<number
       nearestGen = g;
     }
   }
-  if (nearestGen === null) {
-    return null;
-  }
+  if (nearestGen === null) return null;
   const base = refMedians.get(nearestGen);
-  if (base === undefined) {
-    return null;
-  }
-  return base + (targetGen - nearestGen) * DEFAULT_GENERATION_SPAN_YEARS;
+  return base === undefined ? null : base + (targetGen - nearestGen) * DEFAULT_GENERATION_SPAN_YEARS;
 }
 
 export function inferGenerations(
   people: readonly Person[],
   kinship: readonly KinshipEdge[],
-  parentMap: ReadonlyMap<string, readonly string[]>,
-  childMap: ReadonlyMap<string, readonly string[]>,
-  spouseMap: ReadonlyMap<string, readonly string[]>
+  parentMap?: ReadonlyMap<string, readonly string[]>,
+  childMap?: ReadonlyMap<string, readonly string[]>,
+  spouseMap?: ReadonlyMap<string, readonly string[]>
 ): Map<string, number> {
   const gen = new Map<string, number>();
-  if (people.length === 0) {
-    return gen;
+  const n = people.length;
+  if (n === 0) return gen;
+
+  const sortedPeople = people.slice().sort((a, b) => fastLocaleCompare(a.id, b.id));
+  const idToIdx = new Map<string, number>();
+  for (let i = 0; i < n; i += 1) idToIdx.set((sortedPeople[i] as Person).id, i);
+
+  const parentsIdx: (number[] | undefined)[] = new Array(n);
+  const childrenIdx: (number[] | undefined)[] = new Array(n);
+  const spousesIdx: (number[] | undefined)[] = new Array(n);
+  const hasRawParent = new Uint8Array(n);
+  const hasExternalParent = new Uint8Array(n);
+  const hasAnyRawEdge = new Uint8Array(n);
+
+  const addRaw = (table: (number[] | undefined)[], from: number, to: number | undefined): void => {
+    hasAnyRawEdge[from] = 1;
+    if (to !== undefined) (table[from] ??= []).push(to);
+  };
+
+  if (parentMap && childMap && spouseMap) {
+    const mapList = (
+      list: readonly string[] | undefined,
+      i: number,
+      markExt = false
+    ): number[] | undefined => {
+      if (!list?.length) return undefined;
+      hasAnyRawEdge[i] = 1;
+      const out: number[] = [];
+      for (const s of list) {
+        const idx = idToIdx.get(s);
+        if (idx !== undefined) out.push(idx);
+        else if (markExt) hasExternalParent[i] = 1;
+      }
+      return out.length > 0 ? dedupSortNums(out) : undefined;
+    };
+    for (let i = 0; i < n; i += 1) {
+      const id = (sortedPeople[i] as Person).id;
+      const pList = parentMap.get(id);
+      if (pList?.length) {
+        hasRawParent[i] = 1;
+        parentsIdx[i] = mapList(pList, i, true);
+      }
+      childrenIdx[i] = mapList(childMap.get(id), i);
+      spousesIdx[i] = mapList(spouseMap.get(id), i);
+    }
+  } else {
+    for (const edge of kinship) {
+      const a = idToIdx.get(edge.from);
+      const b = idToIdx.get(edge.to);
+      if (edge.relation === 'parent' || edge.relation === 'child') {
+        const pIdx = edge.relation === 'parent' ? a : b;
+        const cIdx = edge.relation === 'parent' ? b : a;
+        if (pIdx !== undefined) addRaw(childrenIdx, pIdx, cIdx);
+        if (cIdx !== undefined) {
+          hasRawParent[cIdx] = 1;
+          addRaw(parentsIdx, cIdx, pIdx);
+          if (pIdx === undefined) hasExternalParent[cIdx] = 1;
+        }
+      } else if (edge.relation === 'spouse') {
+        if (a !== undefined) addRaw(spousesIdx, a, b);
+        if (b !== undefined) addRaw(spousesIdx, b, a);
+      }
+    }
+    for (let i = 0; i < n; i += 1) {
+      if (parentsIdx[i]) dedupSortNums(parentsIdx[i] as number[]);
+      if (childrenIdx[i]) dedupSortNums(childrenIdx[i] as number[]);
+      if (spousesIdx[i]) dedupSortNums(spousesIdx[i] as number[]);
+    }
   }
 
-  const peopleById = new Map<string, Person>();
-  const sortedIds: string[] = [];
-  for (const p of people) {
-    peopleById.set(p.id, p);
-    sortedIds.push(p.id);
-  }
-  sortedIds.sort(fastLocaleCompare);
-  const visIds = new Set(sortedIds);
+  const visited = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  const connectedComponents: number[][] = [];
+  const isolatedIndices: number[] = [];
 
-  const sortedParentById = new Map<string, string[]>();
-  const sortedChildById = new Map<string, string[]>();
-  const sortedSpouseById = new Map<string, string[]>();
-  for (const id of sortedIds) {
-    const pList = parentMap.get(id);
-    if (pList && pList.length > 0) {
-      sortedParentById.set(id, sortedUnique(pList));
-    }
-    const cList = childMap.get(id);
-    if (cList && cList.length > 0) {
-      sortedChildById.set(id, sortedUnique(cList));
-    }
-    const sList = spouseMap.get(id);
-    if (sList && sList.length > 0) {
-      sortedSpouseById.set(id, sortedUnique(sList));
-    }
-  }
-
-  const visited = new Set<string>();
-  const connectedComponents: string[][] = [];
-  const isolatedIds: string[] = [];
-
-  for (const id of sortedIds) {
-    const isConnected = sortedParentById.has(id) || sortedChildById.has(id) || sortedSpouseById.has(id);
-    if (!isConnected) {
-      isolatedIds.push(id);
+  for (let i = 0; i < n; i += 1) {
+    if (!hasAnyRawEdge[i]) {
+      isolatedIndices.push(i);
       continue;
     }
-    if (visited.has(id)) {
-      continue;
-    }
-    const comp: string[] = [];
-    const queue = [id];
-    visited.add(id);
+    if (visited[i]) continue;
+    const comp: number[] = [];
     let qHead = 0;
-    while (qHead < queue.length) {
-      const cur = queue[qHead];
-      qHead += 1;
-      if (cur === undefined) continue;
+    let qTail = 1;
+    queue[0] = i;
+    visited[i] = 1;
+    const enq = (adj: readonly number[] | undefined): void => {
+      if (!adj) return;
+      for (const nxt of adj) {
+        if (!visited[nxt]) {
+          visited[nxt] = 1;
+          queue[qTail++] = nxt;
+        }
+      }
+    };
+    while (qHead < qTail) {
+      const cur = queue[qHead++] as number;
       comp.push(cur);
-      const pNbr = sortedParentById.get(cur);
-      if (pNbr) {
-        for (const nextId of pNbr) {
-          if (visIds.has(nextId) && !visited.has(nextId)) {
-            visited.add(nextId);
-            queue.push(nextId);
-          }
-        }
-      }
-      const cNbr = sortedChildById.get(cur);
-      if (cNbr) {
-        for (const nextId of cNbr) {
-          if (visIds.has(nextId) && !visited.has(nextId)) {
-            visited.add(nextId);
-            queue.push(nextId);
-          }
-        }
-      }
-      const sNbr = sortedSpouseById.get(cur);
-      if (sNbr) {
-        for (const nextId of sNbr) {
-          if (visIds.has(nextId) && !visited.has(nextId)) {
-            visited.add(nextId);
-            queue.push(nextId);
-          }
-        }
-      }
+      enq(parentsIdx[cur]);
+      enq(childrenIdx[cur]);
+      enq(spousesIdx[cur]);
     }
-    comp.sort(fastLocaleCompare);
+    comp.sort((a, b) => a - b);
     connectedComponents.push(comp);
   }
+  connectedComponents.sort((a, b) => b.length - a.length || (a[0] ?? 0) - (b[0] ?? 0));
 
-  connectedComponents.sort((a, b) => {
-    if (b.length !== a.length) {
-      return b.length - a.length;
-    }
-    return fastLocaleCompare(a[0] ?? '', b[0] ?? '');
-  });
-
+  const genArr = new Int32Array(n);
+  const assigned = new Uint8Array(n);
+  const compMark = new Int32Array(n);
+  const seenMark = new Int32Array(n);
+  const clusterMark = new Int32Array(n);
+  const localGen = new Int32Array(n);
+  const needRefMedians = connectedComponents.length > 1 || isolatedIndices.length > 0;
   const connectedYearsByGen = new Map<number, number[]>();
-  const recordComponentYears = (comp: readonly string[]): void => {
-    for (const id of comp) {
-      const birthYear = peopleById.get(id)?.birth_year;
-      if (birthYear !== null && birthYear !== undefined) {
-        const g = gen.get(id) ?? 0;
-        const list = connectedYearsByGen.get(g);
-        if (list) {
-          list.push(birthYear);
-        } else {
-          connectedYearsByGen.set(g, [birthYear]);
-        }
+  const refMedians = new Map<number, number>();
+  let minRefGen = Number.POSITIVE_INFINITY;
+  let maxRefGen = Number.NEGATIVE_INFINITY;
+
+  const recordComponentYears = (comp: readonly number[]): void => {
+    if (!needRefMedians) return;
+    for (const idx of comp) {
+      const birthYear = (sortedPeople[idx] as Person).birth_year;
+      if (birthYear == null) continue;
+      const g = genArr[idx] as number;
+      let list = connectedYearsByGen.get(g);
+      if (list) insertSortedNum(list, birthYear);
+      else {
+        list = [birthYear];
+        connectedYearsByGen.set(g, list);
+        if (g < minRefGen) minRefGen = g;
+        if (g > maxRefGen) maxRefGen = g;
       }
+      refMedians.set(g, list[list.length >> 1] as number);
     }
   };
 
-  for (const [compIdx, comp] of connectedComponents.entries()) {
-    const localGen = assignComponentGenerations({
-      componentIds: comp,
-      peopleById,
-      parentMap,
-      childMap,
-      spouseMap,
-      sortedParentById,
-      sortedChildById,
-      sortedSpouseById,
-    });
+  let assignedCount = 0;
+  for (let compIdx = 0; compIdx < connectedComponents.length; compIdx += 1) {
+    const comp = connectedComponents[compIdx] as number[];
+    const compStamp = compIdx + 1;
 
-    let delta = 0;
-    if (compIdx > 0 && connectedYearsByGen.size > 0) {
-      const dated: { g: number; birthYear: number }[] = [];
-      for (const id of comp) {
-        const birthYear = peopleById.get(id)?.birth_year;
-        if (birthYear !== null && birthYear !== undefined) {
-          dated.push({ g: localGen.get(id) ?? 0, birthYear });
+    let seed = -1;
+    let firstRoot = -1;
+    let bestRootYear = Number.POSITIVE_INFINITY;
+    let bestAny = comp[0] ?? 0;
+    let bestAnyYear = sortedPeople[bestAny]?.birth_year ?? Number.POSITIVE_INFINITY;
+    for (const idx of comp) {
+      compMark[idx] = compStamp;
+      localGen[idx] = 0;
+      const p = sortedPeople[idx];
+      if (seed === -1 && p?.lineage_group === 'pivot_ancestor') seed = idx;
+      const yr = p?.birth_year ?? Number.POSITIVE_INFINITY;
+      if (!hasRawParent[idx] && (firstRoot === -1 || yr < bestRootYear)) {
+        firstRoot = idx;
+        bestRootYear = yr;
+      }
+      if (yr < bestAnyYear) {
+        bestAny = idx;
+        bestAnyYear = yr;
+      }
+    }
+    if (seed === -1) seed = firstRoot !== -1 ? firstRoot : bestAny;
+
+    seenMark[seed] = compStamp;
+    let qHead = 0;
+    let qTail = 1;
+    queue[0] = seed;
+    const visitLocal = (adj: readonly number[] | undefined, nextGen: number): void => {
+      if (!adj) return;
+      for (const nxt of adj) {
+        if (compMark[nxt] === compStamp && seenMark[nxt] !== compStamp) {
+          localGen[nxt] = nextGen;
+          seenMark[nxt] = compStamp;
+          queue[qTail++] = nxt;
         }
       }
+    };
+    while (qHead < qTail) {
+      const cur = queue[qHead++] as number;
+      const curGen = localGen[cur] as number;
+      visitLocal(childrenIdx[cur], curGen + 1);
+      visitLocal(parentsIdx[cur], curGen - 1);
+      visitLocal(spousesIdx[cur], curGen);
+    }
 
+    const normalizeLocalMin = (): void => {
+      let minVal = Number.POSITIVE_INFINITY;
+      for (const idx of comp) {
+        if (seenMark[idx] === compStamp && (localGen[idx] as number) < minVal) {
+          minVal = localGen[idx] as number;
+        }
+      }
+      if (Number.isFinite(minVal) && minVal !== 0) {
+        for (const idx of comp) localGen[idx] = (localGen[idx] as number) - minVal;
+      }
+    };
+    normalizeLocalMin();
+
+    const maxForwardIter = Math.min(64, comp.length * 2 + 8);
+    for (let iter = 0; iter < maxForwardIter; iter += 1) {
+      let changed = false;
+      for (const idx of comp) {
+        if (!hasRawParent[idx]) continue;
+        let maxParent = hasExternalParent[idx] ? 0 : Number.NEGATIVE_INFINITY;
+        const parents = parentsIdx[idx];
+        if (parents) {
+          for (const pIdx of parents) {
+            const pg = localGen[pIdx] as number;
+            if (pg > maxParent) maxParent = pg;
+          }
+        }
+        if ((localGen[idx] as number) < maxParent + 1) {
+          localGen[idx] = maxParent + 1;
+          changed = true;
+        }
+      }
+      for (const idx of comp) {
+        const spouses = spousesIdx[idx];
+        if (!spouses) continue;
+        for (const spIdx of spouses) {
+          if (compMark[spIdx] !== compStamp) continue;
+          const ga = localGen[idx] as number;
+          const gb = localGen[spIdx] as number;
+          if (ga !== gb) {
+            localGen[idx] = localGen[spIdx] = Math.max(ga, gb);
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+
+    const spouseClusters: number[][] = [];
+    for (const start of comp) {
+      if (clusterMark[start] === compStamp) continue;
+      const cluster: number[] = [];
+      let chHead = 0;
+      let chTail = 1;
+      queue[0] = start;
+      clusterMark[start] = compStamp;
+      while (chHead < chTail) {
+        const cur = queue[chHead++] as number;
+        cluster.push(cur);
+        const spouses = spousesIdx[cur];
+        if (spouses) {
+          for (const spIdx of spouses) {
+            if (compMark[spIdx] === compStamp && clusterMark[spIdx] !== compStamp) {
+              clusterMark[spIdx] = compStamp;
+              queue[chTail++] = spIdx;
+            }
+          }
+        }
+      }
+      spouseClusters.push(cluster);
+    }
+
+    const maxPullIter = Math.min(32, comp.length + 4);
+    for (let iter = 0; iter < maxPullIter; iter += 1) {
+      let changed = false;
+      for (const cluster of spouseClusters) {
+        let minChildGen = Number.POSITIVE_INFINITY;
+        let curGen = Number.NEGATIVE_INFINITY;
+        for (const idx of cluster) {
+          const mg = localGen[idx] as number;
+          if (mg > curGen) curGen = mg;
+          const children = childrenIdx[idx];
+          if (!children) continue;
+          for (const cIdx of children) {
+            if (compMark[cIdx] === compStamp && seenMark[cIdx] === compStamp) {
+              const cg = localGen[cIdx] as number;
+              if (cg < minChildGen) minChildGen = cg;
+            }
+          }
+        }
+        if (Number.isFinite(minChildGen) && minChildGen - 1 > curGen) {
+          for (const idx of cluster) localGen[idx] = minChildGen - 1;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    normalizeLocalMin();
+
+    let delta = 0;
+    if (compIdx > 0 && refMedians.size > 0) {
+      const dated: [number, number][] = [];
+      let maxLocalGen = 0;
+      for (const idx of comp) {
+        const lg = localGen[idx] as number;
+        if (lg > maxLocalGen) maxLocalGen = lg;
+        const birthYear = (sortedPeople[idx] as Person).birth_year;
+        if (birthYear != null) dated.push([lg, birthYear]);
+      }
       if (dated.length > 0) {
-        const refMedians = new Map<number, number>();
-        let minRefGen = Number.POSITIVE_INFINITY;
-        let maxRefGen = Number.NEGATIVE_INFINITY;
-        for (const [g, yrs] of connectedYearsByGen.entries()) {
-          refMedians.set(g, medianOf(yrs));
-          if (g < minRefGen) minRefGen = g;
-          if (g > maxRefGen) maxRefGen = g;
-        }
-        let maxLocalGen = 0;
-        for (const val of localGen.values()) {
-          if (val > maxLocalGen) maxLocalGen = val;
-        }
-        const minDelta = minRefGen - maxLocalGen - 2;
-        const maxDelta = maxRefGen + 2;
         let bestDelta = 0;
         let bestErr = Number.POSITIVE_INFINITY;
-        for (let cand = minDelta; cand <= maxDelta; cand += 1) {
+        for (let cand = minRefGen - maxLocalGen - 2; cand <= maxRefGen + 2; cand += 1) {
           let err = 0;
-          for (const item of dated) {
-            const expected = estimateRefYearForGen(item.g + cand, refMedians);
-            if (expected !== null) {
-              err += Math.abs(item.birthYear - expected);
-            }
+          for (const [g, yr] of dated) {
+            const expected = estimateRefYearForGen(g + cand, refMedians);
+            if (expected !== null) err += Math.abs(yr - expected);
           }
           if (err < bestErr || (err === bestErr && Math.abs(cand) < Math.abs(bestDelta))) {
             bestErr = err;
@@ -499,79 +405,80 @@ export function inferGenerations(
       }
     }
 
-    for (const id of comp) {
-      gen.set(id, (localGen.get(id) ?? 0) + delta);
+    for (const idx of comp) {
+      genArr[idx] = (localGen[idx] as number) + delta;
+      assigned[idx] = 1;
     }
+    assignedCount += comp.length;
     recordComponentYears(comp);
   }
 
-  if (gen.size > 0) {
+  if (assignedCount > 0) {
     let minConnected = Number.POSITIVE_INFINITY;
-    for (const val of gen.values()) {
-      if (val < minConnected) minConnected = val;
+    for (let i = 0; i < n; i += 1) {
+      if (assigned[i] && (genArr[i] as number) < minConnected) minConnected = genArr[i] as number;
     }
     if (Number.isFinite(minConnected) && minConnected !== 0) {
-      for (const [id, g] of gen.entries()) {
-        gen.set(id, g - minConnected);
+      for (let i = 0; i < n; i += 1) {
+        if (assigned[i]) genArr[i] = (genArr[i] as number) - minConnected;
       }
-      connectedYearsByGen.clear();
-      for (const comp of connectedComponents) {
-        recordComponentYears(comp);
+      if (isolatedIndices.length > 0) {
+        connectedYearsByGen.clear();
+        refMedians.clear();
+        minRefGen = Number.POSITIVE_INFINITY;
+        maxRefGen = Number.NEGATIVE_INFINITY;
+        for (const comp of connectedComponents) recordComponentYears(comp);
       }
     }
   }
 
-  if (isolatedIds.length > 0) {
-    const fullParentMap = new Map<string, string[]>();
-    const fullSpouseMap = new Map<string, string[]>();
+  if (isolatedIndices.length > 0) {
+    const isolatedIdSet = new Set(isolatedIndices.map((idx) => (sortedPeople[idx] as Person).id));
+    const isolatedSpousesById = new Map<string, string[]>();
+    const hiddenSpouseIds = new Set<string>();
+    const linkIso = (a: string, b: string): void => {
+      if (isolatedIdSet.has(a)) {
+        addUnique(isolatedSpousesById, a, b);
+        hiddenSpouseIds.add(b);
+      }
+    };
     for (const edge of kinship) {
-      if (edge.relation === 'parent') {
-        addUnique(fullParentMap, edge.to, edge.from);
-      } else if (edge.relation === 'child') {
-        addUnique(fullParentMap, edge.from, edge.to);
-      } else if (edge.relation === 'spouse') {
-        addUnique(fullSpouseMap, edge.from, edge.to);
-        addUnique(fullSpouseMap, edge.to, edge.from);
+      if (edge.relation === 'spouse') {
+        linkIso(edge.from, edge.to);
+        linkIso(edge.to, edge.from);
       }
     }
-
-    const isolatedMedians = new Map<number, number>();
-    for (const [g, yrs] of connectedYearsByGen.entries()) {
-      isolatedMedians.set(g, medianOf(yrs));
-    }
-
-    for (const id of isolatedIds) {
-      const p = peopleById.get(id);
-      if (!p) {
-        continue;
+    const hiddenSpouseMaxParentGen = new Map<string, number>();
+    if (hiddenSpouseIds.size > 0) {
+      for (const edge of kinship) {
+        if (edge.relation !== 'parent' && edge.relation !== 'child') continue;
+        const childId = edge.relation === 'parent' ? edge.to : edge.from;
+        if (!hiddenSpouseIds.has(childId)) continue;
+        const parentIdx = idToIdx.get(edge.relation === 'parent' ? edge.from : edge.to);
+        if (parentIdx === undefined) continue;
+        const pg = genArr[parentIdx] as number;
+        const prev = hiddenSpouseMaxParentGen.get(childId);
+        if (prev === undefined || pg > prev) hiddenSpouseMaxParentGen.set(childId, pg);
       }
+    }
+    for (const idx of isolatedIndices) {
+      const p = sortedPeople[idx] as Person;
       let inferred: number | null = null;
-      const hiddenSpouses = sortedUnique(fullSpouseMap.get(id));
-      for (const spId of hiddenSpouses) {
-        const spParents = fullParentMap.get(spId);
-        if (!spParents) {
-          continue;
-        }
-        let foundVis = false;
-        let maxParentGen = 0;
-        for (const pid of spParents) {
-          if (visIds.has(pid)) {
-            const pg = gen.get(pid) ?? 0;
-            if (!foundVis || pg > maxParentGen) {
-              foundVis = true;
-              maxParentGen = pg;
-            }
+      const rawSpouses = isolatedSpousesById.get(p.id);
+      if (rawSpouses?.length) {
+        if (rawSpouses.length > 1) rawSpouses.sort(fastLocaleCompare);
+        for (const spId of rawSpouses) {
+          const maxPg = hiddenSpouseMaxParentGen.get(spId);
+          if (maxPg !== undefined) {
+            inferred = maxPg + 1;
+            break;
           }
         }
-        if (foundVis) {
-          inferred = maxParentGen + 1;
-          break;
-        }
       }
-      if (inferred === null && p.birth_year !== null && isolatedMedians.size > 0) {
+      if (inferred === null && p.birth_year !== null && refMedians.size > 0) {
         let bestGen = 0;
         let bestDiff = Number.POSITIVE_INFINITY;
-        for (const [g, med] of isolatedMedians.entries()) {
+        for (const [g, med] of refMedians) {
           const diff = Math.abs(p.birth_year - med);
           if (diff < bestDiff) {
             bestDiff = diff;
@@ -580,21 +487,14 @@ export function inferGenerations(
         }
         inferred = bestGen;
       }
-      gen.set(id, inferred ?? 0);
+      genArr[idx] = inferred ?? 0;
     }
   }
 
-  const genSet = new Set<number>();
-  for (const id of sortedIds) {
-    genSet.add(gen.get(id) ?? 0);
-  }
-  const uniqueGens = [...genSet].toSorted((a, b) => a - b);
-  const remap = new Map<number, number>();
-  for (const [idx, gVal] of uniqueGens.entries()) {
-    remap.set(gVal, idx);
-  }
-  for (const id of sortedIds) {
-    gen.set(id, remap.get(gen.get(id) ?? 0) ?? 0);
+  const uniqueGens = [...new Set(genArr)].sort((a, b) => a - b);
+  const remap = new Map<number, number>(uniqueGens.map((gVal, idx) => [gVal, idx]));
+  for (let i = 0; i < n; i += 1) {
+    gen.set((sortedPeople[i] as Person).id, remap.get(genArr[i] as number) ?? 0);
   }
   return gen;
 }
