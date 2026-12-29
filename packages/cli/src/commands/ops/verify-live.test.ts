@@ -1374,4 +1374,95 @@ theme:
       expect(res.bookManifest?.status).toBe('fail');
     }
   });
+
+  it('fetches authenticated and anonymous /api/bundle once each and preserves deterministic report ordering under out-of-order latencies', async () => {
+    const repoDir = await makeTempDir('kinloom-verify-live-single-bundle-');
+    const baseFetch = makeLiveArchiveFetch({
+      pwaOverrides: {
+        '/icon-192.png': { status: 404, body: 'missing', contentType: 'text/plain' },
+        '/favicon.ico': { status: 404, body: 'missing', contentType: 'text/plain' },
+      },
+    });
+
+    let authBundle200Count = 0;
+    let warmBundle304Count = 0;
+    let anonBundleCount = 0;
+
+    // Reverse delays so later PWA assets and later plugin routes finish before earlier ones.
+    const delayByPath: Record<string, number> = {
+      '/site.webmanifest': 25,
+      '/sw.js': 18,
+      '/favicon-light.svg': 12,
+      '/favicon-dark.svg': 4,
+      '/icon-192.png': 24,
+      '/icon-512.png': 16,
+      '/icon-maskable-512.png': 10,
+      '/apple-touch-icon.png': 6,
+      '/favicon.ico': 1,
+      '/api/observability/config': 20,
+      '/api/open-finance/summary': 14,
+      '/api/plugins/recipes': 10,
+      '/api/plugins/book-publishing/status': 6,
+      '/api/pronunciations': 2,
+    };
+
+    const countingFetch: typeof fetch = async (input, init) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const pathname = new URL(rawUrl).pathname;
+      const headers = new Headers(init?.headers);
+      const hasAuth = Boolean(headers.get('authorization')?.startsWith('Bearer '));
+      if (pathname === '/api/bundle') {
+        if (!hasAuth) {
+          anonBundleCount += 1;
+        } else if (headers.get('if-none-match')) {
+          warmBundle304Count += 1;
+        } else {
+          authBundle200Count += 1;
+        }
+      }
+      const delayMs = delayByPath[pathname] ?? 0;
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+      return baseFetch(input, init);
+    };
+
+    const result = await runVerifyLiveCommand({
+      repoDir,
+      url: 'https://alder.example.org',
+      token: 'tok_single_bundle_check',
+      checkPwa: true,
+      fetchImpl: countingFetch,
+      clock: deterministicClock,
+    });
+
+    expect(authBundle200Count).toBe(1);
+    expect(warmBundle304Count).toBe(1);
+    expect(anonBundleCount).toBe(1);
+    expect(result.privacy.status).toBe('pass');
+    expect(result.pwa.assets.map((a) => a.path)).toEqual([
+      '/site.webmanifest',
+      '/sw.js',
+      '/favicon-light.svg',
+      '/favicon-dark.svg',
+      '/icon-192.png',
+      '/icon-512.png',
+      '/icon-maskable-512.png',
+      '/apple-touch-icon.png',
+      '/favicon.ico',
+    ]);
+    expect(result.pwa.violations).toEqual([
+      'PWA check failed for /icon-192.png: HTTP 404 (expected 200).',
+      'PWA check failed for /favicon.ico: HTTP 404 (expected 200).',
+    ]);
+    expect(result.probe.plugins?.checks.map((c) => c.pluginId)).toEqual([
+      'kinloom-workers-observability',
+      'kinloom-web-analytics',
+      'kinloom-page-visit-stats',
+      'kinloom-open-finance',
+      'kinloom-recipes',
+      'kinloom-book-publishing',
+      'kinloom-pronunciation',
+    ]);
+  });
 });

@@ -20,6 +20,7 @@ export interface RunPluginHealthProbesInput {
   readonly bundleCold: BundleColdProbeResult;
   readonly discoveredPersonSlug: string | null;
   readonly expectPlugins: readonly string[];
+  readonly resolveAnonymousBundleStatus?: (() => Promise<number | null>) | undefined;
 }
 
 interface HttpProbeFetchResult {
@@ -662,40 +663,50 @@ async function checkAdminDiagnostics(
   return { checked: true, violations };
 }
 
-async function runPrivateArchiveLeakGuard(transport: PluginProbeTransport): Promise<{
-  readonly isPrivateArchive: boolean;
-  readonly leakGuardPassed: boolean | null;
-  readonly violations: readonly string[];
-}> {
+const PLUGIN_PROBE_CONCURRENCY = 6;
+const LEAK_GUARD_ROUTES = [
+  '/api/open-finance/summary',
+  '/api/observability/page-visits',
+  '/api/plugins/recipes',
+  '/api/pronunciations',
+] as const;
+
+async function runTasksWithConcurrency(
+  tasks: ReadonlyArray<() => Promise<void>>,
+  limit: number
+): Promise<void> {
+  if (tasks.length === 0) {
+    return;
+  }
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(limit, tasks.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        const task = tasks[idx];
+        if (!task) {
+          return;
+        }
+        await task();
+      }
+    })
+  );
+}
+
+async function detectPrivateArchive(
+  transport: PluginProbeTransport,
+  resolveAnonymousBundleStatus?: () => Promise<number | null>
+): Promise<boolean> {
   if (!transport.token?.trim()) {
-    return { isPrivateArchive: false, leakGuardPassed: null, violations: [] };
+    return false;
   }
-
+  if (resolveAnonymousBundleStatus) {
+    return (await resolveAnonymousBundleStatus()) === 401;
+  }
   const anonBundle = await fetchEndpoint(transport, '/api/bundle', { includeAuth: false });
-  if (!anonBundle.ok || anonBundle.status !== 401) {
-    return { isPrivateArchive: false, leakGuardPassed: null, violations: [] };
-  }
-
-  const guardedRoutes = [
-    '/api/open-finance/summary',
-    '/api/observability/page-visits',
-    '/api/plugins/recipes',
-    '/api/pronunciations',
-  ] as const;
-
-  const violations: string[] = [];
-  for (const route of guardedRoutes) {
-    const anonRes = await fetchEndpoint(transport, route, { includeAuth: false });
-    if (anonRes.ok && anonRes.status === 200) {
-      violations.push(`Private archive leak: unauthenticated GET ${route} returned HTTP 200.`);
-    }
-  }
-
-  return {
-    isPrivateArchive: true,
-    leakGuardPassed: violations.length === 0,
-    violations,
-  };
+  return anonBundle.ok && anonBundle.status === 401;
 }
 
 /**
@@ -704,26 +715,92 @@ async function runPrivateArchiveLeakGuard(transport: PluginProbeTransport): Prom
  */
 export async function runPluginHealthProbes(input: RunPluginHealthProbesInput): Promise<PluginProbesReport> {
   const expectedSet = new Set(input.expectPlugins);
-  const leakGuard = await runPrivateArchiveLeakGuard(input.transport);
+  const isPrivateArchive = await detectPrivateArchive(input.transport, input.resolveAnonymousBundleStatus);
+
+  const workersObservabilityCheck = checkWorkersObservability(
+    input.bundleCold,
+    expectedSet.has('kinloom-workers-observability')
+  );
+  const webAnalyticsCheck = checkWebAnalytics(input.htmlBody, expectedSet.has('kinloom-web-analytics'));
+
+  let pageVisitStatsCheck: SinglePluginProbeResult | undefined;
+  let openFinanceCheck: SinglePluginProbeResult | undefined;
+  let recipesCheck: SinglePluginProbeResult | undefined;
+  let bookPublishingCheck: SinglePluginProbeResult | undefined;
+  let pronunciationCheck: SinglePluginProbeResult | undefined;
+  let diagnostics: { readonly checked: boolean; readonly violations: readonly string[] } = {
+    checked: false,
+    violations: [],
+  };
+  const leakGuardSlotViolations: Array<string | null> = Array.from(
+    { length: LEAK_GUARD_ROUTES.length },
+    () => null
+  );
+
+  const tasks: Array<() => Promise<void>> = [
+    async () => {
+      pageVisitStatsCheck = await checkPageVisitStats(
+        input.transport,
+        isPrivateArchive,
+        input.discoveredPersonSlug,
+        expectedSet.has('kinloom-page-visit-stats')
+      );
+    },
+    async () => {
+      openFinanceCheck = await checkOpenFinance(
+        input.transport,
+        isPrivateArchive,
+        expectedSet.has('kinloom-open-finance')
+      );
+    },
+    async () => {
+      recipesCheck = await checkRecipes(input.transport, expectedSet.has('kinloom-recipes'));
+    },
+    async () => {
+      bookPublishingCheck = await checkBookPublishing(
+        input.transport,
+        expectedSet.has('kinloom-book-publishing')
+      );
+    },
+    async () => {
+      pronunciationCheck = await checkPronunciation(
+        input.transport,
+        expectedSet.has('kinloom-pronunciation')
+      );
+    },
+    async () => {
+      diagnostics = await checkAdminDiagnostics(input.transport);
+    },
+  ];
+
+  if (isPrivateArchive) {
+    for (let i = 0; i < LEAK_GUARD_ROUTES.length; i += 1) {
+      const route = LEAK_GUARD_ROUTES[i];
+      if (!route) continue;
+      tasks.push(async () => {
+        const anonRes = await fetchEndpoint(input.transport, route, { includeAuth: false });
+        if (anonRes.ok && anonRes.status === 200) {
+          leakGuardSlotViolations[i] =
+            `Private archive leak: unauthenticated GET ${route} returned HTTP 200.`;
+        }
+      });
+    }
+  }
+
+  await runTasksWithConcurrency(tasks, PLUGIN_PROBE_CONCURRENCY);
 
   const checks: SinglePluginProbeResult[] = [
-    checkWorkersObservability(input.bundleCold, expectedSet.has('kinloom-workers-observability')),
-    checkWebAnalytics(input.htmlBody, expectedSet.has('kinloom-web-analytics')),
-    await checkPageVisitStats(
-      input.transport,
-      leakGuard.isPrivateArchive,
-      input.discoveredPersonSlug,
-      expectedSet.has('kinloom-page-visit-stats')
-    ),
-    await checkOpenFinance(
-      input.transport,
-      leakGuard.isPrivateArchive,
-      expectedSet.has('kinloom-open-finance')
-    ),
-    await checkRecipes(input.transport, expectedSet.has('kinloom-recipes')),
-    await checkBookPublishing(input.transport, expectedSet.has('kinloom-book-publishing')),
-    await checkPronunciation(input.transport, expectedSet.has('kinloom-pronunciation')),
+    workersObservabilityCheck,
+    webAnalyticsCheck,
+    ...(pageVisitStatsCheck ? [pageVisitStatsCheck] : []),
+    ...(openFinanceCheck ? [openFinanceCheck] : []),
+    ...(recipesCheck ? [recipesCheck] : []),
+    ...(bookPublishingCheck ? [bookPublishingCheck] : []),
+    ...(pronunciationCheck ? [pronunciationCheck] : []),
   ];
+
+  const leakGuardViolations = leakGuardSlotViolations.filter((v): v is string => v !== null);
+  const leakGuardPassed = isPrivateArchive ? leakGuardViolations.length === 0 : null;
 
   const violations: string[] = [];
   for (const check of checks) {
@@ -735,14 +812,13 @@ export async function runPluginHealthProbes(input: RunPluginHealthProbesInput): 
     }
   }
 
-  const diagnostics = await checkAdminDiagnostics(input.transport);
   violations.push(...diagnostics.violations);
-  violations.push(...leakGuard.violations);
+  violations.push(...leakGuardViolations);
 
   return {
     status: violations.length === 0 ? 'pass' : 'fail',
     checks,
-    leakGuardPassed: leakGuard.leakGuardPassed,
+    leakGuardPassed,
     diagnosticsChecked: diagnostics.checked,
     violations,
   };

@@ -3,6 +3,7 @@ import { CliValidationError } from '../../errors.js';
 import {
   parseExpectedPluginsCsv,
   runSyntheticProbe,
+  type SyntheticProbeBundleColdSnapshot,
   type SyntheticProbeClock,
   type SyntheticProbeReport,
 } from '../../plugins/syntheticProbe.js';
@@ -26,7 +27,38 @@ import type { WranglerExecutor } from './shared/wrangler.js';
 export { VERIFY_LIVE_HELP } from './help.js';
 
 const DEFAULT_VERIFY_LIVE_TIMEOUT_MS = 15_000;
+const PWA_FETCH_CONCURRENCY = 6;
 const YEAR_ONLY_RE = /^\d{4}$/;
+
+async function runWithConcurrency<TItem, TOut>(
+  items: readonly TItem[],
+  limit: number,
+  worker: (item: TItem, idx: number) => Promise<TOut>
+): Promise<TOut[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results: TOut[] = Array.from({ length: items.length });
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        if (idx >= items.length) {
+          return;
+        }
+        const item = items[idx];
+        if (item === undefined) {
+          continue;
+        }
+        results[idx] = await worker(item, idx);
+      }
+    })
+  );
+  return results;
+}
 
 export type VerifyLiveAuthMode = 'ephemeral-d1' | 'bearer-token' | 'anonymous';
 
@@ -515,14 +547,22 @@ async function readLeadingResponseBytes(response: Response, maxBytes: number): P
   return out;
 }
 
-async function checkLiveBookManifestPrivacy(input: {
+type RawBookManifestFetchResult =
+  | { readonly settled: true; readonly result: LiveBookManifestPrivacyResult }
+  | {
+      readonly settled: false;
+      readonly url: string;
+      readonly httpStatus: number;
+      readonly parsed: unknown;
+    };
+
+async function fetchLiveBookManifestRaw(input: {
   readonly baseUrl: string;
-  readonly bundleBuildMode: 'private' | 'public' | 'unknown';
   readonly bearerToken?: string | undefined;
   readonly sessionCookie?: string | undefined;
   readonly fetchImpl: typeof fetch;
   readonly timeoutMs: number;
-}): Promise<LiveBookManifestPrivacyResult> {
+}): Promise<RawBookManifestFetchResult> {
   const url = `${input.baseUrl}/api/plugins/book-publishing/prebuilt`;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (input.bearerToken) {
@@ -541,25 +581,31 @@ async function checkLiveBookManifestPrivacy(input: {
     if (response.status === 404 || response.status === 405 || response.status === 401) {
       await response.body?.cancel().catch(() => undefined);
       return {
-        status: 'skipped',
-        url,
-        httpStatus: response.status,
-        siteEdition: 'unknown',
-        manifestEdition: 'none',
-        violations: [],
+        settled: true,
+        result: {
+          status: 'skipped',
+          url,
+          httpStatus: response.status,
+          siteEdition: 'unknown',
+          manifestEdition: 'none',
+          violations: [],
+        },
       };
     }
     const bodyText = await response.text();
     if (response.status !== 200) {
       return {
-        status: 'fail',
-        url,
-        httpStatus: response.status,
-        siteEdition: 'unknown',
-        manifestEdition: 'unknown',
-        violations: [
-          `GET /api/plugins/book-publishing/prebuilt returned HTTP ${response.status} (expected 200 or 404).`,
-        ],
+        settled: true,
+        result: {
+          status: 'fail',
+          url,
+          httpStatus: response.status,
+          siteEdition: 'unknown',
+          manifestEdition: 'unknown',
+          violations: [
+            `GET /api/plugins/book-publishing/prebuilt returned HTTP ${response.status} (expected 200 or 404).`,
+          ],
+        },
       };
     }
     let parsed: unknown;
@@ -567,24 +613,70 @@ async function checkLiveBookManifestPrivacy(input: {
       parsed = JSON.parse(bodyText);
     } catch {
       return {
-        status: 'fail',
-        url,
-        httpStatus: response.status,
-        siteEdition: 'unknown',
-        manifestEdition: 'unknown',
-        violations: ['GET /api/plugins/book-publishing/prebuilt returned non-JSON response body.'],
+        settled: true,
+        result: {
+          status: 'fail',
+          url,
+          httpStatus: response.status,
+          siteEdition: 'unknown',
+          manifestEdition: 'unknown',
+          violations: ['GET /api/plugins/book-publishing/prebuilt returned non-JSON response body.'],
+        },
       };
     }
-    const evaluated = evaluateLiveBookManifestPrivacy(parsed, input.bundleBuildMode, url, response.status);
-    if (evaluated.status !== 'pass') {
-      return evaluated;
-    }
+    return {
+      settled: false,
+      url,
+      httpStatus: response.status,
+      parsed,
+    };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      settled: true,
+      result: {
+        status: 'fail',
+        url,
+        httpStatus: null,
+        siteEdition: 'unknown',
+        manifestEdition: 'unknown',
+        violations: [`GET /api/plugins/book-publishing/prebuilt request failed: ${message}`],
+      },
+    };
+  }
+}
 
-    const firstInteriorId = findFirstInteriorPdfArtifactId(parsed);
-    if (!firstInteriorId) {
-      return evaluated;
-    }
+async function finishLiveBookManifestPrivacy(
+  raw: RawBookManifestFetchResult,
+  input: {
+    readonly baseUrl: string;
+    readonly bundleBuildMode: 'private' | 'public' | 'unknown';
+    readonly bearerToken?: string | undefined;
+    readonly sessionCookie?: string | undefined;
+    readonly fetchImpl: typeof fetch;
+    readonly timeoutMs: number;
+  }
+): Promise<LiveBookManifestPrivacyResult> {
+  if (raw.settled) {
+    return raw.result;
+  }
 
+  const evaluated = evaluateLiveBookManifestPrivacy(
+    raw.parsed,
+    input.bundleBuildMode,
+    raw.url,
+    raw.httpStatus
+  );
+  if (evaluated.status !== 'pass') {
+    return evaluated;
+  }
+
+  const firstInteriorId = findFirstInteriorPdfArtifactId(raw.parsed);
+  if (!firstInteriorId) {
+    return evaluated;
+  }
+
+  try {
     const downloadUrl = `${input.baseUrl}/api/plugins/book-publishing/prebuilt/download/${encodeURIComponent(firstInteriorId)}`;
     const probeHeaders: Record<string, string> = {
       Accept: 'application/pdf',
@@ -635,7 +727,7 @@ async function checkLiveBookManifestPrivacy(input: {
     const message = err instanceof Error ? err.message : String(err);
     return {
       status: 'fail',
-      url,
+      url: raw.url,
       httpStatus: null,
       siteEdition: 'unknown',
       manifestEdition: 'unknown',
@@ -686,6 +778,40 @@ async function checkAnonymousBundleGate(
       violations: [detail],
     };
   }
+}
+
+function evaluateCapturedBundlePrivacy(snapshot: SyntheticProbeBundleColdSnapshot): LiveBundlePrivacyResult {
+  if (snapshot.httpStatus === null) {
+    return {
+      status: 'fail',
+      url: snapshot.url,
+      httpStatus: null,
+      buildMode: 'unknown',
+      counts: emptyPrivacyCounts(),
+      violations: [`Authenticated GET /api/bundle request failed: ${snapshot.error ?? 'Unknown error'}`],
+    };
+  }
+  if (snapshot.httpStatus !== 200) {
+    return {
+      status: 'fail',
+      url: snapshot.url,
+      httpStatus: snapshot.httpStatus,
+      buildMode: 'unknown',
+      counts: emptyPrivacyCounts(),
+      violations: [`Authenticated GET /api/bundle returned HTTP ${snapshot.httpStatus} (expected 200).`],
+    };
+  }
+  if (!snapshot.parseOk) {
+    return {
+      status: 'fail',
+      url: snapshot.url,
+      httpStatus: snapshot.httpStatus,
+      buildMode: 'unknown',
+      counts: emptyPrivacyCounts(),
+      violations: ['Authenticated GET /api/bundle returned non-JSON response body.'],
+    };
+  }
+  return evaluateLiveBundlePrivacy(snapshot.parsed, snapshot.url, snapshot.httpStatus);
 }
 
 async function checkAuthenticatedBundlePrivacy(input: {
@@ -936,14 +1062,17 @@ async function runPwaChecks(input: {
     headers['Cookie'] = input.sessionCookie;
   }
 
-  const assets: VerifyLivePwaAssetStatus[] = [];
-  const violations: string[] = [];
+  interface PwaAssetOutcome {
+    readonly asset: VerifyLivePwaAssetStatus;
+    readonly violation: string | null;
+  }
+
   const manifestIconSources: Array<{ readonly src: string; readonly declaredType?: string | undefined }> = [];
 
   const fetchAsset = async (
     assetPath: string,
     validate: (body: string, contentType: string) => string | null
-  ): Promise<void> => {
+  ): Promise<PwaAssetOutcome> => {
     const url = `${input.baseUrl}${assetPath}`;
     try {
       const response = await fetchWithTimeout(
@@ -955,29 +1084,36 @@ async function runPwaChecks(input: {
       const body = await response.text();
       if (response.status !== 200) {
         const detail = `HTTP ${response.status} (expected 200)`;
-        assets.push({ path: assetPath, ok: false, httpStatus: response.status, detail });
-        violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-        return;
+        return {
+          asset: { path: assetPath, ok: false, httpStatus: response.status, detail },
+          violation: `PWA check failed for ${assetPath}: ${detail}.`,
+        };
       }
       const contentType = response.headers.get('content-type') ?? '';
       const validationError = validate(body, contentType);
       if (validationError) {
-        assets.push({ path: assetPath, ok: false, httpStatus: response.status, detail: validationError });
-        violations.push(`PWA check failed for ${assetPath}: ${validationError}.`);
-        return;
+        return {
+          asset: { path: assetPath, ok: false, httpStatus: response.status, detail: validationError },
+          violation: `PWA check failed for ${assetPath}: ${validationError}.`,
+        };
       }
-      assets.push({ path: assetPath, ok: true, httpStatus: 200, detail: 'ok' });
+      return {
+        asset: { path: assetPath, ok: true, httpStatus: 200, detail: 'ok' },
+        violation: null,
+      };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      assets.push({ path: assetPath, ok: false, httpStatus: null, detail: message });
-      violations.push(`PWA check failed for ${assetPath}: ${message}`);
+      return {
+        asset: { path: assetPath, ok: false, httpStatus: null, detail: message },
+        violation: `PWA check failed for ${assetPath}: ${message}`,
+      };
     }
   };
 
   const fetchBinaryIconAsset = async (iconEntry: {
     readonly src: string;
     readonly declaredType?: string | undefined;
-  }): Promise<void> => {
+  }): Promise<PwaAssetOutcome> => {
     const { src: rawIconSrc, declaredType } = iconEntry;
     const baseOrigin = new URL(input.baseUrl).origin;
     let resolvedUrl: URL;
@@ -985,17 +1121,19 @@ async function runPwaChecks(input: {
       resolvedUrl = new URL(rawIconSrc, `${input.baseUrl}/`);
     } catch {
       const detail = `invalid icon URL "${rawIconSrc}"`;
-      assets.push({ path: rawIconSrc, ok: false, httpStatus: null, detail });
-      violations.push(`PWA check failed for ${rawIconSrc}: ${detail}.`);
-      return;
+      return {
+        asset: { path: rawIconSrc, ok: false, httpStatus: null, detail },
+        violation: `PWA check failed for ${rawIconSrc}: ${detail}.`,
+      };
     }
 
     const assetPath = resolvedUrl.pathname;
     if (resolvedUrl.origin !== baseOrigin) {
       const detail = `icon URL points outside target origin (${resolvedUrl.origin})`;
-      assets.push({ path: assetPath, ok: false, httpStatus: null, detail });
-      violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-      return;
+      return {
+        asset: { path: assetPath, ok: false, httpStatus: null, detail },
+        violation: `PWA check failed for ${assetPath}: ${detail}.`,
+      };
     }
 
     try {
@@ -1008,9 +1146,10 @@ async function runPwaChecks(input: {
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => undefined);
         const detail = `HTTP ${response.status} (expected 200)`;
-        assets.push({ path: assetPath, ok: false, httpStatus: response.status, detail });
-        violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-        return;
+        return {
+          asset: { path: assetPath, ok: false, httpStatus: response.status, detail },
+          violation: `PWA check failed for ${assetPath}: ${detail}.`,
+        };
       }
 
       const contentType = response.headers.get('content-type') ?? '';
@@ -1020,9 +1159,10 @@ async function runPwaChecks(input: {
 
       if (normalizedMime.includes('text/html')) {
         const detail = `received HTML fallback (${normalizedMime}) instead of binary icon`;
-        assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
-        violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-        return;
+        return {
+          asset: { path: assetPath, ok: false, httpStatus: 200, detail },
+          violation: `PWA check failed for ${assetPath}: ${detail}.`,
+        };
       }
 
       const lowerPath = assetPath.toLowerCase();
@@ -1036,16 +1176,18 @@ async function runPwaChecks(input: {
       if (isSvgIcon) {
         if (normalizedMime !== 'image/svg+xml') {
           const detail = `unexpected Content-Type "${contentType || '(missing)'}" (expected image/svg+xml)`;
-          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
-          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-          return;
+          return {
+            asset: { path: assetPath, ok: false, httpStatus: 200, detail },
+            violation: `PWA check failed for ${assetPath}: ${detail}.`,
+          };
         }
         const svgText = new TextDecoder().decode(bytes);
         if (!svgText.toLowerCase().includes('<svg')) {
           const detail = 'response body does not contain an SVG document';
-          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
-          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-          return;
+          return {
+            asset: { path: assetPath, ok: false, httpStatus: 200, detail },
+            violation: `PWA check failed for ${assetPath}: ${detail}.`,
+          };
         }
       } else if (isIcoPath) {
         const validIcoMime =
@@ -1054,9 +1196,10 @@ async function runPwaChecks(input: {
           normalizedMime === 'image/ico';
         if (!validIcoMime) {
           const detail = `unexpected Content-Type "${contentType || '(missing)'}" (expected image/x-icon)`;
-          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
-          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-          return;
+          return {
+            asset: { path: assetPath, ok: false, httpStatus: 200, detail },
+            violation: `PWA check failed for ${assetPath}: ${detail}.`,
+          };
         }
         const frameCount = bytes.byteLength >= 6 ? (bytes[4] ?? 0) | ((bytes[5] ?? 0) << 8) : 0;
         const validIcoMagic =
@@ -1068,16 +1211,18 @@ async function runPwaChecks(input: {
           frameCount >= 1;
         if (!validIcoMagic) {
           const detail = 'response body does not have a valid ICO signature';
-          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
-          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-          return;
+          return {
+            asset: { path: assetPath, ok: false, httpStatus: 200, detail },
+            violation: `PWA check failed for ${assetPath}: ${detail}.`,
+          };
         }
       } else {
         if (normalizedMime !== 'image/png') {
           const detail = `unexpected Content-Type "${contentType || '(missing)'}" (expected image/png)`;
-          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
-          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-          return;
+          return {
+            asset: { path: assetPath, ok: false, httpStatus: 200, detail },
+            violation: `PWA check failed for ${assetPath}: ${detail}.`,
+          };
         }
         const validPngMagic =
           bytes.byteLength >= 8 &&
@@ -1091,87 +1236,97 @@ async function runPwaChecks(input: {
           bytes[7] === 0x0a;
         if (!validPngMagic) {
           const detail = 'response body does not have a valid PNG signature';
-          assets.push({ path: assetPath, ok: false, httpStatus: 200, detail });
-          violations.push(`PWA check failed for ${assetPath}: ${detail}.`);
-          return;
+          return {
+            asset: { path: assetPath, ok: false, httpStatus: 200, detail },
+            violation: `PWA check failed for ${assetPath}: ${detail}.`,
+          };
         }
       }
 
-      assets.push({ path: assetPath, ok: true, httpStatus: 200, detail: 'ok' });
+      return {
+        asset: { path: assetPath, ok: true, httpStatus: 200, detail: 'ok' },
+        violation: null,
+      };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      assets.push({ path: assetPath, ok: false, httpStatus: null, detail: message });
-      violations.push(`PWA check failed for ${assetPath}: ${message}`);
+      return {
+        asset: { path: assetPath, ok: false, httpStatus: null, detail: message },
+        violation: `PWA check failed for ${assetPath}: ${message}`,
+      };
     }
   };
 
-  await fetchAsset('/site.webmanifest', (body) => {
-    const manifestCheck = checkWebManifestDrift(body, input.expectedBrandkit);
-    if (manifestCheck.parseError) {
-      return manifestCheck.parseError;
-    }
-    try {
-      const parsed = JSON.parse(body) as { icons?: unknown };
-      if (Array.isArray(parsed.icons)) {
-        for (const entry of parsed.icons) {
-          if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
-            const rawSrc = (entry as { src?: unknown }).src;
-            const rawType = (entry as { type?: unknown }).type;
-            if (typeof rawSrc === 'string' && rawSrc.trim().length > 0) {
-              manifestIconSources.push({
-                src: rawSrc.trim(),
-                ...(typeof rawType === 'string' && rawType.trim().length > 0
-                  ? { declaredType: rawType.trim() }
-                  : {}),
-              });
+  const [manifestOutcome, swOutcome, faviconLightOutcome, faviconDarkOutcome] = await Promise.all([
+    fetchAsset('/site.webmanifest', (body) => {
+      const manifestCheck = checkWebManifestDrift(body, input.expectedBrandkit);
+      if (manifestCheck.parseError) {
+        return manifestCheck.parseError;
+      }
+      try {
+        const parsed = JSON.parse(body) as { icons?: unknown };
+        if (Array.isArray(parsed.icons)) {
+          for (const entry of parsed.icons) {
+            if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+              const rawSrc = (entry as { src?: unknown }).src;
+              const rawType = (entry as { type?: unknown }).type;
+              if (typeof rawSrc === 'string' && rawSrc.trim().length > 0) {
+                manifestIconSources.push({
+                  src: rawSrc.trim(),
+                  ...(typeof rawType === 'string' && rawType.trim().length > 0
+                    ? { declaredType: rawType.trim() }
+                    : {}),
+                });
+              }
             }
           }
         }
+      } catch {
+        // Handled by manifestCheck.parseError above.
       }
-    } catch {
-      // Handled by manifestCheck.parseError above.
-    }
-    const hasName = manifestCheck.manifestName !== null || manifestCheck.manifestShortName !== null;
-    if (!hasName || !manifestCheck.hasIcons) {
-      return 'manifest missing required name or non-empty icons array';
-    }
-    if (manifestCheck.driftMessage) {
-      return manifestCheck.driftMessage;
-    }
-    return null;
-  });
-
-  await fetchAsset('/sw.js', (body) => {
-    const trimmed = body.trim();
-    if (!trimmed) {
-      return 'empty service worker script';
-    }
-    if (/^<!doctype\s+html|^<html\b/i.test(trimmed)) {
-      return 'received HTML fallback instead of JavaScript service worker';
-    }
-    if (input.expectedBrandkit) {
-      const swDrift = checkServiceWorkerAccentDrift(body, input.expectedBrandkit);
-      if (swDrift.driftMessage) {
-        return swDrift.driftMessage;
+      const hasName = manifestCheck.manifestName !== null || manifestCheck.manifestShortName !== null;
+      if (!hasName || !manifestCheck.hasIcons) {
+        return 'manifest missing required name or non-empty icons array';
       }
-    }
-    return null;
-  });
-
-  for (const faviconPath of ['/favicon-light.svg', '/favicon-dark.svg'] as const) {
-    await fetchAsset(faviconPath, (body) => {
+      if (manifestCheck.driftMessage) {
+        return manifestCheck.driftMessage;
+      }
+      return null;
+    }),
+    fetchAsset('/sw.js', (body) => {
+      const trimmed = body.trim();
+      if (!trimmed) {
+        return 'empty service worker script';
+      }
+      if (/^<!doctype\s+html|^<html\b/i.test(trimmed)) {
+        return 'received HTML fallback instead of JavaScript service worker';
+      }
+      if (input.expectedBrandkit) {
+        const swDrift = checkServiceWorkerAccentDrift(body, input.expectedBrandkit);
+        if (swDrift.driftMessage) {
+          return swDrift.driftMessage;
+        }
+      }
+      return null;
+    }),
+    fetchAsset('/favicon-light.svg', (body) => {
       if (!body.toLowerCase().includes('<svg')) {
         return 'response body does not contain an SVG document';
       }
-      if (faviconPath === '/favicon-light.svg' && input.expectedBrandkit) {
+      if (input.expectedBrandkit) {
         const faviconDrift = checkFaviconLightAccentDrift(body, input.expectedBrandkit);
         if (faviconDrift.driftMessage) {
           return faviconDrift.driftMessage;
         }
       }
       return null;
-    });
-  }
+    }),
+    fetchAsset('/favicon-dark.svg', (body) => {
+      if (!body.toLowerCase().includes('<svg')) {
+        return 'response body does not contain an SVG document';
+      }
+      return null;
+    }),
+  ]);
 
   const seenIconTargets = new Set<string>();
   const rasterIconTargets: Array<{ readonly src: string; readonly declaredType?: string | undefined }> = [];
@@ -1188,8 +1343,26 @@ async function runPwaChecks(input: {
     }
   }
 
-  for (const iconTarget of rasterIconTargets) {
-    await fetchBinaryIconAsset(iconTarget);
+  const iconOutcomes = await runWithConcurrency(
+    rasterIconTargets,
+    PWA_FETCH_CONCURRENCY,
+    fetchBinaryIconAsset
+  );
+
+  const orderedOutcomes: readonly PwaAssetOutcome[] = [
+    manifestOutcome,
+    swOutcome,
+    faviconLightOutcome,
+    faviconDarkOutcome,
+    ...iconOutcomes,
+  ];
+  const assets: VerifyLivePwaAssetStatus[] = [];
+  const violations: string[] = [];
+  for (const outcome of orderedOutcomes) {
+    assets.push(outcome.asset);
+    if (outcome.violation) {
+      violations.push(outcome.violation);
+    }
   }
 
   return {
@@ -1257,8 +1430,16 @@ export async function runVerifyLiveCommand(
     readonly bearerToken?: string | undefined;
     readonly sessionCookie?: string | undefined;
   }): Promise<Omit<VerifyLiveCommandResult, 'cleanup' | 'rendered'>> => {
-    const anonymousGate = await checkAnonymousBundleGate(params.baseUrl, fetchImpl, timeoutMs);
-    const probe = await runSyntheticProbe({
+    const canReuseProbeBundle = Boolean(params.bearerToken) || !params.sessionCookie;
+    let capturedSnapshot: SyntheticProbeBundleColdSnapshot | null = null;
+    let resolveBundleSnapshot: ((snapshot: SyntheticProbeBundleColdSnapshot | null) => void) | null = null;
+    const bundleSnapshotPromise = new Promise<SyntheticProbeBundleColdSnapshot | null>((resolve) => {
+      resolveBundleSnapshot = resolve;
+    });
+
+    const anonymousGatePromise = checkAnonymousBundleGate(params.baseUrl, fetchImpl, timeoutMs);
+
+    const probePromise = runSyntheticProbe({
       targetUrl: params.baseUrl,
       token: params.bearerToken,
       timeoutMs,
@@ -1266,32 +1447,70 @@ export async function runVerifyLiveCommand(
       expectPlugins,
       fetchImpl,
       clock: options.clock,
+      ...(canReuseProbeBundle
+        ? {
+            onBundleColdSnapshot: (snapshot) => {
+              capturedSnapshot = snapshot;
+              resolveBundleSnapshot?.(snapshot);
+              resolveBundleSnapshot = null;
+            },
+          }
+        : {}),
+      resolveAnonymousBundleStatus: async () => (await anonymousGatePromise).httpStatus,
+    }).finally(() => {
+      resolveBundleSnapshot?.(capturedSnapshot);
+      resolveBundleSnapshot = null;
     });
-    const privacy = await checkAuthenticatedBundlePrivacy({
+
+    const privacyPromise: Promise<LiveBundlePrivacyResult> = canReuseProbeBundle
+      ? bundleSnapshotPromise.then((snapshot) =>
+          snapshot
+            ? evaluateCapturedBundlePrivacy(snapshot)
+            : checkAuthenticatedBundlePrivacy({
+                baseUrl: params.baseUrl,
+                bearerToken: params.bearerToken,
+                sessionCookie: params.sessionCookie,
+                fetchImpl,
+                timeoutMs,
+              })
+        )
+      : checkAuthenticatedBundlePrivacy({
+          baseUrl: params.baseUrl,
+          bearerToken: params.bearerToken,
+          sessionCookie: params.sessionCookie,
+          fetchImpl,
+          timeoutMs,
+        });
+
+    const rawBookManifestPromise = fetchLiveBookManifestRaw({
       baseUrl: params.baseUrl,
-      bearerToken: params.bearerToken,
-      sessionCookie: params.sessionCookie,
-      fetchImpl,
-      timeoutMs,
-    });
-    const bookManifest = await checkLiveBookManifestPrivacy({
-      baseUrl: params.baseUrl,
-      bundleBuildMode: privacy.buildMode,
       bearerToken: params.bearerToken,
       sessionCookie: params.sessionCookie,
       fetchImpl,
       timeoutMs,
     });
 
-    const browser: VerifyLiveBrowserCheckResult = options.browser
-      ? await runBrowserSmokeCheck({
+    const bookManifestPromise = Promise.all([rawBookManifestPromise, privacyPromise]).then(
+      ([rawBookManifest, privacy]) =>
+        finishLiveBookManifestPrivacy(rawBookManifest, {
+          baseUrl: params.baseUrl,
+          bundleBuildMode: privacy.buildMode,
+          bearerToken: params.bearerToken,
+          sessionCookie: params.sessionCookie,
+          fetchImpl,
+          timeoutMs,
+        })
+    );
+
+    const browserPromise: Promise<VerifyLiveBrowserCheckResult> = options.browser
+      ? runBrowserSmokeCheck({
           baseUrl: params.baseUrl,
           bearerToken: params.bearerToken,
           sessionCookie: params.sessionCookie,
           timeoutMs,
           browserFactory: options.browserFactory,
         })
-      : {
+      : Promise.resolve({
           status: 'skipped',
           url: `${params.baseUrl}/`,
           h1Visible: false,
@@ -1300,11 +1519,11 @@ export async function runVerifyLiveCommand(
           failedRequests: [],
           failedResponses: [],
           violations: [],
-        };
+        });
 
     const expectedBrandkit = options.checkPwa ? tryLoadExpectedBrandkitProfile(repoDir) : null;
-    const pwa: VerifyLivePwaCheckResult = options.checkPwa
-      ? await runPwaChecks({
+    const pwaPromise: Promise<VerifyLivePwaCheckResult> = options.checkPwa
+      ? runPwaChecks({
           baseUrl: params.baseUrl,
           bearerToken: params.bearerToken,
           sessionCookie: params.sessionCookie,
@@ -1312,11 +1531,20 @@ export async function runVerifyLiveCommand(
           timeoutMs,
           expectedBrandkit,
         })
-      : {
+      : Promise.resolve({
           status: 'skipped',
           assets: [],
           violations: [],
-        };
+        });
+
+    const [anonymousGate, probe, privacy, bookManifest, browser, pwa] = await Promise.all([
+      anonymousGatePromise,
+      probePromise,
+      privacyPromise,
+      bookManifestPromise,
+      browserPromise,
+      pwaPromise,
+    ]);
 
     const violations = [
       ...anonymousGate.violations,

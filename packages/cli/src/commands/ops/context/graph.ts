@@ -25,6 +25,18 @@ const RELATIVE_RELATION_RANK: Record<ContextRelativeRelation, number> = {
   sibling: 3,
 };
 
+const EVENT_PARTICIPANT_PERSON_ID_RE =
+  /(?:^|[\s{,-])["']?person_id["']?\s*:\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s,}\]#]+))/gm;
+const EVENT_EDTF_DATE_RE = /^\s+edtf_date:\s*(.*)$/m;
+const MEDIA_EVENT_ID_RE =
+  /(?:^|[\s{,-])["']?event_id["']?\s*:\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s,}\]#]+))/m;
+
+function cloneAndScrubDeep<T>(value: T, livingNamePattern: RegExp | null): T {
+  // scrubDeep already constructs fresh objects/arrays when livingNamePattern is set;
+  // only fall back to structuredClone when no scrubbing pass will allocate new containers.
+  return livingNamePattern ? scrubDeep(value, livingNamePattern) : structuredClone(value);
+}
+
 function collectSiblingIds(
   parentIds: ReadonlySet<string>,
   excludedIds: ReadonlySet<string>,
@@ -134,22 +146,49 @@ export function scanTargetAndUnknownYearEvents(
 
   const targetEventBlocks: string[] = [];
   const unknownYearEventsByPerson = new Map<string, Array<{ edtf_date: string }>>();
+  const checkUnknownYears = needEventYearIds.size > 0;
   for (const block of eventBlocks) {
     if (block.includes(personId)) {
       targetEventBlocks.push(block);
     }
-    if (needEventYearIds.size > 0) {
-      for (const uid of needEventYearIds) {
-        if (block.includes(uid)) {
-          const dateMatch = /^\s+edtf_date:\s*(.*)$/m.exec(block);
-          const dateVal = dateMatch ? (dateMatch[1] ?? '').trim().replaceAll(/^["']|["']$/g, '') : '';
-          const list = unknownYearEventsByPerson.get(uid);
-          if (list) {
-            list.push({ edtf_date: dateVal });
+    if (checkUnknownYears && block.includes('person_id')) {
+      EVENT_PARTICIPANT_PERSON_ID_RE.lastIndex = 0;
+      let firstMatchedUid: string | null = null;
+      let seenInBlock: Set<string> | null = null;
+      let dateVal: string | undefined;
+      let match: RegExpExecArray | null = EVENT_PARTICIPANT_PERSON_ID_RE.exec(block);
+      while (match !== null) {
+        const pid = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+        if (pid.length > 0 && needEventYearIds.has(pid)) {
+          let duplicate = false;
+          if (firstMatchedUid === null) {
+            firstMatchedUid = pid;
+          } else if (firstMatchedUid === pid) {
+            duplicate = true;
           } else {
-            unknownYearEventsByPerson.set(uid, [{ edtf_date: dateVal }]);
+            if (seenInBlock === null) {
+              seenInBlock = new Set([firstMatchedUid]);
+            }
+            if (seenInBlock.has(pid)) {
+              duplicate = true;
+            } else {
+              seenInBlock.add(pid);
+            }
+          }
+          if (!duplicate) {
+            if (dateVal === undefined) {
+              const dateMatch = EVENT_EDTF_DATE_RE.exec(block);
+              dateVal = dateMatch ? (dateMatch[1] ?? '').trim().replaceAll(/^["']|["']$/g, '') : '';
+            }
+            const list = unknownYearEventsByPerson.get(pid);
+            if (list) {
+              list.push({ edtf_date: dateVal });
+            } else {
+              unknownYearEventsByPerson.set(pid, [{ edtf_date: dateVal }]);
+            }
           }
         }
+        match = EVENT_PARTICIPANT_PERSON_ID_RE.exec(block);
       }
     }
   }
@@ -275,10 +314,11 @@ export function collectPersonEventsAndReferences(
     }
     const participants = Array.isArray(ev['participants']) ? ev['participants'] : [];
     const hasLivingParticipant = eventHasLivingParticipant(ev, privacyState.livingIds);
-    let clone = structuredClone(ev);
+    let sourceRecord: LooseYamlRecord;
 
     if (hasLivingParticipant) {
-      clone['participants'] = participants.map((pt) => {
+      const redacted: LooseYamlRecord = { ...ev };
+      redacted['participants'] = participants.map((pt) => {
         if (
           isPlainRecord(pt) &&
           typeof pt['person_id'] === 'string' &&
@@ -289,19 +329,23 @@ export function collectPersonEventsAndReferences(
         return pt;
       });
       const yr = edtfYear(
-        typeof clone['edtf_date'] === 'string' || typeof clone['edtf_date'] === 'number'
-          ? clone['edtf_date']
+        typeof redacted['edtf_date'] === 'string' || typeof redacted['edtf_date'] === 'number'
+          ? redacted['edtf_date']
           : null
       );
-      clone['edtf_date'] = yr !== null ? String(yr) : '';
-      clone['place_id'] = null;
-      clone['summary'] = 'Event involves a living relative (location and exact date omitted).';
-      delete clone['photo_url'];
-    } else if (typeof clone['place_id'] === 'string' && clone['place_id']) {
-      referencedPlaceIds.add(clone['place_id']);
+      redacted['edtf_date'] = yr !== null ? String(yr) : '';
+      redacted['place_id'] = null;
+      redacted['summary'] = 'Event involves a living relative (location and exact date omitted).';
+      delete redacted['photo_url'];
+      sourceRecord = redacted;
+    } else {
+      if (typeof ev['place_id'] === 'string' && ev['place_id']) {
+        referencedPlaceIds.add(ev['place_id']);
+      }
+      sourceRecord = ev;
     }
 
-    clone = scrubDeep(clone, privacyState.livingNamePattern);
+    const clone = cloneAndScrubDeep(sourceRecord, privacyState.livingNamePattern);
 
     for (const sRef of Array.isArray(clone['sources']) ? clone['sources'] : []) {
       if (isPlainRecord(sRef) && typeof sRef['source_id'] === 'string' && sRef['source_id']) {
@@ -333,12 +377,15 @@ export function selectRawPersonMedia(params: {
   personEventIds: ReadonlySet<string>;
   privacyState: LivingPrivacyState;
 }): LooseYamlRecord[] {
+  const checkEvents = params.personEventIds.size > 0;
   const candidateBlocks = params.mediaBlocks.filter((block) => {
     if (block.includes(params.personId)) {
       return true;
     }
-    for (const eid of params.personEventIds) {
-      if (block.includes(eid)) {
+    if (checkEvents && block.includes('event_id')) {
+      const eventMatch = MEDIA_EVENT_ID_RE.exec(block);
+      const eventId = eventMatch ? (eventMatch[1] ?? eventMatch[2] ?? eventMatch[3] ?? '').trim() : '';
+      if (eventId.length > 0 && params.personEventIds.has(eventId)) {
         return true;
       }
     }
@@ -368,7 +415,7 @@ export function scrubPersonMedia(
     if (typeof item['source_id'] === 'string' && item['source_id']) {
       referencedSourceIds.add(item['source_id']);
     }
-    return scrubDeep(structuredClone(item), privacyState.livingNamePattern);
+    return cloneAndScrubDeep(item, privacyState.livingNamePattern);
   });
 }
 
@@ -414,13 +461,15 @@ export function scrubPersonNarratives(
         referencedPlaceIds.add(plid);
       }
     }
-    const clone = structuredClone(nar);
-    if (Array.isArray(clone['person_ids'])) {
-      clone['person_ids'] = clone['person_ids'].map((pid) =>
-        typeof pid === 'string' && privacyState.livingIds.has(pid) ? REDACTED_RELATIVE_LABEL : pid
-      );
-    }
-    return scrubDeep(clone, privacyState.livingNamePattern);
+    const sourceNarrative: LooseYamlRecord = Array.isArray(nar['person_ids'])
+      ? {
+          ...nar,
+          person_ids: nar['person_ids'].map((pid) =>
+            typeof pid === 'string' && privacyState.livingIds.has(pid) ? REDACTED_RELATIVE_LABEL : pid
+          ),
+        }
+      : nar;
+    return cloneAndScrubDeep(sourceNarrative, privacyState.livingNamePattern);
   });
 }
 
@@ -455,7 +504,7 @@ export function collectReferencedPlacesAndSources(params: {
   );
 
   const sources = parseBlocksById(params.sourceBlocks, params.referencedSourceIds)
-    .map((s) => scrubDeep(structuredClone(s), params.livingNamePattern))
+    .map((s) => cloneAndScrubDeep(s, params.livingNamePattern))
     .toSorted((a, b) => String(a['id'] ?? '').localeCompare(String(b['id'] ?? '')));
 
   return { places, sources };

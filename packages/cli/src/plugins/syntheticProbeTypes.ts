@@ -190,6 +190,14 @@ export interface SyntheticProbeReport {
   readonly violations: readonly string[];
 }
 
+export interface SyntheticProbeBundleColdSnapshot {
+  readonly url: string;
+  readonly httpStatus: number | null;
+  readonly parsed: unknown;
+  readonly parseOk: boolean;
+  readonly error?: string | undefined;
+}
+
 export interface RunSyntheticProbeInput {
   readonly targetUrl: string;
   readonly mediaPath?: string | undefined;
@@ -202,4 +210,6 @@ export interface RunSyntheticProbeInput {
   readonly expectPlugins?: readonly string[] | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly clock?: SyntheticProbeClock | undefined;
+  readonly onBundleColdSnapshot?: ((snapshot: SyntheticProbeBundleColdSnapshot) => void) | undefined;
+  readonly resolveAnonymousBundleStatus?: (() => Promise<number | null>) | undefined;
 }

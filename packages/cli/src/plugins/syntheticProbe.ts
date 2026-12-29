@@ -61,6 +61,7 @@ export {
   SYNTHETIC_PROBE_PLUGIN_ID,
   SYNTHETIC_PROBE_VERIFY_CHECK_ID,
   type SyntheticProbeBudgets,
+  type SyntheticProbeBundleColdSnapshot,
   type SyntheticProbeClock,
   type SyntheticProbePluginOptions,
   type SyntheticProbeReport,

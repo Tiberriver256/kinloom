@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../cli.js';
 import { EXIT_OK, EXIT_USAGE } from '../../errors.js';
 import { type OpsIo, runMediaDedupeCommand, runVerifyCommand } from './index.js';
+import { applyMediaReferenceRewrites } from './mediaDedupe/rewrite.js';
 
 const tempDirs: string[] = [];
 
@@ -434,5 +435,103 @@ describe('kinloom media dedupe', () => {
     expect((await readFile(mediaPath)).equals(beforeMediaBytes)).toBe(true);
     expect((await readFile(narrativesPath)).equals(beforeNarrativesBytes)).toBe(true);
     expect((await readFile(eventsPath)).equals(beforeEventsBytes)).toBe(true);
+  });
+
+  it('uses copy-on-write without mutating caller inputs and validates modified narratives fail-closed', () => {
+    const unchangedPerson: RawPerson = {
+      id: 'per_unchanged',
+      slug: 'unchanged',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      alt_names: [],
+      sex: 'M',
+      is_living: false,
+      lineage_group: 'ancestor',
+      branch: 'alder',
+      birth_edtf: '1855-03-10',
+      death_edtf: '1922-11-04',
+      portrait_url: null,
+      extensions: { media_ids: ['med_keep'] },
+    };
+    const changedPerson: RawPerson = {
+      ...unchangedPerson,
+      id: 'per_changed',
+      slug: 'changed',
+      extensions: { media_ids: ['med_retired', 'med_keep'] },
+    };
+    const dedupOnlyEvent: RawEvent = {
+      id: 'evt_dedup_only',
+      title: 'Census',
+      scope: 'family',
+      event_kind: 'point_event',
+      edtf_date: '1880',
+      place_id: 'plc_1',
+      summary: 'Duplicate media_ids entry without retired ID.',
+      participants: [{ person_id: 'per_unchanged', role: 'subject' }],
+      sources: [],
+      extensions: { media_ids: ['med_keep', 'med_keep'] },
+    };
+    const unchangedNarrative: Narrative = {
+      id: 'nar_unchanged',
+      slug: 'unchanged-bio',
+      kind: 'biography',
+      subject_person_id: 'per_unchanged',
+      title: 'Unchanged Bio',
+      body_md: 'Plain prose with no retired citations[^src_1|med_keep].',
+      person_ids: ['per_unchanged'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: ['src_1'],
+    };
+    const changedNarrative: Narrative = {
+      ...unchangedNarrative,
+      id: 'nar_changed',
+      slug: 'changed-bio',
+      body_md: 'Rewritten citation[^src_1|med_retired].',
+    };
+
+    const peopleBefore = structuredClone([unchangedPerson, changedPerson]);
+    const eventsBefore = structuredClone([dedupOnlyEvent]);
+    const narrativesBefore = structuredClone([unchangedNarrative, changedNarrative]);
+
+    const res = applyMediaReferenceRewrites({
+      narratives: [unchangedNarrative, changedNarrative],
+      people: [unchangedPerson, changedPerson],
+      places: [],
+      events: [dedupOnlyEvent],
+      retiredToCanonical: new Map([['med_retired', 'med_keep']]),
+    });
+
+    // Zero mutation of caller inputs
+    expect([unchangedPerson, changedPerson]).toEqual(peopleBefore);
+    expect([dedupOnlyEvent]).toEqual(eventsBefore);
+    expect([unchangedNarrative, changedNarrative]).toEqual(narrativesBefore);
+
+    // Copy-on-write: untouched entities keep identity, modified entities are cloned & updated
+    expect(res.nextPeople[0]).toBe(unchangedPerson);
+    expect(res.nextPeople[1]).not.toBe(changedPerson);
+    expect(res.nextPeople[1]?.extensions?.['media_ids']).toEqual(['med_keep']);
+    expect(res.nextEvents[0]).not.toBe(dedupOnlyEvent);
+    expect(res.nextEvents[0]?.extensions?.['media_ids']).toEqual(['med_keep']);
+    expect(res.eventsChanged).toBe(true);
+    expect(res.nextNarratives[0]).toBe(unchangedNarrative);
+    expect(res.nextNarratives[1]).not.toBe(changedNarrative);
+    expect(res.nextNarratives[1]?.body_md).toBe('Rewritten citation[^src_1|med_keep].');
+
+    // Fail-closed Zod validation on modified narratives
+    const invalidModifiedNarrative: Narrative = {
+      ...changedNarrative,
+      title: '',
+    };
+    expect(() =>
+      applyMediaReferenceRewrites({
+        narratives: [invalidModifiedNarrative],
+        people: [],
+        places: [],
+        events: [],
+        retiredToCanonical: new Map([['med_retired', 'med_keep']]),
+      })
+    ).toThrow();
   });
 });

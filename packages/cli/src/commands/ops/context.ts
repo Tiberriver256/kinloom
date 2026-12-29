@@ -190,7 +190,9 @@ export async function runContextCommand(options: ContextCommandOptions): Promise
   // - When `auditMode` is true, `buildContextAuditBundle` runs its privacy scan against the RAW
   //   pre-scrubbed records (`targetPerson`, `rawPersonEvents`, `rawPersonMedia`, `rawPersonNarratives`)
   //   so genuine living-person name leaks in `data/*.yaml` are surfaced accurately.
-  const sanitizedTargetPerson = scrubDeep(structuredClone(targetPerson), privacyState.livingNamePattern);
+  const sanitizedTargetPerson = privacyState.livingNamePattern
+    ? scrubDeep(targetPerson, privacyState.livingNamePattern)
+    : structuredClone(targetPerson);
 
   const auditBundle: ContextAuditBundle | undefined = auditMode
     ? buildContextAuditBundle({

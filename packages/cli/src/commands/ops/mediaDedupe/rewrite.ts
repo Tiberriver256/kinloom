@@ -12,14 +12,17 @@ const SCAN_MARKDOWN_CITATIONS_RE =
 export function countInlineMediaReferences(narratives: readonly Narrative[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const narrative of narratives) {
-    const scanner = new RegExp(SCAN_MARKDOWN_CITATIONS_RE.source, 'g');
-    let match: RegExpExecArray | null = scanner.exec(narrative.body_md);
+    if (!narrative.body_md.includes('[^') || !narrative.body_md.includes('|')) {
+      continue;
+    }
+    SCAN_MARKDOWN_CITATIONS_RE.lastIndex = 0;
+    let match: RegExpExecArray | null = SCAN_MARKDOWN_CITATIONS_RE.exec(narrative.body_md);
     while (match !== null) {
       const mediaId = match[2];
       if (mediaId) {
         counts.set(mediaId, (counts.get(mediaId) ?? 0) + 1);
       }
-      match = scanner.exec(narrative.body_md);
+      match = SCAN_MARKDOWN_CITATIONS_RE.exec(narrative.body_md);
     }
   }
   return counts;
@@ -90,24 +93,76 @@ export function rewriteNarrativeMediaCitations(
   narrativeId: string
 ): { bodyMd: string; rewrites: MediaDedupeCitationRewrite[] } {
   const rewrites: MediaDedupeCitationRewrite[] = [];
-  const scanner = new RegExp(SCAN_MARKDOWN_CITATIONS_RE.source, 'g');
-  const bodyMd = markdown.replace(scanner, (fullMatch, sourceId?: string, mediaId?: string) => {
-    if (!sourceId || !mediaId) {
-      return fullMatch;
+  if (retiredToCanonical.size === 0 || !markdown.includes('[^') || !markdown.includes('|')) {
+    return { bodyMd: markdown, rewrites };
+  }
+  SCAN_MARKDOWN_CITATIONS_RE.lastIndex = 0;
+  const bodyMd = markdown.replace(
+    SCAN_MARKDOWN_CITATIONS_RE,
+    (fullMatch, sourceId?: string, mediaId?: string) => {
+      if (!sourceId || !mediaId) {
+        return fullMatch;
+      }
+      const replacement = retiredToCanonical.get(mediaId);
+      if (!replacement || replacement === mediaId) {
+        return fullMatch;
+      }
+      rewrites.push({
+        narrativeId,
+        sourceId,
+        fromMediaId: mediaId,
+        toMediaId: replacement,
+      });
+      return `[^${sourceId}|${replacement}]`;
     }
-    const replacement = retiredToCanonical.get(mediaId);
-    if (!replacement || replacement === mediaId) {
-      return fullMatch;
-    }
-    rewrites.push({
-      narrativeId,
-      sourceId,
-      fromMediaId: mediaId,
-      toMediaId: replacement,
-    });
-    return `[^${sourceId}|${replacement}]`;
-  });
+  );
   return { bodyMd, rewrites };
+}
+
+function extensionsNeedMediaRewrite(obj: unknown, retiredToCanonical: ReadonlyMap<string, string>): boolean {
+  if (Array.isArray(obj)) {
+    for (let i = 0; i < obj.length; i += 1) {
+      if (extensionsNeedMediaRewrite(obj[i], retiredToCanonical)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (!isPlainRecord(obj)) {
+    return false;
+  }
+  for (const [key, val] of Object.entries(obj)) {
+    if ((key === 'media_ids' || key === 'media_refs') && Array.isArray(val)) {
+      let firstString: string | null = null;
+      let seenStrings: Set<string> | null = null;
+      for (const entry of val) {
+        if (typeof entry === 'string') {
+          const replacement = retiredToCanonical.get(entry);
+          if (replacement && replacement !== entry) {
+            return true;
+          }
+          if (firstString === null) {
+            firstString = entry;
+          } else if (firstString === entry) {
+            return true;
+          } else {
+            if (seenStrings === null) {
+              seenStrings = new Set([firstString]);
+            }
+            if (seenStrings.has(entry)) {
+              return true;
+            }
+            seenStrings.add(entry);
+          }
+        }
+      }
+    } else if (typeof val === 'object' && val !== null) {
+      if (extensionsNeedMediaRewrite(val, retiredToCanonical)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function rewriteMediaRefsInExtensionsObject(
@@ -196,6 +251,39 @@ export interface RewrittenArchiveEntities {
   eventsChanged: boolean;
 }
 
+function rewriteCollectionExtensions<
+  T extends { readonly id: string; readonly extensions?: Record<string, unknown> | undefined },
+>(
+  items: readonly T[],
+  file: string,
+  retiredToCanonical: ReadonlyMap<string, string>,
+  extensionRewrites: MediaDedupeExtensionRewrite[]
+): { nextItems: T[]; changed: boolean } {
+  let changed = false;
+  const nextItems = items.map((item) => {
+    if (!item.extensions || !extensionsNeedMediaRewrite(item.extensions, retiredToCanonical)) {
+      return item;
+    }
+    const cloned = structuredClone(item);
+    if (
+      cloned.extensions &&
+      rewriteMediaRefsInExtensionsObject(
+        cloned.extensions,
+        retiredToCanonical,
+        file,
+        cloned.id,
+        'extensions',
+        extensionRewrites
+      )
+    ) {
+      changed = true;
+      return cloned;
+    }
+    return item;
+  });
+  return { nextItems, changed };
+}
+
 export function applyMediaReferenceRewrites(input: {
   narratives: readonly Narrative[];
   people: readonly RawPerson[];
@@ -207,17 +295,22 @@ export function applyMediaReferenceRewrites(input: {
   const extensionRewrites: MediaDedupeExtensionRewrite[] = [];
 
   const nextNarratives = input.narratives.map((nar) => {
-    const cloned = structuredClone(nar);
     const { bodyMd, rewrites } = rewriteNarrativeMediaCitations(
-      cloned.body_md,
+      nar.body_md,
       input.retiredToCanonical,
-      cloned.id
+      nar.id
     );
+    const extNeedsRewrite =
+      nar.extensions !== undefined && extensionsNeedMediaRewrite(nar.extensions, input.retiredToCanonical);
+    if (rewrites.length === 0 && !extNeedsRewrite) {
+      return nar;
+    }
+    const cloned = structuredClone(nar);
     if (rewrites.length > 0) {
       cloned.body_md = bodyMd;
       citationRewrites.push(...rewrites);
     }
-    if (cloned.extensions) {
+    if (extNeedsRewrite && cloned.extensions) {
       rewriteMediaRefsInExtensionsObject(
         cloned.extensions,
         input.retiredToCanonical,
@@ -230,59 +323,26 @@ export function applyMediaReferenceRewrites(input: {
     return NarrativeSchema.parse(cloned);
   });
 
-  const nextPeople = input.people.map((p) => structuredClone(p));
-  let peopleChanged = false;
-  for (const p of nextPeople) {
-    if (
-      p.extensions &&
-      rewriteMediaRefsInExtensionsObject(
-        p.extensions,
-        input.retiredToCanonical,
-        'people.yaml',
-        p.id,
-        'extensions',
-        extensionRewrites
-      )
-    ) {
-      peopleChanged = true;
-    }
-  }
+  const { nextItems: nextPeople, changed: peopleChanged } = rewriteCollectionExtensions(
+    input.people,
+    'people.yaml',
+    input.retiredToCanonical,
+    extensionRewrites
+  );
 
-  const nextPlaces = input.places.map((pl) => structuredClone(pl));
-  let placesChanged = false;
-  for (const pl of nextPlaces) {
-    if (
-      pl.extensions &&
-      rewriteMediaRefsInExtensionsObject(
-        pl.extensions,
-        input.retiredToCanonical,
-        'places.yaml',
-        pl.id,
-        'extensions',
-        extensionRewrites
-      )
-    ) {
-      placesChanged = true;
-    }
-  }
+  const { nextItems: nextPlaces, changed: placesChanged } = rewriteCollectionExtensions(
+    input.places,
+    'places.yaml',
+    input.retiredToCanonical,
+    extensionRewrites
+  );
 
-  const nextEvents = input.events.map((ev) => structuredClone(ev));
-  let eventsChanged = false;
-  for (const ev of nextEvents) {
-    if (
-      ev.extensions &&
-      rewriteMediaRefsInExtensionsObject(
-        ev.extensions,
-        input.retiredToCanonical,
-        'events.yaml',
-        ev.id,
-        'extensions',
-        extensionRewrites
-      )
-    ) {
-      eventsChanged = true;
-    }
-  }
+  const { nextItems: nextEvents, changed: eventsChanged } = rewriteCollectionExtensions(
+    input.events,
+    'events.yaml',
+    input.retiredToCanonical,
+    extensionRewrites
+  );
 
   const narrativesChanged =
     citationRewrites.length > 0 || extensionRewrites.some((rw) => rw.file === 'narratives.yaml');

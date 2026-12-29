@@ -23,6 +23,7 @@ import {
   type PluginProbesReport,
   type RunSyntheticProbeInput,
   type SyntheticProbeBudgets,
+  type SyntheticProbeBundleColdSnapshot,
   type SyntheticProbeClock,
   type SyntheticProbeReport,
 } from './syntheticProbeTypes.js';
@@ -225,7 +226,10 @@ async function runBundleWarmProbe(
   }
 }
 
-async function runBundleProbe(transport: ProbeTransport): Promise<{
+async function runBundleProbe(
+  transport: ProbeTransport,
+  onBundleColdSnapshot?: (snapshot: SyntheticProbeBundleColdSnapshot) => void
+): Promise<{
   readonly result: BundleProbeResult;
   readonly discoveredMediaPath: string | null;
   readonly discoveredPersonSlug: string | null;
@@ -261,14 +265,29 @@ async function runBundleProbe(transport: ProbeTransport): Promise<{
 
     if (response.status < 200 || response.status >= 300) {
       violations.push(`/api/bundle cold request returned HTTP ${response.status} (expected 2xx).`);
+      onBundleColdSnapshot?.({
+        url,
+        httpStatus: response.status,
+        parsed: undefined,
+        parseOk: false,
+      });
     } else {
+      let parsed: unknown;
+      let parseOk = false;
       try {
-        const parsed: unknown = JSON.parse(new TextDecoder().decode(bodyBytes));
+        parsed = JSON.parse(new TextDecoder().decode(bodyBytes));
+        parseOk = true;
         discoveredMediaPath = discoverFirstMediaPathFromBundle(parsed);
         discoveredPersonSlug = discoverFirstDeceasedPersonSlugFromBundle(parsed);
       } catch {
         // Non-JSON payload still records latency; media and person discovery stay null.
       }
+      onBundleColdSnapshot?.({
+        url,
+        httpStatus: response.status,
+        parsed,
+        parseOk,
+      });
     }
 
     if (coldDurationMs > transport.budgets.maxBundleColdMs) {
@@ -290,6 +309,13 @@ async function runBundleProbe(transport: ProbeTransport): Promise<{
       error: message,
     };
     violations.push(`/api/bundle cold probe failed: ${message}`);
+    onBundleColdSnapshot?.({
+      url,
+      httpStatus: null,
+      parsed: undefined,
+      parseOk: false,
+      error: message,
+    });
   }
 
   const warm = await runBundleWarmProbe(transport, url, cold.etag, violations);
@@ -426,7 +452,7 @@ export async function runSyntheticProbe(input: RunSyntheticProbeInput): Promise<
   const timestamp = clock.nowIso();
 
   const htmlRun = await runHtmlProbe(transport);
-  const bundleRun = await runBundleProbe(transport);
+  const bundleRun = await runBundleProbe(transport, input.onBundleColdSnapshot);
 
   const chosenMediaPath = input.mediaPath?.trim() ? input.mediaPath.trim() : bundleRun.discoveredMediaPath;
   const chosenMediaSource: MediaRangeSource | null = input.mediaPath?.trim()
@@ -451,6 +477,7 @@ export async function runSyntheticProbe(input: RunSyntheticProbeInput): Promise<
       bundleCold: bundleRun.result.cold,
       discoveredPersonSlug: bundleRun.discoveredPersonSlug,
       expectPlugins,
+      resolveAnonymousBundleStatus: input.resolveAnonymousBundleStatus,
     });
   }
 
