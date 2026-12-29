@@ -8,6 +8,54 @@ import { isValidBareEmailAddress, sanitizeDigestError } from './unsubscribeToken
 
 export const RESEND_BATCH_ENDPOINT = 'https://api.resend.com/emails/batch';
 export const RESEND_MAX_BATCH_SIZE = 50;
+const DEFAULT_RESEND_TIMEOUT_MS = 15_000;
+const MAX_RESEND_ERROR_BODY_BYTES = 4_096;
+
+function createResendTimeoutSignal(timeoutMs: number): AbortSignal | undefined {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+  return undefined;
+}
+
+async function readBoundedErrorBody(
+  response: Response,
+  maxBytes = MAX_RESEND_ERROR_BODY_BYTES
+): Promise<string> {
+  const body = response.body;
+  if (!body || typeof body.getReader !== 'function') {
+    const text = await response.text().catch(() => '');
+    return text.slice(0, maxBytes);
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  let bytesRead = 0;
+  try {
+    while (bytesRead < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        const remaining = maxBytes - bytesRead;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        bytesRead += slice.byteLength;
+        out += decoder.decode(slice, { stream: true });
+        if (bytesRead >= maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          break;
+        }
+      }
+    }
+    out += decoder.decode();
+  } catch {
+    return out;
+  } finally {
+    reader.releaseLock();
+  }
+  return out;
+}
 
 const PERMANENT_ERROR_PATTERNS = [
   /E_RECIPIENT_SUPPRESSED/i,
@@ -48,6 +96,7 @@ export interface SendResendBatchOptions {
   readonly fetchImpl?: typeof fetch;
   readonly sleepImpl?: (ms: number) => Promise<void>;
   readonly maxRetries?: number;
+  readonly timeoutMs?: number;
 }
 
 function formatFromHeader(from: string, fromName?: string): string {
@@ -88,6 +137,7 @@ export async function sendResendEmailBatch(
   const fetchFn = options.fetchImpl ?? fetch;
   const sleepFn = options.sleepImpl ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const maxRetries = options.maxRetries ?? 2;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_RESEND_TIMEOUT_MS;
   const idempotencyKey = `kinloom-digest-${options.runId}-chunk-${options.chunkIndex}`;
 
   const payload = options.items.map((item) => {
@@ -117,6 +167,7 @@ export async function sendResendEmailBatch(
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
+      const signal = createResendTimeoutSignal(timeoutMs);
       const response = await fetchFn(RESEND_BATCH_ENDPOINT, {
         method: 'POST',
         headers: {
@@ -125,11 +176,11 @@ export async function sendResendEmailBatch(
           'Idempotency-Key': idempotencyKey,
         },
         body: JSON.stringify(payload),
+        ...(signal ? { signal } : {}),
       });
 
-      const bodyText = await response.text();
-
       if (response.ok) {
+        const bodyText = await response.text();
         let parsed: { data?: Array<{ id?: string }> } = {};
         try {
           parsed = JSON.parse(bodyText) as { data?: Array<{ id?: string }> };
@@ -144,6 +195,7 @@ export async function sendResendEmailBatch(
         }));
       }
 
+      const bodyText = await readBoundedErrorBody(response);
       const classified = isPermanentProviderError(response.status, bodyText);
       lastErrorCode = `RESEND_HTTP_${response.status}`;
       lastErrorMessage = sanitizeDigestError(bodyText || `HTTP ${response.status}`);

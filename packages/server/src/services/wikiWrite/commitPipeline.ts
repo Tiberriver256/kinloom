@@ -26,6 +26,7 @@ import {
   type StoredEntityRecord,
   type StoredEntityRow,
   type StoredKinshipRow,
+  tryValidateArchiveBundle,
 } from '@kinloom/core';
 import { readBodyToString } from '../../crypto.js';
 import { KinloomHttpError } from '../../errors.js';
@@ -188,9 +189,14 @@ export class WikiCommitPipeline {
             if (isTrustedArchiveBundle(cached.object.parsedBundle)) {
               previousBundle = cached.object.parsedBundle;
             } else {
-              const parsed = ArchiveBundleSchema.safeParse(cached.object.parsedBundle);
-              if (parsed.success) {
-                previousBundle = parsed.data;
+              const fast = tryValidateArchiveBundle(cached.object.parsedBundle);
+              if (fast !== null) {
+                previousBundle = fast;
+              } else {
+                const parsed = ArchiveBundleSchema.safeParse(cached.object.parsedBundle);
+                if (parsed.success) {
+                  previousBundle = parsed.data;
+                }
               }
             }
             if (typeof cached.object.body !== 'string') {
@@ -199,9 +205,14 @@ export class WikiCommitPipeline {
           } else {
             try {
               const decoded: unknown = JSON.parse(await readBodyToString(cached.object.body));
-              const parsed = ArchiveBundleSchema.safeParse(decoded);
-              if (parsed.success) {
-                previousBundle = parsed.data;
+              const fast = tryValidateArchiveBundle(decoded);
+              if (fast !== null) {
+                previousBundle = fast;
+              } else {
+                const parsed = ArchiveBundleSchema.safeParse(decoded);
+                if (parsed.success) {
+                  previousBundle = parsed.data;
+                }
               }
             } catch {
               previousBundle = null;

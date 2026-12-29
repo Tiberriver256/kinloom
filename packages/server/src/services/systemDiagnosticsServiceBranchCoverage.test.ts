@@ -348,4 +348,77 @@ describe('SystemDiagnosticsService behavioral branch coverage', () => {
       narratives: 0,
     });
   });
+
+  it('prefers metadata-only headCached when available and cancels unread ReadableStream bodies on getCached fallback', async () => {
+    const getCachedSpy = vi.fn();
+    const headCachedSpy = vi.fn().mockResolvedValue({
+      status: 'hit',
+      revision_id: 42,
+      etag: '"r42"',
+    });
+
+    const headService = new SystemDiagnosticsService({
+      siteConfig: TEST_SITE_CONFIG,
+      mode: 'private',
+      ports: makePorts({
+        bundleCache: {
+          adapterKind: 'r2',
+          headCached: headCachedSpy,
+          getCached: getCachedSpy,
+        } as unknown as KinloomServerPorts['bundleCache'],
+      }),
+      plugins: [],
+      recentErrors: new RecentErrorRingBuffer(5),
+    });
+    const headReport = await headService.getReport();
+    expect(headCachedSpy).toHaveBeenCalledTimes(1);
+    expect(getCachedSpy).not.toHaveBeenCalled();
+    expect(headReport.archive.bundle_cache_status).toBe('hit');
+    expect(headReport.health_checks).toContainEqual(
+      expect.objectContaining({
+        name: 'bundle_cache',
+        status: 'pass',
+        detail: 'Cached at r42',
+      })
+    );
+
+    const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    const streamBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+      cancel: cancelSpy,
+    });
+    const fallbackService = new SystemDiagnosticsService({
+      siteConfig: TEST_SITE_CONFIG,
+      mode: 'private',
+      ports: makePorts({
+        bundleCache: {
+          adapterKind: 'r2',
+          getCached: vi.fn().mockResolvedValue({
+            status: 'hit',
+            object: {
+              etag: '"r19"',
+              revision_id: 19,
+              body: streamBody,
+              byteLength: 3,
+              generated_at: '2026-11-28T12:00:00Z',
+            },
+          }),
+        } as unknown as KinloomServerPorts['bundleCache'],
+      }),
+      plugins: [],
+      recentErrors: new RecentErrorRingBuffer(5),
+    });
+    const fallbackReport = await fallbackService.getReport();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(fallbackReport.archive.bundle_cache_status).toBe('hit');
+    expect(fallbackReport.health_checks).toContainEqual(
+      expect.objectContaining({
+        name: 'bundle_cache',
+        status: 'pass',
+        detail: 'Cached at r19',
+      })
+    );
+  });
 });

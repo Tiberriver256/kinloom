@@ -12,12 +12,61 @@ export const DEFAULT_OPENAI_TTS_VOICE = 'alloy';
 export const CLOUD_TTS_SYNTHESIZE_ENDPOINT = 'https://texttospeech.googleapis.com/v1/text:synthesize';
 export const DEFAULT_CHIRP3_HD_LANGUAGE = 'en-US';
 export const DEFAULT_CHIRP3_HD_VOICE = 'en-US-Chirp3-HD-Charon';
+const DEFAULT_PRONUNCIATION_FETCH_TIMEOUT_MS = 30_000;
+const MAX_ERROR_RESPONSE_BYTES = 4_096;
+
+function createTimeoutSignal(timeoutMs: number): AbortSignal | undefined {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+  return undefined;
+}
+
+async function readBoundedErrorText(
+  response: Response,
+  maxBytes = MAX_ERROR_RESPONSE_BYTES
+): Promise<string> {
+  const body = response.body;
+  if (!body || typeof body.getReader !== 'function') {
+    const text = await response.text().catch(() => '');
+    return text.slice(0, maxBytes);
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  let bytesRead = 0;
+  try {
+    while (bytesRead < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        const remaining = maxBytes - bytesRead;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        bytesRead += slice.byteLength;
+        out += decoder.decode(slice, { stream: true });
+        if (bytesRead >= maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          break;
+        }
+      }
+    }
+    out += decoder.decode();
+  } catch {
+    return out;
+  } finally {
+    reader.releaseLock();
+  }
+  return out;
+}
 
 export interface GeminiPronunciationAudioGeneratorOptions {
   apiKey: string;
   model?: string;
   defaultVoice?: string;
   fetchFn?: typeof fetch | undefined;
+  timeoutMs?: number | undefined;
 }
 
 export interface OpenAiSpeechPronunciationGeneratorOptions {
@@ -26,6 +75,7 @@ export interface OpenAiSpeechPronunciationGeneratorOptions {
   model?: string;
   defaultVoice?: string;
   fetchFn?: typeof fetch | undefined;
+  timeoutMs?: number | undefined;
 }
 
 export interface Chirp3HdPronunciationAudioGeneratorOptions {
@@ -35,6 +85,7 @@ export interface Chirp3HdPronunciationAudioGeneratorOptions {
   defaultLanguageCode?: string;
   endpointUrl?: string;
   fetchFn?: typeof fetch | undefined;
+  timeoutMs?: number | undefined;
 }
 
 const GeminiInlineDataSchema = z.object({
@@ -312,6 +363,7 @@ export class GeminiPronunciationAudioGenerator implements PronunciationAudioGene
   private readonly model: string;
   private readonly defaultVoice: string;
   private readonly fetchFn: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(options: GeminiPronunciationAudioGeneratorOptions) {
     if (!options.apiKey?.trim()) {
@@ -321,6 +373,7 @@ export class GeminiPronunciationAudioGenerator implements PronunciationAudioGene
     this.model = options.model?.trim() || DEFAULT_GEMINI_TTS_MODEL;
     this.defaultVoice = options.defaultVoice?.trim() || DEFAULT_GEMINI_TTS_VOICE;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_PRONUNCIATION_FETCH_TIMEOUT_MS;
   }
 
   async generate(params: {
@@ -339,6 +392,7 @@ export class GeminiPronunciationAudioGenerator implements PronunciationAudioGene
     const voiceName = params.voice?.trim() || this.defaultVoice;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
 
+    const signal = createTimeoutSignal(this.timeoutMs);
     const response = await this.fetchFn(endpoint, {
       method: 'POST',
       headers: {
@@ -362,10 +416,11 @@ export class GeminiPronunciationAudioGenerator implements PronunciationAudioGene
           },
         },
       }),
+      ...(signal ? { signal } : {}),
     });
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
+      const errorText = await readBoundedErrorText(response);
       throw new Error(`Gemini TTS request failed with HTTP ${response.status}: ${errorText.slice(0, 200)}`);
     }
 
@@ -412,6 +467,7 @@ export class Chirp3HdPronunciationAudioGenerator implements PronunciationAudioGe
   private readonly defaultLanguageCode: string;
   private readonly endpointUrl: string;
   private readonly fetchFn: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(options: Chirp3HdPronunciationAudioGeneratorOptions) {
     if (!options.apiKey?.trim()) {
@@ -427,6 +483,7 @@ export class Chirp3HdPronunciationAudioGenerator implements PronunciationAudioGe
     this.defaultVoice = options.defaultVoice?.trim() || DEFAULT_CHIRP3_HD_VOICE;
     this.endpointUrl = options.endpointUrl?.trim() || CLOUD_TTS_SYNTHESIZE_ENDPOINT;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_PRONUNCIATION_FETCH_TIMEOUT_MS;
   }
 
   async generate(params: {
@@ -497,6 +554,7 @@ export class Chirp3HdPronunciationAudioGenerator implements PronunciationAudioGe
       inputPayload['customPronunciations'] = customPronunciations;
     }
 
+    const signal = createTimeoutSignal(this.timeoutMs);
     const response = await this.fetchFn(this.endpointUrl, {
       method: 'POST',
       headers,
@@ -511,10 +569,11 @@ export class Chirp3HdPronunciationAudioGenerator implements PronunciationAudioGe
           sampleRateHertz: 24000,
         },
       }),
+      ...(signal ? { signal } : {}),
     });
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
+      const errorText = await readBoundedErrorText(response);
       throw new Error(
         `Google Cloud Chirp 3 HD TTS request failed with HTTP ${response.status}: ${errorText.slice(0, 200)}`
       );
@@ -555,6 +614,7 @@ export class OpenAiSpeechPronunciationGenerator implements PronunciationAudioGen
   private readonly model: string;
   private readonly defaultVoice: string;
   private readonly fetchFn: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(options: OpenAiSpeechPronunciationGeneratorOptions) {
     this.endpointUrl = normalizeOpenAiSpeechEndpoint(options.baseUrl);
@@ -563,6 +623,7 @@ export class OpenAiSpeechPronunciationGenerator implements PronunciationAudioGen
     this.model = options.model?.trim() || DEFAULT_OPENAI_TTS_MODEL;
     this.defaultVoice = options.defaultVoice?.trim() || DEFAULT_OPENAI_TTS_VOICE;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_PRONUNCIATION_FETCH_TIMEOUT_MS;
   }
 
   async generate(params: {
@@ -586,6 +647,7 @@ export class OpenAiSpeechPronunciationGenerator implements PronunciationAudioGen
       headers['authorization'] = `Bearer ${this.apiKey}`;
     }
 
+    const signal = createTimeoutSignal(this.timeoutMs);
     const response = await this.fetchFn(this.endpointUrl, {
       method: 'POST',
       headers,
@@ -595,10 +657,11 @@ export class OpenAiSpeechPronunciationGenerator implements PronunciationAudioGen
         voice,
         response_format: 'wav',
       }),
+      ...(signal ? { signal } : {}),
     });
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
+      const errorText = await readBoundedErrorText(response);
       throw new Error(
         `OpenAI-compatible speech request failed with HTTP ${response.status}: ${errorText.slice(0, 200)}`
       );

@@ -14,11 +14,12 @@ import {
   type ExtractedSnapshotCollections,
   edtfYear,
   entityLookupCompositeKey,
-  extractCollectionsFromSnapshot,
+  extractCollectionsFromEntityRows,
   fastLocaleCompare,
   filterMediaForPrivacy,
   isLivingOnlyNarrative,
   type KinloomSiteConfig,
+  type KinshipEdge,
   type MediaItem,
   type Place,
   type PrivacyConfig,
@@ -1144,18 +1145,27 @@ export class BundleReadService {
     telemetry?: BundleReadTelemetry | undefined;
   }): Promise<ExportYamlResult> {
     const { telemetry } = params;
-    const headRev = await timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId());
-    const etag = `"r${headRev}"`;
-    if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
-      telemetry?.setCacheStatus('not_modified');
-      telemetry?.setBundleRevision(headRev);
-      return { status: 'not_modified', etag, head_revision_id: headRev };
+    if (params.ifNoneMatch !== null) {
+      const headRev = await timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId());
+      const etag = `"r${headRev}"`;
+      if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
+        telemetry?.setCacheStatus('not_modified');
+        telemetry?.setBundleRevision(headRev);
+        return { status: 'not_modified', etag, head_revision_id: headRev };
+      }
     }
 
     const snapshot = await timeServiceSpan(telemetry, 'd1', () => this.repository.loadActiveSnapshot());
     telemetry?.setCacheStatus('bypass');
     telemetry?.setBundleRevision(snapshot.head_revision_id);
-    const collections = extractCollectionsFromSnapshot(snapshot);
+    const collections = extractCollectionsFromEntityRows(snapshot.entities);
+    const kinship: KinshipEdge[] = [];
+    for (let i = 0; i < snapshot.kinship.length; i += 1) {
+      const row = snapshot.kinship[i];
+      if (row && row.deleted_at === null) {
+        kinship.push(row.edge);
+      }
+    }
     const { redactedPeople, redactedEvents, redactedMedia } = this.applyExportPrivacy(collections);
 
     const files: Record<string, string> = {
@@ -1163,7 +1173,7 @@ export class BundleReadService {
       'events.yaml': serializeEventsYaml(redactedEvents, { sortById: true }),
       'places.yaml': serializePlacesYaml(collections.places, { sortById: true }),
       'sources.yaml': serializeSourcesYaml(collections.sources, { sortById: true }),
-      'kinship.yaml': serializeKinshipYaml(collections.kinship, { sortDeterministic: true }),
+      'kinship.yaml': serializeKinshipYaml(kinship, { sortDeterministic: true }),
       'media.yaml': serializeMediaYaml(redactedMedia, { sortById: true }),
       'narratives.yaml': serializeNarrativesYaml(collections.narratives, { sortById: true }),
     };
@@ -1724,11 +1734,27 @@ export class BundleReadService {
       const combinedText = this.mode === 'public' ? collectMediaScrubText(parsed) : '';
       let privacyCtx: LivingPrivacyContext | null = null;
       if (this.stripLivingPortraits) {
-        const livingIds =
-          this.mode === 'public' && combinedText.length > 0
-            ? (privacyCtx = await this.loadLivingPrivacyContext()).livingIds
-            : await this.repository.getLivingPersonIds();
-        const eventsById = parsed.event_id ? await this.loadEventsForMediaIds([parsed.event_id]) : undefined;
+        const needsPublicContext = this.mode === 'public' && combinedText.length > 0;
+        let livingIds: ReadonlySet<string>;
+        let eventsById: Map<string, Pick<RawEvent, 'id' | 'participants'>> | undefined;
+        if (parsed.event_id) {
+          const [resolvedLivingIds, resolvedEvents] = await Promise.all([
+            needsPublicContext
+              ? this.loadLivingPrivacyContext().then((ctx) => {
+                  privacyCtx = ctx;
+                  return ctx.livingIds;
+                })
+              : this.repository.getLivingPersonIds(),
+            this.loadEventsForMediaIds([parsed.event_id]),
+          ]);
+          livingIds = resolvedLivingIds;
+          eventsById = resolvedEvents;
+        } else if (needsPublicContext) {
+          privacyCtx = await this.loadLivingPrivacyContext();
+          livingIds = privacyCtx.livingIds;
+        } else {
+          livingIds = await this.repository.getLivingPersonIds();
+        }
         const check = validateMediaForPrivacy(parsed, livingIds, eventsById);
         if (!check.ok) {
           throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${parsed.id} was not found.`);
@@ -1802,28 +1828,74 @@ export class BundleReadService {
     redactedEvents: RawEvent[];
     redactedMedia: ExtractedSnapshotCollections['media'];
   } {
+    const privacy = this.siteConfig.privacy;
     const referenceYear = this.clock.currentYear();
+    const hasMedia = collections.media.length > 0;
     const livingIds = new Set<string>();
-    const redactedPeople = collections.people.map((person) => {
-      if (resolveEffectiveLiving(person, this.siteConfig.privacy, referenceYear)) {
-        livingIds.add(person.id);
+    const peopleById = hasMedia ? new Map<string, RawPerson>() : undefined;
+    const people = collections.people;
+
+    // Collections come directly from extractCollectionsFromEntityRows and are owned exclusively
+    // by exportYaml, so living records can be redacted in place without cloning deceased records.
+    for (let i = 0; i < people.length; i += 1) {
+      const person = people[i];
+      if (!person) {
+        continue;
       }
-      return redactSingleRawPerson(person, 'private', {
-        privacy: this.siteConfig.privacy,
-        referenceYear,
-      });
-    });
+      const isLiving = resolveEffectiveLiving(person, privacy, referenceYear);
+      if (isLiving) {
+        livingIds.add(person.id);
+        redactSingleRawPerson(person, 'private', {
+          privacy,
+          referenceYear,
+          clone: false,
+          isLiving: true,
+        });
+      }
+      if (peopleById !== undefined) {
+        peopleById.set(person.id, person);
+      }
+    }
 
-    const redactedEvents = collections.events.map((event) =>
-      sanitizeRawEventForWrite(event, livingIds, this.siteConfig.privacy)
-    );
+    const stripLivingPortraits = privacy.stripLivingPortraits;
+    const events = collections.events;
+    const trackLivingEvents = hasMedia && stripLivingPortraits && livingIds.size > 0;
+    const livingEventsById = trackLivingEvents
+      ? new Map<string, Pick<RawEvent, 'id' | 'participants'>>()
+      : undefined;
 
-    const peopleById = new Map(redactedPeople.map((p) => [p.id, p]));
-    const eventsById = new Map(redactedEvents.map((e) => [e.id, { id: e.id, participants: e.participants }]));
-    const redactedMedia = filterMediaForPrivacy(collections.media, peopleById, eventsById, {
-      stripLivingPortraits: this.siteConfig.privacy.stripLivingPortraits,
-    });
+    if (livingIds.size > 0) {
+      for (let i = 0; i < events.length; i += 1) {
+        const event = events[i];
+        if (!event) {
+          continue;
+        }
+        const participants = event.participants;
+        let hasLivingParticipant = false;
+        for (let j = 0; j < participants.length; j += 1) {
+          const pt = participants[j];
+          if (pt && livingIds.has(pt.person_id)) {
+            hasLivingParticipant = true;
+            break;
+          }
+        }
+        if (hasLivingParticipant) {
+          applyLivingEventWriteRedactionInPlace(event, privacy);
+          if (livingEventsById !== undefined) {
+            livingEventsById.set(event.id, event);
+          }
+        }
+      }
+    }
 
-    return { redactedPeople, redactedEvents, redactedMedia };
+    const redactedMedia =
+      hasMedia && peopleById !== undefined
+        ? filterMediaForPrivacy(collections.media, peopleById, livingEventsById, {
+            cloneInputs: false,
+            stripLivingPortraits,
+          })
+        : [];
+
+    return { redactedPeople: people, redactedEvents: events, redactedMedia };
   }
 }

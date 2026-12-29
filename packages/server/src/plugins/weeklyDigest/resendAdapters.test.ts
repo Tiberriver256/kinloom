@@ -196,4 +196,51 @@ describe('Resend Batch API sender & Svix webhook verifier', () => {
     expect(scrubbed).not.toContain('re_secret_987654321');
     expect(scrubbed.length).toBeLessThanOrEqual(200);
   });
+
+  it('passes an AbortSignal timeout and bounds/cancels large error response streams', async () => {
+    let seenSignal: AbortSignal | null | undefined;
+    let chunksPulled = 0;
+    let cancelled = false;
+    const hugeErrorStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1;
+        if (chunksPulled > 200) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(new TextEncoder().encode('X'.repeat(2048)));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchMock = vi.fn(async (_input: string | URL, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response(hugeErrorStream, { status: 400 });
+    });
+
+    const outcomes = await sendResendEmailBatch({
+      apiKey: 're_test_secret_123456',
+      runId: 'run_45',
+      chunkIndex: 0,
+      timeoutMs: 5_000,
+      items: [
+        {
+          to: 'alice@example.org',
+          from: 'updates@archive.example.org',
+          subject: 'Weekly Updates',
+          html: '<p>Hi</p>',
+          text: 'Hi',
+        },
+      ],
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepImpl: async () => {},
+    });
+
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
+    expect(cancelled).toBe(true);
+    expect(chunksPulled).toBeLessThan(10);
+    expect(outcomes[0]?.ok).toBe(false);
+    expect(outcomes[0]?.errorCode).toBe('RESEND_HTTP_400');
+  });
 });
