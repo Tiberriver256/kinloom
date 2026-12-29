@@ -6,7 +6,7 @@
  *   1. `apps/docs/public/kinloom-family-guide.pdf` (Parts 1-4)
  *   2. `apps/docs/public/kinloom-admin-guide.pdf` (Part 5 - Site Administrator Supplement)
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -1055,7 +1055,30 @@ function assertNoPrivateLeaks(sourceText, label) {
   }
 }
 
-export function compileGuidePdfs({
+function spawnTypstCompileAsync(typstBin, docsDir, pdfPath, typstSource) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(typstBin, ['compile', '--root', docsDir, '-', pdfPath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (status) => {
+      resolve({ status, stdout, stderr });
+    });
+    child.stdin.end(typstSource, 'utf8');
+  });
+}
+
+export function prepareGuideCompileJobs({
   docsDir = DOCS_DIR,
   outDir = PUBLIC_DIR,
   typstBin = 'typst',
@@ -1077,7 +1100,7 @@ export function compileGuidePdfs({
     fs.mkdirSync(emitTypstDir, { recursive: true });
   }
 
-  const jobs = [
+  const rawJobs = [
     {
       filename: 'kinloom-family-guide.pdf',
       bookTitle: 'Kinloom Family Member Guide',
@@ -1099,9 +1122,7 @@ export function compileGuidePdfs({
     },
   ];
 
-  const results = [];
-
-  for (const job of jobs) {
+  return rawJobs.map((job) => {
     if (job.pages.length === 0) {
       throw new Error(`No pages matched ${job.filename}`);
     }
@@ -1118,36 +1139,70 @@ export function compileGuidePdfs({
       fs.writeFileSync(typstPath, typstSource, 'utf8');
     }
 
-    const pdfPath = path.join(outDir, job.filename);
-    const compile = spawnSync(typstBin, ['compile', '--root', docsDir, '-', pdfPath], {
-      input: typstSource,
-      encoding: 'utf8',
-    });
-
-    const stderr = (compile.stderr ?? '').trim();
-    if (compile.status !== 0) {
-      throw new Error(`Typst compile failed for ${job.filename}:\n${stderr || compile.stdout}`);
-    }
-    if (/warning:/i.test(stderr)) {
-      throw new Error(`Typst emitted warnings for ${job.filename}:\n${stderr}`);
-    }
-    const stat = fs.statSync(pdfPath);
-    if (stat.size < 2048) {
-      throw new Error(`Compiled PDF ${job.filename} is unexpectedly small (${stat.size} bytes).`);
-    }
-
-    results.push({
+    return {
       filename: job.filename,
-      pdfPath,
+      pdfPath: path.join(outDir, job.filename),
       typstPath,
       typstSource,
-      bytes: stat.size,
       pageCount: job.pages.length,
       fonts,
-    });
+    };
+  });
+}
+
+function finalizeCompiledPdfJob(job, compile) {
+  const stderr = (compile.stderr ?? '').trim();
+  if (compile.status !== 0) {
+    throw new Error(`Typst compile failed for ${job.filename}:\n${stderr || compile.stdout}`);
+  }
+  if (/warning:/i.test(stderr)) {
+    throw new Error(`Typst emitted warnings for ${job.filename}:\n${stderr}`);
+  }
+  const stat = fs.statSync(job.pdfPath);
+  if (stat.size < 2048) {
+    throw new Error(`Compiled PDF ${job.filename} is unexpectedly small (${stat.size} bytes).`);
   }
 
-  return results;
+  return {
+    filename: job.filename,
+    pdfPath: job.pdfPath,
+    typstPath: job.typstPath,
+    typstSource: job.typstSource,
+    bytes: stat.size,
+    pageCount: job.pageCount,
+    fonts: job.fonts,
+  };
+}
+
+export function compileGuidePdfs({
+  docsDir = DOCS_DIR,
+  outDir = PUBLIC_DIR,
+  typstBin = 'typst',
+  emitTypstDir = null,
+} = {}) {
+  const prepared = prepareGuideCompileJobs({ docsDir, outDir, typstBin, emitTypstDir });
+  return prepared.map((job) => {
+    const compile = spawnSync(typstBin, ['compile', '--root', docsDir, '-', job.pdfPath], {
+      input: job.typstSource,
+      encoding: 'utf8',
+    });
+    return finalizeCompiledPdfJob(job, compile);
+  });
+}
+
+export async function compileGuidePdfsAsync({
+  docsDir = DOCS_DIR,
+  outDir = PUBLIC_DIR,
+  typstBin = 'typst',
+  emitTypstDir = null,
+} = {}) {
+  const prepared = prepareGuideCompileJobs({ docsDir, outDir, typstBin, emitTypstDir });
+  return Promise.all(
+    prepared.map(async (job) => {
+      const compile = await spawnTypstCompileAsync(typstBin, docsDir, job.pdfPath, job.typstSource);
+      return finalizeCompiledPdfJob(job, compile);
+    })
+  );
 }
 
 function parseCliArgs(argv) {
@@ -1174,10 +1229,16 @@ function parseCliArgs(argv) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
 if (isMain) {
   const cli = parseCliArgs(process.argv.slice(2));
-  const results = compileGuidePdfs(cli);
-  for (const r of results) {
-    console.log(
-      `Compiled ${r.filename}: ${(r.bytes / 1024).toFixed(1)} KiB (${r.pageCount} guide page(s), fonts: ${r.fonts.serif} / ${r.fonts.sans})`
-    );
-  }
+  compileGuidePdfsAsync(cli)
+    .then((results) => {
+      for (const r of results) {
+        console.log(
+          `Compiled ${r.filename}: ${(r.bytes / 1024).toFixed(1)} KiB (${r.pageCount} guide page(s), fonts: ${r.fonts.serif} / ${r.fonts.sans})`
+        );
+      }
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
 }

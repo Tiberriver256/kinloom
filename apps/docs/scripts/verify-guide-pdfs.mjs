@@ -4,15 +4,61 @@
  * Modeled on Kinloom's Book Publishing `layoutLinter.ts` + `book-preview-workbench.mjs`.
  * Zero external npm dependencies (uses Node built-ins + Typst + Poppler `pdftotext`/`pdftoppm`/`pdfinfo`).
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { findLegacyCapabilityDrift } from '../app/lib/guideChrome.mjs';
-import { compileGuidePdfs, GUIDE_LAYOUT_SPEC } from './build-guide-pdfs.mjs';
+import { GUIDE_LAYOUT_SPEC, prepareGuideCompileJobs } from './build-guide-pdfs.mjs';
+
+const execFileAsync = promisify(execFile);
+
+function getDefaultConcurrency() {
+  const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : 4;
+  return Math.max(1, Math.min(4, cpus));
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+  const runners = Array.from({ length: limit }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+function spawnWithInputAsync(bin, args, inputText) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    child.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+    child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
+    child.on('error', reject);
+    child.on('close', (status) => {
+      resolve({
+        status,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
+      });
+    });
+    if (inputText !== undefined) {
+      child.stdin.end(inputText, 'utf8');
+    } else {
+      child.stdin.end();
+    }
+  });
+}
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DOCS_DIR = path.resolve(THIS_DIR, '..');
@@ -112,10 +158,12 @@ export function parsePdftotextBboxLayout(xml) {
 }
 
 /**
- * Minimal zero-dependency PNG decoder (8-bit RGB / RGBA / Grayscale from `pdftoppm -png`)
- * to measure true visual ink bounds and outer margin cleanliness on rendered page images.
+ * Streaming zero-dependency PNG decoder (8-bit RGB / RGBA / Grayscale from `pdftoppm -png`)
+ * that measures true visual ink bounds and outer margin cleanliness row-by-row using two
+ * scanline buffers instead of allocating a full-page decoded pixel buffer.
  */
-function decodePngRgb(pngBuffer) {
+function measurePngInkGeometry(pngPath, spec) {
+  const pngBuffer = fs.readFileSync(pngPath);
   if (pngBuffer.length < 24 || pngBuffer.readUInt32BE(0) !== 0x89504e47) {
     throw new Error('Invalid PNG header');
   }
@@ -150,48 +198,8 @@ function decodePngRgb(pngBuffer) {
 
   const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 1;
   const stride = width * bpp;
-  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
-  const pixels = Buffer.alloc(height * stride);
+  const raw = zlib.inflateSync(idatChunks.length === 1 ? idatChunks[0] : Buffer.concat(idatChunks));
 
-  const paeth = (a, b, c) => {
-    const p = a + b - c;
-    const pa = Math.abs(p - a);
-    const pb = Math.abs(p - b);
-    const pc = Math.abs(p - c);
-    if (pa <= pb && pa <= pc) return a;
-    if (pb <= pc) return b;
-    return c;
-  };
-
-  for (let y = 0; y < height; y += 1) {
-    const rowInStart = y * (stride + 1);
-    const filter = raw[rowInStart];
-    const rowOutStart = y * stride;
-    if (filter === 0) {
-      raw.copy(pixels, rowOutStart, rowInStart + 1, rowInStart + 1 + stride);
-      continue;
-    }
-    for (let x = 0; x < stride; x += 1) {
-      const val = raw[rowInStart + 1 + x];
-      const left = x >= bpp ? pixels[rowOutStart + x - bpp] : 0;
-      const up = y > 0 ? pixels[rowOutStart - stride + x] : 0;
-      let recon = val;
-      if (filter === 1) recon = (val + left) & 0xff;
-      else if (filter === 2) recon = (val + up) & 0xff;
-      else if (filter === 3) recon = (val + ((left + up) >> 1)) & 0xff;
-      else if (filter === 4) {
-        const upLeft = y > 0 && x >= bpp ? pixels[rowOutStart - stride + x - bpp] : 0;
-        recon = (val + paeth(left, up, upLeft)) & 0xff;
-      }
-      pixels[rowOutStart + x] = recon;
-    }
-  }
-
-  return { width, height, bpp, pixels };
-}
-
-function measurePngInkGeometry(pngPath, spec) {
-  const { width, height, bpp, pixels } = decodePngRgb(fs.readFileSync(pngPath));
   const pxPerInX = width / spec.paperWidthIn;
   const pxPerInY = height / spec.paperHeightIn;
 
@@ -203,55 +211,135 @@ function measurePngInkGeometry(pngPath, spec) {
   const leftMarginCheckEndPx = Math.max(0, contentLeftPx - Math.ceil(6 * (pxPerInX / 72)));
   const rightMarginCheckStartPx = Math.min(width, contentRightPx + Math.ceil(6 * (pxPerInX / 72)));
 
+  // Check clear dead zone between body bottom and running footer (footer sits at ~30% descent below contentBottom)
+  const pxPerPtY = pxPerInY / 72;
+  const bottomDeadZoneStartPx = contentBottomPx + Math.ceil(5 * pxPerPtY);
+  const bottomDeadZoneEndPx = Math.floor(contentBottomPx + spec.marginBottomIn * 72 * 0.2 * pxPerPtY);
+  const maxRow = Math.min(height, Math.max(contentBottomPx, bottomDeadZoneEndPx));
+
   let inkMinY = null;
   let inkMaxY = null;
   let sideMarginInkPixels = 0;
   let sideMarginTotalPixels = 0;
   let bottomMarginIntrusionPixels = 0;
 
-  const isInk = (idx) => {
-    const r = pixels[idx];
-    if (bpp === 1) return r < 245;
-    const g = pixels[idx + 1];
-    const b = pixels[idx + 2];
-    return r < 245 || g < 245 || b < 245;
-  };
+  let prevRow = new Uint8Array(stride);
+  let currRow = new Uint8Array(stride);
+  const rowStep = stride + 1;
 
-  for (let y = contentTopPx; y < contentBottomPx; y += 1) {
-    const rowBase = y * width * bpp;
-    let rowHasInk = false;
-    for (let x = contentLeftPx; x < contentRightPx; x += 2) {
-      if (isInk(rowBase + x * bpp)) {
-        rowHasInk = true;
-        break;
+  for (let y = 0; y < maxRow; y += 1) {
+    const rowInStart = y * rowStep;
+    const filter = raw[rowInStart];
+    const dataStart = rowInStart + 1;
+
+    if (filter === 0) {
+      currRow.set(raw.subarray(dataStart, dataStart + stride));
+    } else if (filter === 1) {
+      for (let x = 0; x < bpp; x += 1) {
+        currRow[x] = raw[dataStart + x];
+      }
+      for (let x = bpp; x < stride; x += 1) {
+        currRow[x] = (raw[dataStart + x] + currRow[x - bpp]) & 0xff;
+      }
+    } else if (filter === 2) {
+      for (let x = 0; x < stride; x += 1) {
+        currRow[x] = (raw[dataStart + x] + prevRow[x]) & 0xff;
+      }
+    } else if (filter === 3) {
+      for (let x = 0; x < bpp; x += 1) {
+        currRow[x] = (raw[dataStart + x] + (prevRow[x] >> 1)) & 0xff;
+      }
+      for (let x = bpp; x < stride; x += 1) {
+        currRow[x] = (raw[dataStart + x] + ((currRow[x - bpp] + prevRow[x]) >> 1)) & 0xff;
+      }
+    } else if (filter === 4) {
+      for (let x = 0; x < bpp; x += 1) {
+        currRow[x] = (raw[dataStart + x] + prevRow[x]) & 0xff;
+      }
+      for (let x = bpp; x < stride; x += 1) {
+        const a = currRow[x - bpp];
+        const b = prevRow[x];
+        const c = prevRow[x - bpp];
+        const p = a + b - c;
+        let pa = p - a;
+        if (pa < 0) pa = -pa;
+        let pb = p - b;
+        if (pb < 0) pb = -pb;
+        let pc = p - c;
+        if (pc < 0) pc = -pc;
+        const pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        currRow[x] = (raw[dataStart + x] + pred) & 0xff;
+      }
+    } else {
+      currRow.set(raw.subarray(dataStart, dataStart + stride));
+    }
+
+    if (y >= contentTopPx && y < contentBottomPx) {
+      let rowHasInk = false;
+      if (bpp === 1) {
+        for (let x = contentLeftPx; x < contentRightPx; x += 2) {
+          if (currRow[x] < 245) {
+            rowHasInk = true;
+            break;
+          }
+        }
+        for (let x = outerSafetyPx; x < leftMarginCheckEndPx; x += 2) {
+          sideMarginTotalPixels += 1;
+          if (currRow[x] < 245) sideMarginInkPixels += 1;
+        }
+        for (let x = rightMarginCheckStartPx; x < width - outerSafetyPx; x += 2) {
+          sideMarginTotalPixels += 1;
+          if (currRow[x] < 245) sideMarginInkPixels += 1;
+        }
+      } else {
+        const xStep = bpp * 2;
+        for (let idx = contentLeftPx * bpp, end = contentRightPx * bpp; idx < end; idx += xStep) {
+          if (currRow[idx] < 245 || currRow[idx + 1] < 245 || currRow[idx + 2] < 245) {
+            rowHasInk = true;
+            break;
+          }
+        }
+        for (let idx = outerSafetyPx * bpp, end = leftMarginCheckEndPx * bpp; idx < end; idx += xStep) {
+          sideMarginTotalPixels += 1;
+          if (currRow[idx] < 245 || currRow[idx + 1] < 245 || currRow[idx + 2] < 245) {
+            sideMarginInkPixels += 1;
+          }
+        }
+        for (
+          let idx = rightMarginCheckStartPx * bpp, end = (width - outerSafetyPx) * bpp;
+          idx < end;
+          idx += xStep
+        ) {
+          sideMarginTotalPixels += 1;
+          if (currRow[idx] < 245 || currRow[idx + 1] < 245 || currRow[idx + 2] < 245) {
+            sideMarginInkPixels += 1;
+          }
+        }
+      }
+      if (rowHasInk) {
+        if (inkMinY === null) inkMinY = y;
+        inkMaxY = y;
+      }
+    } else if (y >= bottomDeadZoneStartPx && y < bottomDeadZoneEndPx) {
+      if (bpp === 1) {
+        for (let x = contentLeftPx; x < contentRightPx; x += 2) {
+          if (currRow[x] < 245) {
+            bottomMarginIntrusionPixels += 1;
+          }
+        }
+      } else {
+        const xStep = bpp * 2;
+        for (let idx = contentLeftPx * bpp, end = contentRightPx * bpp; idx < end; idx += xStep) {
+          if (currRow[idx] < 245 || currRow[idx + 1] < 245 || currRow[idx + 2] < 245) {
+            bottomMarginIntrusionPixels += 1;
+          }
+        }
       }
     }
-    if (rowHasInk) {
-      if (inkMinY === null) inkMinY = y;
-      inkMaxY = y;
-    }
 
-    for (let x = outerSafetyPx; x < leftMarginCheckEndPx; x += 2) {
-      sideMarginTotalPixels += 1;
-      if (isInk(rowBase + x * bpp)) sideMarginInkPixels += 1;
-    }
-    for (let x = rightMarginCheckStartPx; x < width - outerSafetyPx; x += 2) {
-      sideMarginTotalPixels += 1;
-      if (isInk(rowBase + x * bpp)) sideMarginInkPixels += 1;
-    }
-  }
-
-  // Check clear dead zone between body bottom and running footer (footer sits at ~30% descent below contentBottom)
-  const pxPerPtY = pxPerInY / 72;
-  const bottomDeadZoneStartPx = contentBottomPx + Math.ceil(5 * pxPerPtY);
-  const bottomDeadZoneEndPx = Math.floor(contentBottomPx + spec.marginBottomIn * 72 * 0.2 * pxPerPtY);
-  for (let y = bottomDeadZoneStartPx; y < bottomDeadZoneEndPx; y += 1) {
-    const rowBase = y * width * bpp;
-    for (let x = contentLeftPx; x < contentRightPx; x += 2) {
-      if (isInk(rowBase + x * bpp)) {
-        bottomMarginIntrusionPixels += 1;
-      }
-    }
+    const swap = prevRow;
+    prevRow = currRow;
+    currRow = swap;
   }
 
   const contentHeightPx = Math.max(1, contentBottomPx - contentTopPx);
@@ -277,11 +365,11 @@ function round4(n) {
   return Math.round(n * 10000) / 10000;
 }
 
-function queryGuideLayoutReport(typstBin, typstSource, docsDir) {
-  const evalRes = spawnSync(
+async function queryGuideLayoutReportAsync(typstBin, typstSource, docsDir) {
+  const evalRes = await spawnWithInputAsync(
     typstBin,
     ['eval', 'query(<kinloom-guide-layout-report>).first().value', '--in', '-', '--root', docsDir],
-    { input: typstSource, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+    typstSource
   );
   if (evalRes.status === 0) {
     return {
@@ -289,10 +377,10 @@ function queryGuideLayoutReport(typstBin, typstSource, docsDir) {
       stderr: (evalRes.stderr ?? '').trim(),
     };
   }
-  const res = spawnSync(
+  const res = await spawnWithInputAsync(
     typstBin,
     ['query', '-', '<kinloom-guide-layout-report>', '--field', 'value', '--one', '--root', docsDir],
-    { input: typstSource, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+    typstSource
   );
   const stderr = (res.stderr ?? '').trim();
   if (res.status !== 0) {
@@ -494,13 +582,21 @@ function buildTaskSpans(probes) {
   return [...byRoute.values()];
 }
 
-function renderPdfToPngs(pdfPath, prefixPath, dpi = 150) {
-  const res = spawnSync('pdftoppm', ['-png', '-r', String(dpi), pdfPath, prefixPath], {
-    encoding: 'utf8',
-  });
-  if (res.status !== 0) {
-    throw new Error(`pdftoppm failed for ${pdfPath}: ${res.stderr || res.stdout}`);
+function buildPdfPngShards(pdfPath, prefixPath, totalPages, dpi, concurrency) {
+  if (totalPages <= 0) {
+    return [];
   }
+  const targetShards = Math.max(1, Math.min(totalPages, concurrency * 2));
+  const chunkSize = Math.max(1, Math.ceil(totalPages / targetShards));
+  const shards = [];
+  for (let start = 1; start <= totalPages; start += chunkSize) {
+    const end = Math.min(totalPages, start + chunkSize - 1);
+    shards.push({ pdfPath, prefixPath, dpi, start, end });
+  }
+  return shards;
+}
+
+function listRenderedPngs(prefixPath) {
   const dir = path.dirname(prefixPath);
   const base = path.basename(prefixPath);
   const files = fs
@@ -514,7 +610,7 @@ function renderPdfToPngs(pdfPath, prefixPath, dpi = 150) {
   return files.map((f) => path.join(dir, f));
 }
 
-function generateContactSheetsWithTypst({
+function buildContactSheetJobs({
   typstBin,
   guideSlug,
   guideTitle,
@@ -526,7 +622,7 @@ function generateContactSheetsWithTypst({
   fs.mkdirSync(contactSheetsDir, { recursive: true });
   const pagesPerSheet = 9;
   const cols = 3;
-  const sheets = [];
+  const jobs = [];
 
   for (let start = 0; start < pageRecords.length; start += pagesPerSheet) {
     const chunk = pageRecords.slice(start, start + pagesPerSheet);
@@ -576,25 +672,19 @@ function generateContactSheetsWithTypst({
   ${cells}
 )
 `;
-    const res = spawnSync(
+    jobs.push({
       typstBin,
-      ['compile', '--format', 'png', '--ppi', '120', '--root', workRootDir, '-', sheetPath],
-      { input: typSource, encoding: 'utf8' }
-    );
-    if (res.status !== 0) {
-      throw new Error(`Contact sheet compile failed for ${sheetFile}: ${res.stderr || res.stdout}`);
-    }
-    const stat = fs.statSync(sheetPath);
-    sheets.push({
+      guideSlug,
       name: `${guideTitle} · Sheet ${sheetIdx} (${pageRange})`,
       filename: sheetFile,
       absPath: sheetPath,
       relativePath: path.relative(workRootDir, sheetPath).replaceAll(path.sep, '/'),
-      bytes: stat.size,
+      workRootDir,
+      typSource,
     });
   }
 
-  return sheets;
+  return jobs;
 }
 
 function escapeHtml(value) {
@@ -748,12 +838,13 @@ function renderWorkbenchHtml({ guides, generatedAt }) {
 </html>`;
 }
 
-export function verifyGuidePdfs({
+export async function verifyGuidePdfs({
   docsDir = DEFAULT_DOCS_DIR,
   outDir = DEFAULT_OUT_DIR,
   typstBin = 'typst',
   dpi = 150,
   thresholds = DEFAULT_THRESHOLDS,
+  concurrency = getDefaultConcurrency(),
 } = {}) {
   const pagesDir = path.join(outDir, 'pages');
   const contactSheetsDir = path.join(outDir, 'contact-sheets');
@@ -771,10 +862,92 @@ export function verifyGuidePdfs({
     }
   }
 
-  const compiled = compileGuidePdfs({ docsDir, outDir, typstBin, emitTypstDir: typstDir });
-  const guideReports = [];
+  // Prepare both Typst sources once, then compile PDFs and evaluate layout probes concurrently.
+  const preparedJobs = prepareGuideCompileJobs({ docsDir, outDir, typstBin, emitTypstDir: typstDir });
+  const typstTasks = [];
+  for (let idx = 0; idx < preparedJobs.length; idx += 1) {
+    typstTasks.push({ kind: 'compile', idx, job: preparedJobs[idx] });
+    typstTasks.push({ kind: 'query', idx, job: preparedJobs[idx] });
+  }
 
-  for (const item of compiled) {
+  const compiledItems = new Array(preparedJobs.length);
+  const queryResults = new Array(preparedJobs.length);
+
+  await runWithConcurrency(typstTasks, concurrency, async (task) => {
+    if (task.kind === 'compile') {
+      const compile = await spawnWithInputAsync(
+        typstBin,
+        ['compile', '--root', docsDir, '-', task.job.pdfPath],
+        task.job.typstSource
+      );
+      const stderr = (compile.stderr ?? '').trim();
+      if (compile.status !== 0) {
+        throw new Error(`Typst compile failed for ${task.job.filename}:\n${stderr || compile.stdout}`);
+      }
+      if (/warning:/i.test(stderr)) {
+        throw new Error(`Typst emitted warnings for ${task.job.filename}:\n${stderr}`);
+      }
+      const stat = fs.statSync(task.job.pdfPath);
+      if (stat.size < 2048) {
+        throw new Error(`Compiled PDF ${task.job.filename} is unexpectedly small (${stat.size} bytes).`);
+      }
+      compiledItems[task.idx] = { ...task.job, bytes: stat.size };
+    } else {
+      queryResults[task.idx] = await queryGuideLayoutReportAsync(typstBin, task.job.typstSource, docsDir);
+    }
+  });
+
+  // Extract bbox layouts concurrently for all compiled editions so page counts are known for pdftoppm sharding.
+  const bboxPagesByEdition = await Promise.all(
+    compiledItems.map(async (item) => {
+      const { stdout: bboxXml } = await execFileAsync('pdftotext', ['-bbox-layout', item.pdfPath, '-'], {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      return parsePdftotextBboxLayout(bboxXml);
+    })
+  );
+
+  // Rasterize all PDF pages concurrently via bounded page-range shards across editions.
+  const renderShards = [];
+  for (let idx = 0; idx < compiledItems.length; idx += 1) {
+    const item = compiledItems[idx];
+    const slug = item.filename.includes('admin') ? 'admin' : 'family';
+    const prefixPath = path.join(pagesDir, slug);
+    renderShards.push(
+      ...buildPdfPngShards(item.pdfPath, prefixPath, bboxPagesByEdition[idx].length, dpi, concurrency)
+    );
+  }
+
+  await runWithConcurrency(renderShards, concurrency, async (shard) => {
+    try {
+      await execFileAsync(
+        'pdftoppm',
+        [
+          '-png',
+          '-r',
+          String(shard.dpi),
+          '-f',
+          String(shard.start),
+          '-l',
+          String(shard.end),
+          shard.pdfPath,
+          shard.prefixPath,
+        ],
+        { encoding: 'utf8' }
+      );
+    } catch (err) {
+      throw new Error(
+        `pdftoppm failed for ${shard.pdfPath} (pp. ${shard.start}-${shard.end}): ${err.stderr || err.stdout || err.message}`
+      );
+    }
+  });
+
+  const guideDrafts = [];
+  const allContactSheetJobs = [];
+
+  for (let editionIdx = 0; editionIdx < compiledItems.length; editionIdx += 1) {
+    const item = compiledItems[editionIdx];
     const slug = item.filename.includes('admin') ? 'admin' : 'family';
     const title = item.filename.includes('admin')
       ? 'Kinloom Site Administrator Supplement'
@@ -782,7 +955,7 @@ export function verifyGuidePdfs({
 
     const violations = [...lintTypstSourceGuardrails(item.typstSource, thresholds)];
 
-    const { probes, stderr: queryStderr } = queryGuideLayoutReport(typstBin, item.typstSource, docsDir);
+    const { probes, stderr: queryStderr } = queryResults[editionIdx];
     if (/warning:/i.test(queryStderr)) {
       violations.push({
         code: 'TYPST_WARNING',
@@ -793,14 +966,10 @@ export function verifyGuidePdfs({
       });
     }
 
-    const bboxXml = execFileSync('pdftotext', ['-bbox-layout', item.pdfPath, '-'], {
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    const bboxPages = parsePdftotextBboxLayout(bboxXml);
+    const bboxPages = bboxPagesByEdition[editionIdx];
     violations.push(...lintExtractedTextHygiene(bboxPages));
 
-    const pngPaths = renderPdfToPngs(item.pdfPath, path.join(pagesDir, slug), dpi);
+    const pngPaths = listRenderedPngs(path.join(pagesDir, slug));
     if (pngPaths.length !== bboxPages.length) {
       violations.push({
         code: 'PAGE_COUNT_MISMATCH',
@@ -1044,7 +1213,7 @@ export function verifyGuidePdfs({
       });
     }
 
-    const contactSheets = generateContactSheetsWithTypst({
+    const sheetJobs = buildContactSheetJobs({
       typstBin,
       guideSlug: slug,
       guideTitle: title,
@@ -1053,6 +1222,8 @@ export function verifyGuidePdfs({
       contactSheetsDir,
       workRootDir: outDir,
     });
+    const sheetStartIdx = allContactSheetJobs.length;
+    allContactSheetJobs.push(...sheetJobs);
 
     const taskFillPcts = pageRecords
       .filter((p) => p.role.startsWith('task-'))
@@ -1061,30 +1232,59 @@ export function verifyGuidePdfs({
     const errorCount = violations.filter((v) => v.severity === 'error').length;
     const warningCount = violations.filter((v) => v.severity === 'warning').length;
 
-    guideReports.push({
-      slug,
-      title,
-      filename: item.filename,
-      pdfPath: item.pdfPath,
-      bytes: item.bytes,
-      fonts: item.fonts,
-      totalPages: bboxPages.length,
-      taskCount: taskSpans.length,
-      minTaskFillPct: taskFillPcts.length > 0 ? Math.min(...taskFillPcts) : null,
-      maxTaskFillPct: taskFillPcts.length > 0 ? Math.max(...taskFillPcts) : null,
-      avgTaskFillPct:
-        taskFillPcts.length > 0
-          ? Math.round(taskFillPcts.reduce((a, b) => a + b, 0) / taskFillPcts.length)
-          : null,
-      errorCount,
-      warningCount,
-      passed: errorCount === 0 && warningCount === 0,
-      counts,
-      violations,
-      contactSheets,
-      pages: pageRecords,
+    guideDrafts.push({
+      sheetStartIdx,
+      sheetCount: sheetJobs.length,
+      report: {
+        slug,
+        title,
+        filename: item.filename,
+        pdfPath: item.pdfPath,
+        bytes: item.bytes,
+        fonts: item.fonts,
+        totalPages: bboxPages.length,
+        taskCount: taskSpans.length,
+        minTaskFillPct: taskFillPcts.length > 0 ? Math.min(...taskFillPcts) : null,
+        maxTaskFillPct: taskFillPcts.length > 0 ? Math.max(...taskFillPcts) : null,
+        avgTaskFillPct:
+          taskFillPcts.length > 0
+            ? Math.round(taskFillPcts.reduce((a, b) => a + b, 0) / taskFillPcts.length)
+            : null,
+        errorCount,
+        warningCount,
+        passed: errorCount === 0 && warningCount === 0,
+        counts,
+        violations,
+        contactSheets: [],
+        pages: pageRecords,
+      },
     });
   }
+
+  // Compile all 3x3 contact sheets concurrently with bounded workers while preserving sheet order.
+  const compiledSheets = await runWithConcurrency(allContactSheetJobs, concurrency, async (job) => {
+    const res = await spawnWithInputAsync(
+      job.typstBin,
+      ['compile', '--format', 'png', '--ppi', '120', '--root', job.workRootDir, '-', job.absPath],
+      job.typSource
+    );
+    if (res.status !== 0) {
+      throw new Error(`Contact sheet compile failed for ${job.filename}: ${res.stderr || res.stdout}`);
+    }
+    const stat = fs.statSync(job.absPath);
+    return {
+      name: job.name,
+      filename: job.filename,
+      absPath: job.absPath,
+      relativePath: job.relativePath,
+      bytes: stat.size,
+    };
+  });
+
+  const guideReports = guideDrafts.map((draft) => ({
+    ...draft.report,
+    contactSheets: compiledSheets.slice(draft.sheetStartIdx, draft.sheetStartIdx + draft.sheetCount),
+  }));
 
   const generatedAt = new Date().toISOString();
   const scorecard = {
@@ -1130,18 +1330,24 @@ function parseCliArgs(argv) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
 if (isMain) {
   const cli = parseCliArgs(process.argv.slice(2));
-  const { scorecard, scorecardPath, workbenchPath } = verifyGuidePdfs(cli);
-  for (const g of scorecard.guides) {
-    console.log(
-      `${g.filename}: ${g.totalPages} pages (${g.taskCount} tasks) · fill ${g.minTaskFillPct}–${g.maxTaskFillPct}% (avg ${g.avgTaskFillPct}%) · ${g.errorCount} error(s), ${g.warningCount} warning(s)`
-    );
-    for (const v of g.violations) {
-      console.log(`  [${v.severity.toUpperCase()}] ${v.code} p.${v.physicalPage}: ${v.message}`);
-    }
-  }
-  console.log(`Scorecard: ${scorecardPath}`);
-  console.log(`Workbench: ${workbenchPath}`);
-  if (scorecard.totalErrors > 0) {
-    process.exit(1);
-  }
+  verifyGuidePdfs(cli)
+    .then(({ scorecard, scorecardPath, workbenchPath }) => {
+      for (const g of scorecard.guides) {
+        console.log(
+          `${g.filename}: ${g.totalPages} pages (${g.taskCount} tasks) · fill ${g.minTaskFillPct}–${g.maxTaskFillPct}% (avg ${g.avgTaskFillPct}%) · ${g.errorCount} error(s), ${g.warningCount} warning(s)`
+        );
+        for (const v of g.violations) {
+          console.log(`  [${v.severity.toUpperCase()}] ${v.code} p.${v.physicalPage}: ${v.message}`);
+        }
+      }
+      console.log(`Scorecard: ${scorecardPath}`);
+      console.log(`Workbench: ${workbenchPath}`);
+      if (scorecard.totalErrors > 0) {
+        process.exit(1);
+      }
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
 }

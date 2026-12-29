@@ -72,10 +72,6 @@ const ALIGNMENT_CENTERS: readonly (readonly number[])[] = [
   [6, 34, 62, 90],
 ];
 
-function byteAt(arr: Uint8Array | readonly number[], idx: number): number {
-  return Number(arr[idx]);
-}
-
 const FALLBACK_VERSION_SPEC: readonly [number, number, number, number, number, number] = [
   26, 10, 1, 16, 0, 0,
 ];
@@ -99,40 +95,55 @@ const GF_LOG = new Uint8Array(256);
     }
   }
   for (let i = 255; i < 512; i += 1) {
-    GF_EXP[i] = byteAt(GF_EXP, i - 255);
+    GF_EXP[i] = GF_EXP[i - 255] as number;
   }
 })();
 
-function gfMul(a: number, b: number): number {
-  return a === 0 || b === 0 ? 0 : byteAt(GF_EXP, byteAt(GF_LOG, a) + byteAt(GF_LOG, b));
-}
+const RS_GENERATOR_CACHE = new Map<number, Uint8Array>();
 
-function buildRsGeneratorPoly(degree: number): Uint8Array {
+function getRsGeneratorPoly(degree: number): Uint8Array {
+  const cached = RS_GENERATOR_CACHE.get(degree);
+  if (cached) {
+    return cached;
+  }
   let poly = new Uint8Array([1]);
   for (let i = 0; i < degree; i += 1) {
     const next = new Uint8Array(poly.length + 1);
-    const root = byteAt(GF_EXP, i);
+    const root = GF_EXP[i] as number;
+    const logRoot = GF_LOG[root] as number;
     for (let j = 0; j < poly.length; j += 1) {
-      const coeff = byteAt(poly, j);
-      next[j] = byteAt(next, j) ^ coeff;
-      next[j + 1] = byteAt(next, j + 1) ^ gfMul(coeff, root);
+      const coeff = poly[j] as number;
+      next[j] = (next[j] as number) ^ coeff;
+      if (coeff !== 0 && root !== 0) {
+        next[j + 1] = (next[j + 1] as number) ^ (GF_EXP[(GF_LOG[coeff] as number) + logRoot] as number);
+      }
     }
     poly = next;
   }
+  RS_GENERATOR_CACHE.set(degree, poly);
   return poly;
 }
 
 function computeRsRemainder(data: Uint8Array, ecCount: number): Uint8Array {
-  const gen = buildRsGeneratorPoly(ecCount);
+  const gen = getRsGeneratorPoly(ecCount);
   const rem = new Uint8Array(ecCount);
+  const lastIdx = ecCount - 1;
   for (let i = 0; i < data.length; i += 1) {
-    const factor = byteAt(data, i) ^ byteAt(rem, 0);
-    rem.copyWithin(0, 1);
-    rem[ecCount - 1] = 0;
-    if (factor !== 0) {
-      for (let j = 0; j < ecCount; j += 1) {
-        rem[j] = byteAt(rem, j) ^ gfMul(byteAt(gen, j + 1), factor);
+    const factor = (data[i] as number) ^ (rem[0] as number);
+    if (factor === 0) {
+      for (let j = 0; j < lastIdx; j += 1) {
+        rem[j] = rem[j + 1] as number;
       }
+      rem[lastIdx] = 0;
+    } else {
+      const logFactor = GF_LOG[factor] as number;
+      for (let j = 0; j < lastIdx; j += 1) {
+        const g = gen[j + 1] as number;
+        rem[j] =
+          (rem[j + 1] as number) ^ (g === 0 ? 0 : (GF_EXP[(GF_LOG[g] as number) + logFactor] as number));
+      }
+      const gLast = gen[ecCount] as number;
+      rem[lastIdx] = gLast === 0 ? 0 : (GF_EXP[(GF_LOG[gLast] as number) + logFactor] as number);
     }
   }
   return rem;
@@ -158,42 +169,38 @@ function encodeByteModeDataCodewords(
   version: number,
   dataCodewordCount: number
 ): Uint8Array {
-  const bits: number[] = [];
-  const pushBits = (value: number, width: number): void => {
-    for (let i = width - 1; i >= 0; i -= 1) {
-      bits.push((value >>> i) & 1);
-    }
-  };
-
-  // Mode indicator 0100 (Byte mode)
-  pushBits(0b0100, 4);
-  // Character count indicator (8 bits for v1–v9, 16 bits for v10–v20)
-  pushBits(payload.length, version <= 9 ? 8 : 16);
-  for (let i = 0; i < payload.length; i += 1) {
-    pushBits(byteAt(payload, i), 8);
-  }
-
-  const maxBits = dataCodewordCount * 8;
-  // Terminator: up to 4 zero bits (brings 4-mod-8 byte-mode stream to byte boundary)
-  const terminatorLen = Math.min(4, maxBits - bits.length);
-  for (let i = 0; i < terminatorLen; i += 1) {
-    bits.push(0);
-  }
-
   const codewords = new Uint8Array(dataCodewordCount);
-  const byteCount = bits.length / 8;
-  for (let i = 0; i < byteCount; i += 1) {
-    let byte = 0;
-    for (let b = 0; b < 8; b += 1) {
-      byte = (byte << 1) | byteAt(bits, i * 8 + b);
-    }
-    codewords[i] = byte;
+  const len = payload.length;
+  let pos = 0;
+  let prevLow: number;
+
+  // Mode indicator 0100 (4 bits) + character count (8 bits for v1–v9, 16 bits for v10–v20)
+  if (version <= 9) {
+    codewords[0] = 0x40 | ((len >>> 4) & 0x0f);
+    prevLow = len & 0x0f;
+    pos = 1;
+  } else {
+    codewords[0] = 0x40 | ((len >>> 12) & 0x0f);
+    codewords[1] = (len >>> 4) & 0xff;
+    prevLow = len & 0x0f;
+    pos = 2;
   }
+
+  for (let i = 0; i < len; i += 1) {
+    const b = payload[i] as number;
+    codewords[pos] = (prevLow << 4) | (b >>> 4);
+    prevLow = b & 0x0f;
+    pos += 1;
+  }
+
+  // Final low nibble + 4-bit zero terminator completes the byte boundary
+  codewords[pos] = prevLow << 4;
+  pos += 1;
 
   // Alternating pad codewords 0xEC, 0x11
   let padIdx = 0;
-  for (let i = byteCount; i < dataCodewordCount; i += 1) {
-    codewords[i] = padIdx % 2 === 0 ? 0xec : 0x11;
+  for (let i = pos; i < dataCodewordCount; i += 1) {
+    codewords[i] = (padIdx & 1) === 0 ? 0xec : 0x11;
     padIdx += 1;
   }
 
@@ -223,17 +230,20 @@ function buildInterleavedCodewords(dataCodewords: Uint8Array, version: number): 
   const out = new Uint8Array(totalCodewords);
   let outPos = 0;
   const maxDataLen = Math.max(g1DataCw, g2DataCw);
+  const blockCount = dataBlocks.length;
   for (let col = 0; col < maxDataLen; col += 1) {
-    for (const block of dataBlocks) {
+    for (let b = 0; b < blockCount; b += 1) {
+      const block = dataBlocks[b] as Uint8Array;
       if (col < block.length) {
-        out[outPos] = byteAt(block, col);
+        out[outPos] = block[col] as number;
         outPos += 1;
       }
     }
   }
   for (let col = 0; col < ecPerBlock; col += 1) {
-    for (const ec of ecBlocks) {
-      out[outPos] = byteAt(ec, col);
+    for (let b = 0; b < blockCount; b += 1) {
+      const ec = ecBlocks[b] as Uint8Array;
+      out[outPos] = ec[col] as number;
       outPos += 1;
     }
   }
@@ -241,7 +251,8 @@ function buildInterleavedCodewords(dataCodewords: Uint8Array, version: number): 
   return out;
 }
 
-function computeFormatInfoBits(maskPattern: number): number {
+const FORMAT_INFO_BITS = new Int32Array(8);
+for (let maskPattern = 0; maskPattern < 8; maskPattern += 1) {
   // Error correction level M indicator = 00
   const data = (0b00 << 3) | (maskPattern & 0b111);
   let rem = data << 10;
@@ -251,7 +262,7 @@ function computeFormatInfoBits(maskPattern: number): number {
       rem ^= poly << (i - 10);
     }
   }
-  return ((data << 10) | rem) ^ 0x5412;
+  FORMAT_INFO_BITS[maskPattern] = ((data << 10) | rem) ^ 0x5412;
 }
 
 function computeVersionInfoBits(version: number): number {
@@ -265,34 +276,20 @@ function computeVersionInfoBits(version: number): number {
   return (version << 12) | rem;
 }
 
-function isMaskBitFlipped(maskPattern: number, row: number, col: number): boolean {
-  switch (maskPattern) {
-    case 0:
-      return (row + col) % 2 === 0;
-    case 1:
-      return row % 2 === 0;
-    case 2:
-      return col % 3 === 0;
-    case 3:
-      return (row + col) % 3 === 0;
-    case 4:
-      return (Math.floor(row / 2) + Math.floor(col / 3)) % 2 === 0;
-    case 5:
-      return ((row * col) % 2) + ((row * col) % 3) === 0;
-    case 6:
-      return (((row * col) % 2) + ((row * col) % 3)) % 2 === 0;
-    case 7:
-      return (((row + col) % 2) + ((row * col) % 3)) % 2 === 0;
-    default:
-      return false;
-  }
-}
-
-function buildFunctionMatrix(version: number): {
+interface FunctionMatrixTemplate {
   readonly size: number;
   readonly modules: Uint8Array;
   readonly isFunction: Uint8Array;
-} {
+}
+
+const FUNCTION_MATRIX_CACHE = new Array<FunctionMatrixTemplate | undefined>(VERSION_EC_M_TABLE.length + 1);
+
+function getFunctionMatrixTemplate(version: number): FunctionMatrixTemplate {
+  const cached = FUNCTION_MATRIX_CACHE[version];
+  if (cached) {
+    return cached;
+  }
+
   const size = version * 4 + 17;
   const modules = new Uint8Array(size * size);
   const isFunction = new Uint8Array(size * size);
@@ -325,7 +322,7 @@ function buildFunctionMatrix(version: number): {
 
   // Timing patterns
   for (let i = 8; i < size - 8; i += 1) {
-    const dark = i % 2 === 0;
+    const dark = (i & 1) === 0;
     setFn(6, i, dark);
     setFn(i, 6, dark);
   }
@@ -379,30 +376,32 @@ function buildFunctionMatrix(version: number): {
     }
   }
 
-  return { size, modules, isFunction };
+  const template: FunctionMatrixTemplate = { size, modules, isFunction };
+  FUNCTION_MATRIX_CACHE[version] = template;
+  return template;
 }
 
 function writeFormatInfo(modules: Uint8Array, size: number, maskPattern: number): void {
-  const formatBits = computeFormatInfoBits(maskPattern);
-  const bit = (i: number): number => (formatBits >>> i) & 1;
+  const formatBits = FORMAT_INFO_BITS[maskPattern] as number;
 
   // Around top-left finder
   for (let i = 0; i <= 5; i += 1) {
-    modules[i * size + 8] = bit(i);
+    modules[i * size + 8] = (formatBits >>> i) & 1;
   }
-  modules[7 * size + 8] = bit(6);
-  modules[8 * size + 8] = bit(7);
-  modules[8 * size + 7] = bit(8);
+  modules[7 * size + 8] = (formatBits >>> 6) & 1;
+  modules[8 * size + 8] = (formatBits >>> 7) & 1;
+  modules[8 * size + 7] = (formatBits >>> 8) & 1;
+  const row8 = 8 * size;
   for (let i = 9; i < 15; i += 1) {
-    modules[8 * size + (14 - i)] = bit(i);
+    modules[row8 + (14 - i)] = (formatBits >>> i) & 1;
   }
 
   // Split across top-right and bottom-left finders
   for (let i = 0; i < 8; i += 1) {
-    modules[8 * size + (size - 1 - i)] = bit(i);
+    modules[row8 + (size - 1 - i)] = (formatBits >>> i) & 1;
   }
   for (let i = 8; i < 15; i += 1) {
-    modules[(size - 15 + i) * size + 8] = bit(i);
+    modules[(size - 15 + i) * size + 8] = (formatBits >>> i) & 1;
   }
 }
 
@@ -422,15 +421,15 @@ function placeDataCodewords(
     }
     for (let step = 0; step < size; step += 1) {
       const row = upward ? size - 1 - step : step;
+      const rowOff = row * size;
       for (let dc = 0; dc < 2; dc += 1) {
-        const col = right - dc;
-        const idx = row * size + col;
+        const idx = rowOff + right - dc;
         if (isFunction[idx]) {
           continue;
         }
         let dark = 0;
         if (bitIndex < totalBits) {
-          const byte = byteAt(codewords, bitIndex >>> 3);
+          const byte = codewords[bitIndex >>> 3] as number;
           dark = (byte >>> (7 - (bitIndex & 7))) & 1;
           bitIndex += 1;
         }
@@ -441,117 +440,211 @@ function placeDataCodewords(
   }
 }
 
-function evaluateMaskPenalty(modules: Uint8Array, size: number): number {
+function applyMaskInto(
+  dest: Uint8Array,
+  base: Uint8Array,
+  isFunction: Uint8Array,
+  size: number,
+  mask: number
+): void {
+  dest.set(base);
+  switch (mask) {
+    case 0:
+      for (let r = 0; r < size; r += 1) {
+        const rowOff = r * size;
+        for (let c = r & 1; c < size; c += 2) {
+          const idx = rowOff + c;
+          if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+        }
+      }
+      return;
+    case 1:
+      for (let r = 0; r < size; r += 2) {
+        const rowOff = r * size;
+        for (let c = 0; c < size; c += 1) {
+          const idx = rowOff + c;
+          if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+        }
+      }
+      return;
+    case 2:
+      for (let r = 0; r < size; r += 1) {
+        const rowOff = r * size;
+        for (let c = 0; c < size; c += 3) {
+          const idx = rowOff + c;
+          if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+        }
+      }
+      return;
+    case 3:
+      for (let r = 0; r < size; r += 1) {
+        const rowOff = r * size;
+        const cStart = (3 - (r % 3)) % 3;
+        for (let c = cStart; c < size; c += 3) {
+          const idx = rowOff + c;
+          if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+        }
+      }
+      return;
+    case 4:
+      for (let r = 0; r < size; r += 1) {
+        const rowOff = r * size;
+        const rHalf = r >>> 1;
+        for (let c = 0; c < size; c += 1) {
+          if (((rHalf + ((c / 3) | 0)) & 1) === 0) {
+            const idx = rowOff + c;
+            if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+          }
+        }
+      }
+      return;
+    case 5:
+      for (let r = 0; r < size; r += 1) {
+        const rowOff = r * size;
+        for (let c = 0; c < size; c += 1) {
+          if ((r * c) % 6 === 0) {
+            const idx = rowOff + c;
+            if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+          }
+        }
+      }
+      return;
+    case 6:
+      for (let r = 0; r < size; r += 1) {
+        const rowOff = r * size;
+        for (let c = 0; c < size; c += 1) {
+          const rc = r * c;
+          if ((((rc & 1) + (rc % 3)) & 1) === 0) {
+            const idx = rowOff + c;
+            if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+          }
+        }
+      }
+      return;
+    case 7:
+      for (let r = 0; r < size; r += 1) {
+        const rowOff = r * size;
+        for (let c = 0; c < size; c += 1) {
+          if (((((r + c) & 1) + ((r * c) % 3)) & 1) === 0) {
+            const idx = rowOff + c;
+            if (!isFunction[idx]) dest[idx] = (dest[idx] as number) ^ 1;
+          }
+        }
+      }
+      return;
+    default:
+      return;
+  }
+}
+
+// 11-bit finder-like penalty patterns: 10111010000 (0x5d0) and 00001011101 (0x05d)
+const FINDER_PENALTY_P1 = 0b10111010000;
+const FINDER_PENALTY_P2 = 0b00001011101;
+const FINDER_PENALTY_MASK = 0x7ff;
+
+const MAX_QR_SIZE = VERSION_EC_M_TABLE.length * 4 + 17;
+const RUN_TAIL_TABLE: readonly string[] = Array.from({ length: MAX_QR_SIZE + 1 }, (_, w) => `h${w}v1h-${w}Z`);
+const SMALL_INT_STRINGS: readonly string[] = Array.from({ length: MAX_QR_SIZE + 32 }, (_, n) => String(n));
+
+function evaluateMaskPenalty(modules: Uint8Array, size: number, limitPenalty: number): number {
   let penalty = 0;
+  let darkCount = 0;
+  const lastRow = size - 1;
 
-  // Rule N1: adjacent modules in row/column in same color (>= 5 -> 3 + (run - 5))
-  for (let r = 0; r < size; r += 1) {
-    let runColor = byteAt(modules, r * size);
-    let runLen = 1;
-    for (let c = 1; c < size; c += 1) {
-      const color = byteAt(modules, r * size + c);
-      if (color === runColor) {
-        runLen += 1;
-      } else {
-        if (runLen >= 5) {
-          penalty += 3 + (runLen - 5);
-        }
-        runColor = color;
-        runLen = 1;
-      }
-    }
-    if (runLen >= 5) {
-      penalty += 3 + (runLen - 5);
-    }
-  }
-
-  for (let c = 0; c < size; c += 1) {
-    let runColor = byteAt(modules, c);
-    let runLen = 1;
-    for (let r = 1; r < size; r += 1) {
-      const color = byteAt(modules, r * size + c);
-      if (color === runColor) {
-        runLen += 1;
-      } else {
-        if (runLen >= 5) {
-          penalty += 3 + (runLen - 5);
-        }
-        runColor = color;
-        runLen = 1;
-      }
-    }
-    if (runLen >= 5) {
-      penalty += 3 + (runLen - 5);
-    }
-  }
-
-  // Rule N2: 2x2 blocks of same color (+3 each)
-  for (let r = 0; r < size - 1; r += 1) {
-    for (let c = 0; c < size - 1; c += 1) {
-      const v = byteAt(modules, r * size + c);
-      if (
-        v === byteAt(modules, r * size + c + 1) &&
-        v === byteAt(modules, (r + 1) * size + c) &&
-        v === byteAt(modules, (r + 1) * size + c + 1)
-      ) {
-        penalty += 3;
-      }
-    }
-  }
-
-  // Rule N3: finder-like 1:1:3:1:1 patterns with 4 light modules on either side (+40 each)
-  const matchesFinderPattern = (get: (i: number) => number, start: number): boolean => {
-    const p1 =
-      get(start) === 1 &&
-      get(start + 1) === 0 &&
-      get(start + 2) === 1 &&
-      get(start + 3) === 1 &&
-      get(start + 4) === 1 &&
-      get(start + 5) === 0 &&
-      get(start + 6) === 1 &&
-      get(start + 7) === 0 &&
-      get(start + 8) === 0 &&
-      get(start + 9) === 0 &&
-      get(start + 10) === 0;
-    const p2 =
-      get(start) === 0 &&
-      get(start + 1) === 0 &&
-      get(start + 2) === 0 &&
-      get(start + 3) === 0 &&
-      get(start + 4) === 1 &&
-      get(start + 5) === 0 &&
-      get(start + 6) === 1 &&
-      get(start + 7) === 1 &&
-      get(start + 8) === 1 &&
-      get(start + 9) === 0 &&
-      get(start + 10) === 1;
-    return p1 || p2;
-  };
-
+  // Row pass: Rule N1 (adjacent runs), Rule N2 (2x2 blocks), Rule N3 (rolling 11-bit finder), Rule N4 (dark total)
   for (let r = 0; r < size; r += 1) {
     const rowOff = r * size;
-    for (let c = 0; c <= size - 11; c += 1) {
-      if (matchesFinderPattern((i) => byteAt(modules, rowOff + i), c)) {
-        penalty += 40;
+    let runColor = modules[rowOff] as number;
+    let runLen = 1;
+    let bits = runColor;
+    darkCount += runColor;
+    if (r < lastRow) {
+      const nextRowOff = rowOff + size;
+      for (let c = 1; c < size; c += 1) {
+        const color = modules[rowOff + c] as number;
+        darkCount += color;
+        if (color === runColor) {
+          runLen += 1;
+          if (
+            color === (modules[nextRowOff + c - 1] as number) &&
+            color === (modules[nextRowOff + c] as number)
+          ) {
+            penalty += 3;
+          }
+        } else {
+          if (runLen >= 5) {
+            penalty += runLen - 2;
+          }
+          runColor = color;
+          runLen = 1;
+        }
+        bits = ((bits << 1) | color) & FINDER_PENALTY_MASK;
+        if (c >= 10 && (bits === FINDER_PENALTY_P1 || bits === FINDER_PENALTY_P2)) {
+          penalty += 40;
+        }
+      }
+    } else {
+      for (let c = 1; c < size; c += 1) {
+        const color = modules[rowOff + c] as number;
+        darkCount += color;
+        if (color === runColor) {
+          runLen += 1;
+        } else {
+          if (runLen >= 5) {
+            penalty += runLen - 2;
+          }
+          runColor = color;
+          runLen = 1;
+        }
+        bits = ((bits << 1) | color) & FINDER_PENALTY_MASK;
+        if (c >= 10 && (bits === FINDER_PENALTY_P1 || bits === FINDER_PENALTY_P2)) {
+          penalty += 40;
+        }
       }
     }
-  }
-  for (let c = 0; c < size; c += 1) {
-    for (let r = 0; r <= size - 11; r += 1) {
-      if (matchesFinderPattern((i) => byteAt(modules, i * size + c), r)) {
-        penalty += 40;
-      }
+    if (runLen >= 5) {
+      penalty += runLen - 2;
     }
   }
 
-  // Rule N4: balance of dark modules vs 50%
-  let darkCount = 0;
-  for (let i = 0; i < modules.length; i += 1) {
-    darkCount += byteAt(modules, i);
-  }
+  // Rule N4: balance of dark modules vs 50% (all penalty terms are non-negative, so early-exit is exact)
   const total = size * size;
   const k = Math.floor(Math.abs(darkCount * 20 - total * 10) / total);
   penalty += k * 10;
+  if (penalty >= limitPenalty) {
+    return penalty;
+  }
+
+  // Column pass: Rule N1 (adjacent runs) and Rule N3 (rolling 11-bit finder patterns)
+  for (let c = 0; c < size; c += 1) {
+    let runColor = modules[c] as number;
+    let runLen = 1;
+    let bits = runColor;
+    let idx = size + c;
+    for (let r = 1; r < size; r += 1) {
+      const color = modules[idx] as number;
+      idx += size;
+      if (color === runColor) {
+        runLen += 1;
+      } else {
+        if (runLen >= 5) {
+          penalty += runLen - 2;
+        }
+        runColor = color;
+        runLen = 1;
+      }
+      bits = ((bits << 1) | color) & FINDER_PENALTY_MASK;
+      if (r >= 10 && (bits === FINDER_PENALTY_P1 || bits === FINDER_PENALTY_P2)) {
+        penalty += 40;
+      }
+    }
+    if (runLen >= 5) {
+      penalty += runLen - 2;
+    }
+    if (penalty >= limitPenalty) {
+      return penalty;
+    }
+  }
 
   return penalty;
 }
@@ -582,29 +675,26 @@ export function generateQrCodeMatrix(text: string): QrCodeMatrix {
   const dataCodewords = encodeByteModeDataCodewords(payload, version, dataCodewordCount);
   const interleaved = buildInterleavedCodewords(dataCodewords, version);
 
-  const { size, modules: baseModules, isFunction } = buildFunctionMatrix(version);
+  const template = getFunctionMatrixTemplate(version);
+  const { size, isFunction } = template;
+  const baseModules = new Uint8Array(template.modules);
   placeDataCodewords(baseModules, isFunction, size, interleaved);
 
   let bestMask = 0;
   let bestPenalty = Number.POSITIVE_INFINITY;
-  let bestModules = baseModules;
+  let bestModules = new Uint8Array(size * size);
+  let scratch = new Uint8Array(size * size);
 
   for (let mask = 0; mask < 8; mask += 1) {
-    const candidate = new Uint8Array(baseModules);
-    for (let r = 0; r < size; r += 1) {
-      for (let c = 0; c < size; c += 1) {
-        const idx = r * size + c;
-        if (!isFunction[idx] && isMaskBitFlipped(mask, r, c)) {
-          candidate[idx] = byteAt(candidate, idx) ^ 1;
-        }
-      }
-    }
-    writeFormatInfo(candidate, size, mask);
-    const penalty = evaluateMaskPenalty(candidate, size);
+    applyMaskInto(scratch, baseModules, isFunction, size, mask);
+    writeFormatInfo(scratch, size, mask);
+    const penalty = evaluateMaskPenalty(scratch, size, bestPenalty);
     if (penalty < bestPenalty) {
       bestPenalty = penalty;
       bestMask = mask;
-      bestModules = candidate;
+      const swap = bestModules;
+      bestModules = scratch;
+      scratch = swap;
     }
   }
 
@@ -622,23 +712,35 @@ export function generateQrCodeMatrix(text: string): QrCodeMatrix {
  * attribute string offset by `quietZone` modules.
  */
 export function buildQrCodeSvgPathData(matrix: QrCodeMatrix, quietZone: number): string {
-  const pathSegments: string[] = [];
-  for (let r = 0; r < matrix.size; r += 1) {
+  const { size, modules } = matrix;
+  const parts: string[] = [];
+  for (let r = 0; r < size; r += 1) {
+    const rowOff = r * size;
+    const yCoord = r + quietZone;
+    const yStr = yCoord < SMALL_INT_STRINGS.length ? (SMALL_INT_STRINGS[yCoord] as string) : String(yCoord);
     let c = 0;
-    while (c < matrix.size) {
-      if ((matrix.modules[r * matrix.size + c] ?? 0) === 1) {
+    while (c < size) {
+      if ((modules[rowOff + c] as number) === 1) {
         const startCol = c;
-        while (c < matrix.size && (matrix.modules[r * matrix.size + c] ?? 0) === 1) {
+        c += 1;
+        while (c < size && (modules[rowOff + c] as number) === 1) {
           c += 1;
         }
+        const xCoord = startCol + quietZone;
+        const xStr =
+          xCoord < SMALL_INT_STRINGS.length ? (SMALL_INT_STRINGS[xCoord] as string) : String(xCoord);
         const runWidth = c - startCol;
-        pathSegments.push(`M${startCol + quietZone} ${r + quietZone}h${runWidth}v1h-${runWidth}Z`);
+        const tail =
+          runWidth < RUN_TAIL_TABLE.length
+            ? (RUN_TAIL_TABLE[runWidth] as string)
+            : `h${runWidth}v1h-${runWidth}Z`;
+        parts.push(`M${xStr} ${yStr}${tail}`);
       } else {
         c += 1;
       }
     }
   }
-  return pathSegments.join('');
+  return parts.join('');
 }
 
 /**

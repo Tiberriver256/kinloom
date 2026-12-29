@@ -315,13 +315,15 @@ function buildDynamicCorridorMapSvg(
     my + ((latMax - lat) / spanLat) * mh,
   ];
 
-  const toPath = (pts: readonly LatLng[], close = false, projFn = proj): string =>
-    pts
-      .map(([lat, lng], i) => {
-        const [px, py] = projFn(lat, lng);
-        return `${i === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`;
-      })
-      .join(' ') + (close ? ' Z' : '');
+  const toPath = (pts: readonly LatLng[], close = false, projFn = proj): string => {
+    let out = '';
+    for (let i = 0; i < pts.length; i += 1) {
+      const pt = pts[i] as LatLng;
+      const [px, py] = projFn(pt[0], pt[1]);
+      out += `${i === 0 ? 'M' : ' L'}${px.toFixed(1)},${py.toFixed(1)}`;
+    }
+    return close ? `${out} Z` : out;
+  };
 
   const graticule: string[] = [];
   const graticuleLabels: string[] = [];
@@ -793,6 +795,63 @@ function buildDynamicEraBands(
   return eras;
 }
 
+const OVERFLOW_CLEARANCE_THRESHOLD = 1.2;
+const OVERFLOW_STRICT_NON_CLEAN_PAD = OVERFLOW_CLEARANCE_THRESHOLD * Math.SQRT1_2 - 1e-6;
+
+function evalOverflowCell(
+  grid: SpatialRectGrid,
+  personId: string,
+  xScan: number,
+  yScan: number,
+  xMin: number,
+  xMax: number,
+  yMin: number,
+  yMax: number,
+  pillW: number,
+  nameSize: number,
+  baseTextX: number,
+  aboveY: number,
+  state: Float64Array
+): boolean {
+  if (xScan < xMin || xScan > xMax || yScan < yMin || yScan > yMax) {
+    return false;
+  }
+  const bLeft = xScan - 4;
+  const bRight = xScan + pillW + 4;
+  const bTop = yScan - nameSize;
+  const bBottom = yScan + 4.5;
+  if (!grid.hasOverlapCoords(bLeft, bRight, bTop, bBottom, OVERFLOW_CLEARANCE_THRESHOLD, personId)) {
+    state[1] = xScan;
+    state[2] = yScan;
+    return true;
+  }
+  const distPenalty = Math.abs(xScan - baseTextX) * 0.004 + Math.abs(yScan - aboveY) * 0.01;
+  const bestSep = state[0] as number;
+  if (
+    OVERFLOW_CLEARANCE_THRESHOLD - distPenalty <= bestSep &&
+    grid.hasOverlapCoords(bLeft, bRight, bTop, bBottom, OVERFLOW_STRICT_NON_CLEAN_PAD, personId)
+  ) {
+    return false;
+  }
+  const abortAtOrBelow =
+    bestSep > -Infinity
+      ? Math.min(OVERFLOW_CLEARANCE_THRESHOLD - 1e-6, bestSep + distPenalty - 1e-6)
+      : -Infinity;
+  const sep = grid.minSeparationCoords(bLeft, bRight, bTop, bBottom, personId, abortAtOrBelow);
+  if (sep >= OVERFLOW_CLEARANCE_THRESHOLD) {
+    state[1] = xScan;
+    state[2] = yScan;
+    return true;
+  }
+  const score = sep - distPenalty;
+  if (score > bestSep) {
+    state[0] = score;
+    state[1] = xScan;
+    state[2] = yScan;
+  }
+  return false;
+}
+
 export function renderSpacetimeTapestrySvg(
   archive: PreparedPrintArchive,
   physicalSizeLabel: string,
@@ -962,6 +1021,7 @@ export function renderSpacetimeTapestrySvg(
   const bandFrames: BandFrame[] = [];
   const bandFrameById = new Map<string, BandFrame>();
   const segCoordsByPerson = new Map<string, BandSegmentItem[]>();
+  const sigSegByPerson = new Map<string, BandSegmentItem>();
   const bandPadTop = isDenseArchive ? 6 : 10;
   const bandPadBottom = isDenseArchive ? 4 : 5;
 
@@ -973,9 +1033,15 @@ export function renderSpacetimeTapestrySvg(
     bandFrameById.set(frame.id, frame);
     for (const item of bl.items) {
       item.y = curY + bandPadTop + (item.lane + 0.56) * innerLaneStep;
-      const list = segCoordsByPerson.get(item.personId) ?? [];
+      let list = segCoordsByPerson.get(item.personId);
+      if (list === undefined) {
+        list = [];
+        segCoordsByPerson.set(item.personId, list);
+      }
       list[item.segIndex] = item;
-      segCoordsByPerson.set(item.personId, list);
+      if (item.isSig) {
+        sigSegByPerson.set(item.personId, item);
+      }
     }
     curY += bh + bandGap;
   }
@@ -1257,20 +1323,33 @@ export function renderSpacetimeTapestrySvg(
       `);
   }
 
+  const personIdxById = new Map<string, number>();
+  for (let i = 0; i < archive.people.length; i += 1) {
+    personIdxById.set((archive.people[i] as PrintPerson).id, i);
+  }
+
   const labelOrder = [...archive.people].sort((a, b) => {
     const priA = a.isFocal ? 3 : a.isFocalSpouse ? 2 : a.isDirectLine ? 1 : 0;
     const priB = b.isFocal ? 3 : b.isFocalSpouse ? 2 : b.isDirectLine ? 1 : 0;
     if (priA !== priB) return priB - priA;
-    const sigA = (segCoordsByPerson.get(a.id) as BandSegmentItem[]).find((s) => s.isSig) as BandSegmentItem;
-    const sigB = (segCoordsByPerson.get(b.id) as BandSegmentItem[]).find((s) => s.isSig) as BandSegmentItem;
+    const sigA = sigSegByPerson.get(a.id) as BandSegmentItem;
+    const sigB = sigSegByPerson.get(b.id) as BandSegmentItem;
     return sigA.x1 - sigB.x1;
   });
 
-  const personLabelById = new Map<string, string>();
-  for (const p of labelOrder) {
-    const segs = segCoordsByPerson.get(p.id) as BandSegmentItem[];
+  const personLabelsSvg = new Array<string>(archive.people.length);
+  const labelCandXY = new Float64Array(36);
+  const overflowState = new Float64Array(3);
+  const rectFillTail = `" rx="2.5" fill="${activeTheme.plotBg}" fill-opacity="0.93" />`;
+  const textFontAttr = `" font-family="${PRINT_SERIF_FONT}" font-size="`;
+  const textStrokeTail = `" paint-order="stroke fill" stroke="${activeTheme.plotHalo}" stroke-width="3.2" stroke-linejoin="round">`;
+  const tspanFontAttr = `" font-family="${PRINT_MONO_FONT}" font-size="`;
+  const tspanFillAttr = `" font-weight="400" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>`;
+
+  for (let pIdx = 0; pIdx < labelOrder.length; pIdx += 1) {
+    const p = labelOrder[pIdx] as PrintPerson;
     const bc = themedBranchByKey.get(p.branchKey) as NonNullable<ReturnType<typeof themedBranchByKey.get>>;
-    const sig = segs.find((s) => s.isSig) as BandSegmentItem;
+    const sig = sigSegByPerson.get(p.id) as BandSegmentItem;
     const sigBandFrame =
       bandFrameById.get(
         p.placeId ? (archive.trajectories.get(p.id)?.segments[sig.segIndex]?.bandId ?? '') : ''
@@ -1305,70 +1384,81 @@ export function renderSpacetimeTapestrySvg(
     const dxSpan = isDenseArchive && !isHero ? 5.0 : 7.0;
 
     let showInlineDates = true;
-    const computePillW = (withDates: boolean): number =>
-      withDates
-        ? sig.dispName.length * (nameSize * 0.54) + p.lifespanLabel.length * (dateSize * 0.62) + dxSpan + 14
-        : sig.dispName.length * (nameSize * 0.54) + 12;
-
-    let pillW = computePillW(true);
+    const namePartW = sig.dispName.length * (nameSize * 0.54);
+    let pillW = namePartW + p.lifespanLabel.length * (dateSize * 0.62) + dxSpan + 14;
     const pillH = nameSize + 4.0;
 
     const minBaselineY = plotTop + nameSize * 0.88 + 3.0;
     const maxBaselineY = plotBottom - 6.0;
     const bandMinBaselineY = Math.max(minBaselineY, sigBandFrame.yTop + nameSize * 0.88 + 2.0);
     const bandMaxBaselineY = Math.min(maxBaselineY, sigBandFrame.yBottom - 3.5);
-    const clampBaselineY = (val: number): number => Math.max(minBaselineY, Math.min(maxBaselineY, val));
-    const clampBandY = (val: number): number =>
-      bandMaxBaselineY > bandMinBaselineY
-        ? Math.max(bandMinBaselineY, Math.min(bandMaxBaselineY, val))
-        : clampBaselineY(val);
-    const clampTextX = (val: number, width: number): number =>
-      Math.max(plotLeft + 7, Math.min(plotRight - width - 7, val));
+    const useBandYClamp = bandMaxBaselineY > bandMinBaselineY;
+    const yClampLo = useBandYClamp ? bandMinBaselineY : minBaselineY;
+    const yClampHi = useBandYClamp ? bandMaxBaselineY : maxBaselineY;
 
-    const baseTextX = clampTextX(pInfo ? pInfo.cx + pInfo.pr + (isHero ? 11 : 8) : sig.x1 + 7, pillW);
-    const aboveY = clampBandY(sig.y - (p.isFocal ? 10.5 : p.isFocalSpouse ? 9.5 : 7.2 * textScale));
-    const belowY = clampBandY(sig.y + nameSize + 4.5);
+    let xClampHi = plotRight - pillW - 7;
+    const xClampLo = plotLeft + 7;
+
+    const rawBaseX = pInfo ? pInfo.cx + pInfo.pr + (isHero ? 11 : 8) : sig.x1 + 7;
+    const baseTextX = rawBaseX < xClampLo ? xClampLo : Math.min(rawBaseX, xClampHi);
+    const rawAboveY = sig.y - (p.isFocal ? 10.5 : p.isFocalSpouse ? 9.5 : 7.2 * textScale);
+    const aboveY = rawAboveY < yClampLo ? yClampLo : Math.min(rawAboveY, yClampHi);
+    const rawBelowY = sig.y + nameSize + 4.5;
+    const belowY = rawBelowY < yClampLo ? yClampLo : Math.min(rawBelowY, yClampHi);
 
     const segSpan = Math.max(0, sig.x2 - baseTextX);
-    const labelCandidates: Array<readonly [number, number]> = [
-      [baseTextX, aboveY],
-      [baseTextX, belowY],
-      [baseTextX + Math.min(48, segSpan * 0.35), aboveY],
-      [baseTextX + Math.min(96, segSpan * 0.65), aboveY],
-      [baseTextX + Math.min(48, segSpan * 0.35), belowY],
-      [sig.x1 - pillW - 10, aboveY],
-      [sig.x2 + 10, aboveY],
-      [sig.x1 - pillW - 10, belowY],
-      [sig.x2 + 10, belowY],
-      [baseTextX, aboveY - laneStep * 0.75],
-      [baseTextX, belowY + laneStep * 0.75],
-      [baseTextX + 72, aboveY - laneStep * 0.75],
-      [baseTextX + 72, belowY + laneStep * 0.75],
-      [baseTextX + 140, aboveY],
-      [baseTextX + 140, belowY],
-      [sig.x1 - pillW - 56, aboveY],
-      [baseTextX, aboveY - laneStep * 1.4],
-      [baseTextX, belowY + laneStep * 1.4],
-    ];
+    const step075 = laneStep * 0.75;
+    const step140 = laneStep * 1.4;
+    const seg035 = Math.min(48, segSpan * 0.35);
+    const seg065 = Math.min(96, segSpan * 0.65);
+
+    labelCandXY[0] = baseTextX;
+    labelCandXY[1] = aboveY;
+    labelCandXY[2] = baseTextX;
+    labelCandXY[3] = belowY;
+    labelCandXY[4] = baseTextX + seg035;
+    labelCandXY[5] = aboveY;
+    labelCandXY[6] = baseTextX + seg065;
+    labelCandXY[7] = aboveY;
+    labelCandXY[8] = baseTextX + seg035;
+    labelCandXY[9] = belowY;
+    labelCandXY[10] = sig.x1 - pillW - 10;
+    labelCandXY[11] = aboveY;
+    labelCandXY[12] = sig.x2 + 10;
+    labelCandXY[13] = aboveY;
+    labelCandXY[14] = sig.x1 - pillW - 10;
+    labelCandXY[15] = belowY;
+    labelCandXY[16] = sig.x2 + 10;
+    labelCandXY[17] = belowY;
+    labelCandXY[18] = baseTextX;
+    labelCandXY[19] = aboveY - step075;
+    labelCandXY[20] = baseTextX;
+    labelCandXY[21] = belowY + step075;
+    labelCandXY[22] = baseTextX + 72;
+    labelCandXY[23] = aboveY - step075;
+    labelCandXY[24] = baseTextX + 72;
+    labelCandXY[25] = belowY + step075;
+    labelCandXY[26] = baseTextX + 140;
+    labelCandXY[27] = aboveY;
+    labelCandXY[28] = baseTextX + 140;
+    labelCandXY[29] = belowY;
+    labelCandXY[30] = sig.x1 - pillW - 56;
+    labelCandXY[31] = aboveY;
+    labelCandXY[32] = baseTextX;
+    labelCandXY[33] = aboveY - step140;
+    labelCandXY[34] = baseTextX;
+    labelCandXY[35] = belowY + step140;
 
     let textX = baseTextX;
     let textY = aboveY;
     let placedClean = false;
 
-    const isFreeBox = (candX: number, candY: number, width: number, pad: number): boolean => {
-      const box: RectBox = {
-        left: candX - 4,
-        right: candX + width + 4,
-        top: candY - nameSize,
-        bottom: candY + 4.5,
-      };
-      return !occupiedLabelGrid.hasOverlap(box, pad, p.id);
-    };
-
-    for (const [rawX, rawY] of labelCandidates) {
-      const cx = clampTextX(rawX, pillW);
-      const cy = clampBandY(rawY);
-      if (isFreeBox(cx, cy, pillW, 2.5)) {
+    for (let ci = 0; ci < 36; ci += 2) {
+      const rawX = labelCandXY[ci] as number;
+      const rawY = labelCandXY[ci + 1] as number;
+      const cx = rawX < xClampLo ? xClampLo : Math.min(rawX, xClampHi);
+      const cy = rawY < yClampLo ? yClampLo : Math.min(rawY, yClampHi);
+      if (!occupiedLabelGrid.hasOverlapCoords(cx - 4, cx + pillW + 4, cy - nameSize, cy + 4.5, 2.5, p.id)) {
         textX = cx;
         textY = cy;
         placedClean = true;
@@ -1379,9 +1469,12 @@ export function renderSpacetimeTapestrySvg(
     if (!placedClean) {
       let hitTop = false;
       let hitBottom = false;
+      const dyUnit = Math.max(12, pillH * 0.78);
       outerBand: for (let dyStep = 0; dyStep <= 6; dyStep += 1) {
-        for (const sgn of dyStep === 0 ? [1] : [-1, 1]) {
-          const cy = clampBandY(aboveY + sgn * dyStep * Math.max(12, pillH * 0.78));
+        const sgnStart = dyStep === 0 ? 1 : -1;
+        for (let sgn = sgnStart; sgn <= 1; sgn += 2) {
+          const rawY = aboveY + sgn * dyStep * dyUnit;
+          const cy = rawY < yClampLo ? yClampLo : Math.min(rawY, yClampHi);
           if (sgn < 0 && cy <= bandMinBaselineY) {
             if (hitTop) continue;
             hitTop = true;
@@ -1389,12 +1482,15 @@ export function renderSpacetimeTapestrySvg(
             if (hitBottom) continue;
             hitBottom = true;
           }
+          const topY = cy - nameSize;
+          const botY = cy + 4.5;
           let prevCx = Number.NaN;
           for (let dx = -280; dx <= 420; dx += 28) {
-            const cx = clampTextX(baseTextX + dx, pillW);
+            const rawX = baseTextX + dx;
+            const cx = rawX < xClampLo ? xClampLo : Math.min(rawX, xClampHi);
             if (cx === prevCx) continue;
             prevCx = cx;
-            if (isFreeBox(cx, cy, pillW, 1.8)) {
+            if (!occupiedLabelGrid.hasOverlapCoords(cx - 4, cx + pillW + 4, topY, botY, 1.8, p.id)) {
               textX = cx;
               textY = cy;
               placedClean = true;
@@ -1408,12 +1504,16 @@ export function renderSpacetimeTapestrySvg(
     // On dense collateral tracks where full name + lifespan cannot fit cleanly, switch to compact name-only pill
     if (!placedClean && isDenseArchive && !isHero && !p.isDirectLine) {
       showInlineDates = false;
-      pillW = computePillW(false);
+      pillW = namePartW + 12;
+      xClampHi = plotRight - pillW - 7;
       let hitTop = false;
       let hitBottom = false;
+      const dyUnit = Math.max(11, pillH * 0.74);
       outerCompact: for (let dyStep = 0; dyStep <= 7; dyStep += 1) {
-        for (const sgn of dyStep === 0 ? [1] : [-1, 1]) {
-          const cy = clampBandY(aboveY + sgn * dyStep * Math.max(11, pillH * 0.74));
+        const sgnStart = dyStep === 0 ? 1 : -1;
+        for (let sgn = sgnStart; sgn <= 1; sgn += 2) {
+          const rawY = aboveY + sgn * dyStep * dyUnit;
+          const cy = rawY < yClampLo ? yClampLo : Math.min(rawY, yClampHi);
           if (sgn < 0 && cy <= bandMinBaselineY) {
             if (hitTop) continue;
             hitTop = true;
@@ -1421,12 +1521,15 @@ export function renderSpacetimeTapestrySvg(
             if (hitBottom) continue;
             hitBottom = true;
           }
+          const topY = cy - nameSize;
+          const botY = cy + 4.5;
           let prevCx = Number.NaN;
           for (let dx = -320; dx <= 460; dx += 24) {
-            const cx = clampTextX(baseTextX + dx, pillW);
+            const rawX = baseTextX + dx;
+            const cx = rawX < xClampLo ? xClampLo : Math.min(rawX, xClampHi);
             if (cx === prevCx) continue;
             prevCx = cx;
-            if (isFreeBox(cx, cy, pillW, 1.6)) {
+            if (!occupiedLabelGrid.hasOverlapCoords(cx - 4, cx + pillW + 4, topY, botY, 1.6, p.id)) {
               textX = cx;
               textY = cy;
               placedClean = true;
@@ -1451,52 +1554,30 @@ export function renderSpacetimeTapestrySvg(
         const maxXSteps = 24;
         const maxYSteps = 16;
         const maxRadius = Math.max(maxXSteps, maxYSteps);
-        const clearanceThreshold = 1.2;
-        const strictNonCleanPad = clearanceThreshold * Math.SQRT1_2 - 1e-6;
-        let bestSep = -Infinity;
-
-        const testCell = (xScan: number, yScan: number): boolean => {
-          if (xScan < xMin || xScan > xMax || yScan < yMin || yScan > yMax) {
-            return false;
-          }
-          const box: RectBox = {
-            left: xScan - 4,
-            right: xScan + pillW + 4,
-            top: yScan - nameSize,
-            bottom: yScan + 4.5,
-          };
-          if (!occupiedLabelGrid.hasOverlap(box, clearanceThreshold, p.id)) {
-            textX = xScan;
-            textY = yScan;
-            placedClean = true;
-            return true;
-          }
-          const distPenalty = Math.abs(xScan - baseTextX) * 0.004 + Math.abs(yScan - aboveY) * 0.01;
-          if (
-            clearanceThreshold - distPenalty <= bestSep &&
-            occupiedLabelGrid.hasOverlap(box, strictNonCleanPad, p.id)
-          ) {
-            return false;
-          }
-          const sep = occupiedLabelGrid.minSeparation(box, p.id);
-          if (sep >= clearanceThreshold) {
-            textX = xScan;
-            textY = yScan;
-            placedClean = true;
-            return true;
-          }
-          const score = sep - distPenalty;
-          if (score > bestSep) {
-            bestSep = score;
-            textX = xScan;
-            textY = yScan;
-          }
-          return false;
-        };
+        overflowState[0] = -Infinity;
+        overflowState[1] = textX;
+        overflowState[2] = textY;
 
         overflowScan: for (let radius = 0; radius <= maxRadius; radius += 1) {
           if (radius === 0) {
-            if (testCell(anchorX, anchorY)) {
+            if (
+              evalOverflowCell(
+                occupiedLabelGrid,
+                p.id,
+                anchorX,
+                anchorY,
+                xMin,
+                xMax,
+                yMin,
+                yMax,
+                pillW,
+                nameSize,
+                baseTextX,
+                aboveY,
+                overflowState
+              )
+            ) {
+              placedClean = true;
               break;
             }
             continue;
@@ -1504,10 +1585,29 @@ export function renderSpacetimeTapestrySvg(
           const yLim = Math.min(radius, maxYSteps);
           const xLim = Math.min(radius, maxXSteps);
           if (radius <= maxYSteps) {
-            for (const sgnY of [-1, 1]) {
-              const yScan = anchorY + sgnY * radius * yStep;
+            const dyR = radius * yStep;
+            for (let sgnY = -1; sgnY <= 1; sgnY += 2) {
+              const yScan = anchorY + sgnY * dyR;
+              if (yScan < yMin || yScan > yMax) continue;
               for (let ix = -xLim; ix <= xLim; ix += 1) {
-                if (testCell(anchorX + ix * xStep, yScan)) {
+                if (
+                  evalOverflowCell(
+                    occupiedLabelGrid,
+                    p.id,
+                    anchorX + ix * xStep,
+                    yScan,
+                    xMin,
+                    xMax,
+                    yMin,
+                    yMax,
+                    pillW,
+                    nameSize,
+                    baseTextX,
+                    aboveY,
+                    overflowState
+                  )
+                ) {
+                  placedClean = true;
                   break overflowScan;
                 }
               }
@@ -1515,45 +1615,58 @@ export function renderSpacetimeTapestrySvg(
           }
           if (radius <= maxXSteps) {
             const yInnerMax = radius <= maxYSteps ? yLim - 1 : yLim;
+            const dxR = radius * xStep;
             for (let iy = -yInnerMax; iy <= yInnerMax; iy += 1) {
               const yScan = anchorY + iy * yStep;
-              for (const sgnX of [-1, 1]) {
-                if (testCell(anchorX + sgnX * radius * xStep, yScan)) {
+              if (yScan < yMin || yScan > yMax) continue;
+              for (let sgnX = -1; sgnX <= 1; sgnX += 2) {
+                if (
+                  evalOverflowCell(
+                    occupiedLabelGrid,
+                    p.id,
+                    anchorX + sgnX * dxR,
+                    yScan,
+                    xMin,
+                    xMax,
+                    yMin,
+                    yMax,
+                    pillW,
+                    nameSize,
+                    baseTextX,
+                    aboveY,
+                    overflowState
+                  )
+                ) {
+                  placedClean = true;
                   break overflowScan;
                 }
               }
             }
           }
         }
+        textX = overflowState[1] as number;
+        textY = overflowState[2] as number;
       }
     }
 
-    occupiedLabelGrid.insert({
-      left: textX - 4,
-      right: textX + pillW + 4,
-      top: textY - nameSize,
-      bottom: textY + 4.5,
-    });
+    occupiedLabelGrid.insertCoords(textX - 4, textX + pillW + 4, textY - nameSize, textY + 4.5);
 
     const dateSpanMarkup = showInlineDates
-      ? `<tspan dx="${dxSpan.toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="${dateSize.toFixed(1)}" font-weight="400" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${esc(p.lifespanLabel)}</tspan>`
+      ? `<tspan dx="${dxSpan.toFixed(1)}${tspanFontAttr}${dateSize.toFixed(1)}${tspanFillAttr}${esc(p.lifespanLabel)}</tspan>`
       : '';
 
-    personLabelById.set(
-      p.id,
-      `
+    personLabelsSvg[personIdxById.get(p.id) as number] = `
       <g data-id="${esc(p.id)}" data-qa-label="person">
-        <rect x="${(textX - 4.5).toFixed(1)}" y="${(textY - nameSize * 0.82 - 2).toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH.toFixed(1)}" rx="2.5" fill="${activeTheme.plotBg}" fill-opacity="0.93" />
-        <text x="${textX.toFixed(1)}" y="${textY.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="${isHero || p.isDirectLine ? '600' : '500'}" fill="${p.isFocal ? activeTheme.inkStrong : bc.main}" paint-order="stroke fill" stroke="${activeTheme.plotHalo}" stroke-width="3.2" stroke-linejoin="round">${esc(sig.dispName)}${dateSpanMarkup}</text>
+        <rect x="${(textX - 4.5).toFixed(1)}" y="${(textY - nameSize * 0.82 - 2).toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH.toFixed(1)}${rectFillTail}
+        <text x="${textX.toFixed(1)}" y="${textY.toFixed(1)}${textFontAttr}${nameSize.toFixed(1)}" font-weight="${isHero || p.isDirectLine ? '600' : '500'}" fill="${p.isFocal ? activeTheme.inkStrong : bc.main}${textStrokeTail}${esc(sig.dispName)}${dateSpanMarkup}</text>
         ${portraitSvg}
       </g>
-    `
-    );
+    `;
   }
 
-  const personLabelsSvg = archive.people.map((p) => personLabelById.get(p.id) as string);
-
   const eventCalloutsSvg: string[] = [];
+  const calloutDyMags = [38, 62, 90, 122, 158, 198, 240] as const;
+  const calloutDxMags = [140, 225, 310, 400, 490] as const;
   for (const { me, ex, pinY } of milestonePins) {
     const cardW = Math.max(
       (String(me.year).length + 3) * 8.2 + me.shortTitle.length * 7.6 + 26,
@@ -1561,68 +1674,99 @@ export function renderSpacetimeTapestrySvg(
       196
     );
     const cardH = 48;
+    const minCardX = plotLeft + 8;
+    const maxCardX = plotRight - cardW - 8;
+    const minCardY = plotTop + 8;
+    const maxCardY = plotBottom - cardH - 8;
 
-    const candidates: Array<readonly [number, number]> = [];
-    for (const dyMag of [38, 62, 90, 122, 158, 198, 240]) {
-      for (const sgn of [-1, 1]) {
-        candidates.push([14, sgn * dyMag]);
-        candidates.push([-cardW - 14, sgn * dyMag]);
-        candidates.push([-cardW / 2, sgn * dyMag]);
-        candidates.push([84, sgn * dyMag]);
-        candidates.push([-cardW - 84, sgn * dyMag]);
-        candidates.push([168, sgn * dyMag]);
-        candidates.push([-cardW - 168, sgn * dyMag]);
-      }
-    }
-    for (const dxMag of [140, 225, 310, 400, 490]) {
-      candidates.push([-cardW - dxMag, 0]);
-      candidates.push([dxMag, 0]);
-      candidates.push([-cardW - dxMag, 42]);
-      candidates.push([-cardW - dxMag, -42]);
-      candidates.push([dxMag, 42]);
-      candidates.push([dxMag, -42]);
-    }
+    let chosenLeft = 0;
+    let chosenTop = 0;
+    let hasChosen = false;
 
-    let chosenRect: RectBox | null = null;
-    for (const [dx, dy] of candidates) {
-      const cx = Math.max(plotLeft + 8, Math.min(plotRight - cardW - 8, ex + dx));
-      const cy = Math.max(plotTop + 8, Math.min(plotBottom - cardH - 8, pinY + dy - cardH / 2));
-      const cand: RectBox = { left: cx, right: cx + cardW, top: cy, bottom: cy + cardH };
-      if (!occupiedLabelGrid.hasOverlap(cand, 6)) {
-        chosenRect = cand;
-        break;
+    const tryCard = (dx: number, dy: number, pad: number): boolean => {
+      const rawCx = ex + dx;
+      const cx = rawCx < minCardX ? minCardX : Math.min(rawCx, maxCardX);
+      const rawCy = pinY + dy - cardH / 2;
+      const cy = rawCy < minCardY ? minCardY : Math.min(rawCy, maxCardY);
+      if (!occupiedLabelGrid.hasOverlapCoords(cx, cx + cardW, cy, cy + cardH, pad)) {
+        chosenLeft = cx;
+        chosenTop = cy;
+        hasChosen = true;
+        return true;
       }
-    }
-    if (!chosenRect) {
-      outer: for (let yScan = plotTop + 12; yScan < plotBottom - cardH - 12; yScan += 52) {
-        for (const xTry of [
-          Math.max(plotLeft + 8, Math.min(plotRight - cardW - 8, ex - cardW - 20)),
-          Math.max(plotLeft + 8, Math.min(plotRight - cardW - 8, ex + 20)),
-        ]) {
-          const cand: RectBox = { left: xTry, right: xTry + cardW, top: yScan, bottom: yScan + cardH };
-          if (!occupiedLabelGrid.hasOverlap(cand, 5)) {
-            chosenRect = cand;
-            break outer;
-          }
+      return false;
+    };
+
+    outerDy: for (let di = 0; di < calloutDyMags.length; di += 1) {
+      const dyMag = calloutDyMags[di] as number;
+      for (let sgn = -1; sgn <= 1; sgn += 2) {
+        const dy = sgn * dyMag;
+        if (
+          tryCard(14, dy, 6) ||
+          tryCard(-cardW - 14, dy, 6) ||
+          tryCard(-cardW / 2, dy, 6) ||
+          tryCard(84, dy, 6) ||
+          tryCard(-cardW - 84, dy, 6) ||
+          tryCard(168, dy, 6) ||
+          tryCard(-cardW - 168, dy, 6)
+        ) {
+          break outerDy;
         }
       }
     }
-    if (!chosenRect) {
+
+    if (!hasChosen) {
+      for (let xi = 0; xi < calloutDxMags.length; xi += 1) {
+        const dxMag = calloutDxMags[xi] as number;
+        if (
+          tryCard(-cardW - dxMag, 0, 6) ||
+          tryCard(dxMag, 0, 6) ||
+          tryCard(-cardW - dxMag, 42, 6) ||
+          tryCard(-cardW - dxMag, -42, 6) ||
+          tryCard(dxMag, 42, 6) ||
+          tryCard(dxMag, -42, 6)
+        ) {
+          break;
+        }
+      }
+    }
+
+    if (!hasChosen) {
+      const xTryLeft = Math.max(minCardX, Math.min(maxCardX, ex - cardW - 20));
+      const xTryRight = Math.max(minCardX, Math.min(maxCardX, ex + 20));
+      for (let yScan = plotTop + 12; yScan < plotBottom - cardH - 12; yScan += 52) {
+        if (!occupiedLabelGrid.hasOverlapCoords(xTryLeft, xTryLeft + cardW, yScan, yScan + cardH, 5)) {
+          chosenLeft = xTryLeft;
+          chosenTop = yScan;
+          hasChosen = true;
+          break;
+        }
+        if (!occupiedLabelGrid.hasOverlapCoords(xTryRight, xTryRight + cardW, yScan, yScan + cardH, 5)) {
+          chosenLeft = xTryRight;
+          chosenTop = yScan;
+          hasChosen = true;
+          break;
+        }
+      }
+    }
+    if (!hasChosen) {
       continue;
     }
-    occupiedLabelGrid.insert(chosenRect);
+    const chosenRight = chosenLeft + cardW;
+    const chosenBottom = chosenTop + cardH;
+    occupiedLabelGrid.insertCoords(chosenLeft, chosenRight, chosenTop, chosenBottom);
 
-    const cardMidY = (chosenRect.top + chosenRect.bottom) / 2;
-    const insideX = ex >= chosenRect.left + 12 && ex <= chosenRect.right - 12;
+    const cardMidY = (chosenTop + chosenBottom) / 2;
+    const insideX = ex >= chosenLeft + 12 && ex <= chosenRight - 12;
     let leaderPath: string;
     let endX: number;
     let endY: number;
     if (insideX) {
       endX = ex;
-      endY = pinY < chosenRect.top ? chosenRect.top : chosenRect.bottom;
+      endY = pinY < chosenTop ? chosenTop : chosenBottom;
       leaderPath = `M${ex.toFixed(1)},${pinY.toFixed(1)} L${endX.toFixed(1)},${endY.toFixed(1)}`;
     } else {
-      endX = ex < chosenRect.left ? chosenRect.left : chosenRect.right;
+      endX = ex < chosenLeft ? chosenLeft : chosenRight;
       endY = cardMidY;
       const dy = endY - pinY;
       const dx = endX - ex;
@@ -1639,10 +1783,10 @@ export function renderSpacetimeTapestrySvg(
         <path d="${leaderPath}" fill="none" stroke="${pinColor}" stroke-width="1.3" stroke-dasharray="2.5,2.5" opacity="0.86" />
         <circle cx="${endX.toFixed(1)}" cy="${endY.toFixed(1)}" r="2.2" fill="${pinColor}" />
         <polygon points="${ex.toFixed(1)},${(pinY - 8).toFixed(1)} ${(ex + 6.5).toFixed(1)},${pinY.toFixed(1)} ${ex.toFixed(1)},${(pinY + 8).toFixed(1)} ${(ex - 6.5).toFixed(1)},${pinY.toFixed(1)}" fill="${pinFill}" stroke="${activeTheme.plotBg}" stroke-width="1.5" />
-        <rect x="${chosenRect.left.toFixed(1)}" y="${chosenRect.top.toFixed(1)}" width="${cardW.toFixed(1)}" height="${cardH.toFixed(1)}" rx="3" fill="${activeTheme.cardHeroBg}" stroke="${pinColor}" stroke-width="1.25" filter="url(#softShadow)" />
-        <rect x="${(chosenRect.left + 0.8).toFixed(1)}" y="${(chosenRect.top + 0.8).toFixed(1)}" width="4" height="${(cardH - 1.6).toFixed(1)}" rx="2" fill="${pinColor}" />
-        <text x="${(chosenRect.left + 12).toFixed(1)}" y="${(chosenRect.top + 19.5).toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${pinColor}" ${TNUM_ATTR}>${me.year} <tspan font-family="${PRINT_SERIF_FONT}" font-size="14.8" font-weight="600" fill="${activeTheme.ink}">· ${esc(me.shortTitle)}</tspan></text>
-        <text x="${(chosenRect.left + 12).toFixed(1)}" y="${(chosenRect.top + 38).toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.2" fill="${activeTheme.inkMuted}">${esc(me.subtitle)}</text>
+        <rect x="${chosenLeft.toFixed(1)}" y="${chosenTop.toFixed(1)}" width="${cardW.toFixed(1)}" height="${cardH.toFixed(1)}" rx="3" fill="${activeTheme.cardHeroBg}" stroke="${pinColor}" stroke-width="1.25" filter="url(#softShadow)" />
+        <rect x="${(chosenLeft + 0.8).toFixed(1)}" y="${(chosenTop + 0.8).toFixed(1)}" width="4" height="${(cardH - 1.6).toFixed(1)}" rx="2" fill="${pinColor}" />
+        <text x="${(chosenLeft + 12).toFixed(1)}" y="${(chosenTop + 19.5).toFixed(1)}" font-family="${PRINT_MONO_FONT}" font-size="13.5" font-weight="600" fill="${pinColor}" ${TNUM_ATTR}>${me.year} <tspan font-family="${PRINT_SERIF_FONT}" font-size="14.8" font-weight="600" fill="${activeTheme.ink}">· ${esc(me.shortTitle)}</tspan></text>
+        <text x="${(chosenLeft + 12).toFixed(1)}" y="${(chosenTop + 38).toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-style="italic" font-size="13.2" fill="${activeTheme.inkMuted}">${esc(me.subtitle)}</text>
       </g>
     `);
   }

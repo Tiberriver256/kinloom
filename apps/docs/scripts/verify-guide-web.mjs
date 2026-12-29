@@ -10,11 +10,32 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { findLegacyCapabilityDrift } from '../app/lib/guideChrome.mjs';
+
+function getAuditConcurrency() {
+  const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : 4;
+  return Math.max(2, Math.min(4, cpus));
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+  const runners = Array.from({ length: limit }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DOCS_DIR = path.resolve(SCRIPT_DIR, '..');
@@ -392,34 +413,42 @@ async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
     seoErrors.push('sitemap.xml contains no <loc> entries');
   }
 
-  const checkedAssets = new Set();
+  const statusCache = new Map();
+  const fetchCachedStatus = (pathname) => {
+    let pending = statusCache.get(pathname);
+    if (!pending) {
+      pending = fetch(`${origin}${pathname}`, { redirect: 'manual' }).then((res) => res.status);
+      statusCache.set(pathname, pending);
+    }
+    return pending;
+  };
 
-  for (const loc of locs) {
+  const urlChecks = await runWithConcurrency(locs, 8, async (loc) => {
+    const errs = [];
     let parsedLoc;
     try {
       parsedLoc = new URL(loc);
     } catch {
-      seoErrors.push(`Invalid <loc> URL in sitemap.xml: "${loc}"`);
-      continue;
+      errs.push(`Invalid <loc> URL in sitemap.xml: "${loc}"`);
+      return { errs, assetCheck: null };
     }
 
     if (!parsedLoc.pathname.startsWith(basePath)) {
-      seoErrors.push(
-        `Sitemap URL "${loc}" pathname "${parsedLoc.pathname}" does not start with "${basePath}"`
-      );
-      continue;
+      errs.push(`Sitemap URL "${loc}" pathname "${parsedLoc.pathname}" does not start with "${basePath}"`);
+      return { errs, assetCheck: null };
     }
 
     if (!parsedLoc.pathname.endsWith('/')) {
-      seoErrors.push(`Sitemap URL "${loc}" does not end with a trailing slash`);
+      errs.push(`Sitemap URL "${loc}" does not end with a trailing slash`);
     }
 
     const pageRes = await fetch(`${origin}${parsedLoc.pathname}`, { redirect: 'manual' });
+    statusCache.set(parsedLoc.pathname, Promise.resolve(pageRes.status));
     if (pageRes.status !== 200) {
-      seoErrors.push(
+      errs.push(
         `Sitemap URL "${loc}" (${parsedLoc.pathname}) returned HTTP ${pageRes.status} (expected 200 without redirect)`
       );
-      continue;
+      return { errs, assetCheck: null };
     }
 
     const html = await pageRes.text();
@@ -431,53 +460,68 @@ async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
       document.querySelector('meta[property="og:image"]')?.getAttribute('content')?.trim() ?? '';
 
     if (!canonicalHref) {
-      seoErrors.push(`Page ${parsedLoc.pathname} is missing <link rel="canonical">`);
+      errs.push(`Page ${parsedLoc.pathname} is missing <link rel="canonical">`);
     } else {
       const canonicalParsed = new URL(canonicalHref, origin);
       if (canonicalParsed.pathname !== parsedLoc.pathname) {
-        seoErrors.push(
+        errs.push(
           `Page ${parsedLoc.pathname} canonical "${canonicalHref}" does not match sitemap pathname "${parsedLoc.pathname}"`
         );
       }
-      const canonicalRes = await fetch(`${origin}${canonicalParsed.pathname}`, { redirect: 'manual' });
-      if (canonicalRes.status !== 200) {
-        seoErrors.push(
-          `Canonical URL "${canonicalHref}" returned HTTP ${canonicalRes.status} (expected 200 without redirect)`
+      const canonicalStatus =
+        canonicalParsed.pathname === parsedLoc.pathname
+          ? pageRes.status
+          : await fetchCachedStatus(canonicalParsed.pathname);
+      if (canonicalStatus !== 200) {
+        errs.push(
+          `Canonical URL "${canonicalHref}" returned HTTP ${canonicalStatus} (expected 200 without redirect)`
         );
       }
     }
 
     if (!ogUrl) {
-      seoErrors.push(`Page ${parsedLoc.pathname} is missing <meta property="og:url">`);
+      errs.push(`Page ${parsedLoc.pathname} is missing <meta property="og:url">`);
     } else {
       if (canonicalHref && ogUrl !== canonicalHref) {
-        seoErrors.push(
-          `Page ${parsedLoc.pathname} og:url "${ogUrl}" does not match canonical "${canonicalHref}"`
-        );
+        errs.push(`Page ${parsedLoc.pathname} og:url "${ogUrl}" does not match canonical "${canonicalHref}"`);
       }
       const ogUrlParsed = new URL(ogUrl, origin);
-      const ogUrlRes = await fetch(`${origin}${ogUrlParsed.pathname}`, { redirect: 'manual' });
-      if (ogUrlRes.status !== 200) {
-        seoErrors.push(
-          `Open Graph URL "${ogUrl}" returned HTTP ${ogUrlRes.status} (expected 200 without redirect)`
-        );
+      const ogUrlStatus =
+        ogUrlParsed.pathname === parsedLoc.pathname
+          ? pageRes.status
+          : await fetchCachedStatus(ogUrlParsed.pathname);
+      if (ogUrlStatus !== 200) {
+        errs.push(`Open Graph URL "${ogUrl}" returned HTTP ${ogUrlStatus} (expected 200 without redirect)`);
       }
     }
 
+    let assetCheck = null;
     if (!ogImage) {
-      seoErrors.push(`Page ${parsedLoc.pathname} is missing <meta property="og:image">`);
+      errs.push(`Page ${parsedLoc.pathname} is missing <meta property="og:image">`);
     } else {
       const ogImageParsed = new URL(ogImage, origin);
       if (ogImageParsed.pathname.endsWith('/')) {
-        seoErrors.push(`Page ${parsedLoc.pathname} og:image "${ogImage}" must not end with a trailing slash`);
-      } else if (!checkedAssets.has(ogImageParsed.pathname)) {
-        checkedAssets.add(ogImageParsed.pathname);
-        const ogImageRes = await fetch(`${origin}${ogImageParsed.pathname}`, { redirect: 'manual' });
-        if (ogImageRes.status !== 200) {
-          seoErrors.push(
-            `Open Graph image "${ogImage}" returned HTTP ${ogImageRes.status} (expected 200 without redirect)`
-          );
-        }
+        errs.push(`Page ${parsedLoc.pathname} og:image "${ogImage}" must not end with a trailing slash`);
+      } else {
+        // Trigger single deduplicated asset fetch in flight; verify deterministically in sitemap order below.
+        const statusPromise = fetchCachedStatus(ogImageParsed.pathname);
+        assetCheck = { ogImage, pathname: ogImageParsed.pathname, statusPromise };
+      }
+    }
+
+    return { errs, assetCheck };
+  });
+
+  const checkedAssets = new Set();
+  for (const item of urlChecks) {
+    seoErrors.push(...item.errs);
+    if (item.assetCheck && !checkedAssets.has(item.assetCheck.pathname)) {
+      checkedAssets.add(item.assetCheck.pathname);
+      const status = await item.assetCheck.statusPromise;
+      if (status !== 200) {
+        seoErrors.push(
+          `Open Graph image "${item.assetCheck.ogImage}" returned HTTP ${status} (expected 200 without redirect)`
+        );
       }
     }
   }
@@ -1447,91 +1491,93 @@ async function auditPrintMedia(browser, origin, args, canonicalParts) {
 
   const expectedGuideCount = canonicalParts.reduce((sum, part) => sum + part.pages.length, 0);
 
-  for (const theme of ['light', 'dark']) {
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-      deviceScaleFactor: 2,
-      colorScheme: theme,
-    });
-    const page = await context.newPage();
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') printErrors.push(`[home:${theme}] console.error: ${msg.text()}`);
-    });
-    page.on('pageerror', (err) => printErrors.push(`[home:${theme}] pageerror: ${err.message}`));
+  const [lightHomeAudit, darkHomeAudit, articleAudit] = await Promise.all([
+    (async () => {
+      const theme = 'light';
+      const localErrors = [];
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor: 2,
+        colorScheme: theme,
+      });
+      const page = await context.newPage();
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') localErrors.push(`[home:${theme}] console.error: ${msg.text()}`);
+      });
+      page.on('pageerror', (err) => localErrors.push(`[home:${theme}] pageerror: ${err.message}`));
 
-    await applyTheme(page, theme);
-    await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
-    await waitForPageReady(page, theme);
-    await page.emulateMedia({ media: 'print', colorScheme: theme });
-    await page.waitForTimeout(100);
+      await applyTheme(page, theme);
+      await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+      await waitForPageReady(page, theme);
+      await page.emulateMedia({ media: 'print', colorScheme: theme });
+      await page.waitForTimeout(100);
 
-    const homePrint = await page.evaluate(() => {
-      const checkHidden = (selector) => {
-        const els = [...document.querySelectorAll(selector)];
-        if (els.length === 0) return { present: false, allHidden: true };
-        return {
-          present: true,
-          allHidden: els.every((el) => window.getComputedStyle(el).display === 'none'),
+      const homePrint = await page.evaluate(() => {
+        const checkHidden = (selector) => {
+          const els = [...document.querySelectorAll(selector)];
+          if (els.length === 0) return { present: false, allHidden: true };
+          return {
+            present: true,
+            allHidden: els.every((el) => window.getComputedStyle(el).display === 'none'),
+          };
         };
-      };
 
-      const rows = [...document.querySelectorAll('.kl-toc-row')];
-      const visibleRows = rows.filter((row) => {
-        const style = window.getComputedStyle(row);
-        const rect = row.getBoundingClientRect();
-        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+        const rows = [...document.querySelectorAll('.kl-toc-row')];
+        const visibleRows = rows.filter((row) => {
+          const style = window.getComputedStyle(row);
+          const rect = row.getBoundingClientRect();
+          return (
+            style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
+          );
+        });
+
+        const bodyStyle = window.getComputedStyle(document.body);
+        const h1 = document.querySelector('h1');
+        const h1Rect = h1 ? h1.getBoundingClientRect() : null;
+        return {
+          sidebar: checkHidden('#nd-sidebar'),
+          subnav: checkHidden('#nd-subnav'),
+          searchTrigger: checkHidden('.kl-home-search-trigger'),
+          toggleAll: checkHidden('.kl-toc-toggle-all'),
+          partChevron: checkHidden('.kl-toc-part-chevron'),
+          totalRows: rows.length,
+          visibleRows: visibleRows.length,
+          h1Top: h1Rect ? Math.round(h1Rect.y * 10) / 10 : null,
+          bodyBg: bodyStyle.backgroundColor,
+          bodyColor: bodyStyle.color,
+        };
       });
 
-      const bodyStyle = window.getComputedStyle(document.body);
-      const h1 = document.querySelector('h1');
-      const h1Rect = h1 ? h1.getBoundingClientRect() : null;
-      return {
-        sidebar: checkHidden('#nd-sidebar'),
-        subnav: checkHidden('#nd-subnav'),
-        searchTrigger: checkHidden('.kl-home-search-trigger'),
-        toggleAll: checkHidden('.kl-toc-toggle-all'),
-        partChevron: checkHidden('.kl-toc-part-chevron'),
-        totalRows: rows.length,
-        visibleRows: visibleRows.length,
-        h1Top: h1Rect ? Math.round(h1Rect.y * 10) / 10 : null,
-        bodyBg: bodyStyle.backgroundColor,
-        bodyColor: bodyStyle.color,
-      };
-    });
-
-    metrics.home[theme] = homePrint;
-
-    for (const [label, state] of [
-      ['#nd-sidebar', homePrint.sidebar],
-      ['#nd-subnav', homePrint.subnav],
-      ['.kl-home-search-trigger', homePrint.searchTrigger],
-      ['.kl-toc-toggle-all', homePrint.toggleAll],
-      ['.kl-toc-part-chevron', homePrint.partChevron],
-    ]) {
-      if (state.present && !state.allHidden) {
-        printErrors.push(`[home:${theme}] ${label} remained visible in print media`);
+      for (const [label, state] of [
+        ['#nd-sidebar', homePrint.sidebar],
+        ['#nd-subnav', homePrint.subnav],
+        ['.kl-home-search-trigger', homePrint.searchTrigger],
+        ['.kl-toc-toggle-all', homePrint.toggleAll],
+        ['.kl-toc-part-chevron', homePrint.partChevron],
+      ]) {
+        if (state.present && !state.allHidden) {
+          localErrors.push(`[home:${theme}] ${label} remained visible in print media`);
+        }
       }
-    }
 
-    if (homePrint.h1Top === null || homePrint.h1Top > 120) {
-      printErrors.push(
-        `[home:${theme}] <h1> top offset in print is ${homePrint.h1Top}px (expected <= 120px; check hidden layout wrappers)`
-      );
-    }
+      if (homePrint.h1Top === null || homePrint.h1Top > 120) {
+        localErrors.push(
+          `[home:${theme}] <h1> top offset in print is ${homePrint.h1Top}px (expected <= 120px; check hidden layout wrappers)`
+        );
+      }
 
-    if (homePrint.bodyBg !== 'rgb(255, 255, 255)') {
-      printErrors.push(
-        `[home:${theme}] body background in print is "${homePrint.bodyBg}", expected rgb(255, 255, 255)`
-      );
-    }
+      if (homePrint.bodyBg !== 'rgb(255, 255, 255)') {
+        localErrors.push(
+          `[home:${theme}] body background in print is "${homePrint.bodyBg}", expected rgb(255, 255, 255)`
+        );
+      }
 
-    if (expectedGuideCount > 0 && homePrint.visibleRows !== expectedGuideCount) {
-      printErrors.push(
-        `[home:${theme}] expected ${expectedGuideCount} visible .kl-toc-row links in print, got ${homePrint.visibleRows} (total=${homePrint.totalRows})`
-      );
-    }
+      if (expectedGuideCount > 0 && homePrint.visibleRows !== expectedGuideCount) {
+        localErrors.push(
+          `[home:${theme}] expected ${expectedGuideCount} visible .kl-toc-row links in print, got ${homePrint.visibleRows} (total=${homePrint.totalRows})`
+        );
+      }
 
-    if (theme === 'light') {
       await page.emulateMedia({ media: 'screen', colorScheme: 'light' });
       await page.locator('details.kl-toc-part > summary.kl-toc-part-summary').nth(1).click();
       await page.waitForTimeout(150);
@@ -1546,97 +1592,190 @@ async function auditPrintMedia(browser, origin, args, canonicalParts) {
         return { before, during, after };
       });
 
-      metrics.beforeAfterPrint = lifecycle;
       if (!lifecycle.during.every(Boolean)) {
-        printErrors.push(
+        localErrors.push(
           `[home:lifecycle] beforeprint did not open all details.kl-toc-part sections: ${JSON.stringify(lifecycle.during)}`
         );
       }
       if (JSON.stringify(lifecycle.after) !== JSON.stringify(lifecycle.before)) {
-        printErrors.push(
+        localErrors.push(
           `[home:lifecycle] afterprint did not restore prior open state: expected ${JSON.stringify(lifecycle.before)}, got ${JSON.stringify(lifecycle.after)}`
         );
       }
-    }
 
-    await context.close();
-  }
+      await context.close();
+      return { homePrint, lifecycle, localErrors };
+    })(),
+    (async () => {
+      const theme = 'dark';
+      const localErrors = [];
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor: 2,
+        colorScheme: theme,
+      });
+      const page = await context.newPage();
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') localErrors.push(`[home:${theme}] console.error: ${msg.text()}`);
+      });
+      page.on('pageerror', (err) => localErrors.push(`[home:${theme}] pageerror: ${err.message}`));
 
-  // Verify article print rules (chrome hidden, dark mode reset, break-inside: avoid)
-  {
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-      deviceScaleFactor: 2,
-      colorScheme: 'dark',
-    });
-    const page = await context.newPage();
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') printErrors.push(`[article:dark] console.error: ${msg.text()}`);
-    });
-    page.on('pageerror', (err) => printErrors.push(`[article:dark] pageerror: ${err.message}`));
+      await applyTheme(page, theme);
+      await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+      await waitForPageReady(page, theme);
+      await page.emulateMedia({ media: 'print', colorScheme: theme });
+      await page.waitForTimeout(100);
 
-    await applyTheme(page, 'dark');
-    await page.goto(`${origin}${args.basePath}exploring/family-tree/`, { waitUntil: 'networkidle' });
-    await waitForPageReady(page, 'dark');
-    await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
-    await page.waitForTimeout(100);
-
-    const articlePrint = await page.evaluate(() => {
-      const checkHidden = (selector) => {
-        const els = [...document.querySelectorAll(selector)];
-        if (els.length === 0) return { present: false, allHidden: true };
-        return {
-          present: true,
-          allHidden: els.every((el) => window.getComputedStyle(el).display === 'none'),
+      const homePrint = await page.evaluate(() => {
+        const checkHidden = (selector) => {
+          const els = [...document.querySelectorAll(selector)];
+          if (els.length === 0) return { present: false, allHidden: true };
+          return {
+            present: true,
+            allHidden: els.every((el) => window.getComputedStyle(el).display === 'none'),
+          };
         };
-      };
 
-      const figures = [...document.querySelectorAll('.kl-guide-figure')];
-      const callouts = [...document.querySelectorAll('.kl-guide-callout')];
-      const bodyStyle = window.getComputedStyle(document.body);
-      const guideBody = document.querySelector('.kl-guide-body');
-      const guideBodyStyle = guideBody ? window.getComputedStyle(guideBody) : null;
+        const rows = [...document.querySelectorAll('.kl-toc-row')];
+        const visibleRows = rows.filter((row) => {
+          const style = window.getComputedStyle(row);
+          const rect = row.getBoundingClientRect();
+          return (
+            style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
+          );
+        });
 
-      return {
-        sidebar: checkHidden('#nd-sidebar'),
-        subnav: checkHidden('#nd-subnav'),
-        toc: checkHidden('#nd-toc'),
-        bodyBg: bodyStyle.backgroundColor,
-        bodyColor: bodyStyle.color,
-        guideBodyMaxWidth: guideBodyStyle?.maxWidth ?? null,
-        figureCount: figures.length,
-        figuresAvoidBreak: figures.every((el) => window.getComputedStyle(el).breakInside === 'avoid'),
-        calloutCount: callouts.length,
-        calloutsAvoidBreak: callouts.every((el) => window.getComputedStyle(el).breakInside === 'avoid'),
-      };
-    });
+        const bodyStyle = window.getComputedStyle(document.body);
+        const h1 = document.querySelector('h1');
+        const h1Rect = h1 ? h1.getBoundingClientRect() : null;
+        return {
+          sidebar: checkHidden('#nd-sidebar'),
+          subnav: checkHidden('#nd-subnav'),
+          searchTrigger: checkHidden('.kl-home-search-trigger'),
+          toggleAll: checkHidden('.kl-toc-toggle-all'),
+          partChevron: checkHidden('.kl-toc-part-chevron'),
+          totalRows: rows.length,
+          visibleRows: visibleRows.length,
+          h1Top: h1Rect ? Math.round(h1Rect.y * 10) / 10 : null,
+          bodyBg: bodyStyle.backgroundColor,
+          bodyColor: bodyStyle.color,
+        };
+      });
 
-    metrics.article = articlePrint;
-
-    for (const [label, state] of [
-      ['#nd-sidebar', articlePrint.sidebar],
-      ['#nd-subnav', articlePrint.subnav],
-      ['#nd-toc', articlePrint.toc],
-    ]) {
-      if (state.present && !state.allHidden) {
-        printErrors.push(`[article:dark] ${label} remained visible in print media`);
+      for (const [label, state] of [
+        ['#nd-sidebar', homePrint.sidebar],
+        ['#nd-subnav', homePrint.subnav],
+        ['.kl-home-search-trigger', homePrint.searchTrigger],
+        ['.kl-toc-toggle-all', homePrint.toggleAll],
+        ['.kl-toc-part-chevron', homePrint.partChevron],
+      ]) {
+        if (state.present && !state.allHidden) {
+          localErrors.push(`[home:${theme}] ${label} remained visible in print media`);
+        }
       }
-    }
 
-    if (articlePrint.bodyBg !== 'rgb(255, 255, 255)') {
-      printErrors.push(
-        `[article:dark] body background in print is "${articlePrint.bodyBg}", expected rgb(255, 255, 255)`
-      );
-    }
-    if (articlePrint.figureCount > 0 && !articlePrint.figuresAvoidBreak) {
-      printErrors.push('[article:dark] .kl-guide-figure missing computed break-inside: avoid in print');
-    }
-    if (articlePrint.calloutCount > 0 && !articlePrint.calloutsAvoidBreak) {
-      printErrors.push('[article:dark] .kl-guide-callout missing computed break-inside: avoid in print');
-    }
+      if (homePrint.h1Top === null || homePrint.h1Top > 120) {
+        localErrors.push(
+          `[home:${theme}] <h1> top offset in print is ${homePrint.h1Top}px (expected <= 120px; check hidden layout wrappers)`
+        );
+      }
 
-    await context.close();
-  }
+      if (homePrint.bodyBg !== 'rgb(255, 255, 255)') {
+        localErrors.push(
+          `[home:${theme}] body background in print is "${homePrint.bodyBg}", expected rgb(255, 255, 255)`
+        );
+      }
+
+      if (expectedGuideCount > 0 && homePrint.visibleRows !== expectedGuideCount) {
+        localErrors.push(
+          `[home:${theme}] expected ${expectedGuideCount} visible .kl-toc-row links in print, got ${homePrint.visibleRows} (total=${homePrint.totalRows})`
+        );
+      }
+
+      await context.close();
+      return { homePrint, localErrors };
+    })(),
+    (async () => {
+      const localErrors = [];
+      const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        deviceScaleFactor: 2,
+        colorScheme: 'dark',
+      });
+      const page = await context.newPage();
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') localErrors.push(`[article:dark] console.error: ${msg.text()}`);
+      });
+      page.on('pageerror', (err) => localErrors.push(`[article:dark] pageerror: ${err.message}`));
+
+      await applyTheme(page, 'dark');
+      await page.goto(`${origin}${args.basePath}exploring/family-tree/`, { waitUntil: 'networkidle' });
+      await waitForPageReady(page, 'dark');
+      await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+      await page.waitForTimeout(100);
+
+      const articlePrint = await page.evaluate(() => {
+        const checkHidden = (selector) => {
+          const els = [...document.querySelectorAll(selector)];
+          if (els.length === 0) return { present: false, allHidden: true };
+          return {
+            present: true,
+            allHidden: els.every((el) => window.getComputedStyle(el).display === 'none'),
+          };
+        };
+
+        const figures = [...document.querySelectorAll('.kl-guide-figure')];
+        const callouts = [...document.querySelectorAll('.kl-guide-callout')];
+        const bodyStyle = window.getComputedStyle(document.body);
+        const guideBody = document.querySelector('.kl-guide-body');
+        const guideBodyStyle = guideBody ? window.getComputedStyle(guideBody) : null;
+
+        return {
+          sidebar: checkHidden('#nd-sidebar'),
+          subnav: checkHidden('#nd-subnav'),
+          toc: checkHidden('#nd-toc'),
+          bodyBg: bodyStyle.backgroundColor,
+          bodyColor: bodyStyle.color,
+          guideBodyMaxWidth: guideBodyStyle?.maxWidth ?? null,
+          figureCount: figures.length,
+          figuresAvoidBreak: figures.every((el) => window.getComputedStyle(el).breakInside === 'avoid'),
+          calloutCount: callouts.length,
+          calloutsAvoidBreak: callouts.every((el) => window.getComputedStyle(el).breakInside === 'avoid'),
+        };
+      });
+
+      for (const [label, state] of [
+        ['#nd-sidebar', articlePrint.sidebar],
+        ['#nd-subnav', articlePrint.subnav],
+        ['#nd-toc', articlePrint.toc],
+      ]) {
+        if (state.present && !state.allHidden) {
+          localErrors.push(`[article:dark] ${label} remained visible in print media`);
+        }
+      }
+
+      if (articlePrint.bodyBg !== 'rgb(255, 255, 255)') {
+        localErrors.push(
+          `[article:dark] body background in print is "${articlePrint.bodyBg}", expected rgb(255, 255, 255)`
+        );
+      }
+      if (articlePrint.figureCount > 0 && !articlePrint.figuresAvoidBreak) {
+        localErrors.push('[article:dark] .kl-guide-figure missing computed break-inside: avoid in print');
+      }
+      if (articlePrint.calloutCount > 0 && !articlePrint.calloutsAvoidBreak) {
+        localErrors.push('[article:dark] .kl-guide-callout missing computed break-inside: avoid in print');
+      }
+
+      await context.close();
+      return { articlePrint, localErrors };
+    })(),
+  ]);
+
+  metrics.home.light = lightHomeAudit.homePrint;
+  metrics.beforeAfterPrint = lightHomeAudit.lifecycle;
+  metrics.home.dark = darkHomeAudit.homePrint;
+  metrics.article = articleAudit.articlePrint;
+  printErrors.push(...lightHomeAudit.localErrors, ...darkHomeAudit.localErrors, ...articleAudit.localErrors);
 
   return {
     check: checkName,
@@ -1779,23 +1918,48 @@ async function run() {
     ],
   ]);
 
+  const pageConcurrency = getAuditConcurrency();
+
   try {
+    const contextSpecs = [];
     for (const viewport of viewports) {
       for (const theme of viewport.themes) {
-        const context = await browser.newContext({
+        contextSpecs.push({ viewport, theme });
+      }
+    }
+
+    const contexts = await Promise.all(
+      contextSpecs.map(({ viewport, theme }) =>
+        browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           isMobile: viewport.isMobile,
           hasTouch: viewport.hasTouch,
           deviceScaleFactor: 2,
           colorScheme: theme,
-        });
+        })
+      )
+    );
 
+    try {
+      const routeTasks = [];
+      for (let cIdx = 0; cIdx < contextSpecs.length; cIdx += 1) {
+        const { viewport, theme } = contextSpecs[cIdx];
+        const context = contexts[cIdx];
         for (const route of routeMatrix) {
+          routeTasks.push({ context, viewport, theme, route });
+        }
+      }
+
+      const routeOutputs = await runWithConcurrency(
+        routeTasks,
+        pageConcurrency,
+        async ({ context, viewport, theme, route }) => {
           const checkName = `${route.key}:${viewport.name}:${theme}`;
           const page = await context.newPage();
           const consoleErrors = [];
           const pageErrors = [];
           const failedRequests = [];
+          const routeErrors = [];
 
           page.on('console', (msg) => {
             if (msg.type() === 'error') {
@@ -1814,247 +1978,302 @@ async function run() {
             failedRequests.push(`FAILED ${req.url()} (${req.failure()?.errorText ?? 'unknown'})`);
           });
 
-          await applyTheme(page, theme);
-          const targetUrl = `${origin}${args.basePath}${route.rel}`;
-          const response = await page.goto(targetUrl, { waitUntil: 'networkidle' });
-          if (!response || response.status() >= 400) {
-            errors.push(`[${checkName}] HTTP ${response?.status() ?? 'NO_RESPONSE'} for ${targetUrl}`);
-          } else if (response.request().redirectedFrom() !== null) {
-            errors.push(`[${checkName}] Unexpected HTTP redirect for ${targetUrl} -> ${response.url()}`);
-          }
+          try {
+            await applyTheme(page, theme);
+            const targetUrl = `${origin}${args.basePath}${route.rel}`;
+            const response = await page.goto(targetUrl, { waitUntil: 'networkidle' });
+            if (!response || response.status() >= 400) {
+              routeErrors.push(`[${checkName}] HTTP ${response?.status() ?? 'NO_RESPONSE'} for ${targetUrl}`);
+            } else if (response.request().redirectedFrom() !== null) {
+              routeErrors.push(
+                `[${checkName}] Unexpected HTTP redirect for ${targetUrl} -> ${response.url()}`
+              );
+            }
 
-          await waitForPageReady(page, theme);
-          const geom = await collectGeometry(page, route.isHome);
-          const checkErrors = [];
+            await waitForPageReady(page, theme);
+            const geom = await collectGeometry(page, route.isHome);
+            const checkErrors = [];
 
-          if (consoleErrors.length > 0) {
-            checkErrors.push(`[${checkName}] console.error: ${consoleErrors.join(' | ')}`);
-          }
-          if (pageErrors.length > 0) {
-            checkErrors.push(`[${checkName}] pageerror: ${pageErrors.join(' | ')}`);
-          }
-          if (failedRequests.length > 0) {
-            checkErrors.push(`[${checkName}] failed requests: ${failedRequests.join(' | ')}`);
-          }
+            if (consoleErrors.length > 0) {
+              checkErrors.push(`[${checkName}] console.error: ${consoleErrors.join(' | ')}`);
+            }
+            if (pageErrors.length > 0) {
+              checkErrors.push(`[${checkName}] pageerror: ${pageErrors.join(' | ')}`);
+            }
+            if (failedRequests.length > 0) {
+              checkErrors.push(`[${checkName}] failed requests: ${failedRequests.join(' | ')}`);
+            }
 
-          validateGeometry(checkName, viewport, theme, route.isHome, geom, canonicalParts, checkErrors);
-          errors.push(...checkErrors);
+            validateGeometry(checkName, viewport, theme, route.isHome, geom, canonicalParts, checkErrors);
+            routeErrors.push(...checkErrors);
 
-          let screenshotPath = null;
-          const shotSpec = screenshotPlan.get(checkName);
-          if (shotSpec) {
-            screenshotPath = path.join(args.screenshotsDir, shotSpec.filename);
-            await page.screenshot({ path: screenshotPath, fullPage: false });
-            contactCards.push({
-              filePath: screenshotPath,
-              label: shotSpec.label,
-              meta: `${viewport.width}×${viewport.height} · ${theme}`,
-              kind: shotSpec.kind,
+            let screenshotPath = null;
+            let contactCard = null;
+            const shotSpec = screenshotPlan.get(checkName);
+            if (shotSpec) {
+              screenshotPath = path.join(args.screenshotsDir, shotSpec.filename);
+              await page.screenshot({ path: screenshotPath, fullPage: false });
+              contactCard = {
+                filePath: screenshotPath,
+                label: shotSpec.label,
+                meta: `${viewport.width}×${viewport.height} · ${theme}`,
+                kind: shotSpec.kind,
+              };
+            }
+
+            return {
+              routeErrors,
+              contactCard,
+              result: {
+                check: checkName,
+                url: targetUrl,
+                viewport: `${viewport.width}x${viewport.height}`,
+                theme,
+                passed: checkErrors.length === 0,
+                errors: checkErrors,
+                screenshot: screenshotPath,
+                geometry: {
+                  innerWidth: geom.innerWidth,
+                  scrollWidth: geom.scrollWidth,
+                  subnav: geom.subnav,
+                  brand: geom.brand,
+                  main: geom.main,
+                  pageArticle: geom.pageArticle,
+                  sidebar: geom.sidebar,
+                  toc: geom.toc,
+                  h1Text: geom.h1Text,
+                  h1Rect: geom.h1Rect,
+                  homeSearch: geom.homeSearch,
+                  homeToggleAll: geom.homeToggleAll,
+                  homePartsSummaryBottoms: geom.homeSections.map((s) => ({
+                    id: s.id,
+                    heading: s.heading,
+                    open: s.open,
+                    summaryBottom: s.summaryRect?.bottom ?? null,
+                  })),
+                  homeContrast: geom.homeContrast,
+                  imageCount: geom.images.length,
+                  headerPartLabels: geom.headerPartOccurrences?.partLabels ?? null,
+                },
+              },
+            };
+          } finally {
+            await page.close();
+          }
+        }
+      );
+
+      for (const out of routeOutputs) {
+        errors.push(...out.routeErrors);
+        if (out.contactCard) {
+          contactCards.push(out.contactCard);
+        }
+        results.push(out.result);
+      }
+    } finally {
+      await Promise.all(contexts.map((ctx) => ctx.close()));
+    }
+
+    // Run independent interactive and print audits concurrently while keeping deterministic result order.
+    const interactiveTasks = [
+      async () => {
+        const localCards = [];
+        const accordionResult = await auditHomeAccordionInteraction(
+          browser,
+          origin,
+          args,
+          'dark',
+          canonicalParts,
+          localCards
+        );
+        return {
+          result: accordionResult,
+          errors: accordionResult.errors.map((e) => `[${accordionResult.check}] ${e}`),
+          contactCards: localCards,
+        };
+      },
+      async () => {
+        const localCards = [];
+        const accordionResult = await auditHomeAccordionInteraction(
+          browser,
+          origin,
+          args,
+          'light',
+          canonicalParts,
+          localCards
+        );
+        return {
+          result: accordionResult,
+          errors: accordionResult.errors.map((e) => `[${accordionResult.check}] ${e}`),
+          contactCards: localCards,
+        };
+      },
+      async () => {
+        const checkName = 'interactive:mobile-drawer';
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          isMobile: true,
+          hasTouch: true,
+          deviceScaleFactor: 2,
+          colorScheme: 'light',
+        });
+        const page = await context.newPage();
+        const drawerErrors = [];
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') drawerErrors.push(`console.error: ${msg.text()}`);
+        });
+        page.on('pageerror', (err) => drawerErrors.push(`pageerror: ${err.message}`));
+        page.on('response', (res) => {
+          if (res.status() >= 400) drawerErrors.push(`HTTP ${res.status()} ${res.url()}`);
+        });
+
+        try {
+          await applyTheme(page, 'light');
+          await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+          await waitForPageReady(page, 'light');
+
+          const sidebarBtn = page.locator('#nd-subnav button').last();
+          await sidebarBtn.click();
+          await page.waitForTimeout(300);
+
+          const drawerMetrics = await page.evaluate(() => {
+            const candidates = [...document.querySelectorAll('[data-state="open"]')];
+            const drawer = candidates.find((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width >= 200 && r.width < window.innerWidth && r.height >= 400;
             });
-          }
-
-          results.push({
-            check: checkName,
-            url: targetUrl,
-            viewport: `${viewport.width}x${viewport.height}`,
-            theme,
-            passed: checkErrors.length === 0,
-            errors: checkErrors,
-            screenshot: screenshotPath,
-            geometry: {
-              innerWidth: geom.innerWidth,
-              scrollWidth: geom.scrollWidth,
-              subnav: geom.subnav,
-              brand: geom.brand,
-              main: geom.main,
-              pageArticle: geom.pageArticle,
-              sidebar: geom.sidebar,
-              toc: geom.toc,
-              h1Text: geom.h1Text,
-              h1Rect: geom.h1Rect,
-              homeSearch: geom.homeSearch,
-              homeToggleAll: geom.homeToggleAll,
-              homePartsSummaryBottoms: geom.homeSections.map((s) => ({
-                id: s.id,
-                heading: s.heading,
-                open: s.open,
-                summaryBottom: s.summaryRect?.bottom ?? null,
-              })),
-              homeContrast: geom.homeContrast,
-              imageCount: geom.images.length,
-              headerPartLabels: geom.headerPartOccurrences?.partLabels ?? null,
-            },
+            if (!drawer) return null;
+            const r = drawer.getBoundingClientRect();
+            return {
+              x: Math.round(r.x),
+              y: Math.round(r.y),
+              width: Math.round(r.width),
+              height: Math.round(r.height),
+              linkCount: drawer.querySelectorAll('a').length,
+              hasPart1: (drawer.textContent ?? '').includes('Part 1'),
+            };
           });
 
-          await page.close();
+          if (!drawerMetrics) {
+            drawerErrors.push('Mobile sidebar drawer did not open or was not visible');
+          } else if (!drawerMetrics.hasPart1 || drawerMetrics.linkCount < 5) {
+            drawerErrors.push(`Mobile drawer missing guide links (${JSON.stringify(drawerMetrics)})`);
+          }
+
+          const drawerShot = path.join(args.screenshotsDir, 'mobile-drawer-open.png');
+          await page.screenshot({ path: drawerShot, fullPage: false });
+
+          return {
+            errors: drawerErrors.map((e) => `[${checkName}] ${e}`),
+            contactCards: [
+              {
+                filePath: drawerShot,
+                label: 'Mobile Drawer Open',
+                meta: '390×844 · light',
+                kind: 'narrow',
+              },
+            ],
+            result: {
+              check: checkName,
+              passed: drawerErrors.length === 0,
+              errors: drawerErrors,
+              screenshot: drawerShot,
+              metrics: drawerMetrics,
+            },
+          };
+        } finally {
+          await context.close();
         }
-
-        await context.close();
-      }
-    }
-
-    // Interactive audit: Home collapsible accordion + indentation + Expand/Collapse all (dark & light)
-    for (const theme of ['dark', 'light']) {
-      const accordionResult = await auditHomeAccordionInteraction(
-        browser,
-        origin,
-        args,
-        theme,
-        canonicalParts,
-        contactCards
-      );
-      errors.push(...accordionResult.errors.map((e) => `[${accordionResult.check}] ${e}`));
-      results.push(accordionResult);
-    }
-
-    // Interactive audit: Mobile sidebar drawer opened (390x844 light)
-    {
-      const checkName = 'interactive:mobile-drawer';
-      const context = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-        deviceScaleFactor: 2,
-        colorScheme: 'light',
-      });
-      const page = await context.newPage();
-      const drawerErrors = [];
-      page.on('console', (msg) => {
-        if (msg.type() === 'error') drawerErrors.push(`console.error: ${msg.text()}`);
-      });
-      page.on('pageerror', (err) => drawerErrors.push(`pageerror: ${err.message}`));
-      page.on('response', (res) => {
-        if (res.status() >= 400) drawerErrors.push(`HTTP ${res.status()} ${res.url()}`);
-      });
-
-      await applyTheme(page, 'light');
-      await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
-      await waitForPageReady(page, 'light');
-
-      const sidebarBtn = page.locator('#nd-subnav button').last();
-      await sidebarBtn.click();
-      await page.waitForTimeout(300);
-
-      const drawerMetrics = await page.evaluate(() => {
-        const candidates = [...document.querySelectorAll('[data-state="open"]')];
-        const drawer = candidates.find((el) => {
-          const r = el.getBoundingClientRect();
-          return r.width >= 200 && r.width < window.innerWidth && r.height >= 400;
+      },
+      async () => {
+        const checkName = 'interactive:search-dialog';
+        const context = await browser.newContext({
+          viewport: { width: 1280, height: 800 },
+          deviceScaleFactor: 2,
+          colorScheme: 'light',
         });
-        if (!drawer) return null;
-        const r = drawer.getBoundingClientRect();
-        return {
-          x: Math.round(r.x),
-          y: Math.round(r.y),
-          width: Math.round(r.width),
-          height: Math.round(r.height),
-          linkCount: drawer.querySelectorAll('a').length,
-          hasPart1: (drawer.textContent ?? '').includes('Part 1'),
-        };
-      });
-
-      if (!drawerMetrics) {
-        drawerErrors.push('Mobile sidebar drawer did not open or was not visible');
-      } else if (!drawerMetrics.hasPart1 || drawerMetrics.linkCount < 5) {
-        drawerErrors.push(`Mobile drawer missing guide links (${JSON.stringify(drawerMetrics)})`);
-      }
-
-      const drawerShot = path.join(args.screenshotsDir, 'mobile-drawer-open.png');
-      await page.screenshot({ path: drawerShot, fullPage: false });
-      contactCards.push({
-        filePath: drawerShot,
-        label: 'Mobile Drawer Open',
-        meta: '390×844 · light',
-        kind: 'narrow',
-      });
-
-      errors.push(...drawerErrors.map((e) => `[${checkName}] ${e}`));
-      results.push({
-        check: checkName,
-        passed: drawerErrors.length === 0,
-        errors: drawerErrors,
-        screenshot: drawerShot,
-        metrics: drawerMetrics,
-      });
-
-      await context.close();
-    }
-
-    // Interactive audit: Search dialog opened & query "Family Tree" returning real results
-    {
-      const checkName = 'interactive:search-dialog';
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
-        deviceScaleFactor: 2,
-        colorScheme: 'light',
-      });
-      const page = await context.newPage();
-      const searchErrors = [];
-      page.on('console', (msg) => {
-        if (msg.type() === 'error') searchErrors.push(`console.error: ${msg.text()}`);
-      });
-      page.on('pageerror', (err) => searchErrors.push(`pageerror: ${err.message}`));
-      page.on('response', (res) => {
-        if (res.status() >= 400) searchErrors.push(`HTTP ${res.status()} ${res.url()}`);
-      });
-
-      await applyTheme(page, 'light');
-      await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
-      await waitForPageReady(page, 'light');
-
-      await page.locator('.kl-home-search-trigger').click();
-      const input = page.locator('input[placeholder*="Search"]');
-      await input.waitFor({ state: 'visible', timeout: 5000 });
-      await input.fill('Family Tree');
-      await page.waitForTimeout(450);
-
-      const searchMetrics = await page.evaluate(() => {
-        const dialog = document.querySelector('[role="dialog"]');
-        if (!dialog) return null;
-        const text = (dialog.textContent ?? '').trim();
-        const items = [...dialog.querySelectorAll('a, [role="option"], button')].filter((el) => {
-          const t = (el.textContent ?? '').trim();
-          return t.includes('Family Tree');
+        const page = await context.newPage();
+        const searchErrors = [];
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') searchErrors.push(`console.error: ${msg.text()}`);
         });
+        page.on('pageerror', (err) => searchErrors.push(`pageerror: ${err.message}`));
+        page.on('response', (res) => {
+          if (res.status() >= 400) searchErrors.push(`HTTP ${res.status()} ${res.url()}`);
+        });
+
+        try {
+          await applyTheme(page, 'light');
+          await page.goto(`${origin}${args.basePath}`, { waitUntil: 'networkidle' });
+          await waitForPageReady(page, 'light');
+
+          await page.locator('.kl-home-search-trigger').click();
+          const input = page.locator('input[placeholder*="Search"]');
+          await input.waitFor({ state: 'visible', timeout: 5000 });
+          await input.fill('Family Tree');
+          await page.waitForTimeout(450);
+
+          const searchMetrics = await page.evaluate(() => {
+            const dialog = document.querySelector('[role="dialog"]');
+            if (!dialog) return null;
+            const text = (dialog.textContent ?? '').trim();
+            const items = [...dialog.querySelectorAll('a, [role="option"], button')].filter((el) => {
+              const t = (el.textContent ?? '').trim();
+              return t.includes('Family Tree');
+            });
+            return {
+              dialogVisible: dialog.getBoundingClientRect().width > 200,
+              matchingItems: items.length,
+              hasExploreFamilyTree: text.includes('Explore the Family Tree'),
+            };
+          });
+
+          if (!searchMetrics || !searchMetrics.dialogVisible || !searchMetrics.hasExploreFamilyTree) {
+            searchErrors.push(
+              `Search query "Family Tree" did not return expected result (${JSON.stringify(searchMetrics)})`
+            );
+          }
+
+          const searchShot = path.join(args.screenshotsDir, 'search-dialog-open.png');
+          await page.screenshot({ path: searchShot, fullPage: false });
+
+          return {
+            errors: searchErrors.map((e) => `[${checkName}] ${e}`),
+            contactCards: [
+              {
+                filePath: searchShot,
+                label: 'Search Dialog · "Family Tree"',
+                meta: '1280×800 · light',
+                kind: 'wide',
+              },
+            ],
+            result: {
+              check: checkName,
+              passed: searchErrors.length === 0,
+              errors: searchErrors,
+              screenshot: searchShot,
+              metrics: searchMetrics,
+            },
+          };
+        } finally {
+          await context.close();
+        }
+      },
+      async () => {
+        const printResult = await auditPrintMedia(browser, origin, args, canonicalParts);
         return {
-          dialogVisible: dialog.getBoundingClientRect().width > 200,
-          matchingItems: items.length,
-          hasExploreFamilyTree: text.includes('Explore the Family Tree'),
+          errors: printResult.errors.map((e) => `[${printResult.check}] ${e}`),
+          contactCards: [],
+          result: printResult,
         };
-      });
+      },
+    ];
 
-      if (!searchMetrics || !searchMetrics.dialogVisible || !searchMetrics.hasExploreFamilyTree) {
-        searchErrors.push(
-          `Search query "Family Tree" did not return expected result (${JSON.stringify(searchMetrics)})`
-        );
-      }
-
-      const searchShot = path.join(args.screenshotsDir, 'search-dialog-open.png');
-      await page.screenshot({ path: searchShot, fullPage: false });
-      contactCards.push({
-        filePath: searchShot,
-        label: 'Search Dialog · "Family Tree"',
-        meta: '1280×800 · light',
-        kind: 'wide',
-      });
-
-      errors.push(...searchErrors.map((e) => `[${checkName}] ${e}`));
-      results.push({
-        check: checkName,
-        passed: searchErrors.length === 0,
-        errors: searchErrors,
-        screenshot: searchShot,
-        metrics: searchMetrics,
-      });
-
-      await context.close();
-    }
-
-    // Print media audit: chrome hidden, all 55 home links visible, beforeprint/afterprint restoration, break-inside
-    {
-      const printResult = await auditPrintMedia(browser, origin, args, canonicalParts);
-      errors.push(...printResult.errors.map((e) => `[${printResult.check}] ${e}`));
-      results.push(printResult);
+    const interactiveOutputs = await runWithConcurrency(interactiveTasks, pageConcurrency, (fn) => fn());
+    for (const out of interactiveOutputs) {
+      errors.push(...out.errors);
+      contactCards.push(...out.contactCards);
+      results.push(out.result);
     }
 
     await generateContactSheet(browser, contactCards, args.contactSheetPath);
