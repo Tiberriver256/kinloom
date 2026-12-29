@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect } from 'react';
 import type { ArchiveCapabilities, ArchiveSession } from '../../context/ArchiveDataContext.js';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { type PwaInstallMode, usePwaInstallPrompt } from '../../hooks/usePwaInstallPrompt.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { PluginSlot } from '../../plugins/PluginContext.js';
@@ -61,6 +62,7 @@ export interface TopBarAccountMenuProps {
   readonly singleKeyShortcutsEnabled?: boolean;
   readonly setSingleKeyShortcutsEnabled?: (enabled: boolean) => void;
   readonly onCloseAccount: () => void;
+  readonly shouldRestoreMobileAccountFocus?: (() => boolean) | undefined;
   readonly onOpenShareModal: (mode: 'archive' | 'page') => void;
   readonly onOpenCalendarModal?: (() => void) | undefined;
   readonly calendarMenuLabel?: string | undefined;
@@ -103,6 +105,13 @@ export const TopBarAccountMenu: React.FC<TopBarAccountMenuProps> = (props) => {
       : effectiveInstallMode === 'ios'
         ? props.onOpenIosInstallGuide
         : undefined);
+
+  useDialogFocusTrap({
+    open: isMobileViewport,
+    onClose: props.onCloseAccount,
+    containerRef: accountDropdownRef,
+    shouldRestoreFocus: props.shouldRestoreMobileAccountFocus,
+  });
 
   useEffect(() => {
     const panel = accountDropdownRef.current;

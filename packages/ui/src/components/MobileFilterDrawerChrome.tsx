@@ -1,7 +1,14 @@
 import type React from 'react';
+import { Suspense } from 'react';
 import type { UseMobileFilterDrawerResult } from '../hooks/useMobileFilterDrawer.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import controlStyles from '../styles/Controls.module.css';
+import { lazyImport } from './lazyImport.js';
+
+const LazyDialogFocusTrapEffect = lazyImport(async () => {
+  const module = await import('./DialogFocusTrapEffect.js');
+  return { default: module.DialogFocusTrapEffect };
+});
 
 const preventMouseDown = (e: React.MouseEvent): void => {
   e.preventDefault();
@@ -43,16 +50,29 @@ export const MobileFilterTriggerButton: React.FC<{
 );
 
 export const MobileFilterBackdrop: React.FC<{
-  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'cls' | 'backdropAttr' | 'close'>;
+  readonly drawer: Pick<UseMobileFilterDrawerResult, 'open' | 'cls' | 'backdropAttr' | 'close'> &
+    Partial<Pick<UseMobileFilterDrawerResult, 'dialogRef' | 'closeRef'>>;
 }> = ({ drawer }) =>
   drawer.open ? (
-    <div
-      className={drawer.cls('backdrop')}
-      {...{ [drawer.backdropAttr]: 'true' }}
-      aria-hidden="true"
-      onMouseDown={preventMouseDown}
-      onClick={drawer.close}
-    />
+    <>
+      {drawer.dialogRef && (
+        <Suspense fallback={null}>
+          <LazyDialogFocusTrapEffect
+            open={drawer.open}
+            onClose={drawer.close}
+            containerRef={drawer.dialogRef}
+            {...(drawer.closeRef ? { initialFocusRef: drawer.closeRef } : {})}
+          />
+        </Suspense>
+      )}
+      <div
+        className={drawer.cls('backdrop')}
+        {...{ [drawer.backdropAttr]: 'true' }}
+        aria-hidden="true"
+        onMouseDown={preventMouseDown}
+        onClick={drawer.close}
+      />
+    </>
   ) : null;
 
 export const MobileFilterSheetHeader: React.FC<{

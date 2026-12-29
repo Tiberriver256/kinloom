@@ -568,9 +568,17 @@ describe('IndexPage People Directory (#65)', () => {
     const eraBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'By Generation'
     );
-    act(() => {
+    await act(async () => {
       azBtn?.click();
     });
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (container.querySelector('nav[aria-label="Jump to surname letter"]')) {
+        break;
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
     const azJumpNav = container.querySelector('nav[aria-label="Jump to surname letter"]');
     expect(azJumpNav).toBeTruthy();
     const firstAzJump = azJumpNav?.querySelector<HTMLAnchorElement>('a');
@@ -651,7 +659,7 @@ describe('IndexPage People Directory (#65)', () => {
     expect(img?.getAttribute('alt')).toBe('Cedar Valley orchard survey');
   });
 
-  it('simplifies era headers, supports progressive Filters popover, separates + Add Person, and renders living-safe story hooks (#89)', () => {
+  it('simplifies era headers, supports progressive Filters popover, separates + Add Person, and renders living-safe story hooks (#89)', async () => {
     const place: Place = {
       id: 'plc_hingham',
       slug: 'hingham',
@@ -852,9 +860,17 @@ describe('IndexPage People Directory (#65)', () => {
     const azBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent?.trim() === 'A-Z'
     );
-    act(() => {
+    await act(async () => {
       azBtn?.click();
     });
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (container.querySelector('nav[aria-label="Jump to surname letter"]')) {
+        break;
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
     const azJumpLinks = [
       ...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Jump to surname letter"] a'),
     ];

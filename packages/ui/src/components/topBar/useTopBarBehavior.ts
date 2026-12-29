@@ -86,6 +86,21 @@ export function isFocusVisibleElement(el: EventTarget | null): boolean {
   }
 }
 
+const DEFAULT_TOPBAR_HEIGHT_PX = 58;
+
+function readObservedBorderBoxHeight(entry: ResizeObserverEntry | undefined): number | null {
+  if (!entry) {
+    return null;
+  }
+  const boxSizes = entry.borderBoxSize;
+  const firstBox = Array.isArray(boxSizes) ? boxSizes[0] : boxSizes;
+  if (firstBox && typeof firstBox.blockSize === 'number' && firstBox.blockSize > 0) {
+    return firstBox.blockSize;
+  }
+  const contentHeight = entry.contentRect?.height;
+  return typeof contentHeight === 'number' && contentHeight > 0 ? contentHeight : null;
+}
+
 export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | null>): void {
   useIsomorphicLayoutEffect(() => {
     const headerEl = headerRef.current;
@@ -93,25 +108,45 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
       return undefined;
     }
     let cancelled = false;
+    let lastMeasured = -1;
+    const applyHeight = (rawHeight: number): void => {
+      if (cancelled) {
+        return;
+      }
+      const measured = Math.floor(rawHeight);
+      if (measured <= 0 || measured === lastMeasured) {
+        return;
+      }
+      lastMeasured = measured;
+      const rootStyle = document.documentElement.style;
+      if (measured === DEFAULT_TOPBAR_HEIGHT_PX && !rootStyle.getPropertyValue('--topbar-height')) {
+        return;
+      }
+      rootStyle.setProperty('--topbar-height', `${measured}px`);
+    };
     const syncTopbarHeight = (): void => {
       if (cancelled) {
         return;
       }
-      const measured = Math.floor(headerEl.getBoundingClientRect().height);
-      if (measured > 0) {
-        document.documentElement.style.setProperty('--topbar-height', `${measured}px`);
-      }
+      applyHeight(headerEl.getBoundingClientRect().height);
     };
-    syncTopbarHeight();
-    void document.fonts?.ready?.then(syncTopbarHeight);
     if (typeof ResizeObserver === 'undefined') {
+      syncTopbarHeight();
+      void document.fonts?.ready?.then(syncTopbarHeight);
       window.addEventListener('resize', syncTopbarHeight);
       return (): void => {
         cancelled = true;
         window.removeEventListener('resize', syncTopbarHeight);
       };
     }
-    const observer = new ResizeObserver(syncTopbarHeight);
+    const observer = new ResizeObserver((entries) => {
+      const observedHeight = readObservedBorderBoxHeight(entries[0]);
+      if (observedHeight !== null) {
+        applyHeight(observedHeight);
+      } else {
+        syncTopbarHeight();
+      }
+    });
     observer.observe(headerEl, { box: 'border-box' });
     return (): void => {
       cancelled = true;

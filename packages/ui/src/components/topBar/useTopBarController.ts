@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Location, NavigateFunction } from 'react-router-dom';
 import type { useOptionalOnboarding } from '../../context/OnboardingContext.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
-import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useHorizontalScrollFade } from '../../hooks/useHorizontalScrollFade.js';
 import {
   MOBILE_TOPBAR_AUTOHIDE_MAX_WIDTH,
@@ -196,12 +195,6 @@ export function useTopBarMenuState(
     ignoreMobileScrim: true,
     onOutsideDismiss: blurAccountOutside,
   });
-  useDialogFocusTrap({
-    open: accountOpen && isMobileViewport,
-    onClose: closeAccount,
-    containerRef: accountDropdownRef,
-    shouldRestoreFocus: shouldRestoreMobileAccountFocus,
-  });
 
   useEffect(() => {
     if (!accountOpen || !isMobileViewport) {
@@ -271,6 +264,7 @@ export function useTopBarMenuState(
     closeAllMenus,
     closeMore,
     closeAccount,
+    shouldRestoreMobileAccountFocus,
     dismissAccountOutside,
     handleToggleAccount,
   };

@@ -1,10 +1,10 @@
 import type { Person, Place } from '@kinloom/core';
 import type React from 'react';
-import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef } from 'react';
+import { memo, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
-import { DirectoryJumpStrip } from '../../components/atoms/DirectoryJumpStrip.js';
+import { lazyImport } from '../../components/lazyImport.js';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
 import { cx, joinClasses } from '../../lib/cx.js';
@@ -23,6 +23,11 @@ import {
 import { formatEventCount, formatPhotoDocumentCount } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import indexStyles from '../IndexPage.module.css';
+
+const LazyDirectoryJumpStrip = lazyImport(async () => {
+  const module = await import('../../components/atoms/DirectoryJumpStrip.js');
+  return { default: module.DirectoryJumpStrip };
+});
 
 const GroupChevron: React.FC = () => (
   <svg
@@ -561,20 +566,22 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
   return (
     <div className={cx(indexStyles, 'index-directory-shell')}>
       {view === 'az' && model.showJumpStrip && (
-        <DirectoryJumpStrip
-          ariaLabel="Jump to surname letter"
-          compact
-          showCounts={false}
-          items={model.jumpItems.map((item) => ({
-            id: item.id,
-            label: item.label,
-            count: item.count,
-            title: `${item.label} (${item.count})`,
-            onSelect: () => {
-              handleOpenJumpTarget(item.id);
-            },
-          }))}
-        />
+        <Suspense fallback={null}>
+          <LazyDirectoryJumpStrip
+            ariaLabel="Jump to surname letter"
+            compact
+            showCounts={false}
+            items={model.jumpItems.map((item) => ({
+              id: item.id,
+              label: item.label,
+              count: item.count,
+              title: `${item.label} (${item.count})`,
+              onSelect: () => {
+                handleOpenJumpTarget(item.id);
+              },
+            }))}
+          />
+        </Suspense>
       )}
 
       <section

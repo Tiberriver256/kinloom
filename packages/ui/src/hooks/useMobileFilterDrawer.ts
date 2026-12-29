@@ -1,7 +1,6 @@
 import type React from 'react';
 import { useEffect, useId, useRef } from 'react';
 import { cx } from '../lib/cx.js';
-import { useDialogFocusTrap } from './useDialogFocusTrap.js';
 
 export const MOBILE_FILTER_DRAWER_BREAKPOINT = 768;
 
@@ -55,11 +54,7 @@ export function useMobileFilterDrawer({
     triggerRef.current?.focus();
   };
 
-  const dialogRef = useDialogFocusTrap<HTMLDivElement>({
-    open,
-    onClose,
-    initialFocusRef: closeRef,
-  });
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return undefined;

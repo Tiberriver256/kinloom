@@ -2,15 +2,34 @@ import { type ArchiveDataSource, isOgPreviewableRoutePath } from '@kinloom/core'
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard, triggerNativeShare } from '../shareHelpers.js';
-import { resolveClientAuthError } from '../wiki/authErrorCopy.js';
 import type { ShareEmailNotice } from './ShareEmailComposer.js';
 
 const SHARE_INVITE_FALLBACK_ERROR = 'We couldn’t prepare a private family link right now. Please try again.';
+const SHARE_INVITE_NETWORK_ERROR =
+  'We couldn’t reach the family archive. Check your internet connection and try again.';
+const SHARE_INVITE_CSRF_ERROR =
+  'Please reload and try again. Your browser blocked this request for security. Reload this page and try again.';
+
+function readErrorCode(err: unknown): string | null {
+  if (typeof err !== 'object' || err === null || !('code' in err)) {
+    return null;
+  }
+  const { code } = err;
+  return typeof code === 'string' ? code.trim().toUpperCase() : null;
+}
 
 function formatPersonalShareInviteError(err: unknown): string {
-  const feedback = resolveClientAuthError(err, 'invite', false);
-  if (feedback.code === 'NETWORK_ERROR' || feedback.code === 'CSRF_ORIGIN_MISMATCH') {
-    return `${feedback.title}. ${feedback.detail}`;
+  const code = readErrorCode(err);
+  if (code === 'CSRF_ORIGIN_MISMATCH') {
+    return SHARE_INVITE_CSRF_ERROR;
+  }
+  if (
+    code === 'NETWORK_ERROR' ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    err instanceof TypeError ||
+    (err instanceof Error && /network|failed to fetch|offline|load failed/i.test(err.message))
+  ) {
+    return SHARE_INVITE_NETWORK_ERROR;
   }
   return SHARE_INVITE_FALLBACK_ERROR;
 }

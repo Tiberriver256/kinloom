@@ -63,6 +63,7 @@ export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar(
         singleKeyShortcutsEnabled={uiState.singleKeyShortcutsEnabled}
         setSingleKeyShortcutsEnabled={uiActions.setSingleKeyShortcutsEnabled}
         onCloseAccount={menus.closeAccount}
+        shouldRestoreMobileAccountFocus={menus.shouldRestoreMobileAccountFocus}
         onOpenShareModal={menus.setShareModalMode}
         onOpenCalendarModal={
           sessionState.canOpenCalendar ? () => menus.setCalendarModalOpen(true) : undefined

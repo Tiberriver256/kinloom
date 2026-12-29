@@ -24,12 +24,19 @@ export {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const RAW_INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{6,256}$/;
-const INVITE_EXPIRY_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
+let inviteExpiryDateFormatter: Intl.DateTimeFormat | null = null;
+
+function getInviteExpiryDateFormatter(): Intl.DateTimeFormat {
+  if (!inviteExpiryDateFormatter) {
+    inviteExpiryDateFormatter = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+  }
+  return inviteExpiryDateFormatter;
+}
 
 export function resolveClientAuthError(
   error: unknown,
@@ -228,7 +235,7 @@ export function formatInviteExpiryDate(isoDate: string | null | undefined): stri
   if (Number.isNaN(ms)) {
     return null;
   }
-  return INVITE_EXPIRY_DATE_FORMATTER.format(new Date(ms));
+  return getInviteExpiryDateFormatter().format(new Date(ms));
 }
 
 export function readSafeNextQueryParam(search: string): string | undefined {
