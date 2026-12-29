@@ -200,12 +200,63 @@ export async function isMediaBlobLinkedToLiving(
   return false;
 }
 
+const MEDIA_LIVING_LOOKUP_CONCURRENCY = 8;
+
+async function filterUrlsConcurrently(
+  urls: readonly string[],
+  concurrency: number,
+  predicate: (url: string) => Promise<boolean>
+): Promise<Set<string>> {
+  const linked = new Set<string>();
+  const workerCount = Math.min(concurrency, urls.length);
+  let nextIndex = 0;
+  let firstError: unknown = null;
+  let hasError = false;
+
+  const workers: Promise<void>[] = [];
+  for (let w = 0; w < workerCount; w += 1) {
+    workers.push(
+      (async () => {
+        while (!hasError) {
+          const idx = nextIndex;
+          if (idx >= urls.length) {
+            return;
+          }
+          nextIndex = idx + 1;
+          const url = urls[idx];
+          if (url === undefined) {
+            return;
+          }
+          try {
+            if (await predicate(url)) {
+              linked.add(url);
+            }
+          } catch (err) {
+            if (!hasError) {
+              hasError = true;
+              firstError = err;
+            }
+            return;
+          }
+        }
+      })()
+    );
+  }
+
+  await Promise.all(workers);
+  if (hasError) {
+    throw firstError;
+  }
+  return linked;
+}
+
 /**
  * Batch-checks which canonical `/media/...` or `/sources/...` URLs in `mediaUrls` are linked to
  * any effective living person (via person portraits/thumbnails, media entities, or events).
  * Operates against raw repository state and uses `repository.findMediaUrlsLinkedToLiving` when
- * available, falling back to `isMediaUrlLinkedToLivingPerson` / `isMediaUrlLinkedToLiving` or
- * a single fail-closed snapshot scan for minimal `EntityReadStore` implementations.
+ * available, falling back to bounded-concurrency `isMediaUrlLinkedToLivingPerson` /
+ * `isMediaUrlLinkedToLiving` or a single fail-closed snapshot scan for minimal `EntityReadStore`
+ * implementations.
  */
 export async function findMediaBlobsLinkedToLiving(
   repository: EntityReadStore,
@@ -233,23 +284,15 @@ export async function findMediaBlobsLinkedToLiving(
     if (livingPersonIds.size === 0) {
       return new Set<string>();
     }
-    const linked = new Set<string>();
-    for (const url of canonicalUrls) {
-      if (await repository.isMediaUrlLinkedToLivingPerson(url, livingPersonIds)) {
-        linked.add(url);
-      }
-    }
-    return linked;
+    const checkLinkedByPerson = repository.isMediaUrlLinkedToLivingPerson.bind(repository);
+    return filterUrlsConcurrently(canonicalUrls, MEDIA_LIVING_LOOKUP_CONCURRENCY, (url) =>
+      checkLinkedByPerson(url, livingPersonIds)
+    );
   }
 
   if (repository.isMediaUrlLinkedToLiving) {
-    const linked = new Set<string>();
-    for (const url of canonicalUrls) {
-      if (await repository.isMediaUrlLinkedToLiving(url)) {
-        linked.add(url);
-      }
-    }
-    return linked;
+    const checkLinked = repository.isMediaUrlLinkedToLiving.bind(repository);
+    return filterUrlsConcurrently(canonicalUrls, MEDIA_LIVING_LOOKUP_CONCURRENCY, (url) => checkLinked(url));
   }
 
   const livingPersonIds = await repository.getLivingPersonIds();

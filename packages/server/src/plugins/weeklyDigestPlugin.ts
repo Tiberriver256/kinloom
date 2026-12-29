@@ -6,17 +6,14 @@
 
 import {
   type ArchiveBundle,
-  buildLivingTextGuard,
   type CachedBundleObject,
   CHANGE_KIND_DIGEST_SECTIONS,
   type CompiledWeeklyDigest,
   compileArchive,
-  compileWeeklyDigest,
   DIGEST_SECTION_KINDS,
   type DigestRecipeInput,
   type DigestSection,
   extractCollectionsFromEntityRows,
-  extractUpcomingMilestones,
   formatDigestDateRange,
   type KinloomServerPlugin,
   type KinloomServerPluginContext,
@@ -34,6 +31,8 @@ import {
   type RevisionBatchMeta,
   type RevisionId,
 } from '@kinloom/core';
+import { extractUpcomingMilestonesFast } from '../services/calendarFastPath.js';
+import { buildLivingTextGuardFast, compileWeeklyDigestFast } from '../services/digestFastPath.js';
 import { loadActiveFeedEntities, resolveFeedReferenceYear } from '../services/feedHelpers.js';
 import type { RecipesRepository } from './recipes/recipesRepository.js';
 import { isMissingRecipesTableError } from './recipes/runtimeContext.js';
@@ -698,7 +697,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
     const loaded = await loadActiveFeedEntities(ports.repository, DIGEST_QUIET_ENTITY_TYPES);
     const collections = extractCollectionsFromEntityRows(loaded.entities, DIGEST_QUIET_ENTITY_TYPES);
-    const livingGuard = buildLivingTextGuard({
+    const livingGuard = buildLivingTextGuardFast({
       rawPeople: collections.people,
       privacy: siteConfig.privacy,
       referenceYear,
@@ -763,7 +762,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             kinship: [],
           }).bundle;
 
-    const livingGuard = buildLivingTextGuard({
+    const livingGuard = buildLivingTextGuardFast({
       rawPeople: collections.people,
       privacy: siteConfig.privacy,
       referenceYear,
@@ -816,7 +815,7 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
 
     const parsedWindowEndMs = Date.parse(windowEnd);
     const upcomingMilestones = Number.isFinite(parsedWindowEndMs)
-      ? extractUpcomingMilestones({
+      ? extractUpcomingMilestonesFast({
           people: quietContext.rawPeople,
           events: quietContext.rawEvents,
           privacy: siteConfig.privacy,
@@ -938,13 +937,14 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
     const batchIds = [
       ...new Set(listed.items.map((r) => r.batch_id).filter((id): id is string => Boolean(id))),
     ];
-    const batchesMap =
+    const [batchesMap, previouslyIncludedBatchIds] = await Promise.all([
       ports.repository.listRevisionBatchesByIds && batchIds.length > 0
-        ? await ports.repository.listRevisionBatchesByIds(batchIds)
-        : new Map<string, RevisionBatchMeta>();
-    const previouslyIncludedBatchIds = await store.listIncludedBatchIds(batchIds);
+        ? ports.repository.listRevisionBatchesByIds(batchIds)
+        : Promise.resolve(new Map<string, RevisionBatchMeta>()),
+      store.listIncludedBatchIds(batchIds),
+    ]);
 
-    const digest = compileWeeklyDigest({
+    const digest = compileWeeklyDigestFast({
       publicBundle: context.publicBundle,
       rawPeople: context.rawPeople,
       rawEvents: context.rawEvents,
@@ -1136,9 +1136,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         return;
       }
 
-      const activeUsers = await ctx.ports.repository.listUsers();
+      const [activeUsers, subscribers] = await Promise.all([
+        ctx.ports.repository.listUsers(),
+        store.listSubscribers(),
+      ]);
       const activeEmails = new Set(activeUsers.map((u) => u.email.trim().toLowerCase()));
-      const subscribers = await store.listSubscribers();
       const recipients = subscribers
         .filter((s) => s.subscribed && !s.suppressed_at && activeEmails.has(s.email))
         .map((s) => s.email);
@@ -1413,9 +1415,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             return jsonResp({ status: 'skipped_empty', recipient_count: 0 });
           }
 
-          const activeUsers = await ctx.ports.repository.listUsers();
+          const [activeUsers, subscribers] = await Promise.all([
+            ctx.ports.repository.listUsers(),
+            store.listSubscribers(),
+          ]);
           const activeEmails = new Set(activeUsers.map((u) => u.email.trim().toLowerCase()));
-          const subscribers = await store.listSubscribers();
           const recipients = subscribers
             .filter((s) => s.subscribed && !s.suppressed_at && activeEmails.has(s.email))
             .map((s) => s.email);
@@ -1514,9 +1518,11 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
         minRole: 'admin',
         handle: async (ctx: KinloomServerPluginContext) => {
           const store = resolveStore(ctx.pluginDb);
-          const settings = await loadSettings(ctx.ports);
-          const cronState = await store.getCronState();
-          const subscribers = await store.listSubscribers();
+          const [settings, cronState, subscribers] = await Promise.all([
+            loadSettings(ctx.ports),
+            store.getCronState(),
+            store.listSubscribers(),
+          ]);
           const subscribedCount = subscribers.filter((s) => s.subscribed && !s.suppressed_at).length;
           const warnings: string[] = [];
 
@@ -1555,8 +1561,10 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
             );
           }
           const store = resolveStore(ctx.pluginDb);
-          const settings = await loadSettings(ctx.ports);
-          const sub = await store.getSubscriber(ctx.principal.email);
+          const [settings, sub] = await Promise.all([
+            loadSettings(ctx.ports),
+            store.getSubscriber(ctx.principal.email),
+          ]);
           return jsonResp({
             enabled: settings.enabled,
             email: ctx.principal.email.toLowerCase(),

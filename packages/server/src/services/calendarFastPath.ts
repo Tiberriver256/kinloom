@@ -23,6 +23,7 @@ import {
   compileLivingNameMatcher,
   compileLivingNamePattern,
   type ExtractCalendarMilestonesInput,
+  type ExtractUpcomingMilestonesInput,
   fastLocaleCompare,
   type LivingNamePerson,
   parseExactCalendarDay,
@@ -30,7 +31,23 @@ import {
   type RawPerson,
   resolveEffectiveLiving,
   type SerializeMilestonesToIcsOptions,
+  type UpcomingDigestMilestone,
 } from '@kinloom/core';
+
+const MONTH_ABBR = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
 
 const ANNIVERSARY_KEYWORD_RE = /\b(?:marriage|married|wedding|anniversary|milestone)\b/i;
 const ANNIVERSARY_CATEGORIES = new Set(['marriage', 'wedding', 'anniversary', 'milestone']);
@@ -129,7 +146,7 @@ function isPureAscii(value: string): boolean {
   return true;
 }
 
-function normalizeWordForUnicodeIu(word: string): string {
+export function normalizeWordForUnicodeIu(word: string): string {
   const lower = word.toLowerCase();
   if (isPureAscii(lower)) {
     return lower;
@@ -139,11 +156,11 @@ function normalizeWordForUnicodeIu(word: string): string {
   return lower.replaceAll('\u017f', 's').replaceAll('\u212a', 'k');
 }
 
-function isAsciiWordCode(c: number): boolean {
+export function isAsciiWordCode(c: number): boolean {
   return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
 }
 
-function addCorpusWordsAndBigrams(text: string, words: Set<string>, bigrams: Set<string>): void {
+export function addCorpusWordsAndBigrams(text: string, words: Set<string>, bigrams: Set<string>): void {
   const len = text.length;
   if (len === 0) {
     return;
@@ -248,7 +265,7 @@ function extractFirstTokenIfAtLeast(
   return raw.slice(start, firstEnd);
 }
 
-function derivedFirstSurname(fullName: string, givenName: string, surname: string): string | null {
+export function derivedFirstSurname(fullName: string, givenName: string, surname: string): string | null {
   const cleanSurname = surname.trim();
   if (!cleanSurname) {
     return null;
@@ -270,7 +287,7 @@ function derivedFirstSurname(fullName: string, givenName: string, surname: strin
  * Zero-false-negative pre-check proving whether a candidate name string can match any text
  * inside the candidate anniversary event corpus under Unicode word-bounded `/u` or `/iu`.
  */
-function nameMayAppearInCorpus(
+export function nameMayAppearInCorpus(
   rawName: string,
   corpusWords: ReadonlySet<string>,
   corpusBigrams: ReadonlySet<string>,
@@ -340,7 +357,7 @@ function nameMayAppearInCorpus(
   return true;
 }
 
-function personMayAppearInCorpus(
+export function personMayAppearInCorpus(
   fullName: string,
   givenName: string,
   surname: string,
@@ -365,7 +382,7 @@ function personMayAppearInCorpus(
   return false;
 }
 
-interface FoldedPersonRecord {
+export interface FoldedPersonRecord {
   readonly full_name: string;
   readonly given_name: string;
   readonly surname: string;
@@ -373,7 +390,7 @@ interface FoldedPersonRecord {
   readonly birth_edtf: string;
 }
 
-function toFoldedPersonRecord(person: RawPerson): FoldedPersonRecord {
+export function toFoldedPersonRecord(person: RawPerson): FoldedPersonRecord {
   const foldedAlts: string[] = [];
   for (let i = 0; i < person.alt_names.length; i += 1) {
     const alt = person.alt_names[i];
@@ -410,11 +427,17 @@ function matchesGlobalPattern(pattern: RegExp, text: string): boolean {
   return pattern.test(text);
 }
 
-/**
- * Extracts recurring annual historical milestones from raw archive people and events with
- * fail-closed living-person privacy parity against `@kinloom/core`'s `extractCalendarMilestones`.
- */
-export function extractCalendarMilestonesFast(input: ExtractCalendarMilestonesInput): CalendarMilestone[] {
+interface UpcomingWindowSlot {
+  readonly sortMs: number;
+  readonly year: number;
+  readonly occurrenceDate: string;
+  readonly displayDate: string;
+}
+
+function extractCalendarMilestonesCore(
+  input: ExtractCalendarMilestonesInput,
+  windowByMd: ReadonlyMap<number, UpcomingWindowSlot> | null
+): CalendarMilestone[] {
   const activeCategories = new Set<CalendarMilestoneCategory>(
     input.categories && input.categories.length > 0 ? input.categories : CALENDAR_MILESTONE_CATEGORIES
   );
@@ -453,11 +476,12 @@ export function extractCalendarMilestonesFast(input: ExtractCalendarMilestonesIn
         continue;
       }
 
-      const canonicalPath = `/person/${encodeURIComponent(person.slug)}`;
+      let canonicalPath: string | null = null;
 
       if (includeBirthdays) {
         const birth = parseExactCalendarDay(person.birth_edtf);
-        if (birth) {
+        if (birth && (windowByMd === null || windowByMd.has(birth.month * 32 + birth.day))) {
+          canonicalPath = `/person/${encodeURIComponent(person.slug)}`;
           milestones.push({
             id: `birthday-${person.id}`,
             category: 'birthday',
@@ -475,7 +499,10 @@ export function extractCalendarMilestonesFast(input: ExtractCalendarMilestonesIn
 
       if (includeMemorials) {
         const death = parseExactCalendarDay(person.death_edtf);
-        if (death) {
+        if (death && (windowByMd === null || windowByMd.has(death.month * 32 + death.day))) {
+          if (canonicalPath === null) {
+            canonicalPath = `/person/${encodeURIComponent(person.slug)}`;
+          }
           milestones.push({
             id: `memorial-${person.id}`,
             category: 'memorial',
@@ -503,6 +530,9 @@ export function extractCalendarMilestonesFast(input: ExtractCalendarMilestonesIn
       }
       const exactDay = parseExactCalendarDay(event.edtf_date);
       if (!exactDay) {
+        continue;
+      }
+      if (windowByMd !== null && !windowByMd.has(exactDay.month * 32 + exactDay.day)) {
         continue;
       }
 
@@ -772,15 +802,112 @@ export function extractCalendarMilestonesFast(input: ExtractCalendarMilestonesIn
     }
   }
 
-  milestones.sort(
-    (a, b) =>
-      a.month - b.month ||
-      a.day - b.day ||
-      CATEGORY_ORDER[a.category] - CATEGORY_ORDER[b.category] ||
-      fastLocaleCompare(a.id, b.id)
-  );
+  if (windowByMd === null) {
+    milestones.sort(
+      (a, b) =>
+        a.month - b.month ||
+        a.day - b.day ||
+        CATEGORY_ORDER[a.category] - CATEGORY_ORDER[b.category] ||
+        fastLocaleCompare(a.id, b.id)
+    );
+  }
 
   return milestones;
+}
+
+/**
+ * Extracts recurring annual historical milestones from raw archive people and events with
+ * fail-closed living-person privacy parity against `@kinloom/core`'s `extractCalendarMilestones`.
+ */
+export function extractCalendarMilestonesFast(input: ExtractCalendarMilestonesInput): CalendarMilestone[] {
+  return extractCalendarMilestonesCore(input, null);
+}
+
+/**
+ * Extracts public-safe historical milestones occurring within the next `windowDays`
+ * (inclusive, default 14) starting from `fromDate` (UTC calendar date) with 100% parity
+ * against `@kinloom/core`'s `extractUpcomingMilestones`.
+ *
+ * @remarks
+ * Privacy state (raw vs. pre-filtered contract):
+ * - Accepts raw, unfiltered `people` and `events` collections and evaluates living-person
+ *   classification across all `people` while restricting anniversary living-name scanning to
+ *   candidate events occurring inside the lookahead window.
+ */
+export function extractUpcomingMilestonesFast(
+  input: ExtractUpcomingMilestonesInput
+): UpcomingDigestMilestone[] {
+  const startUtcMs = Date.UTC(
+    input.fromDate.getUTCFullYear(),
+    input.fromDate.getUTCMonth(),
+    input.fromDate.getUTCDate()
+  );
+  if (!Number.isFinite(startUtcMs)) {
+    return [];
+  }
+  const windowDays = Math.max(0, Math.min(365, Math.trunc(input.windowDays ?? 14)));
+  const windowByMd = new Map<number, UpcomingWindowSlot>();
+
+  for (let offset = 0; offset <= windowDays; offset += 1) {
+    const occMs = startUtcMs + offset * 86_400_000;
+    const d = new Date(occMs);
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    const mdKey = month * 32 + day;
+    if (!windowByMd.has(mdKey)) {
+      windowByMd.set(mdKey, {
+        sortMs: occMs,
+        year,
+        occurrenceDate: `${year}-${pad2(month)}-${pad2(day)}`,
+        displayDate: `${MONTH_ABBR[month - 1] ?? 'Jan'} ${day}`,
+      });
+    }
+  }
+
+  const inWindowMilestones = extractCalendarMilestonesCore(
+    {
+      people: input.people,
+      events: input.events,
+      privacy: input.privacy,
+      referenceYear: input.referenceYear,
+    },
+    windowByMd
+  );
+
+  const upcoming: { readonly sortMs: number; readonly item: UpcomingDigestMilestone }[] = [];
+  for (let i = 0; i < inWindowMilestones.length; i += 1) {
+    const milestone = inWindowMilestones[i];
+    if (!milestone) {
+      continue;
+    }
+    const slot = windowByMd.get(milestone.month * 32 + milestone.day);
+    if (!slot) {
+      continue;
+    }
+    upcoming.push({
+      sortMs: slot.sortMs,
+      item: {
+        id: milestone.id,
+        category: milestone.category,
+        title: milestone.title,
+        occurrenceDate: slot.occurrenceDate,
+        displayDate: slot.displayDate,
+        originYear: milestone.originYear,
+        yearsSince: Math.max(0, slot.year - milestone.originYear),
+        canonicalPath: milestone.canonicalPath,
+      },
+    });
+  }
+
+  upcoming.sort(
+    (a, b) =>
+      a.sortMs - b.sortMs ||
+      CATEGORY_ORDER[a.item.category] - CATEGORY_ORDER[b.item.category] ||
+      fastLocaleCompare(a.item.id, b.item.id)
+  );
+
+  return upcoming.map((entry) => entry.item);
 }
 
 function pad2(n: number): string {

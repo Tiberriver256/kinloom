@@ -1,6 +1,7 @@
 import {
   escapeIcsText,
   extractCalendarMilestones,
+  extractUpcomingMilestones,
   foldIcsLine,
   type RawEvent,
   type RawPerson,
@@ -10,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   escapeIcsTextFast,
   extractCalendarMilestonesFast,
+  extractUpcomingMilestonesFast,
   foldIcsLineFast,
   foldTextForLivingScanFast,
   serializeMilestonesToIcsFast,
@@ -330,5 +332,74 @@ describe('calendarFastPath byte-for-byte ICS and privacy parity', () => {
     expect(extractCalendarMilestonesFast({ people: deceasedOnly, events: [], referenceYear: 2026 })).toEqual(
       extractCalendarMilestones({ people: deceasedOnly, events: [], referenceYear: 2026 })
     );
+  });
+
+  it('matches extractUpcomingMilestones across year boundaries, leap years, 0/14/365-day windows, and living privacy', () => {
+    const people: RawPerson[] = [
+      makePerson({
+        id: 'p-feb29',
+        slug: 'leap-ancestor',
+        full_name: 'Clara Leap Ancestor',
+        given_name: 'Clara',
+        surname: 'Ancestor',
+        birth_edtf: '1896-02-29',
+        death_edtf: '1970-12-31',
+      }),
+      makePerson({
+        id: 'p-newyear',
+        slug: 'new-year-ancestor',
+        full_name: 'Arthur NewYear',
+        given_name: 'Arthur',
+        surname: 'NewYear',
+        birth_edtf: '1880-01-03',
+        death_edtf: '1950-06-18',
+      }),
+      makePerson({
+        id: 'p-living',
+        slug: 'elodie-obrien',
+        full_name: "Élodie Marie O'Brien",
+        given_name: 'Élodie Marie',
+        surname: "O'Brien",
+        alt_names: ["Elodie O'Brien"],
+        is_living: true,
+        birth_edtf: '1994-01-02',
+        death_edtf: '',
+      }),
+    ];
+    const events: RawEvent[] = [
+      makeEvent({
+        id: 'e-safe-dec',
+        title: 'Marriage of Clara Ancestor and Arthur NewYear',
+        edtf_date: '1920-12-28',
+        summary: 'Winter wedding.',
+        participants: [{ person_id: 'p-feb29', role: 'spouse' }],
+      }),
+      makeEvent({
+        id: 'e-leak-jan',
+        title: 'Anniversary noted by Elodie O Brien',
+        edtf_date: '1945-01-04',
+        summary: 'Private note.',
+        participants: [{ person_id: 'p-newyear', role: 'subject' }],
+      }),
+    ];
+
+    const cases: Array<{ fromDate: Date; windowDays?: number }> = [
+      { fromDate: new Date('2026-12-25T12:00:00.000Z'), windowDays: 14 },
+      { fromDate: new Date('2024-02-25T00:00:00.000Z'), windowDays: 14 },
+      { fromDate: new Date('2025-02-25T00:00:00.000Z'), windowDays: 14 },
+      { fromDate: new Date('2026-06-18T00:00:00.000Z'), windowDays: 0 },
+      { fromDate: new Date('2023-06-15T00:00:00.000Z'), windowDays: 365 },
+      { fromDate: new Date('2026-06-15T00:00:00.000Z'), windowDays: 365 },
+    ];
+    for (const c of cases) {
+      const input = {
+        people,
+        events,
+        referenceYear: 2026,
+        fromDate: c.fromDate,
+        windowDays: c.windowDays,
+      };
+      expect(extractUpcomingMilestonesFast(input)).toEqual(extractUpcomingMilestones(input));
+    }
   });
 });

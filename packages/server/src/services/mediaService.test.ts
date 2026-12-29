@@ -1097,4 +1097,52 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
       '/media/stub-portrait.jpg',
     ]);
   });
+
+  it('findMediaBlobsLinkedToLiving fans out fallback checks with bounded concurrency and propagates errors cleanly', async () => {
+    let activeByPerson = 0;
+    let peakByPerson = 0;
+    const urls = Array.from({ length: 20 }, (_, i) => `/media/item-${i + 1}.jpg`);
+    const byPersonRepo: EntityReadStore = {
+      getHeadRevisionId: async () => asRevisionId(1),
+      getEntity: async () => null,
+      getLivingPersonIds: async () => new Set(['p-living']),
+      loadActiveSnapshot: async () => ({ head_revision_id: asRevisionId(1), entities: [], kinship: [] }),
+      isMediaUrlLinkedToLivingPerson: async (url) => {
+        activeByPerson += 1;
+        if (activeByPerson > peakByPerson) peakByPerson = activeByPerson;
+        await new Promise((r) => setTimeout(r, 2));
+        activeByPerson -= 1;
+        return url.endsWith('3.jpg') || url.endsWith('17.jpg');
+      },
+    };
+    const res1 = await findMediaBlobsLinkedToLiving(byPersonRepo, urls);
+    expect([...res1].sort()).toEqual(['/media/item-13.jpg', '/media/item-17.jpg', '/media/item-3.jpg']);
+    expect(peakByPerson).toBeGreaterThan(1);
+    expect(peakByPerson).toBeLessThanOrEqual(8);
+
+    // Propagates errors cleanly with zero unhandled rejections on isMediaUrlLinkedToLiving path
+    let activeByUrl = 0;
+    let peakByUrl = 0;
+    const failingRepo: EntityReadStore = {
+      getHeadRevisionId: async () => asRevisionId(1),
+      getEntity: async () => null,
+      getLivingPersonIds: async () => new Set(['p-living']),
+      loadActiveSnapshot: async () => ({ head_revision_id: asRevisionId(1), entities: [], kinship: [] }),
+      isMediaUrlLinkedToLiving: async (url) => {
+        activeByUrl += 1;
+        if (activeByUrl > peakByUrl) peakByUrl = activeByUrl;
+        await new Promise((r) => setTimeout(r, 2));
+        activeByUrl -= 1;
+        if (url === '/media/item-4.jpg') {
+          throw new Error('D1 transient lookup failure');
+        }
+        return false;
+      },
+    };
+    await expect(findMediaBlobsLinkedToLiving(failingRepo, urls)).rejects.toThrow(
+      'D1 transient lookup failure'
+    );
+    expect(peakByUrl).toBeGreaterThan(1);
+    expect(peakByUrl).toBeLessThanOrEqual(8);
+  });
 });

@@ -336,4 +336,33 @@ describe('SiteUpdateService — safe updates, automatic backup, health-probe aut
     );
     expect(rbRes?.status).toBe(200);
   });
+
+  it('fetches createCheckpoint metadata concurrently without serial round-trips', async () => {
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const delayed = async <T>(value: T): Promise<T> => {
+      inFlight += 1;
+      if (inFlight > peakInFlight) peakInFlight = inFlight;
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return value;
+    };
+    const adapter = new InMemorySiteUpdateAdapter({
+      currentVersion: '1.0.0',
+      headRevisionId: () => delayed(99),
+      entityCount: () => delayed(512),
+      schemaMigrationLevel: () => delayed('0012_latest.sql'),
+    });
+
+    const ckpt = await adapter.createCheckpoint({
+      fromVersion: '1.0.0',
+      targetVersion: '1.1.0',
+      createdBy: 'admin@example.com',
+    });
+
+    expect(peakInFlight).toBe(3);
+    expect(ckpt.head_revision_id).toBe(99);
+    expect(ckpt.entity_count).toBe(512);
+    expect(ckpt.schema_migration_level).toBe('0012_latest.sql');
+  });
 });

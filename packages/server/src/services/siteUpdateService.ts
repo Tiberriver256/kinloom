@@ -165,8 +165,10 @@ export class SiteUpdateService {
       );
     }
 
-    const currentVersion = await Promise.resolve(this.port.getCurrentVersion());
-    const policy = await this.port.getPolicy();
+    const [currentVersion, policy] = await Promise.all([
+      Promise.resolve().then(() => this.port.getCurrentVersion()),
+      this.port.getPolicy(),
+    ]);
 
     if (!this.cachedRelease || this.cachedRelease.version !== input.target_version) {
       const fetched = await this.port.fetchLatestRelease(policy.channel);
@@ -576,12 +578,15 @@ export class InMemorySiteUpdateAdapter implements SiteUpdatePort {
     readonly createdBy: string;
     readonly note?: string | null;
   }): Promise<SiteUpdateCheckpoint> {
-    this.checkpointSeq += 1;
-    const rev = await Promise.resolve(this.headRevisionIdFn());
-    const entities = await Promise.resolve(this.entityCountFn());
-    const schemaLevel = await Promise.resolve(this.schemaLevelFn());
+    const seq = this.checkpointSeq + 1;
+    this.checkpointSeq = seq;
+    const [rev, entities, schemaLevel] = await Promise.all([
+      Promise.resolve().then(() => this.headRevisionIdFn()),
+      Promise.resolve().then(() => this.entityCountFn()),
+      Promise.resolve().then(() => this.schemaLevelFn()),
+    ]);
     const checkpoint: SiteUpdateCheckpoint = {
-      checkpoint_id: `chk_${String(this.checkpointSeq).padStart(4, '0')}`,
+      checkpoint_id: `chk_${String(seq).padStart(4, '0')}`,
       created_at: new Date().toISOString(),
       created_by: params.createdBy,
       from_version: params.fromVersion,
@@ -589,7 +594,7 @@ export class InMemorySiteUpdateAdapter implements SiteUpdatePort {
       head_revision_id: rev,
       entity_count: entities,
       schema_migration_level: schemaLevel,
-      backup_ref: `r2://backups/checkpoint-${this.checkpointSeq}-r${rev}.json`,
+      backup_ref: `r2://backups/checkpoint-${seq}-r${rev}.json`,
       d1_bookmark: `d1-bm-r${rev}`,
       note: params.note ?? null,
     };
