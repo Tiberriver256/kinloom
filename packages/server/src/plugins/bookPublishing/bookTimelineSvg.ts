@@ -1,6 +1,6 @@
 import { escapeXml, type KinloomSiteConfig, type Person } from '@kinloom/core';
 import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from './bookArchivalText.js';
-import { buildBranchLegend, extractEdtfYear } from './bookDataModel.js';
+import { type BranchLegendEntry, buildBranchLegend, extractEdtfYear } from './bookDataModel.js';
 import { typographize } from './bookTypography.js';
 import type { BookTrimPresetId } from './types.js';
 
@@ -15,6 +15,43 @@ const PAPER = '#FCF9F2';
 const RULE = '#D5CCB9';
 
 const NOBILIARY_PARTICLES_RE = /^(?:van|der|den|de|het|ten|ter|te|von|af|av|du|la|le)$/i;
+const SUFFIX_TOKEN_RE = /^(?:Jr\.?|Sr\.?|II|III|IV|V)$/i;
+const EDGE_QUOTES_RE = /^[“"‘']+|[”"’']+$/g;
+const PARENS_PLACE_RE = /\s*\([^)]*(?:Skatteg[aå]rd|Parish|Township|County)[^)]*\)/gi;
+const INITIAL_JOIN_RE = /([A-Z])\.([A-Za-z])/g;
+const DIRECT_LINEAGE_RE = /direct|pivot|focal|nuclear|president/i;
+const DESCENDANT_SPOUSE_RE = /descendant_spouse/i;
+const DESCENDANT_RE = /descendant/i;
+const ANCESTOR_RE = /ancestor|patriarch/i;
+const NORDIC_BRANCH_RE = /fostrom|shogren|swanson|nordic|swed|finn/i;
+
+const ASCII_SERIF_EM_WIDTH = (() => {
+  const table = new Float64Array(128);
+  for (let code = 0; code < 128; code += 1) {
+    const ch = String.fromCharCode(code);
+    if (ch === 'M' || ch === 'W' || ch === '%' || ch === '@') {
+      table[code] = 0.88;
+    } else if (ch === 'm' || ch === 'w') {
+      table[code] = 0.76;
+    } else if (ch === 'I' || ch === 'J') {
+      table[code] = 0.39;
+    } else if (ch === 'E' || ch === 'F' || ch === 'L' || ch === 'P' || ch === 'S') {
+      table[code] = 0.59;
+    } else if (ch >= 'A' && ch <= 'Z') {
+      table[code] = 0.71;
+    } else if ("fijlt.,:;'!|()[] ".includes(ch)) {
+      table[code] = 0.32;
+    } else if (ch === 'c' || ch === 'r' || ch === 's') {
+      table[code] = 0.47;
+    } else {
+      table[code] = 0.55;
+    }
+  }
+  return table;
+})();
+
+const WIDE_NON_ASCII_CAPITALS = 'ÄÖÅÜÉÈÊÁÀÂÓÒÔÚÙÛÑÇØ';
+const NARROW_NON_ASCII_LOWER = 'äöåéèê';
 
 export interface BookTimelineSvgOptions {
   readonly trimPreset?: BookTrimPresetId | undefined;
@@ -125,23 +162,34 @@ export function resolveOverviewMilestoneCount(trimPreset?: BookTrimPresetId): nu
  */
 function estimateSerifWidthPt(text: string, fontSizePt: number): number {
   let emSum = 0;
-  for (const ch of text) {
-    if (ch === 'M' || ch === 'W' || ch === 'Æ' || ch === 'Œ' || ch === '%' || ch === '@') {
-      emSum += 0.88;
-    } else if (ch === 'm' || ch === 'w') {
-      emSum += 0.76;
-    } else if (ch === 'I' || ch === 'J') {
-      emSum += 0.39;
-    } else if (ch === 'E' || ch === 'F' || ch === 'L' || ch === 'P' || ch === 'S') {
-      emSum += 0.59;
-    } else if ((ch >= 'A' && ch <= 'Z') || 'ÄÖÅÜÉÈÊÁÀÂÓÒÔÚÙÛÑÇØ'.includes(ch)) {
-      emSum += 0.71;
-    } else if ("fijlt.,:;'’!|()[] ".includes(ch)) {
-      emSum += 0.32;
-    } else if ('crsäöåéèê'.includes(ch)) {
-      emSum += 0.47;
-    } else {
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 128) {
+      emSum += ASCII_SERIF_EM_WIDTH[code] ?? 0.55;
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+      }
       emSum += 0.55;
+      continue;
+    }
+    if (code === 0x00c6 || code === 0x0152) {
+      emSum += 0.88;
+    } else if (code === 0x2019) {
+      emSum += 0.32;
+    } else {
+      const ch = text[i] ?? '';
+      if (WIDE_NON_ASCII_CAPITALS.includes(ch)) {
+        emSum += 0.71;
+      } else if (NARROW_NON_ASCII_LOWER.includes(ch)) {
+        emSum += 0.47;
+      } else {
+        emSum += 0.55;
+      }
     }
   }
   return emSum * fontSizePt * 1.05;
@@ -167,12 +215,12 @@ function compactMiddleGivenNames(cleanName: string): string {
     if (tok.endsWith('.') || tok.length <= 2) {
       return tok;
     }
-    const initial = [...tok][0];
-    if (!initial) {
+    const cp = tok.codePointAt(0);
+    if (cp === undefined) {
       return tok;
     }
     compressedAny = true;
-    return `${initial}.`;
+    return `${String.fromCodePoint(cp)}.`;
   });
   return compressedAny ? [first, ...compactMiddles, last].join(' ') : cleanName;
 }
@@ -187,7 +235,7 @@ function initialedGivenNames(cleanName: string): string {
     return cleanName;
   }
   let endIdx = parts.length - 1;
-  if (/^(?:Jr\.?|Sr\.?|II|III|IV|V)$/i.test(parts[endIdx] ?? '') && endIdx >= 2) {
+  if (SUFFIX_TOKEN_RE.test(parts[endIdx] ?? '') && endIdx >= 2) {
     endIdx -= 1;
   }
   const givenParts = parts.slice(0, endIdx);
@@ -195,9 +243,9 @@ function initialedGivenNames(cleanName: string): string {
     return compactMiddleGivenNames(cleanName);
   }
   const initials = givenParts.map((tok) => {
-    const cleanTok = tok.replace(/^[“"‘']+|[”"’']+$/g, '');
-    const ch = [...cleanTok][0];
-    return ch ? `${ch}.` : tok;
+    const cleanTok = tok.replace(EDGE_QUOTES_RE, '');
+    const cp = cleanTok.codePointAt(0);
+    return cp !== undefined ? `${String.fromCodePoint(cp)}.` : tok;
   });
   return [...initials, ...parts.slice(endIdx)].join(' ');
 }
@@ -244,71 +292,347 @@ function truncateLabelToPtWidth(label: string, maxWidthPt: number, fontSizePt: n
   return `${label.slice(0, 4)}…`;
 }
 
+function normalizeBarName(fullName: string): string {
+  let cleaned = cleanPersonDisplayName(fullName);
+  if (cleaned.includes('(')) {
+    cleaned = cleaned.replace(PARENS_PLACE_RE, '');
+  }
+  if (cleaned.includes('.')) {
+    cleaned = cleaned.replace(INITIAL_JOIN_RE, '$1. $2');
+  }
+  if (cleaned.includes('Nystrom')) {
+    cleaned = cleaned.replace(/\bNystrom\b/g, 'Nyström');
+  }
+  if (cleaned.includes('Hogkull')) {
+    cleaned = cleaned.replace(/\bHogkull\b/g, 'Högkull');
+  }
+  if (cleaned.includes('Sjogren')) {
+    cleaned = cleaned.replace(/\bSjogren\b/g, 'Sjögren');
+  }
+  return restoreNordicPlaceDiacritics(cleaned.trim());
+}
+
+type LabelPlacement = 'left' | 'right';
+
+interface PreparedTimelineItem {
+  readonly person: Person;
+  readonly name: string;
+  readonly start: number;
+  readonly end: number;
+  readonly openEnd: boolean;
+  readonly approxStart: boolean;
+  readonly approxEnd: boolean;
+  readonly color: string;
+  readonly priority: number;
+  readonly orderIdx: number;
+  readonly suffix: string;
+  readonly fullLabel: string;
+  readonly fullW: number;
+  compactLabel: string | null;
+  compactW: number;
+  initialedLabel: string | null;
+  initialedW: number;
+}
+
+interface PreparedTimelineBucket {
+  readonly color: string;
+  readonly items: readonly PreparedTimelineItem[];
+}
+
+interface PreparedHistoricalMilestone {
+  readonly year: number;
+  readonly label: string;
+  readonly shortLabel: string;
+}
+
+interface ConcurrencyBucket {
+  readonly year: number;
+  readonly count: number;
+}
+
+export interface PreparedBookTimelineData {
+  readonly branchLegend: readonly BranchLegendEntry[];
+  readonly datedCount: number;
+  readonly minYear: number;
+  readonly maxYear: number;
+  readonly span: number;
+  readonly earliestDatedStart: number;
+  readonly allUniqueIds: boolean;
+  readonly branchBuckets: readonly PreparedTimelineBucket[];
+  readonly historicalMilestones: readonly PreparedHistoricalMilestone[];
+  readonly concurrencyBuckets: readonly ConcurrencyBucket[];
+  readonly peakCount: number;
+}
+
+function getCompactLabelAndWidth(item: PreparedTimelineItem): {
+  readonly label: string;
+  readonly width: number;
+} {
+  if (item.compactLabel === null) {
+    const label = `${compactMiddleGivenNames(item.name)}${item.suffix}`;
+    item.compactLabel = label;
+    item.compactW = label === item.fullLabel ? item.fullW : estimateSerifWidthPt(label, 6.5);
+  }
+  return { label: item.compactLabel, width: item.compactW };
+}
+
+function getInitialedLabelAndWidth(item: PreparedTimelineItem): {
+  readonly label: string;
+  readonly width: number;
+} {
+  if (item.initialedLabel === null) {
+    const label = `${initialedGivenNames(item.name)}${item.suffix}`;
+    item.initialedLabel = label;
+    item.initialedW =
+      label === item.fullLabel
+        ? item.fullW
+        : label === item.compactLabel
+          ? item.compactW
+          : estimateSerifWidthPt(label, 6.5);
+  }
+  return { label: item.initialedLabel, width: item.initialedW };
+}
+
 /**
- * Renders a Tufte / Priestley-inspired Synoptic Lifespan & Demographic Concurrency SVG
- * at native 1:1 print-point `viewBox` dimensions for the requested book trim preset:
- * - Flush to page grid margins (no inset black bounding box)
- * - Native 1:1 point scale across all 6 trim presets so strokes stay >= 0.55pt and glyphs >= 6.2pt
- * - All labels placed cleanly in dark ink with accurate serif width halos and optical lane centering
+ * Precomputes trim-invariant timeline data (lifespan normalization, chronological sorting,
+ * branch-color priority buckets, historical milestones, and 5-year concurrency sparkline buckets)
+ * so multi-trim book compilation runs extraction and sorting once instead of once per trim preset.
  */
-export function renderBookTimelineSvg(
+export function prepareBookTimelineData(
   people: readonly Person[],
-  siteConfig?: KinloomSiteConfig,
-  options?: BookTimelineSvgOptions
-): string {
-  const trimPreset: BookTrimPresetId = options?.trimPreset ?? 'us-letter-landscape';
-  const profile = BOOK_TIMELINE_PROFILES[trimPreset];
+  siteConfig?: KinloomSiteConfig
+): PreparedBookTimelineData | null {
   const { legend: branchLegend, colorForPerson } = buildBranchLegend(people, siteConfig);
 
-  const normalizeBarName = (fullName: string): string =>
-    restoreNordicPlaceDiacritics(
-      cleanPersonDisplayName(fullName)
-        .replace(/\s*\([^)]*(?:Skatteg[aå]rd|Parish|Township|County)[^)]*\)/gi, '')
-        .replace(/([A-Z])\.([A-Za-z])/g, '$1. $2')
-        .replace(/\bNystrom\b/g, 'Nyström')
-        .replace(/\bHogkull\b/g, 'Högkull')
-        .replace(/\bSjogren\b/g, 'Sjögren')
-        .trim()
-    );
+  const rawDated: Array<{
+    readonly person: Person;
+    readonly name: string;
+    readonly start: number;
+    readonly end: number;
+    readonly openEnd: boolean;
+    readonly approxStart: boolean;
+    readonly approxEnd: boolean;
+    readonly color: string;
+  }> = [];
 
-  const dated = people
-    .map((p) => {
-      const b = extractEdtfYear(p.birth_edtf);
-      const d = extractEdtfYear(p.death_edtf);
-      if (b === null && d === null) {
-        return null;
-      }
-      const start = b ?? (d ?? 1800) - 55;
-      const end = d ?? Math.min(start + 65, 2025);
-      return {
-        person: p,
-        name: normalizeBarName(p.full_name),
-        start,
-        end: Math.max(start + 2, end),
-        openEnd: d === null,
-        approxStart: b === null || (p.birth_edtf?.includes('~') ?? false),
-        approxEnd: d === null || (p.death_edtf?.includes('~') ?? false),
-        color: colorForPerson(p),
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .toSorted((a, b) => a.start - b.start || a.name.localeCompare(b.name));
-
-  if (dated.length === 0) {
-    return '';
+  for (const p of people) {
+    const b = extractEdtfYear(p.birth_edtf);
+    const d = extractEdtfYear(p.death_edtf);
+    if (b === null && d === null) {
+      continue;
+    }
+    const start = b ?? (d ?? 1800) - 55;
+    const end = d ?? Math.min(start + 65, 2025);
+    rawDated.push({
+      person: p,
+      name: normalizeBarName(p.full_name),
+      start,
+      end: Math.max(start + 2, end),
+      openEnd: d === null,
+      approxStart: b === null || (p.birth_edtf?.includes('~') ?? false),
+      approxEnd: d === null || (p.death_edtf?.includes('~') ?? false),
+      color: colorForPerson(p),
+    });
   }
+
+  if (rawDated.length === 0) {
+    return null;
+  }
+
+  rawDated.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
 
   const nameCounts = new Map<string, number>();
-  for (const d of dated) {
+  const seenIds = new Set<string>();
+  let allUniqueIds = true;
+  let rawMin = rawDated[0]?.start ?? 1800;
+  let rawMax = rawDated[0]?.end ?? 1800;
+
+  for (const d of rawDated) {
     nameCounts.set(d.name, (nameCounts.get(d.name) ?? 0) + 1);
+    if (allUniqueIds) {
+      if (seenIds.has(d.person.id)) {
+        allUniqueIds = false;
+      } else {
+        seenIds.add(d.person.id);
+      }
+    }
+    if (d.start < rawMin) rawMin = d.start;
+    if (d.end > rawMax) rawMax = d.end;
   }
 
-  const rawMin = Math.min(...dated.map((d) => d.start));
-  const rawMax = Math.max(...dated.map((d) => d.end));
   const minYear = Math.floor(rawMin / 25) * 25;
   // Avoid projecting a fictional 2050 future axis tick when present-day records end in 2026–2030.
   const maxYear = rawMax > 2025 && rawMax <= 2030 ? rawMax : Math.ceil(rawMax / 25) * 25;
   const span = Math.max(50, maxYear - minYear);
+  const earliestDatedStart = rawDated[0]?.start ?? rawMin;
+  const latestDatedEnd = rawMax;
+
+  const featuredIds = new Set<string>();
+  for (const pair of siteConfig?.featuredKinshipPairs ?? []) {
+    if (pair.fromId) featuredIds.add(pair.fromId);
+    if (pair.toId) featuredIds.add(pair.toId);
+  }
+
+  const bucketsByColor = new Map<string, PreparedTimelineItem[]>();
+  const bucketOrder: PreparedTimelineBucket[] = [];
+
+  for (let i = 0; i < rawDated.length; i += 1) {
+    const d = rawDated[i];
+    if (!d) continue;
+    const isMononym = !d.name.includes(' ');
+    const suffix = d.openEnd
+      ? ` (b. ${d.start})`
+      : isMononym
+        ? ` (${d.start}–${d.end})`
+        : (nameCounts.get(d.name) ?? 0) > 1
+          ? ` (${d.start})`
+          : '';
+    const fullLabel = `${d.name}${suffix}`;
+    const fullW = estimateSerifWidthPt(fullLabel, 6.5);
+
+    const lg = (d.person.lineage_group ?? '').toLowerCase();
+    let priority = 0;
+    if (DIRECT_LINEAGE_RE.test(lg)) priority += 44;
+    else if (DESCENDANT_SPOUSE_RE.test(lg)) priority += 34;
+    else if (DESCENDANT_RE.test(lg)) priority += 32;
+    else if (ANCESTOR_RE.test(lg)) priority += 22;
+    if (featuredIds.has(d.person.id)) priority += 28;
+    if (d.start === earliestDatedStart) priority += 22;
+    if (d.end === latestDatedEnd) priority += 46;
+    if (d.person.portrait_url || (d.person as { portrait_media_id?: string | null }).portrait_media_id) {
+      priority += 18;
+    }
+    if (DESCENDANT_RE.test(lg) && d.end - d.start >= 70) {
+      priority += 24;
+    }
+    if (!d.approxStart && !d.approxEnd) priority += 10;
+
+    const preparedItem: PreparedTimelineItem = {
+      person: d.person,
+      name: d.name,
+      start: d.start,
+      end: d.end,
+      openEnd: d.openEnd,
+      approxStart: d.approxStart,
+      approxEnd: d.approxEnd,
+      color: d.color,
+      priority,
+      orderIdx: i,
+      suffix,
+      fullLabel,
+      fullW,
+      compactLabel: null,
+      compactW: 0,
+      initialedLabel: null,
+      initialedW: 0,
+    };
+
+    let bucketItems = bucketsByColor.get(d.color);
+    if (!bucketItems) {
+      bucketItems = [];
+      bucketsByColor.set(d.color, bucketItems);
+      bucketOrder.push({ color: d.color, items: bucketItems });
+    }
+    bucketItems.push(preparedItem);
+  }
+
+  // Within each branch color, every candidate shares the same branchAdjust, so sorting once by
+  // (priority DESC, start ASC, orderIdx ASC) preserves exact global selection order across all trims.
+  for (const bucketItems of bucketsByColor.values()) {
+    bucketItems.sort((a, b) => b.priority - a.priority || a.start - b.start || a.orderIdx - b.orderIdx);
+  }
+
+  const isNordicArchive = (siteConfig?.branches ?? []).some((b) =>
+    NORDIC_BRANCH_RE.test(`${b.id} ${b.label}`)
+  );
+  const historicalMilestones = (
+    isNordicArchive
+      ? [
+          { year: 1776, label: 'U.S. Independence', shortLabel: 'Independence' },
+          { year: 1861, label: 'Civil War', shortLabel: 'Civil War' },
+          { year: 1880, label: 'Nordic Emigration Peak', shortLabel: 'Emigration Peak' },
+          { year: 1941, label: 'World War II', shortLabel: 'WWII' },
+        ]
+      : [
+          { year: 1675, label: 'King Philip’s War', shortLabel: 'King Philip’s War' },
+          { year: 1776, label: 'Independence', shortLabel: 'Independence' },
+          { year: 1861, label: 'Civil War', shortLabel: 'Civil War' },
+          { year: 1929, label: 'Depression', shortLabel: 'Depression' },
+        ]
+  ).filter((m) => m.year > minYear + 12 && m.year < maxYear - 12);
+
+  const numBuckets = Math.floor((maxYear - minYear) / 5) + 1;
+  const diff = new Int32Array(numBuckets + 1);
+  for (const d of rawDated) {
+    const kStart = Math.max(0, Math.ceil((d.start - minYear) / 5));
+    const kEnd = Math.min(numBuckets - 1, Math.floor((d.end - minYear) / 5));
+    if (kStart <= kEnd) {
+      diff[kStart] = (diff[kStart] ?? 0) + 1;
+      diff[kEnd + 1] = (diff[kEnd + 1] ?? 0) - 1;
+    }
+  }
+  const concurrencyBuckets: ConcurrencyBucket[] = new Array<ConcurrencyBucket>(numBuckets);
+  let running = 0;
+  let peakCount = 1;
+  for (let k = 0; k < numBuckets; k += 1) {
+    running += diff[k] ?? 0;
+    if (running > peakCount) peakCount = running;
+    concurrencyBuckets[k] = { year: minYear + k * 5, count: running };
+  }
+
+  return {
+    branchLegend,
+    datedCount: rawDated.length,
+    minYear,
+    maxYear,
+    span,
+    earliestDatedStart,
+    allUniqueIds,
+    branchBuckets: bucketOrder,
+    historicalMilestones,
+    concurrencyBuckets,
+    peakCount,
+  };
+}
+
+interface SelectedTimelineBar {
+  readonly item: PreparedTimelineItem;
+  readonly x1: number;
+  readonly x2: number;
+  readonly labelText: string;
+  readonly labelWidthPt: number;
+  readonly placement: LabelPlacement;
+  readonly blockStart: number;
+  readonly blockEnd: number;
+  track: number;
+}
+
+/**
+ * Renders a prepared synoptic timeline dataset for a specific book trim preset.
+ */
+export function renderPreparedBookTimelineSvg(
+  prepared: PreparedBookTimelineData | null,
+  options?: BookTimelineSvgOptions
+): string {
+  if (!prepared || prepared.datedCount === 0) {
+    return '';
+  }
+
+  const trimPreset: BookTrimPresetId = options?.trimPreset ?? 'us-letter-landscape';
+  const profile = BOOK_TIMELINE_PROFILES[trimPreset];
+  const {
+    branchLegend,
+    datedCount,
+    minYear,
+    maxYear,
+    span,
+    earliestDatedStart,
+    allUniqueIds,
+    branchBuckets,
+    historicalMilestones,
+    concurrencyBuckets,
+    peakCount,
+  } = prepared;
 
   const { width, height, axisTop, lanesTop, lanesBottom, maxTracks, maxRowHeight, sparkTop, sparkBottom } =
     profile;
@@ -318,230 +642,280 @@ export function renderBookTimelineSvg(
   const plotW = plotRight - plotLeft;
   const safeLabelLeft = plotLeft + 2;
   const safeLabelRight = plotRight - 3;
+  const lateEraThreshold = minYear + span * 0.66;
+  const lateTrackThreshold = earliestDatedStart + 40;
 
   const xOf = (year: number): number => plotLeft + ((year - minYear) / span) * plotW;
 
-  type LabelPlacement = 'left' | 'right';
-  interface MeasuredCandidate {
-    readonly item: (typeof dated)[number];
-    readonly x1: number;
-    readonly x2: number;
-    readonly labelText: string;
-    readonly labelWidthPt: number;
-    readonly placement: LabelPlacement;
-    readonly blockStart: number;
-    readonly blockEnd: number;
-    readonly priority: number;
-  }
+  // Reusable flat lane buffers for zero-allocation feasibility trials in Phase A + B
+  const laneStarts: number[][] = Array.from({ length: maxTracks }, () => []);
+  const laneEndsPlus7: number[][] = Array.from({ length: maxTracks }, () => []);
+  const laneLens = new Int32Array(maxTracks);
+  let lastTrackByCol = new Int32Array(64);
+  lastTrackByCol.fill(-1);
+  let maxColUsed = -1;
 
-  const featuredIds = new Set<string>();
-  for (const pair of siteConfig?.featuredKinshipPairs ?? []) {
-    if (pair.fromId) featuredIds.add(pair.fromId);
-    if (pair.toId) featuredIds.add(pair.toId);
-  }
-  const earliestDatedStart = dated[0]?.start ?? rawMin;
-  const latestDatedEnd = rawMax;
+  const resetTrackBuffers = (): void => {
+    laneLens.fill(0);
+    for (let c = 0; c <= maxColUsed; c += 1) {
+      lastTrackByCol[c] = -1;
+    }
+    maxColUsed = -1;
+  };
 
-  const measuredCandidates: MeasuredCandidate[] = dated.map((item) => {
-    const x1 = xOf(item.start);
-    const x2 = Math.max(x1 + 8, xOf(item.end));
-    const isMononym = !item.name.includes(' ');
-    const formatWithSuffix = (baseName: string): string =>
-      item.openEnd
-        ? `${baseName} (b. ${item.start})`
-        : isMononym
-          ? `${baseName} (${item.start}–${item.end})`
-          : (nameCounts.get(item.name) ?? 0) > 1
-            ? `${baseName} (${item.start})`
-            : baseName;
+  const assignTrack = (startYear: number, blockStart: number, blockEnd: number): number => {
+    const minAllowedTrack = startYear > lateTrackThreshold ? 1 : 0;
+    const blockEndPlus7 = blockEnd + 7;
+    let chosen = -1;
+    let bestCol = Number.POSITIVE_INFINITY;
 
-    const fullDisplayLabel = formatWithSuffix(item.name);
-    const compactDisplayLabel = formatWithSuffix(compactMiddleGivenNames(item.name));
-    const initialedDisplayLabel = formatWithSuffix(initialedGivenNames(item.name));
-    const fullW = estimateSerifWidthPt(fullDisplayLabel, 6.5);
-    const compactW = estimateSerifWidthPt(compactDisplayLabel, 6.5);
-    const initialedW = estimateSerifWidthPt(initialedDisplayLabel, 6.5);
+    for (let t = minAllowedTrack; t < maxTracks; t += 1) {
+      const colIdx = laneLens[t] ?? 0;
+      if (colIdx >= bestCol) continue;
+      const minTrackForCol = colIdx <= maxColUsed ? (lastTrackByCol[colIdx] ?? -1) + 1 : 0;
+      if (t < minTrackForCol) continue;
 
-    const rightAvail = safeLabelRight - (x2 + 5);
-    const leftAvail = x1 - 5 - safeLabelLeft;
-    const isLateEraBar = item.start >= minYear + span * 0.66;
+      if (colIdx === 0) {
+        chosen = t;
+        break;
+      }
 
-    let displayLabel = fullDisplayLabel;
-    let placement: LabelPlacement = 'right';
-
-    if (rightAvail >= fullW) {
-      displayLabel = fullDisplayLabel;
-      placement = 'right';
-    } else if (rightAvail >= compactW) {
-      displayLabel = compactDisplayLabel;
-      placement = 'right';
-    } else if (rightAvail >= initialedW) {
-      displayLabel = initialedDisplayLabel;
-      placement = 'right';
-    } else if (isLateEraBar && leftAvail >= initialedW) {
-      // Late-era bars near the right edge ALWAYS place labels cleanly to the left of their bar
-      // (never painting across the middle of their own lifespan bar)
-      displayLabel =
-        !isNarrowCanvas && compactW <= 84 && leftAvail >= compactW
-          ? compactDisplayLabel
-          : initialedDisplayLabel;
-      placement = 'left';
-    } else if (leftAvail >= fullW) {
-      displayLabel = fullDisplayLabel;
-      placement = 'left';
-    } else if (leftAvail >= compactW) {
-      displayLabel = compactDisplayLabel;
-      placement = 'left';
-    } else if (leftAvail >= initialedW) {
-      displayLabel = initialedDisplayLabel;
-      placement = 'left';
-    } else {
-      placement = leftAvail >= rightAvail ? 'left' : 'right';
-      const availPt = placement === 'left' ? leftAvail : rightAvail;
-      displayLabel = truncateLabelToPtWidth(compactDisplayLabel, availPt, 6.5);
+      const lStarts = laneStarts[t];
+      const lEndsPlus7 = laneEndsPlus7[t];
+      let collides = false;
+      if (lStarts && lEndsPlus7) {
+        for (let k = 0; k < colIdx; k += 1) {
+          const segS = lStarts[k] ?? 0;
+          const segEPlus7 = lEndsPlus7[k] ?? 0;
+          if (!(blockEndPlus7 <= segS || blockStart >= segEPlus7)) {
+            collides = true;
+            break;
+          }
+        }
+      }
+      if (!collides) {
+        bestCol = colIdx;
+        chosen = t;
+      }
     }
 
-    const labelWidthPt = estimateSerifWidthPt(displayLabel, 6.5);
-    const haloPad = labelWidthPt + 7;
-    const blockStart = placement === 'left' ? Math.max(plotLeft, x1 - haloPad) : x1;
-    const blockEnd = placement === 'right' ? Math.min(plotRight, x2 + haloPad) : x2;
-
-    const lg = (item.person.lineage_group ?? '').toLowerCase();
-    let priority = 0;
-    if (/direct|pivot|focal|nuclear|president/i.test(lg)) priority += 44;
-    else if (/descendant_spouse/i.test(lg)) priority += 34;
-    else if (/descendant/i.test(lg)) priority += 32;
-    else if (/ancestor|patriarch/i.test(lg)) priority += 22;
-    if (featuredIds.has(item.person.id)) priority += 28;
-    if (item.start === earliestDatedStart) priority += 22;
-    if (item.end === latestDatedEnd) priority += 46;
-    if (
-      item.person.portrait_url ||
-      (item.person as { portrait_media_id?: string | null }).portrait_media_id
-    ) {
-      priority += 18;
+    if (chosen === -1) {
+      return -1;
     }
-    if (/descendant/i.test(lg) && item.end - item.start >= 70) {
-      priority += 24;
+
+    const assignedCol = laneLens[chosen] ?? 0;
+    const targetStarts = laneStarts[chosen];
+    const targetEndsPlus7 = laneEndsPlus7[chosen];
+    if (targetStarts && targetEndsPlus7) {
+      targetStarts[assignedCol] = blockStart;
+      targetEndsPlus7[assignedCol] = blockEndPlus7;
     }
-    if (!item.approxStart && !item.approxEnd) priority += 10;
+    laneLens[chosen] = assignedCol + 1;
 
-    return {
-      item,
-      x1,
-      x2,
-      labelText: displayLabel,
-      labelWidthPt,
-      placement,
-      blockStart,
-      blockEnd,
-      priority,
-    };
-  });
-
-  type PlacedTimelineBar = (typeof dated)[number] & {
-    track: number;
-    x1: number;
-    x2: number;
-    labelText: string;
-    labelWidthPt: number;
-    placement: LabelPlacement;
+    if (assignedCol >= lastTrackByCol.length) {
+      const grown = new Int32Array(Math.max(lastTrackByCol.length * 2, assignedCol + 1));
+      grown.fill(-1);
+      grown.set(lastTrackByCol);
+      lastTrackByCol = grown;
+    }
+    lastTrackByCol[assignedCol] = chosen;
+    if (assignedCol > maxColUsed) {
+      maxColUsed = assignedCol;
+    }
+    return chosen;
   };
 
   /**
    * Deterministic monotonic chronological track allocator shared by BOTH candidate admission (Phase A)
    * and final rendering (Phase B):
    * 1. Every admitted candidate is guaranteed to fit in the final layout (zero Phase-A -> Phase-B silent drops).
-   * 2. Within every horizontal column index `c = lane.length` (`0` = left staircase, `1` = second staircase,
-   *    `2` = third staircase), track indices strictly increase (`t > lastTrackByCol[c]`), making vertical
-   *    chronological inversions mathematically impossible across all trims.
+   * 2. Within every horizontal column index `c = lane.length`, track indices strictly increase
+   *    (`t > lastTrackByCol[c]`), making vertical chronological inversions impossible across all trims.
    */
-  const tryAllocateChronologicalTracks = (
-    subset: readonly MeasuredCandidate[]
-  ): PlacedTimelineBar[] | null => {
-    const chrono = [...subset].sort((a, b) => a.item.start - b.item.start || a.item.end - b.item.end);
-    const lanes: Array<Array<{ readonly s: number; readonly e: number }>> = Array.from(
-      { length: maxTracks },
-      () => []
-    );
-    const lastTrackByCol: number[] = [];
-    const out: PlacedTimelineBar[] = [];
-
-    for (const cand of chrono) {
-      const minAllowedTrack = cand.item.start > earliestDatedStart + 40 ? 1 : 0;
-      let chosen = -1;
-      let bestCol = Number.POSITIVE_INFINITY;
-      for (let t = minAllowedTrack; t < maxTracks; t += 1) {
-        const lane = lanes[t];
-        if (!lane) continue;
-        const colIdx = lane.length;
-        const minTrackForCol = (lastTrackByCol[colIdx] ?? -1) + 1;
-        if (t < minTrackForCol) continue;
-        const collides = lane.some((seg) => !(cand.blockEnd + 7 <= seg.s || cand.blockStart >= seg.e + 7));
-        if (!collides) {
-          // Prefer continuing the active leftmost column wave when starting near its cursor, else earliest track
-          if (colIdx < bestCol) {
-            bestCol = colIdx;
-            chosen = t;
-            if (colIdx === 0) break;
-          }
-        }
+  const canAllocateWithCandidate = (
+    selectedChrono: readonly SelectedTimelineBar[],
+    insertIdx: number,
+    candStart: number,
+    candBlockStart: number,
+    candBlockEnd: number
+  ): boolean => {
+    resetTrackBuffers();
+    const n = selectedChrono.length;
+    for (let i = 0; i < insertIdx; i += 1) {
+      const bar = selectedChrono[i];
+      if (!bar) continue;
+      if (assignTrack(bar.item.start, bar.blockStart, bar.blockEnd) === -1) {
+        return false;
       }
-      if (chosen === -1) {
-        return null;
-      }
-      const targetLane = lanes[chosen];
-      const assignedCol = targetLane ? targetLane.length : 0;
-      targetLane?.push({ s: cand.blockStart, e: cand.blockEnd });
-      lastTrackByCol[assignedCol] = chosen;
-      out.push({
-        ...cand.item,
-        track: chosen,
-        x1: cand.x1,
-        x2: cand.x2,
-        labelText: cand.labelText,
-        labelWidthPt: cand.labelWidthPt,
-        placement: cand.placement,
-      });
     }
-    return out;
+    if (assignTrack(candStart, candBlockStart, candBlockEnd) === -1) {
+      return false;
+    }
+    for (let i = insertIdx; i < n; i += 1) {
+      const bar = selectedChrono[i];
+      if (!bar) continue;
+      if (assignTrack(bar.item.start, bar.blockStart, bar.blockEnd) === -1) {
+        return false;
+      }
+    }
+    return true;
   };
 
-  // Phase A + B unified: iterative branch-balanced selection verified directly by `tryAllocateChronologicalTracks`
-  const selectedCands: MeasuredCandidate[] = [];
-  const selectedIds = new Set<string>();
-  const rejectedIds = new Set<string>();
-  const branchSelectedCount = new Map<string, number>();
-  let placed: PlacedTimelineBar[] = [];
+  const numBuckets = branchBuckets.length;
+  const bucketCursors = new Int32Array(numBuckets);
+  const bucketSelectedCounts = new Int32Array(numBuckets);
+  const processedIds = allUniqueIds ? null : new Set<string>();
+  const selectedChrono: SelectedTimelineBar[] = [];
 
-  while (selectedIds.size + rejectedIds.size < measuredCandidates.length) {
-    let bestCand: MeasuredCandidate | null = null;
+  for (;;) {
+    let bestBucketIdx = -1;
+    let bestItem: PreparedTimelineItem | null = null;
     let bestScore = -Infinity;
-    for (const cand of measuredCandidates) {
-      const pid = cand.item.person.id;
-      if (selectedIds.has(pid) || rejectedIds.has(pid)) continue;
-      const bCount = branchSelectedCount.get(cand.item.color) ?? 0;
+
+    for (let b = 0; b < numBuckets; b += 1) {
+      const bucket = branchBuckets[b];
+      if (!bucket) continue;
+      const items = bucket.items;
+      let cursor = bucketCursors[b] ?? 0;
+      if (processedIds) {
+        while (cursor < items.length) {
+          const maybe = items[cursor];
+          if (!maybe || !processedIds.has(maybe.person.id)) break;
+          cursor += 1;
+        }
+        bucketCursors[b] = cursor;
+      }
+      if (cursor >= items.length) continue;
+      const cand = items[cursor];
+      if (!cand) continue;
+
+      const bCount = bucketSelectedCounts[b] ?? 0;
       const branchAdjust = bCount === 0 ? 55 : -Math.min(45, bCount * 6);
       const score = cand.priority + branchAdjust;
-      if (score > bestScore || (score === bestScore && bestCand && cand.item.start < bestCand.item.start)) {
+
+      if (
+        score > bestScore ||
+        (score === bestScore &&
+          bestItem !== null &&
+          (cand.start < bestItem.start ||
+            (cand.start === bestItem.start && cand.orderIdx < bestItem.orderIdx)))
+      ) {
         bestScore = score;
-        bestCand = cand;
+        bestItem = cand;
+        bestBucketIdx = b;
       }
     }
-    if (!bestCand) break;
-    const trial = tryAllocateChronologicalTracks([...selectedCands, bestCand]);
-    if (trial) {
-      selectedCands.push(bestCand);
-      selectedIds.add(bestCand.item.person.id);
-      branchSelectedCount.set(bestCand.item.color, (branchSelectedCount.get(bestCand.item.color) ?? 0) + 1);
-      placed = trial;
+
+    if (bestBucketIdx === -1 || bestItem === null) {
+      break;
+    }
+
+    bucketCursors[bestBucketIdx] = (bucketCursors[bestBucketIdx] ?? 0) + 1;
+    if (processedIds) {
+      processedIds.add(bestItem.person.id);
+    }
+
+    const x1 = xOf(bestItem.start);
+    const x2 = Math.max(x1 + 8, xOf(bestItem.end));
+    const rightAvail = safeLabelRight - (x2 + 5);
+    const leftAvail = x1 - 5 - safeLabelLeft;
+
+    let displayLabel = bestItem.fullLabel;
+    let labelWidthPt = bestItem.fullW;
+    let placement: LabelPlacement = 'right';
+
+    if (rightAvail >= bestItem.fullW) {
+      displayLabel = bestItem.fullLabel;
+      labelWidthPt = bestItem.fullW;
+      placement = 'right';
     } else {
-      rejectedIds.add(bestCand.item.person.id);
+      const compact = getCompactLabelAndWidth(bestItem);
+      if (rightAvail >= compact.width) {
+        displayLabel = compact.label;
+        labelWidthPt = compact.width;
+        placement = 'right';
+      } else {
+        const initialed = getInitialedLabelAndWidth(bestItem);
+        const isLateEraBar = bestItem.start >= lateEraThreshold;
+        if (rightAvail >= initialed.width) {
+          displayLabel = initialed.label;
+          labelWidthPt = initialed.width;
+          placement = 'right';
+        } else if (isLateEraBar && leftAvail >= initialed.width) {
+          // Late-era bars near the right edge ALWAYS place labels cleanly to the left of their bar
+          // (never painting across the middle of their own lifespan bar)
+          if (!isNarrowCanvas && compact.width <= 84 && leftAvail >= compact.width) {
+            displayLabel = compact.label;
+            labelWidthPt = compact.width;
+          } else {
+            displayLabel = initialed.label;
+            labelWidthPt = initialed.width;
+          }
+          placement = 'left';
+        } else if (leftAvail >= bestItem.fullW) {
+          displayLabel = bestItem.fullLabel;
+          labelWidthPt = bestItem.fullW;
+          placement = 'left';
+        } else if (leftAvail >= compact.width) {
+          displayLabel = compact.label;
+          labelWidthPt = compact.width;
+          placement = 'left';
+        } else if (leftAvail >= initialed.width) {
+          displayLabel = initialed.label;
+          labelWidthPt = initialed.width;
+          placement = 'left';
+        } else {
+          placement = leftAvail >= rightAvail ? 'left' : 'right';
+          const availPt = placement === 'left' ? leftAvail : rightAvail;
+          displayLabel = truncateLabelToPtWidth(compact.label, availPt, 6.5);
+          labelWidthPt = estimateSerifWidthPt(displayLabel, 6.5);
+        }
+      }
+    }
+
+    const haloPad = labelWidthPt + 7;
+    const blockStart = placement === 'left' ? Math.max(plotLeft, x1 - haloPad) : x1;
+    const blockEnd = placement === 'right' ? Math.min(plotRight, x2 + haloPad) : x2;
+
+    // Upper-bound insertion index preserves stable chronological `(start ASC, end ASC)` ordering
+    let insertIdx = selectedChrono.length;
+    while (insertIdx > 0) {
+      const prev = selectedChrono[insertIdx - 1];
+      if (!prev) break;
+      const cmp = prev.item.start - bestItem.start || prev.item.end - bestItem.end;
+      if (cmp <= 0) break;
+      insertIdx -= 1;
+    }
+
+    if (canAllocateWithCandidate(selectedChrono, insertIdx, bestItem.start, blockStart, blockEnd)) {
+      selectedChrono.splice(insertIdx, 0, {
+        item: bestItem,
+        x1,
+        x2,
+        labelText: displayLabel,
+        labelWidthPt,
+        placement,
+        blockStart,
+        blockEnd,
+        track: 0,
+      });
+      bucketSelectedCounts[bestBucketIdx] = (bucketSelectedCounts[bestBucketIdx] ?? 0) + 1;
+    }
+  }
+
+  // Finalize exact track assignments once on the accepted chronological set
+  resetTrackBuffers();
+  let maxTrack = -1;
+  for (const bar of selectedChrono) {
+    const track = assignTrack(bar.item.start, bar.blockStart, bar.blockEnd);
+    bar.track = track;
+    if (track > maxTrack) {
+      maxTrack = track;
     }
   }
 
   const lanesSpan = lanesBottom - lanesTop;
-  const usedTracks = Math.max(1, Math.max(...placed.map((p) => p.track)) + 1);
+  const usedTracks = Math.max(1, maxTrack + 1);
   const rowH = Math.min(maxRowHeight, lanesSpan / usedTracks);
   const usedH = usedTracks * rowH;
   const lanesStart = lanesTop + Math.max(0, Math.round((lanesSpan - usedH) * 0.42));
@@ -559,25 +933,6 @@ export function renderBookTimelineSvg(
       `<text x="${x.toFixed(1)}" y="${axisTop - 6.8}" text-anchor="${tickAnchor}" font-family="${MONO_FONT}" font-size="6.8" font-weight="${isMajor ? '600' : '400'}" fill="${isMajor ? INK_NAVY : INK_MUTED}">${y}</text>`
     );
   }
-
-  const isNordicArchive = (siteConfig?.branches ?? []).some((b) =>
-    /fostrom|shogren|swanson|nordic|swed|finn/i.test(`${b.id} ${b.label}`)
-  );
-  const historicalMilestones = (
-    isNordicArchive
-      ? [
-          { year: 1776, label: 'U.S. Independence', shortLabel: 'Independence' },
-          { year: 1861, label: 'Civil War', shortLabel: 'Civil War' },
-          { year: 1880, label: 'Nordic Emigration Peak', shortLabel: 'Emigration Peak' },
-          { year: 1941, label: 'World War II', shortLabel: 'WWII' },
-        ]
-      : [
-          { year: 1675, label: 'King Philip’s War', shortLabel: 'King Philip’s War' },
-          { year: 1776, label: 'Independence', shortLabel: 'Independence' },
-          { year: 1861, label: 'Civil War', shortLabel: 'Civil War' },
-          { year: 1929, label: 'Depression', shortLabel: 'Depression' },
-        ]
-  ).filter((m) => m.year > minYear + 12 && m.year < maxYear - 12);
 
   const milestoneXs = historicalMilestones.map((m) => xOf(m.year));
   const placedMilestoneBoxes: Array<{ left: number; right: number }> = [];
@@ -643,40 +998,30 @@ export function renderBookTimelineSvg(
     }
   });
 
-  const barParts = placed.map((item) => {
-    const y = lanesStart + item.track * rowH + rowH * 0.5;
+  const barParts = selectedChrono.map((bar) => {
+    const item = bar.item;
+    const y = lanesStart + bar.track * rowH + rowH * 0.5;
     const barH = 3.8;
-    const haloW = item.labelWidthPt + 4.4;
-    const labelX = item.placement === 'left' ? item.x1 - 5 : item.x2 + 5;
-    const anchor = item.placement === 'left' ? 'end' : 'start';
-    const rawHaloX = item.placement === 'left' ? labelX - haloW + 1.8 : labelX - 1.8;
+    const haloW = bar.labelWidthPt + 4.4;
+    const labelX = bar.placement === 'left' ? bar.x1 - 5 : bar.x2 + 5;
+    const anchor = bar.placement === 'left' ? 'end' : 'start';
+    const rawHaloX = bar.placement === 'left' ? labelX - haloW + 1.8 : labelX - 1.8;
     const haloX =
-      item.placement === 'left'
-        ? Math.max(1, Math.min(item.x1 - haloW - 1.5, rawHaloX))
-        : Math.max(item.x2 + 1.5, Math.min(width - haloW - 1, rawHaloX));
+      bar.placement === 'left'
+        ? Math.max(1, Math.min(bar.x1 - haloW - 1.5, rawHaloX))
+        : Math.max(bar.x2 + 1.5, Math.min(width - haloW - 1, rawHaloX));
     return `<g>
       ${
         item.openEnd
-          ? `<rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${Math.max(8, (item.x2 - item.x1) * 0.62).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="0.82" /><line x1="${(item.x1 + Math.max(8, (item.x2 - item.x1) * 0.62) + 1).toFixed(1)}" y1="${y.toFixed(1)}" x2="${item.x2.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${item.color}" stroke-width="1.6" stroke-dasharray="2.5 2" opacity="0.6" />`
-          : `<rect x="${item.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${(item.x2 - item.x1).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="${item.approxStart || item.approxEnd ? '0.74' : '0.94'}" />`
+          ? `<rect x="${bar.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${Math.max(8, (bar.x2 - bar.x1) * 0.62).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="0.82" /><line x1="${(bar.x1 + Math.max(8, (bar.x2 - bar.x1) * 0.62) + 1).toFixed(1)}" y1="${y.toFixed(1)}" x2="${bar.x2.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${item.color}" stroke-width="1.6" stroke-dasharray="2.5 2" opacity="0.6" />`
+          : `<rect x="${bar.x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${(bar.x2 - bar.x1).toFixed(1)}" height="${barH.toFixed(1)}" rx="1.4" fill="${item.color}" opacity="${item.approxStart || item.approxEnd ? '0.74' : '0.94'}" />`
       }
       <rect x="${haloX.toFixed(1)}" y="${(y - 4.6).toFixed(1)}" width="${haloW.toFixed(1)}" height="8.6" rx="1.2" fill="${PAPER}" opacity="0.94" />
-      <text x="${labelX.toFixed(1)}" y="${(y + 2.2).toFixed(1)}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_DARK}">${escapeXml(item.labelText)}</text>
+      <text x="${labelX.toFixed(1)}" y="${(y + 2.2).toFixed(1)}" text-anchor="${anchor}" font-family="${SERIF_FONT}" font-size="6.5" fill="${INK_DARK}">${escapeXml(bar.labelText)}</text>
     </g>`;
   });
 
-  const buckets: { year: number; count: number }[] = [];
-  for (let y = minYear; y <= maxYear; y += 5) {
-    let count = 0;
-    for (const d of dated) {
-      if (d.start <= y && d.end >= y) {
-        count += 1;
-      }
-    }
-    buckets.push({ year: y, count });
-  }
-  const peakCount = Math.max(1, ...buckets.map((b) => b.count));
-  const sparkCoords = buckets.map((b) => {
+  const sparkCoords = concurrencyBuckets.map((b) => {
     const x = xOf(b.year);
     const y = sparkBottom - (b.count / peakCount) * (sparkBottom - sparkTop - 12);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
@@ -686,14 +1031,14 @@ export function renderBookTimelineSvg(
   const scopeTag = options?.scopeLabel?.trim();
   const concLabel = isNarrowCanvas
     ? scopeTag
-      ? `CONCURRENT LIVES (${dated.length.toLocaleString('en-US')} IN VOL. · PEAK: ${peakCount} · ${placed.length} SHOWN)`
-      : `CONCURRENT LIVES (${dated.length} DATED · PEAK: ${peakCount} · ${placed.length} SHOWN)`
+      ? `CONCURRENT LIVES (${datedCount.toLocaleString('en-US')} IN VOL. · PEAK: ${peakCount} · ${selectedChrono.length} SHOWN)`
+      : `CONCURRENT LIVES (${datedCount} DATED · PEAK: ${peakCount} · ${selectedChrono.length} SHOWN)`
     : scopeTag
-      ? `CONCURRENT DOCUMENTED RELATIVES (${dated.length.toLocaleString('en-US')} DATED LIVES ${scopeTag.toUpperCase()} · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)`
-      : `CONCURRENT DOCUMENTED RELATIVES (ALL ${dated.length} DATED LIVES · PEAK: ${peakCount} · ${placed.length} REPRESENTATIVE BARS SHOWN)`;
+      ? `CONCURRENT DOCUMENTED RELATIVES (${datedCount.toLocaleString('en-US')} DATED LIVES ${scopeTag.toUpperCase()} · PEAK: ${peakCount} · ${selectedChrono.length} REPRESENTATIVE BARS SHOWN)`
+      : `CONCURRENT DOCUMENTED RELATIVES (ALL ${datedCount} DATED LIVES · PEAK: ${peakCount} · ${selectedChrono.length} REPRESENTATIVE BARS SHOWN)`;
   const concHaloW = Math.min(plotW - 4, concLabel.length * 3.74 + 5);
 
-  const renderedBranchColors = new Set(placed.map((item) => item.color));
+  const renderedBranchColors = new Set(selectedChrono.map((bar) => bar.item.color));
   const legendItems = branchLegend.filter((item) => renderedBranchColors.has(item.color)).slice(0, 4);
   const legendFontPt = isNarrowCanvas ? 6.1 : 6.4;
   const legendGap = isNarrowCanvas ? 8.5 : 15;
@@ -742,4 +1087,19 @@ export function renderBookTimelineSvg(
         : ''
     }
   </svg>`;
+}
+
+/**
+ * Renders a Tufte / Priestley-inspired Synoptic Lifespan & Demographic Concurrency SVG
+ * at native 1:1 print-point `viewBox` dimensions for the requested book trim preset:
+ * - Flush to page grid margins (no inset black bounding box)
+ * - Native 1:1 point scale across all 6 trim presets so strokes stay >= 0.55pt and glyphs >= 6.2pt
+ * - All labels placed cleanly in dark ink with accurate serif width halos and optical lane centering
+ */
+export function renderBookTimelineSvg(
+  people: readonly Person[],
+  siteConfig?: KinloomSiteConfig,
+  options?: BookTimelineSvgOptions
+): string {
+  return renderPreparedBookTimelineSvg(prepareBookTimelineData(people, siteConfig), options);
 }

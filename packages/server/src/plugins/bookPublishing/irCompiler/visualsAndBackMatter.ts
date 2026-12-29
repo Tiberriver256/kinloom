@@ -29,12 +29,12 @@ import {
 import { trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
 import { packPedigreeChartsIntoPlates } from '../bookPedigreeLayout.js';
 import { buildPersonIndexName } from '../bookPersonFormatting.js';
+import { renderAhnentafelPedigreePlateSvg, renderBookMigrationAtlasSvg } from '../bookPlates.js';
 import {
-  renderAhnentafelPedigreePlateSvg,
-  renderBookMigrationAtlasSvg,
-  renderBookTimelineSvg,
-} from '../bookPlates.js';
-import { resolveOverviewMilestoneCount } from '../bookTimelineSvg.js';
+  prepareBookTimelineData,
+  renderPreparedBookTimelineSvg,
+  resolveOverviewMilestoneCount,
+} from '../bookTimelineSvg.js';
 import { formatCoordinates, pluralize, toRomanLower, toRomanUpper, typographize } from '../bookTypography.js';
 import type { BookTrimPresetId } from '../types.js';
 import type { BookIrCompileContext } from './context.js';
@@ -398,14 +398,14 @@ export function buildBookIrVisualsAndBackMatter(ctx: BookIrCompileContext): Book
         : null;
 
     const isVolumeScopedTimeline = scopeIds.size < scopedPeople.length;
+    const preparedTimeline = subPeople.length > 0 ? prepareBookTimelineData(subPeople, siteConfig) : null;
     for (const preset of ALL_BOOK_TRIM_PRESETS) {
-      timelineSvgByTrim[preset] =
-        subPeople.length > 0
-          ? renderBookTimelineSvg(subPeople, siteConfig, {
-              trimPreset: preset,
-              ...(isVolumeScopedTimeline ? { scopeLabel: 'in this volume' } : {}),
-            })
-          : '';
+      timelineSvgByTrim[preset] = preparedTimeline
+        ? renderPreparedBookTimelineSvg(preparedTimeline, {
+            trimPreset: preset,
+            ...(isVolumeScopedTimeline ? { scopeLabel: 'in this volume' } : {}),
+          })
+        : '';
 
       if (pedSet && pedSet.charts.length > 0) {
         const packed = packPedigreeChartsIntoPlates(pedSet.charts, { trimPreset: preset });

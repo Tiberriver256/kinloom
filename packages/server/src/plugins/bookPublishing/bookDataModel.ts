@@ -161,17 +161,58 @@ function replaceAsciiArrows(value: string): string {
     .join(' → ');
 }
 
+const STRUCTURED_EDTF_RE = /^(-?\d{2,4}[Xx]{0,2})(?:-(\d{2}|[Xx]{2}))?(?:-(\d{2}|[Xx]{2}))?$/;
+const TWO_DIGITS_RE = /^\d{2}$/;
+const FALLBACK_FOUR_DIGIT_YEAR_RE = /(?:^|[^\d-])(-?\d{4})(?!\d)/;
+
 /**
- * Parses an ISO or EDTF date string into a numeric `(year, month, day)` sort tuple.
- * Handles approximate/uncertain qualifiers (`~`, `?`, `%`), open-interval prefixes
- * and suffixes (`..`, `../`, `/`, `/..`), unspecified digits (`198X`, `18XX`,
- * `1985-XX`), negative BCE years (`-0500`), and unstructured fallback strings
- * containing a 4-digit year (for example, `before 1840`).
+ * Zero-allocation fast path for canonical ASCII ISO dates (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`).
+ * Returns packed integer `year * 10000 + (month ?? 99) * 100 + (day ?? 99)`, or `Number.NaN`
+ * if the string needs the full EDTF fallback parser.
  */
-export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | null {
-  if (!edtf) {
-    return null;
+function tryParseCanonicalEdtfKey(edtf: string): number {
+  const len = edtf.length;
+  if (len !== 10 && len !== 4 && len !== 7) {
+    return Number.NaN;
   }
+  const c0 = edtf.charCodeAt(0);
+  const c1 = edtf.charCodeAt(1);
+  const c2 = edtf.charCodeAt(2);
+  const c3 = edtf.charCodeAt(3);
+  if (c0 < 48 || c0 > 57 || c1 < 48 || c1 > 57 || c2 < 48 || c2 > 57 || c3 < 48 || c3 > 57) {
+    return Number.NaN;
+  }
+  const year = (c0 - 48) * 1000 + (c1 - 48) * 100 + (c2 - 48) * 10 + (c3 - 48);
+  if (len === 4) {
+    return year * 10000 + 9999;
+  }
+  if (edtf.charCodeAt(4) !== 45) {
+    return Number.NaN;
+  }
+  const c5 = edtf.charCodeAt(5);
+  const c6 = edtf.charCodeAt(6);
+  if (c5 < 48 || c5 > 57 || c6 < 48 || c6 > 57) {
+    return Number.NaN;
+  }
+  const monthNum = (c5 - 48) * 10 + (c6 - 48);
+  const month = monthNum >= 1 && monthNum <= 12 ? monthNum : 99;
+  if (len === 7) {
+    return year * 10000 + month * 100 + 99;
+  }
+  if (edtf.charCodeAt(7) !== 45) {
+    return Number.NaN;
+  }
+  const c8 = edtf.charCodeAt(8);
+  const c9 = edtf.charCodeAt(9);
+  if (c8 < 48 || c8 > 57 || c9 < 48 || c9 > 57) {
+    return Number.NaN;
+  }
+  const dayNum = (c8 - 48) * 10 + (c9 - 48);
+  const day = month !== 99 && dayNum >= 1 && dayNum <= 31 ? dayNum : 99;
+  return year * 10000 + month * 100 + day;
+}
+
+function parseEdtfSortDateFallback(edtf: string): ParsedEdtfSortDate | null {
   const trimmed = edtf.trim();
   if (!trimmed) {
     return null;
@@ -185,13 +226,21 @@ export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | nu
     candidate = left && left !== '..' ? left : right;
   }
 
-  const cleaned = stripRepeatedEdgeDots(candidate).replaceAll(/[~?%]/g, '').split('T')[0]?.trim();
+  let cleaned = stripRepeatedEdgeDots(candidate);
+  if (cleaned.includes('~') || cleaned.includes('?') || cleaned.includes('%')) {
+    cleaned = cleaned.replaceAll(/[~?%]/g, '');
+  }
+  const tIdx = cleaned.indexOf('T');
+  if (tIdx !== -1) {
+    cleaned = cleaned.slice(0, tIdx);
+  }
+  cleaned = cleaned.trim();
 
   if (!cleaned) {
     return null;
   }
 
-  const structured = /^(-?\d{2,4}[Xx]{0,2})(?:-(\d{2}|[Xx]{2}))?(?:-(\d{2}|[Xx]{2}))?$/.exec(cleaned);
+  const structured = STRUCTURED_EDTF_RE.exec(cleaned);
   if (structured?.[1]) {
     const rawYearToken = structured[1];
     const isNegative = rawYearToken.startsWith('-');
@@ -201,18 +250,18 @@ export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | nu
       const parsedYear = Number.parseInt(isNegative ? `-${normalizedYearStr}` : normalizedYearStr, 10);
       if (Number.isFinite(parsedYear)) {
         const rawMonth = structured[2];
-        const monthNum = rawMonth && /^\d{2}$/.test(rawMonth) ? Number.parseInt(rawMonth, 10) : null;
+        const monthNum = rawMonth && TWO_DIGITS_RE.test(rawMonth) ? Number.parseInt(rawMonth, 10) : null;
         const month = monthNum !== null && monthNum >= 1 && monthNum <= 12 ? monthNum : null;
         const rawDay = structured[3];
         const dayNum =
-          month !== null && rawDay && /^\d{2}$/.test(rawDay) ? Number.parseInt(rawDay, 10) : null;
+          month !== null && rawDay && TWO_DIGITS_RE.test(rawDay) ? Number.parseInt(rawDay, 10) : null;
         const day = dayNum !== null && dayNum >= 1 && dayNum <= 31 ? dayNum : null;
         return { year: parsedYear, month, day };
       }
     }
   }
 
-  const fallback = /(?:^|[^\d-])(-?\d{4})(?!\d)/.exec(cleaned);
+  const fallback = FALLBACK_FOUR_DIGIT_YEAR_RE.exec(cleaned);
   if (fallback?.[1]) {
     const parsedYear = Number.parseInt(fallback[1], 10);
     if (Number.isFinite(parsedYear)) {
@@ -223,13 +272,54 @@ export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | nu
   return null;
 }
 
+function parseEdtfSortKey(edtf?: string | null): number {
+  if (!edtf) {
+    return Number.NaN;
+  }
+  const fast = tryParseCanonicalEdtfKey(edtf);
+  if (!Number.isNaN(fast)) {
+    return fast;
+  }
+  const parsed = parseEdtfSortDateFallback(edtf);
+  return parsed === null ? Number.NaN : parsed.year * 10000 + (parsed.month ?? 99) * 100 + (parsed.day ?? 99);
+}
+
+/**
+ * Parses an ISO or EDTF date string into a numeric `(year, month, day)` sort tuple.
+ * Handles approximate/uncertain qualifiers (`~`, `?`, `%`), open-interval prefixes
+ * and suffixes (`..`, `../`, `/`, `/..`), unspecified digits (`198X`, `18XX`,
+ * `1985-XX`), negative BCE years (`-0500`), and unstructured fallback strings
+ * containing a 4-digit year (for example, `before 1840`).
+ */
+export function parseEdtfSortDate(edtf?: string | null): ParsedEdtfSortDate | null {
+  if (!edtf) {
+    return null;
+  }
+  const fast = tryParseCanonicalEdtfKey(edtf);
+  if (!Number.isNaN(fast)) {
+    const year = Math.floor(fast / 10000);
+    const rem = fast - year * 10000;
+    const m = Math.floor(rem / 100);
+    const d = rem - m * 100;
+    return { year, month: m === 99 ? null : m, day: d === 99 ? null : d };
+  }
+  return parseEdtfSortDateFallback(edtf);
+}
+
 /**
  * Extracts the numeric calendar year from any ISO or EDTF string,
  * including approximate (`1625~`), uncertain (`1814?`), open-start (`../1723-10-15`,
  * `..1617-12-26`, `/1695`), open-end (`1942/..`), wildcard (`198X`), and BCE (`-0500`) forms.
  */
 export function extractEdtfYear(edtf?: string | null): number | null {
-  return parseEdtfSortDate(edtf)?.year ?? null;
+  if (!edtf) {
+    return null;
+  }
+  const fast = tryParseCanonicalEdtfKey(edtf);
+  if (!Number.isNaN(fast)) {
+    return Math.floor(fast / 10000);
+  }
+  return parseEdtfSortDateFallback(edtf)?.year ?? null;
 }
 
 /**
@@ -238,25 +328,23 @@ export function extractEdtfYear(edtf?: string | null): number | null {
  * dated months/days in the same year/month.
  */
 export function compareEdtfDates(a?: string | null, b?: string | null): number {
-  const pa = parseEdtfSortDate(a);
-  const pb = parseEdtfSortDate(b);
-  if (pa === null && pb === null) {
+  if (a === b) {
     return 0;
   }
-  if (pa === null) {
+  const ka = parseEdtfSortKey(a);
+  const kb = parseEdtfSortKey(b);
+  const aMissing = Number.isNaN(ka);
+  const bMissing = Number.isNaN(kb);
+  if (aMissing && bMissing) {
+    return 0;
+  }
+  if (aMissing) {
     return 1;
   }
-  if (pb === null) {
+  if (bMissing) {
     return -1;
   }
-  if (pa.year !== pb.year) {
-    return pa.year - pb.year;
-  }
-  const monthDiff = (pa.month ?? 99) - (pb.month ?? 99);
-  if (monthDiff !== 0) {
-    return monthDiff;
-  }
-  return (pa.day ?? 99) - (pb.day ?? 99);
+  return ka - kb;
 }
 
 /**
@@ -268,32 +356,29 @@ export function comparePeopleChronologically(
   b: Pick<Person, 'id' | 'full_name' | 'birth_edtf' | 'birth_year'>,
   sortYears?: ReadonlyMap<string, number>
 ): number {
-  const pa = parseEdtfSortDate(a.birth_edtf);
-  const pb = parseEdtfSortDate(b.birth_edtf);
+  const ka = parseEdtfSortKey(a.birth_edtf);
+  const kb = parseEdtfSortKey(b.birth_edtf);
+  const aHasDate = !Number.isNaN(ka);
+  const bHasDate = !Number.isNaN(kb);
   const ya =
     sortYears?.get(a.id) ??
     (typeof a.birth_year === 'number' && Number.isFinite(a.birth_year) ? a.birth_year : null) ??
-    pa?.year ??
-    9999;
+    (aHasDate ? Math.floor(ka / 10000) : 9999);
   const yb =
     sortYears?.get(b.id) ??
     (typeof b.birth_year === 'number' && Number.isFinite(b.birth_year) ? b.birth_year : null) ??
-    pb?.year ??
-    9999;
+    (bHasDate ? Math.floor(kb / 10000) : 9999);
   if (ya !== yb) {
     return ya - yb;
   }
-  if (pa !== null && pb === null) {
+  if (aHasDate && !bHasDate) {
     return -1;
   }
-  if (pa === null && pb !== null) {
+  if (!aHasDate && bHasDate) {
     return 1;
   }
-  if (pa !== null && pb !== null) {
-    const dateCmp = compareEdtfDates(a.birth_edtf, b.birth_edtf);
-    if (dateCmp !== 0) {
-      return dateCmp;
-    }
+  if (aHasDate && bHasDate && ka !== kb) {
+    return ka - kb;
   }
   return a.full_name.localeCompare(b.full_name) || a.id.localeCompare(b.id);
 }
@@ -305,10 +390,24 @@ export function comparePeopleChronologically(
 export function sortEventsChronologically<T extends Pick<ArchiveEvent, 'edtf_date' | 'title'>>(
   events: readonly T[]
 ): T[] {
-  return [...events].toSorted((a, b) => {
-    const cmp = compareEdtfDates(a.edtf_date, b.edtf_date);
-    return cmp !== 0 ? cmp : a.title.localeCompare(b.title);
+  const len = events.length;
+  if (len <= 1) {
+    return [...events];
+  }
+  const keyed: Array<{ readonly event: T; readonly key: number }> = new Array(len);
+  for (let i = 0; i < len; i += 1) {
+    const event = events[i];
+    if (!event) continue;
+    const k = parseEdtfSortKey(event.edtf_date);
+    keyed[i] = { event, key: Number.isNaN(k) ? Number.POSITIVE_INFINITY : k };
+  }
+  keyed.sort((a, b) => {
+    if (a.key !== b.key) {
+      return a.key - b.key;
+    }
+    return a.event.title.localeCompare(b.event.title);
   });
+  return keyed.map((entry) => entry.event);
 }
 
 /**
@@ -320,25 +419,33 @@ export function computeArchiveYearSpan(
   events: readonly Pick<ArchiveEvent, 'edtf_date'>[],
   people: readonly Pick<Person, 'birth_edtf' | 'death_edtf'>[]
 ): { readonly earliestYear: string; readonly latestYear: string } {
-  const years: number[] = [];
+  let minYear = Number.POSITIVE_INFINITY;
+  let maxYear = Number.NEGATIVE_INFINITY;
   for (const ev of events) {
     const y = extractEdtfYear(ev.edtf_date);
     if (y !== null) {
-      years.push(y);
+      if (y < minYear) minYear = y;
+      if (y > maxYear) maxYear = y;
     }
   }
   for (const p of people) {
     const b = extractEdtfYear(p.birth_edtf);
+    if (b !== null) {
+      if (b < minYear) minYear = b;
+      if (b > maxYear) maxYear = b;
+    }
     const d = extractEdtfYear(p.death_edtf);
-    if (b !== null) years.push(b);
-    if (d !== null) years.push(d);
+    if (d !== null) {
+      if (d < minYear) minYear = d;
+      if (d > maxYear) maxYear = d;
+    }
   }
-  if (years.length === 0) {
+  if (!Number.isFinite(minYear)) {
     return { earliestYear: '—', latestYear: '—' };
   }
   return {
-    earliestYear: String(Math.min(...years)),
-    latestYear: String(Math.max(...years)),
+    earliestYear: String(minYear),
+    latestYear: String(maxYear),
   };
 }
 
