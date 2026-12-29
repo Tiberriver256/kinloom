@@ -21,10 +21,45 @@ import {
   type RenderedNarrativeBlock,
   trimTextToClauseBoundary,
 } from '../bookMarkdownProofs.js';
-import { buildPersonIndexName, formatVitalCoverageNote } from '../bookPersonFormatting.js';
+import { formatVitalCoverageNote } from '../bookPersonFormatting.js';
 import { escapeHtml, formatArchivalDate, pluralize, toRomanUpper, typographize } from '../bookTypography.js';
 import { countWrappedTextLines, type HtmlBookCompileContext, type PushedPageRef } from './context.js';
 import { renderInlineProofExhibitHtml } from './proofExhibits.js';
+
+const CITE_REF_OPEN_TAG = '<sup class="cite-ref">';
+const CITE_REF_CLOSE_TAG = '</sup>';
+
+function isAsciiWordCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+  );
+}
+
+function findLastCiteRefEndIndex(html: string, fn: number): number {
+  const fnStr = String(fn);
+  const fnLen = fnStr.length;
+  let lastEnd = -1;
+  let pos = html.indexOf(CITE_REF_OPEN_TAG);
+  while (pos !== -1) {
+    const innerStart = pos + CITE_REF_OPEN_TAG.length;
+    const nextLt = html.indexOf('<', innerStart);
+    if (nextLt === -1) break;
+    if (html.startsWith(CITE_REF_CLOSE_TAG, nextLt)) {
+      let idx = html.indexOf(fnStr, innerStart);
+      while (idx !== -1 && idx + fnLen <= nextLt) {
+        const leftOk = idx === innerStart || !isAsciiWordCode(html.charCodeAt(idx - 1));
+        const rightOk = idx + fnLen === nextLt || !isAsciiWordCode(html.charCodeAt(idx + fnLen));
+        if (leftOk && rightOk) {
+          lastEnd = nextLt + CITE_REF_CLOSE_TAG.length;
+          break;
+        }
+        idx = html.indexOf(fnStr, idx + 1);
+      }
+    }
+    pos = html.indexOf(CITE_REF_OPEN_TAG, nextLt + 1);
+  }
+  return lastEnd;
+}
 
 export interface StubEnrichmentParams {
   readonly ctx: HtmlBookCompileContext;
@@ -145,7 +180,7 @@ export function buildStubDossierEnrichment(params: StubEnrichmentParams): {
 
   let remainingStubPt = Math.max(0, mainMaxBudgetPt - estMainUsedPt - 8.0);
   const formatRelativeRefHtml = (rel: Person): string => {
-    const rName = escapeHtml(cleanPersonDisplayName(rel.full_name));
+    const rName = escapeHtml(ctx.getCleanDisplayName(rel));
     const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
     const rLifePart = rLife ? ` (${escapeHtml(rLife)})` : '';
     const rPgPart = scopedPersonIds.has(rel.id) ? `<span class="kinship-pg">{{PG:${rel.id}}}</span>` : '';
@@ -430,9 +465,7 @@ export function emitDossierContinuationIndexAndPlates(params: DossierContinuatio
     actuallyEmbeddedMediaIds,
   } = params;
   const {
-    archive,
     isAllowedImageUri,
-    hasHomonym,
     recordIndexTerm,
     pages,
     pushPage,
@@ -442,7 +475,6 @@ export function emitDossierContinuationIndexAndPlates(params: DossierContinuatio
     placeBodyPagesMap,
     allDossierDisplayedMediaIds,
   } = ctx;
-  const { placeById } = archive;
   const {
     isNarrowPortraitTrim,
     isCompactLandscapeTrim,
@@ -472,11 +504,8 @@ export function emitDossierContinuationIndexAndPlates(params: DossierContinuatio
       const tag = ` <span class="fig-callout">(see Fig. ${ex.figNum})</span>`;
       let anchored = false;
       for (const fn of ex.footnoteNums) {
-        const reSupG = new RegExp(`<sup class="cite-ref">[^<]*\\b${fn}\\b[^<]*</sup>`, 'g');
-        const matches = [...blk.html.matchAll(reSupG)];
-        const lastMatch = matches[matches.length - 1];
-        if (lastMatch && lastMatch.index !== undefined) {
-          const endIdx = lastMatch.index + lastMatch[0].length;
+        const endIdx = findLastCiteRefEndIndex(blk.html, fn);
+        if (endIdx !== -1) {
           continuationBioBlocks[ci] = {
             ...blk,
             html: `${blk.html.slice(0, endIdx)}${tag}${blk.html.slice(endIdx)}`,
@@ -582,22 +611,36 @@ export function emitDossierContinuationIndexAndPlates(params: DossierContinuatio
           };
         }
       }
-      recordIndexTerm(
-        'person',
-        buildPersonIndexName(person, lifespan, hasHomonym(person)),
-        contRef.bodyNum,
-        false
-      );
+      recordIndexTerm('person', ctx.getPersonIndexName(person, lifespan), contRef.bodyNum, false);
     });
   }
 
   // Record person in Index (bold principal biography page!) + secondary kinship appearances
-  const idxTerm = buildPersonIndexName(person, lifespan, hasHomonym(person));
+  const idxTerm = ctx.getPersonIndexName(person, lifespan);
   recordIndexTerm('person', idxTerm, dossierRef.bodyNum, true);
-  for (const rel of [...parents, ...spouses, ...children]) {
-    const relLife = formatDeceasedLifespan(rel);
-    const relTerm = buildPersonIndexName(rel, relLife, hasHomonym(rel));
-    recordIndexTerm('person', relTerm, dossierRef.bodyNum, false);
+  for (const rel of parents) {
+    recordIndexTerm(
+      'person',
+      ctx.getPersonIndexName(rel, formatDeceasedLifespan(rel)),
+      dossierRef.bodyNum,
+      false
+    );
+  }
+  for (const rel of spouses) {
+    recordIndexTerm(
+      'person',
+      ctx.getPersonIndexName(rel, formatDeceasedLifespan(rel)),
+      dossierRef.bodyNum,
+      false
+    );
+  }
+  for (const rel of children) {
+    recordIndexTerm(
+      'person',
+      ctx.getPersonIndexName(rel, formatDeceasedLifespan(rel)),
+      dossierRef.bodyNum,
+      false
+    );
   }
   // Married-woman cross-reference under husband's surname (NGSQ Every-Name standard)
   if (person.sex === 'F' && spouses.length > 0) {
@@ -617,14 +660,13 @@ export function emitDossierContinuationIndexAndPlates(params: DossierContinuatio
 
   // Track place cross-references for Gazetteer (propagating up parent_id hierarchy)
   const recordPlaceRef = (startPlaceId: string | null | undefined) => {
-    let curPlaceId: string | null | undefined = startPlaceId;
-    const visitedPlaces = new Set<string>();
-    while (curPlaceId && !visitedPlaces.has(curPlaceId)) {
-      visitedPlaces.add(curPlaceId);
-      const set = placeBodyPagesMap.get(curPlaceId) ?? new Set<number>();
+    for (const curPlaceId of ctx.collectPlaceHierarchyIds(startPlaceId)) {
+      let set = placeBodyPagesMap.get(curPlaceId);
+      if (!set) {
+        set = new Set<number>();
+        placeBodyPagesMap.set(curPlaceId, set);
+      }
       set.add(dossierRef.bodyNum);
-      placeBodyPagesMap.set(curPlaceId, set);
-      curPlaceId = placeById.get(curPlaceId)?.parent_id;
     }
   };
   for (const ev of personEvents) {

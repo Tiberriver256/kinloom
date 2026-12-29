@@ -21,6 +21,9 @@ const TITLE_ITALIC_PATTERNS: readonly RegExp[] = [
   /Bullitt County Marriages\s+1797[–-]1872/g,
 ];
 
+const TITLE_ITALIC_TRIGGER_RE =
+  /History of |The General Armory|The Paternity of Abraham Lincoln|Nancy Hanks|Evening Star|Chronicling America|New York Times|Illinois State Journal|Sangamo Journal|Chicago Tribune|Lincoln Lore|Vital Records of |Register of Deeds|The Rariden Story|Bullitt County Marriages/;
+
 const TITLE_ITALIC_LITERALS: readonly string[] = [
   'Internet Archive',
   'Find a Grave',
@@ -31,7 +34,12 @@ const TITLE_ITALIC_LITERALS: readonly string[] = [
 const BOOK_IMPRINT_TITLE_RE =
   /(,\s+)([A-Z][^,;()<>]{5,89}?)(\s+\((?!negative\s+search)[^()]*?:[^()]*?\d{4}[^()]*?\))/g;
 
+const ORPHAN_SLASH_TRIGGER_RE = /[/(]|\s[,.;:]/;
+
 function cleanOrphanedCitationSlashes(value: string): string {
+  if (!ORPHAN_SLASH_TRIGGER_RE.test(value)) {
+    return value.trim();
+  }
   return value
     .replace(/\s*\(\s*©\s*\/\s*\.?\s*$/g, '')
     .replace(/\s+\/\s*(?=[,.;:)\]]|$)/g, '')
@@ -221,31 +229,44 @@ export function formatEvidenceExplainedSource(
 
   // Italicize known book/newspaper titles in HTML output for CMOS fidelity
   let html = escapeHtml(text);
-  for (const pat of TITLE_ITALIC_PATTERNS) {
-    html = html.replace(pat, (m) => `<em>${m}</em>`);
+  if (TITLE_ITALIC_TRIGGER_RE.test(html)) {
+    for (const pat of TITLE_ITALIC_PATTERNS) {
+      html = html.replace(pat, (m) => `<em>${m}</em>`);
+    }
   }
   for (const title of TITLE_ITALIC_LITERALS) {
-    html = html.replaceAll(title, `<em>${title}</em>`);
+    if (html.includes(title)) {
+      html = html.replaceAll(title, `<em>${title}</em>`);
+    }
   }
   // General CMOS book-title rule: italicize capitalized titles immediately preceding a parenthetical imprint "(City: Publisher, Year)"
-  html = html.replace(BOOK_IMPRINT_TITLE_RE, (_m, pre: string, title: string, imprint: string) =>
-    title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
-  );
+  if (html.includes('(') && html.includes(':')) {
+    html = html.replace(BOOK_IMPRINT_TITLE_RE, (_m, pre: string, title: string, imprint: string) =>
+      title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
+    );
+  }
 
   return { text, html };
 }
+
+const DRAFT_PLACEHOLDER_RE = /compiled demo tree|local research queue|pending primary verification/i;
+const DRAFT_PLACEHOLDER_CACHE = new WeakMap<SourceRecord, boolean>();
 
 /**
  * Detects unverified demo/draft stub sources so they are never printed as authoritative
  * museum-grade endnotes.
  */
 export function isDraftPlaceholderSource(src: SourceRecord): boolean {
-  const combined = `${src.citation} ${src.author ?? ''} ${src.repository ?? ''}`.toLowerCase();
-  return (
-    combined.includes('compiled demo tree') ||
-    combined.includes('local research queue') ||
-    combined.includes('pending primary verification')
-  );
+  const cached = DRAFT_PLACEHOLDER_CACHE.get(src);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const isDraft =
+    DRAFT_PLACEHOLDER_RE.test(src.citation) ||
+    (src.author ? DRAFT_PLACEHOLDER_RE.test(src.author) : false) ||
+    (src.repository ? DRAFT_PLACEHOLDER_RE.test(src.repository) : false);
+  DRAFT_PLACEHOLDER_CACHE.set(src, isDraft);
+  return isDraft;
 }
 
 export interface BookCitationRegistry {
@@ -290,13 +311,13 @@ export function createBookCitationRegistry(params: CreateBookCitationRegistryPar
   };
 
   const registerSource = (sourceId: string): number | null => {
-    const src = sourceById.get(sourceId);
-    if (!src || isDraftPlaceholderSource(src)) {
-      return null;
-    }
     const existing = citedSourceNumbers.get(sourceId);
     if (existing !== undefined) {
       return existing;
+    }
+    const src = sourceById.get(sourceId);
+    if (!src || isDraftPlaceholderSource(src)) {
+      return null;
     }
     const key = canonicalSourceKey(src);
     const dupNum = citedSourceNumByCanonicalKey.get(key);

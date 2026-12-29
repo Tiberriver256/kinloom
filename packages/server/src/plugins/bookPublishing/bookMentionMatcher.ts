@@ -215,6 +215,34 @@ export function createMentionMatcher(
 
   const matchIds = Int32Array.from(nodeMatchId);
 
+  // Flat ASCII root transition table + single-child flat arrays eliminate Map hashing on >90% of transitions.
+  // singleChar[s] >= 0: single outgoing edge with charCode singleChar[s] -> singleNext[s]
+  // singleChar[s] === -2: leaf node (0 outgoing edges)
+  // singleChar[s] === -1: multi-child node (consult children[s])
+  const rootAscii = new Int32Array(128);
+  if (rootEdges) {
+    for (const [code, nextNode] of rootEdges) {
+      if (code < 128) {
+        rootAscii[code] = nextNode;
+      }
+    }
+  }
+  const singleChar = new Int32Array(nodeCount);
+  const singleNext = new Int32Array(nodeCount);
+  for (let s = 1; s < nodeCount; s += 1) {
+    const edges = children[s];
+    if (!edges || edges.size === 0) {
+      singleChar[s] = -2;
+    } else if (edges.size === 1) {
+      for (const [code, nxt] of edges) {
+        singleChar[s] = code;
+        singleNext[s] = nxt;
+      }
+    } else {
+      singleChar[s] = -1;
+    }
+  }
+
   return {
     patternCount,
     findMatches(text: string): readonly MentionMatch[] {
@@ -225,11 +253,32 @@ export function createMentionMatcher(
       let state = 0;
 
       for (let i = 0; i < len; i += 1) {
-        const code = foldCodeUnit(text.charCodeAt(i));
-        while (state !== 0 && !children[state]?.has(code)) {
-          state = fail[state] as number;
+        const rawCode = text.charCodeAt(i);
+        const code =
+          rawCode >= 65 && rawCode <= 90 ? rawCode + 32 : rawCode < 128 ? rawCode : foldCodeUnit(rawCode);
+        if (state === 0) {
+          state = code < 128 ? (rootAscii[code] as number) : (rootEdges?.get(code) ?? 0);
+        } else {
+          for (;;) {
+            const sc = singleChar[state] as number;
+            if (sc === code) {
+              state = singleNext[state] as number;
+              break;
+            }
+            if (sc === -1) {
+              const next = children[state]?.get(code);
+              if (next !== undefined) {
+                state = next;
+                break;
+              }
+            }
+            state = fail[state] as number;
+            if (state === 0) {
+              state = code < 128 ? (rootAscii[code] as number) : (rootEdges?.get(code) ?? 0);
+              break;
+            }
+          }
         }
-        state = children[state]?.get(code) ?? 0;
 
         let outNode = (matchIds[state] as number) !== -1 ? state : (dictLink[state] as number);
         while (outNode !== -1) {

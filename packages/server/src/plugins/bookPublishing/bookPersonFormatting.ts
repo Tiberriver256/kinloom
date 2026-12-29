@@ -2,6 +2,17 @@ import type { Person } from '@kinloom/core';
 import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from './bookArchivalText.js';
 import { typographize } from './bookTypography.js';
 
+const RE_QUOTED_NICKNAME = /\s+“[^”]+”/g;
+const RE_TRAILING_NAME_SUFFIX = /^\s+(?:Jr\.?|Sr\.?|II|III|IV|V|[A-Z][a-z]+)$/;
+const RE_SINGLE_WS = /\s/;
+
+function isJsWhitespaceCode(code: number): boolean {
+  if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) return true;
+  if (code < 0xa0) return false;
+  if (code === 0xa0) return true;
+  return RE_SINGLE_WS.test(String.fromCharCode(code));
+}
+
 /**
  * Builds a clean, disambiguated index name for a person (disambiguating homonyms
  * by lifespan when two people share the exact same surname + given name).
@@ -11,15 +22,29 @@ export function buildPersonIndexName(person: Person, lifespan: string, hasHomony
   let givenDisplay = cleanPersonDisplayName(person.given_name);
   if (person.surname) {
     const cleanSur = cleanPersonDisplayName(person.surname);
-    const strippedNickFull = cleanFull.replace(/\s+“[^”]+”/g, '').trim();
-    const escSur = cleanSur.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const strippedNickFull =
+      cleanFull.indexOf('“') === -1 ? cleanFull.trim() : cleanFull.replace(RE_QUOTED_NICKNAME, '').trim();
     // Extract full given + middle initial/name before surname (e.g. "Levi O. Todd" -> "Levi O.")
     // while avoiding trailing married surnames when `person.surname` is an internal maiden token ("Elizabeth Todd Edwards" -> "Elizabeth").
-    const surMatch = new RegExp(
-      `^(.+?)\\s+${escSur}(?:\\s+(?:Jr\\.?|Sr\\.?|II|III|IV|V|[A-Z][a-z]+))?$`
-    ).exec(strippedNickFull);
-    if (surMatch?.[1] && surMatch[1].toLowerCase().startsWith(givenDisplay.toLowerCase())) {
-      givenDisplay = surMatch[1].trim();
+    const surLen = cleanSur.length;
+    if (surLen > 0 && strippedNickFull.length >= surLen + 2) {
+      let idx = strippedNickFull.indexOf(cleanSur, 2);
+      while (idx !== -1) {
+        if (isJsWhitespaceCode(strippedNickFull.charCodeAt(idx - 1))) {
+          const afterIdx = idx + surLen;
+          if (
+            afterIdx === strippedNickFull.length ||
+            RE_TRAILING_NAME_SUFFIX.test(strippedNickFull.slice(afterIdx))
+          ) {
+            const candidate = strippedNickFull.slice(0, idx).trim();
+            if (candidate?.toLowerCase().startsWith(givenDisplay.toLowerCase())) {
+              givenDisplay = candidate;
+            }
+            break;
+          }
+        }
+        idx = strippedNickFull.indexOf(cleanSur, idx + 1);
+      }
     }
   }
   const base = person.surname ? `${person.surname}, ${givenDisplay}` : cleanFull;
@@ -196,6 +221,8 @@ export interface NormalizeEventTitleProseOptions {
   readonly restoreNordicDiacritics?: boolean | undefined;
 }
 
+const RE_EVENT_TITLE_VERB_TRIGGER = /\b(?:[Rr]esided in|Graduated from|Attended)\b/;
+
 /**
  * Normalizes event title typography, lowers mid-sentence prose verbs, and expands
  * trailing county abbreviations (e.g. "in Fayette" -> "in Fayette County") when
@@ -206,13 +233,16 @@ export function normalizeEventTitleProse(
   options?: NormalizeEventTitleProseOptions
 ): string {
   const typographized = typographize(rawTitle);
-  let evTitle = (
-    options?.restoreNordicDiacritics ? restoreNordicPlaceDiacritics(typographized) : typographized
-  )
-    .replace(/\bresided in Rural\b/gi, 'resided in rural township')
-    .replace(/\bResided in\b/g, 'resided in')
-    .replace(/\bGraduated from\b/g, 'graduated from')
-    .replace(/\bAttended\b/g, 'attended');
+  let evTitle = options?.restoreNordicDiacritics
+    ? restoreNordicPlaceDiacritics(typographized)
+    : typographized;
+  if (RE_EVENT_TITLE_VERB_TRIGGER.test(evTitle)) {
+    evTitle = evTitle
+      .replace(/\bresided in Rural\b/gi, 'resided in rural township')
+      .replace(/\bResided in\b/g, 'resided in')
+      .replace(/\bGraduated from\b/g, 'graduated from')
+      .replace(/\bAttended\b/g, 'attended');
+  }
 
   const cleanPlaceName = options?.cleanPlaceName;
   const baseCounty = options?.baseCounty;

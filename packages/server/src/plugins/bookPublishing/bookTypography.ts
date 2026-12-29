@@ -280,61 +280,114 @@ export function typographize(raw: string): string {
   return withPrimes.replace(RE_URI_RESTORE, (_m, idxStr: string) => uris[Number(idxStr)] ?? '');
 }
 
+function parseDigits2(s: string, offset: number): number {
+  const a = s.charCodeAt(offset) - 48;
+  const b = s.charCodeAt(offset + 1) - 48;
+  if ((a | b) < 0 || a > 9 || b > 9) return -1;
+  return a * 10 + b;
+}
+
+function parseDigits4(s: string, offset: number): number {
+  const a = s.charCodeAt(offset) - 48;
+  const b = s.charCodeAt(offset + 1) - 48;
+  const c = s.charCodeAt(offset + 2) - 48;
+  const d = s.charCodeAt(offset + 3) - 48;
+  if ((a | b | c | d) < 0 || a > 9 || b > 9 || c > 9 || d > 9) return -1;
+  return a * 1000 + b * 100 + c * 10 + d;
+}
+
 /**
  * Formats an ISO timestamp or EDTF date string into standardized genealogical prose
  * (`DD Month YYYY`, `Month YYYY`, or `c. YYYY` per NGSQ / CMOS).
  */
 export function formatArchivalDate(raw?: string | null): string {
-  if (!raw?.trim()) {
+  if (!raw) {
     return '';
   }
   const trimmed = raw.trim();
-  const isBefore = trimmed.startsWith('../') || trimmed.startsWith('/');
-  const isAfter = trimmed.endsWith('/..') || (trimmed.endsWith('/') && trimmed.length > 1);
-  if (trimmed.includes('/') && !isBefore && !isAfter) {
-    const [rawStart, rawEnd] = trimmed.split('/', 2);
-    const startFmt = formatArchivalDate(rawStart);
-    const endFmt = formatArchivalDate(rawEnd);
+  const len = trimmed.length;
+  if (len === 0) {
+    return '';
+  }
+
+  // Zero-regex fast paths for the 3 dominant plain ISO/EDTF shapes: YYYY-MM-DD, YYYY, YYYY-MM
+  if (len === 10 && trimmed.charCodeAt(4) === 45 && trimmed.charCodeAt(7) === 45) {
+    const year = parseDigits4(trimmed, 0);
+    const month = parseDigits2(trimmed, 5);
+    const day = parseDigits2(trimmed, 8);
+    if (year >= 0 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const monthName = MONTHS_FULL[month - 1];
+      if (monthName) {
+        return `${day} ${monthName} ${year}`;
+      }
+    }
+  } else if (len === 4) {
+    if (parseDigits4(trimmed, 0) >= 0) {
+      return trimmed;
+    }
+  } else if (len === 7 && trimmed.charCodeAt(4) === 45) {
+    const year = parseDigits4(trimmed, 0);
+    const month = parseDigits2(trimmed, 5);
+    if (year >= 0 && month >= 1 && month <= 12) {
+      const monthName = MONTHS_FULL[month - 1];
+      if (monthName) {
+        return `${monthName} ${year}`;
+      }
+    }
+  }
+
+  const hasSlash = trimmed.indexOf('/') !== -1;
+  const isBefore = hasSlash && (trimmed.startsWith('../') || trimmed.startsWith('/'));
+  const isAfter = hasSlash && (trimmed.endsWith('/..') || (trimmed.endsWith('/') && len > 1));
+  if (hasSlash && !isBefore && !isAfter) {
+    const slashIdx = trimmed.indexOf('/');
+    const startFmt = formatArchivalDate(trimmed.slice(0, slashIdx));
+    const endFmt = formatArchivalDate(trimmed.slice(slashIdx + 1));
     if (startFmt && endFmt) {
       return `${startFmt}–${endFmt}`;
     }
   }
-  const isApprox = trimmed.includes('~');
-  const isUncertain = trimmed.includes('?');
-  const cleaned =
-    trimmed
-      .replace(/^(?:\.\.)?\//, '')
-      .replace(/\/(?:\.\.)?$/, '')
-      .replaceAll(/[~?]/g, '')
-      .split('T')[0] ?? '';
+  const isApprox = trimmed.indexOf('~') !== -1;
+  const isUncertain = trimmed.indexOf('?') !== -1;
+  let cleaned = trimmed;
+  if (isBefore) {
+    cleaned = cleaned.replace(/^(?:\.\.)?\//, '');
+  }
+  if (isAfter) {
+    cleaned = cleaned.replace(/\/(?:\.\.)?$/, '');
+  }
+  if (isApprox || isUncertain) {
+    cleaned = cleaned.replaceAll(/[~?]/g, '');
+  }
+  const tIdx = cleaned.indexOf('T');
+  if (tIdx !== -1) {
+    cleaned = cleaned.slice(0, tIdx);
+  }
   const boundPrefix = isBefore ? 'Before ' : isAfter ? 'After ' : isApprox ? 'c.\u00A0' : '';
 
-  const fullMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
-  if (fullMatch) {
-    const year = Number(fullMatch[1]);
-    const monthIdx = Number(fullMatch[2]) - 1;
-    const day = Number(fullMatch[3]);
-    const monthName = MONTHS_FULL[monthIdx];
-    if (monthName && day >= 1 && day <= 31) {
-      const prefix = boundPrefix;
-      const suffix = isUncertain ? ' (uncertain)' : '';
-      return `${prefix}${day} ${monthName} ${year}${suffix}`;
+  const cLen = cleaned.length;
+  if (cLen === 10 && cleaned.charCodeAt(4) === 45 && cleaned.charCodeAt(7) === 45) {
+    const year = parseDigits4(cleaned, 0);
+    const month = parseDigits2(cleaned, 5);
+    const day = parseDigits2(cleaned, 8);
+    if (year >= 0 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const monthName = MONTHS_FULL[month - 1];
+      if (monthName) {
+        const suffix = isUncertain ? ' (uncertain)' : '';
+        return `${boundPrefix}${day} ${monthName} ${year}${suffix}`;
+      }
     }
-  }
-
-  const ymMatch = /^(\d{4})-(\d{2})$/.exec(cleaned);
-  if (ymMatch) {
-    const year = Number(ymMatch[1]);
-    const monthIdx = Number(ymMatch[2]) - 1;
-    const monthName = MONTHS_FULL[monthIdx];
-    if (monthName) {
-      return `${boundPrefix}${monthName} ${year}${isUncertain ? ' (uncertain)' : ''}`;
+  } else if (cLen === 7 && cleaned.charCodeAt(4) === 45) {
+    const year = parseDigits4(cleaned, 0);
+    const month = parseDigits2(cleaned, 5);
+    if (year >= 0 && month >= 1 && month <= 12) {
+      const monthName = MONTHS_FULL[month - 1];
+      if (monthName) {
+        return `${boundPrefix}${monthName} ${year}${isUncertain ? ' (uncertain)' : ''}`;
+      }
     }
-  }
-
-  const yMatch = /^(\d{4})$/.exec(cleaned);
-  if (yMatch) {
-    return `${boundPrefix}${yMatch[1]}${isUncertain ? '?' : ''}`;
+  } else if (cLen === 4 && parseDigits4(cleaned, 0) >= 0) {
+    return `${boundPrefix}${cleaned}${isUncertain ? '?' : ''}`;
   }
 
   return typographize(trimmed);

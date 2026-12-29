@@ -342,6 +342,8 @@ export function hasBalancedParens(text: string): boolean {
   return depth === 0;
 }
 
+const RE_LEADING_YEAR_PREFIX = /^(?:ca?\.|circa)?[\s\u00A0]*(\d{4})s?\s+/i;
+
 export function formatUniquePlateMeta(
   caption: string,
   dateEdtf?: string | null,
@@ -353,15 +355,16 @@ export function formatUniquePlateMeta(
   let cleanedProv = cleanArchivalProvenance(provenance);
   if (cleanedProv && yearMatch?.[1]) {
     // Strip redundant leading date prefix in provenance ("ca. 1849 ", "1861 ", "c. 1865 ") when datePart or caption renders it
-    cleanedProv = cleanedProv
-      .replace(new RegExp(`^(?:ca?\\.|circa)?[\\s\u00A0]*${yearMatch[1]}s?\\s+`, 'i'), '')
-      .trim();
+    const leadMatch = RE_LEADING_YEAR_PREFIX.exec(cleanedProv);
+    if (leadMatch && leadMatch[1] === yearMatch[1]) {
+      cleanedProv = cleanedProv.slice(leadMatch[0].length).trim();
+    }
   }
   const hasYearOrDecade = Boolean(
     yearMatch?.[1] &&
       (capLow.includes(yearMatch[1]) ||
         (decadeStr && capLow.includes(decadeStr)) ||
-        (cleanedProv && cleanedProv.includes(yearMatch[1])))
+        cleanedProv?.includes(yearMatch[1]))
   );
   const datePart = dateEdtf && !hasYearOrDecade ? formatArchivalDate(dateEdtf) : '';
   if (cleanedProv) {

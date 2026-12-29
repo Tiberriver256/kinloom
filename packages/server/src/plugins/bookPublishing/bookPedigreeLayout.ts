@@ -693,6 +693,7 @@ function sanitizeChartAgainstPrunedCodes(
   if (prunedCodes.size === 0) {
     return chart;
   }
+  let compiledPrunedPatterns: ReadonlyArray<{ readonly code: string; readonly re: RegExp }> | null = null;
   let changed = false;
   const nextSlots = chart.slots.map((slot) => {
     let nextSlot = slot;
@@ -702,13 +703,20 @@ function sanitizeChartAgainstPrunedCodes(
       nextSlot = rest;
     }
     if (nextSlot.spouseChartRef) {
+      if (compiledPrunedPatterns === null) {
+        compiledPrunedPatterns = [...prunedCodes].map((code) => {
+          const escapedCode = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return {
+            code,
+            re: new RegExp(`\\s*·\\s*${escapedCode}\\s*\\(\\{\\{CHART_PG:${escapedCode}\\}\\}\\)`, 'g'),
+          };
+        });
+      }
       let cleanedSpouseRef = nextSlot.spouseChartRef;
-      for (const code of prunedCodes) {
-        const escapedCode = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        cleanedSpouseRef = cleanedSpouseRef.replace(
-          new RegExp(`\\s*·\\s*${escapedCode}\\s*\\(\\{\\{CHART_PG:${escapedCode}\\}\\}\\)`, 'g'),
-          ''
-        );
+      for (const pat of compiledPrunedPatterns) {
+        if (cleanedSpouseRef.includes(pat.code)) {
+          cleanedSpouseRef = cleanedSpouseRef.replace(pat.re, '');
+        }
       }
       if (cleanedSpouseRef !== nextSlot.spouseChartRef) {
         changed = true;

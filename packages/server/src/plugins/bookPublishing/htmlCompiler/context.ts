@@ -24,7 +24,7 @@ import {
 } from '../bookDataModel.js';
 import { createMentionMatcher } from '../bookMentionMatcher.js';
 import { packPedigreeChartsIntoPlates } from '../bookPedigreeLayout.js';
-import { isRenderableImageUri } from '../bookPersonFormatting.js';
+import { buildPersonIndexName, isRenderableImageUri } from '../bookPersonFormatting.js';
 import { renderBookMigrationAtlasSvg, renderBookTimelineSvg } from '../bookPlates.js';
 import { formatLongProseDate, pluralize, toRomanLower, typographize } from '../bookTypography.js';
 import { BOOK_TRIM_PRESETS, computeInteriorGeometry, evaluateImageDpi } from '../geometry.js';
@@ -127,22 +127,51 @@ export function extractFullArchiveAncestralContext(
   };
 }
 
+const RE_SINGLE_WS = /\s/;
+
+function isJsWhitespaceCode(code: number): boolean {
+  if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) return true;
+  if (code < 0xa0) return false;
+  if (code === 0xa0) return true;
+  return RE_SINGLE_WS.test(String.fromCharCode(code));
+}
+
 /**
  * Simulates CSS word-boundary and `overflow-wrap: break-word` wrapping so narrow
  * rail cells, kinship entries, captions, and event rows never underestimate line wraps.
  */
 export function countWrappedTextLines(text: string, charsPerLine: number): number {
   const cap = Math.max(6, Math.floor(charsPerLine));
-  const cleaned = text.replace(/\s+/g, ' ').trim();
-  if (!cleaned) {
+  const len = text.length;
+  if (len <= cap) {
     return 1;
   }
-  const words = cleaned.split(' ');
+  let i = 0;
   let lines = 1;
   let curLen = 0;
 
-  for (const word of words) {
-    const wLen = word.length;
+  while (i < len) {
+    // Skip whitespace run (inline ASCII fast path)
+    while (i < len) {
+      const c = text.charCodeAt(i);
+      if (c > 0x20 && c < 0xa0) break;
+      if (c !== 0x20 && (c < 0x09 || c > 0x0d) && c !== 0xa0 && !isJsWhitespaceCode(c)) break;
+      i += 1;
+    }
+    if (i >= len) {
+      break;
+    }
+    const wordStart = i;
+    while (i < len) {
+      const c = text.charCodeAt(i);
+      if (c > 0x20 && c < 0xa0) {
+        i += 1;
+        continue;
+      }
+      if (c === 0x20 || (c >= 0x09 && c <= 0x0d) || c === 0xa0 || isJsWhitespaceCode(c)) break;
+      i += 1;
+    }
+    const wLen = i - wordStart;
     if (curLen === 0) {
       if (wLen <= cap) {
         curLen = wLen;
@@ -169,7 +198,7 @@ export function countWrappedTextLines(text: string, charsPerLine: number): numbe
     }
   }
 
-  return Math.max(1, lines);
+  return lines;
 }
 
 export interface PushPageInput {
@@ -246,6 +275,18 @@ export interface HtmlBookCompileContext {
   readonly registerSource: (sourceId: string) => number | null;
   readonly citedSourcesOrdered: readonly SourceRecord[];
   readonly hasHomonym: (person: Person) => boolean;
+  readonly getCleanDisplayName: (person: Person) => string;
+  readonly getPersonIndexName: (person: Person, lifespan: string) => string;
+  readonly collectPlaceHierarchyIds: (startPlaceId: string | null | undefined) => readonly string[];
+  readonly getEventPlaceDisplay: (placeId: string | null | undefined) => {
+    readonly placeName: string;
+    readonly placeNameLow: string;
+    readonly typographizedPlaceName: string;
+    readonly cleanPlName: string;
+    readonly cleanPlNameLow: string;
+    readonly baseCounty: string;
+    readonly baseCountyLow: string;
+  };
   readonly kinship: ReturnType<typeof buildScopedKinshipIndex>;
   readonly chapters: ReturnType<typeof groupScopedPeopleIntoChapters>;
   readonly safeFullPersonById: ReadonlyMap<string, Person>;
@@ -396,19 +437,108 @@ export function createHtmlBookCompileContext(params: {
     getFormattedSource,
   });
 
+  // Memoize clean person display names, homonym flags, and index names across dossiers & kinship links
+  const cleanDisplayNameCache = new Map<string, string>();
+  const getCleanDisplayName = (person: Person): string => {
+    const cached = cleanDisplayNameCache.get(person.id);
+    if (cached !== undefined) return cached;
+    const computed = cleanPersonDisplayName(person.full_name);
+    cleanDisplayNameCache.set(person.id, computed);
+    return computed;
+  };
+
   // Detect homonymous people so the index disambiguates them by lifespan (NGSQ standard)
   const baseNameCounts = new Map<string, number>();
   for (const person of scopedPeople) {
     const key = person.surname
       ? `${person.surname.toLowerCase()}::${cleanPersonDisplayName(person.given_name).toLowerCase()}`
-      : cleanPersonDisplayName(person.full_name).toLowerCase();
+      : getCleanDisplayName(person).toLowerCase();
     baseNameCounts.set(key, (baseNameCounts.get(key) ?? 0) + 1);
   }
+  const homonymCache = new Map<string, boolean>();
   const hasHomonym = (person: Person): boolean => {
+    const cached = homonymCache.get(person.id);
+    if (cached !== undefined) return cached;
     const key = person.surname
       ? `${person.surname.toLowerCase()}::${cleanPersonDisplayName(person.given_name).toLowerCase()}`
-      : cleanPersonDisplayName(person.full_name).toLowerCase();
-    return (baseNameCounts.get(key) ?? 0) > 1;
+      : getCleanDisplayName(person).toLowerCase();
+    const res = (baseNameCounts.get(key) ?? 0) > 1;
+    homonymCache.set(person.id, res);
+    return res;
+  };
+
+  const personIndexNameCache = new Map<string, string>();
+  const getPersonIndexName = (person: Person, lifespan: string): string => {
+    const cacheKey = `${person.id}\u0000${lifespan}`;
+    const cached = personIndexNameCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const computed = buildPersonIndexName(person, lifespan, hasHomonym(person));
+    personIndexNameCache.set(cacheKey, computed);
+    return computed;
+  };
+
+  const EMPTY_PLACE_IDS: readonly string[] = [];
+  const placeHierarchyCache = new Map<string, readonly string[]>();
+  const collectPlaceHierarchyIds = (startPlaceId: string | null | undefined): readonly string[] => {
+    if (!startPlaceId) return EMPTY_PLACE_IDS;
+    const cached = placeHierarchyCache.get(startPlaceId);
+    if (cached !== undefined) return cached;
+    const ids: string[] = [];
+    let curPlaceId: string | null | undefined = startPlaceId;
+    const visited = new Set<string>();
+    while (curPlaceId && !visited.has(curPlaceId)) {
+      visited.add(curPlaceId);
+      ids.push(curPlaceId);
+      curPlaceId = archive.placeById.get(curPlaceId)?.parent_id;
+    }
+    placeHierarchyCache.set(startPlaceId, ids);
+    return ids;
+  };
+
+  const EMPTY_HTML_EVENT_PLACE_DISPLAY = {
+    placeName: '',
+    placeNameLow: '',
+    typographizedPlaceName: '',
+    cleanPlName: '',
+    cleanPlNameLow: '',
+    baseCounty: '',
+    baseCountyLow: '',
+  } as const;
+  const htmlEventPlaceDisplayCache = new Map<
+    string,
+    {
+      readonly placeName: string;
+      readonly placeNameLow: string;
+      readonly typographizedPlaceName: string;
+      readonly cleanPlName: string;
+      readonly cleanPlNameLow: string;
+      readonly baseCounty: string;
+      readonly baseCountyLow: string;
+    }
+  >();
+  const getEventPlaceDisplay = (placeId: string | null | undefined) => {
+    if (!placeId) return EMPTY_HTML_EVENT_PLACE_DISPLAY;
+    const cached = htmlEventPlaceDisplayCache.get(placeId);
+    if (cached !== undefined) return cached;
+    const placeObj = archive.placeById.get(placeId);
+    const placeName = placeObj?.name ?? '';
+    if (!placeName) {
+      htmlEventPlaceDisplayCache.set(placeId, EMPTY_HTML_EVENT_PLACE_DISPLAY);
+      return EMPTY_HTML_EVENT_PLACE_DISPLAY;
+    }
+    const cleanPlName = typographize(placeName.replace(/\s*\([^)]*\)/g, '').trim());
+    const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
+    const computed = {
+      placeName,
+      placeNameLow: placeName.toLowerCase(),
+      typographizedPlaceName: typographize(placeName),
+      cleanPlName,
+      cleanPlNameLow: cleanPlName.toLowerCase(),
+      baseCounty,
+      baseCountyLow: baseCounty.toLowerCase(),
+    };
+    htmlEventPlaceDisplayCache.set(placeId, computed);
+    return computed;
   };
 
   const kinship = buildScopedKinshipIndex({
@@ -470,30 +600,44 @@ export function createHtmlBookCompileContext(params: {
 
   // Index tracking (using display Arabic page numbers for body/back matter)
   const indexPageMap = new Map<string, HtmlBookIndexAccumulator>();
+  const indexTermAccumCache = new Map<string, HtmlBookIndexAccumulator | null>();
   const recordIndexTerm = (
     category: 'person' | 'place',
     term: string,
     bodyPageNumber: number,
     isPrincipal = false
   ): void => {
-    const cleaned = typographize(term.trim());
-    if (!cleaned) {
+    const rawKey = `${category}\u0000${term}`;
+    let existing = indexTermAccumCache.get(rawKey);
+    if (existing === undefined) {
+      const cleaned = typographize(term.trim());
+      if (!cleaned) {
+        indexTermAccumCache.set(rawKey, null);
+        return;
+      }
+      const key = `${category}::${cleaned.toLowerCase()}`;
+      const found = indexPageMap.get(key);
+      if (found) {
+        existing = found;
+        indexTermAccumCache.set(rawKey, found);
+      } else {
+        const created: HtmlBookIndexAccumulator = {
+          term: cleaned,
+          category,
+          pages: new Set([bodyPageNumber]),
+          principalPages: isPrincipal ? new Set([bodyPageNumber]) : new Set(),
+        };
+        indexPageMap.set(key, created);
+        indexTermAccumCache.set(rawKey, created);
+        return;
+      }
+    }
+    if (existing === null) {
       return;
     }
-    const key = `${category}::${cleaned.toLowerCase()}`;
-    const existing = indexPageMap.get(key);
-    if (existing) {
-      existing.pages.add(bodyPageNumber);
-      if (isPrincipal) {
-        existing.principalPages.add(bodyPageNumber);
-      }
-    } else {
-      indexPageMap.set(key, {
-        term: cleaned,
-        category,
-        pages: new Set([bodyPageNumber]),
-        principalPages: isPrincipal ? new Set([bodyPageNumber]) : new Set(),
-      });
+    existing.pages.add(bodyPageNumber);
+    if (isPrincipal) {
+      existing.principalPages.add(bodyPageNumber);
     }
   };
 
@@ -686,6 +830,10 @@ export function createHtmlBookCompileContext(params: {
     registerSource,
     citedSourcesOrdered,
     hasHomonym,
+    getCleanDisplayName,
+    getPersonIndexName,
+    collectPlaceHierarchyIds,
+    getEventPlaceDisplay,
     kinship,
     chapters,
     safeFullPersonById,

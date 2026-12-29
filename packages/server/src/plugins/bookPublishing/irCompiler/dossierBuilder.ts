@@ -4,15 +4,13 @@ import {
   formatDeceasedLifespan,
   type Person,
 } from '@kinloom/core';
-import { cleanPersonDisplayName } from '../bookArchivalText.js';
 import {
   comparePeopleChronologically,
   extractEdtfYear,
   groupScopedPeopleIntoChapters,
   selectPersonNarratives,
 } from '../bookDataModel.js';
-import { buildPersonIndexName } from '../bookPersonFormatting.js';
-import { formatArchivalDate, toRomanLower, toRomanUpper, typographize } from '../bookTypography.js';
+import { toRomanLower, toRomanUpper, typographize } from '../bookTypography.js';
 import { formatRegisterRangeLabel, type NgsqSequencedEntry } from '../ngsqSequencer.js';
 import type { BookIrCompileContext } from './context.js';
 import {
@@ -49,14 +47,13 @@ export function buildCompactLivingUnitDossier(
     parentsOf,
     spousesOf,
     childrenOf,
-    hasHomonym,
     buildMinimalKinLink,
     recordPersonIndexMention,
     counters,
   } = ctx;
 
   const person = entry.person;
-  const cleanName = cleanPersonDisplayName(person.full_name);
+  const cleanName = ctx.getCleanDisplayName(person);
   const birthYear =
     typeof person.birth_year === 'number' && Number.isFinite(person.birth_year)
       ? person.birth_year
@@ -69,7 +66,7 @@ export function buildCompactLivingUnitDossier(
   const lpChildren = (childrenOf.get(person.id) ?? []).toSorted((a, b) =>
     comparePeopleChronologically(a, b, scopedSortYears)
   );
-  const idxName = buildPersonIndexName(person, lifespan, hasHomonym(person));
+  const idxName = ctx.getPersonIndexName(person, lifespan);
   recordPersonIndexMention(idxName, person.id, true);
   return {
     id: person.id,
@@ -88,9 +85,9 @@ export function buildCompactLivingUnitDossier(
     lifespan,
     birthYear,
     deathYear: null,
-    parentNames: lpParents.map((p) => cleanPersonDisplayName(p.full_name)),
-    spouseNames: lpSpouses.map((s) => cleanPersonDisplayName(s.full_name)),
-    childNames: lpChildren.map((c) => cleanPersonDisplayName(c.full_name)),
+    parentNames: lpParents.map((p) => ctx.getCleanDisplayName(p)),
+    spouseNames: lpSpouses.map((s) => ctx.getCleanDisplayName(s)),
+    childNames: lpChildren.map((c) => ctx.getCleanDisplayName(c)),
     kinship: {
       parents: lpParents.map((p) => buildMinimalKinLink(p)),
       spouses: lpSpouses.map((s) => buildMinimalKinLink(s, { marriageDateLabel: undefined })),
@@ -165,7 +162,7 @@ export function buildBookIrChapters(ctx: BookIrCompileContext): BookIrChaptersBu
         return buildCompactLivingUnitDossier(ctx, ngsqEntry);
       }
       const person = wrapped.kind === 'ngsq' ? wrapped.entry.person : wrapped.person;
-      const cleanName = cleanPersonDisplayName(person.full_name);
+      const cleanName = ctx.getCleanDisplayName(person);
       const lifespan = formatDeceasedLifespan(person);
       const genNum = ngsqEntry
         ? ngsqEntry.generation
@@ -290,16 +287,12 @@ export function buildBookIrChapters(ctx: BookIrCompileContext): BookIrChaptersBu
         sortName: cleanName,
         indexName: platesAndIndex.idxName,
         lifespan,
-        birthYear: extractEdtfYear(portraitAndVitals.resolvedBirthEdtf),
-        deathYear: extractEdtfYear(portraitAndVitals.resolvedDeathEdtf),
-        birthDateLabel: formatArchivalDate(portraitAndVitals.resolvedBirthEdtf) || undefined,
-        birthPlace: portraitAndVitals.birthPlaceFull
-          ? typographize(portraitAndVitals.birthPlaceFull)
-          : undefined,
-        deathDateLabel: formatArchivalDate(portraitAndVitals.resolvedDeathEdtf) || undefined,
-        deathPlace: portraitAndVitals.deathPlaceFull
-          ? typographize(portraitAndVitals.deathPlaceFull)
-          : undefined,
+        birthYear: portraitAndVitals.resolvedBirthYear,
+        deathYear: portraitAndVitals.resolvedDeathYear,
+        birthDateLabel: portraitAndVitals.birthDateLabel,
+        birthPlace: portraitAndVitals.birthPlaceLabel,
+        deathDateLabel: portraitAndVitals.deathDateLabel,
+        deathPlace: portraitAndVitals.deathPlaceLabel,
         vitalBirthLabel: portraitAndVitals.vitalBirthLabel,
         vitalDeathLabel: portraitAndVitals.vitalDeathLabel,
         vitalBirthLine: portraitAndVitals.vitalBirthLine,
@@ -307,12 +300,10 @@ export function buildBookIrChapters(ctx: BookIrCompileContext): BookIrChaptersBu
         ...(portraitAndVitals.vitalPlaceIdSet.size > 0
           ? { vitalPlaceIds: [...portraitAndVitals.vitalPlaceIdSet] }
           : {}),
-        primaryPlaceLabel: portraitAndVitals.primaryPlaceFull
-          ? typographize(portraitAndVitals.primaryPlaceFull)
-          : undefined,
-        parentNames: kinship.parents.map((p) => cleanPersonDisplayName(p.full_name)),
-        spouseNames: kinship.spouses.map((s) => cleanPersonDisplayName(s.full_name)),
-        childNames: kinship.children.map((c) => cleanPersonDisplayName(c.full_name)),
+        primaryPlaceLabel: portraitAndVitals.primaryPlaceLabel,
+        parentNames: kinship.parents.map((p) => ctx.getCleanDisplayName(p)),
+        spouseNames: kinship.spouses.map((s) => ctx.getCleanDisplayName(s)),
+        childNames: kinship.children.map((c) => ctx.getCleanDisplayName(c)),
         kinship: {
           parents: kinship.parentLinks,
           spouses: kinship.spouseLinks,

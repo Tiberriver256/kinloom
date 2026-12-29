@@ -33,7 +33,6 @@ import {
   trimTextToClauseBoundary,
 } from '../bookMarkdownProofs.js';
 import {
-  buildPersonIndexName,
   formatConfidenceBadge,
   normalizeEventTitleProse,
   sanitizePortraitRailText,
@@ -49,6 +48,62 @@ import {
   splitMarkdownParagraphs,
 } from './irHelpers.js';
 
+const NON_SUBJECT_ROLES = new Set(['parent', 'spouse', 'child', 'sibling', 'household', 'witness']);
+const CITE_REF_OPEN_TAG = '<sup class="cite-ref">';
+const CITE_REF_CLOSE_TAG = '</sup>';
+
+function isAsciiWordCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+  );
+}
+
+function isAsciiAlphaCode(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function htmlContainsCiteRefNumber(html: string, fn: number): boolean {
+  const fnStr = String(fn);
+  const fnLen = fnStr.length;
+  let pos = html.indexOf(CITE_REF_OPEN_TAG);
+  while (pos !== -1) {
+    const innerStart = pos + CITE_REF_OPEN_TAG.length;
+    const nextLt = html.indexOf('<', innerStart);
+    if (nextLt === -1) return false;
+    if (html.startsWith(CITE_REF_CLOSE_TAG, nextLt)) {
+      let idx = html.indexOf(fnStr, innerStart);
+      while (idx !== -1 && idx + fnLen <= nextLt) {
+        const leftOk = idx === innerStart || !isAsciiWordCode(html.charCodeAt(idx - 1));
+        const rightOk = idx + fnLen === nextLt || !isAsciiWordCode(html.charCodeAt(idx + fnLen));
+        if (leftOk && rightOk) {
+          return true;
+        }
+        idx = html.indexOf(fnStr, idx + 1);
+      }
+    }
+    pos = html.indexOf(CITE_REF_OPEN_TAG, nextLt + 1);
+  }
+  return false;
+}
+
+function matchesWordBoundedNamePrefix(haystackLow: string, needleLow: string): boolean {
+  const nLen = needleLow.length;
+  if (nLen === 0) return false;
+  const firstIsWord = isAsciiWordCode(needleLow.charCodeAt(0));
+  let idx = haystackLow.indexOf(needleLow);
+  while (idx !== -1) {
+    const prevIsWord = idx > 0 && isAsciiWordCode(haystackLow.charCodeAt(idx - 1));
+    if (prevIsWord !== firstIsWord) {
+      const end = idx + nLen;
+      if (end === haystackLow.length || !isAsciiAlphaCode(haystackLow.charCodeAt(end))) {
+        return true;
+      }
+    }
+    idx = haystackLow.indexOf(needleLow, idx + 1);
+  }
+  return false;
+}
+
 export interface DossierPortraitAndVitalsResult {
   readonly cameoMedia: MediaItem | undefined;
   readonly portraitProvenance: string | undefined;
@@ -60,9 +115,16 @@ export interface DossierPortraitAndVitalsResult {
   readonly isPrimarySubject: (e: ArchiveEvent) => boolean;
   readonly resolvedBirthEdtf: string | null | undefined;
   readonly resolvedDeathEdtf: string | null | undefined;
+  readonly resolvedBirthYear: number | null;
+  readonly resolvedDeathYear: number | null;
+  readonly birthDateLabel: string | undefined;
+  readonly deathDateLabel: string | undefined;
   readonly birthPlaceFull: string | undefined;
   readonly deathPlaceFull: string | undefined;
+  readonly birthPlaceLabel: string | undefined;
+  readonly deathPlaceLabel: string | undefined;
   readonly primaryPlaceFull: string | undefined;
+  readonly primaryPlaceLabel: string | undefined;
   readonly vitalBirthLabel: 'BORN' | 'BAPTIZED';
   readonly vitalDeathLabel: 'DIED' | 'BURIED';
   readonly vitalBirthLine: string | undefined;
@@ -159,17 +221,17 @@ export function extractDossierPortraitAndVitals(
     : undefined;
 
   // Vital records extraction (honoring 'principal' participant role so parent/child homonyms never cross-contaminate)
-  const nonSubjectRoles = new Set(['parent', 'spouse', 'child', 'sibling', 'household', 'witness']);
   const givenTok = (person.given_name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
   const surnameTok = (person.surname ?? '').trim().toLowerCase();
+  const cleanNameLow = cleanName.toLowerCase();
   const isPrimarySubject = (e: ArchiveEvent): boolean => {
     const myPt = (e.participants ?? []).find((pt) => pt.person_id === person.id);
     if (myPt?.role) {
       if (myPt.role === 'principal' || myPt.role === 'subject' || myPt.role === 'primary') return true;
-      if (nonSubjectRoles.has(myPt.role)) return false;
+      if (NON_SUBJECT_ROLES.has(myPt.role)) return false;
     }
     const titleLow = (e.title ?? '').toLowerCase();
-    if (titleLow.includes(cleanName.toLowerCase())) return true;
+    if (titleLow.includes(cleanNameLow)) return true;
     return Boolean(givenTok && surnameTok && titleLow.includes(givenTok) && titleLow.includes(surnameTok));
   };
 
@@ -254,8 +316,12 @@ export function extractDossierPortraitAndVitals(
 
   const resolvedBirthEdtf = preferMoreSpecificEdtf(person.birth_edtf, birthEv?.edtf_date);
   const resolvedDeathEdtf = preferMoreSpecificEdtf(person.death_edtf, deathEv?.edtf_date);
-  const birthPlaceFull = resolveVitalEventPlaceFull(birthEv, extractEdtfYear(resolvedBirthEdtf));
-  const deathPlaceFull = resolveVitalEventPlaceFull(deathEv, extractEdtfYear(resolvedDeathEdtf));
+  const resolvedBirthYear =
+    resolvedBirthEdtf === person.birth_edtf ? pBirthYear : extractEdtfYear(resolvedBirthEdtf);
+  const resolvedDeathYear =
+    resolvedDeathEdtf === person.death_edtf ? pDeathYear : extractEdtfYear(resolvedDeathEdtf);
+  const birthPlaceFull = resolveVitalEventPlaceFull(birthEv, resolvedBirthYear);
+  const deathPlaceFull = resolveVitalEventPlaceFull(deathEv, resolvedDeathYear);
   const firstPlaceId = person.primary_place_id ?? personEvents.find((e) => e.place_id)?.place_id;
   const primaryPlaceFull = firstPlaceId
     ? (placeById.get(firstPlaceId)?.full_name ?? placeById.get(firstPlaceId)?.name)?.replace(
@@ -279,20 +345,25 @@ export function extractDossierPortraitAndVitals(
       ? 'BURIED'
       : 'DIED';
 
-  const vitalBirthLine =
-    [formatArchivalDate(resolvedBirthEdtf), birthPlaceFull ? typographize(birthPlaceFull) : '']
-      .filter(Boolean)
-      .join(' · ') || undefined;
-  const vitalDeathLine =
-    [formatArchivalDate(resolvedDeathEdtf), deathPlaceFull ? typographize(deathPlaceFull) : '']
-      .filter(Boolean)
-      .join(' · ') || undefined;
+  const birthDateLabel = formatArchivalDate(resolvedBirthEdtf) || undefined;
+  const deathDateLabel = formatArchivalDate(resolvedDeathEdtf) || undefined;
+  const birthPlaceLabel = birthPlaceFull ? typographize(birthPlaceFull) : undefined;
+  const deathPlaceLabel = deathPlaceFull ? typographize(deathPlaceFull) : undefined;
+  const primaryPlaceLabel = primaryPlaceFull ? typographize(primaryPlaceFull) : undefined;
 
-  const vitalPlaceIdSet = new Set<string>([
-    ...collectPlaceHierarchyIds(birthEv?.place_id),
-    ...collectPlaceHierarchyIds(deathEv?.place_id),
-    ...collectPlaceHierarchyIds(person.primary_place_id),
-  ]);
+  const vitalBirthLine =
+    birthDateLabel && birthPlaceLabel
+      ? `${birthDateLabel} · ${birthPlaceLabel}`
+      : (birthDateLabel ?? birthPlaceLabel);
+  const vitalDeathLine =
+    deathDateLabel && deathPlaceLabel
+      ? `${deathDateLabel} · ${deathPlaceLabel}`
+      : (deathDateLabel ?? deathPlaceLabel);
+
+  const vitalPlaceIdSet = new Set<string>();
+  for (const id of collectPlaceHierarchyIds(birthEv?.place_id)) vitalPlaceIdSet.add(id);
+  for (const id of collectPlaceHierarchyIds(deathEv?.place_id)) vitalPlaceIdSet.add(id);
+  for (const id of collectPlaceHierarchyIds(person.primary_place_id)) vitalPlaceIdSet.add(id);
   // Scan resolved vital lines (e.g. "Riverside, Illinois", "Saluda, Virginia") so state-level Gazetteer/Index entries capture uncataloged towns!
   if (placeMentionMatcher) {
     for (const vLine of [vitalBirthLine, vitalDeathLine]) {
@@ -321,9 +392,16 @@ export function extractDossierPortraitAndVitals(
     isPrimarySubject,
     resolvedBirthEdtf,
     resolvedDeathEdtf,
+    resolvedBirthYear,
+    resolvedDeathYear,
+    birthDateLabel,
+    deathDateLabel,
     birthPlaceFull,
     deathPlaceFull,
+    birthPlaceLabel,
+    deathPlaceLabel,
     primaryPlaceFull,
+    primaryPlaceLabel,
     vitalBirthLabel,
     vitalDeathLabel,
     vitalBirthLine,
@@ -372,7 +450,6 @@ export function compileDossierNarrativesAndExhibits(
     prepared: { scopedPersonIds, personById },
     mediaById,
     mediaBySourceId,
-    hasHomonym,
     placeMentionMatcher,
     searchablePlaceIdsByLowerName,
     personMentionMatcher,
@@ -419,7 +496,7 @@ export function compileDossierNarrativesAndExhibits(
           const relP = personById.get(pid);
           if (relP) {
             recordPersonIndexMention(
-              buildPersonIndexName(relP, formatDeceasedLifespan(relP), hasHomonym(relP)),
+              ctx.getPersonIndexName(relP, formatDeceasedLifespan(relP)),
               person.id,
               false
             );
@@ -669,9 +746,7 @@ export function compileDossierNarrativesAndExhibits(
       for (let bi = 0; bi < workingBlocksHtml.length; bi += 1) {
         const h = workingBlocksHtml[bi];
         if (!h?.includes('cite-ref')) continue;
-        const matchesFn = ex.footnoteNums.some((fn) =>
-          new RegExp(`<sup class="cite-ref">[^<]*\\b${fn}\\b[^<]*</sup>`).test(h)
-        );
+        const matchesFn = ex.footnoteNums.some((fn) => htmlContainsCiteRefNumber(h, fn));
         if (matchesFn) {
           workingBlocksHtml[bi] = attachFigCalloutToHtml(h, ex.figNum, ex.footnoteNums);
           break;
@@ -716,7 +791,7 @@ export function compileDossierNarrativesAndExhibits(
             const relObj = personById.get(pid);
             if (relObj) {
               recordPersonIndexMention(
-                buildPersonIndexName(relObj, formatDeceasedLifespan(relObj), hasHomonym(relObj)),
+                ctx.getPersonIndexName(relObj, formatDeceasedLifespan(relObj)),
                 person.id,
                 false
               );
@@ -756,8 +831,7 @@ export function compileDossierChronologicalEvents(
 ): readonly BookIrEventItem[] {
   const { person, personEvents, personNarratives, isPrimarySubject, registerPersonSource } = params;
   const {
-    prepared: { scopedPersonIds, personById, placeById, sourceById },
-    hasHomonym,
+    prepared: { scopedPersonIds, personById, sourceById },
     placeMentionMatcher,
     searchablePlaceIdsByLowerName,
     collectPlaceHierarchyIds,
@@ -789,12 +863,17 @@ export function compileDossierChronologicalEvents(
 
   const irEvents: BookIrEventItem[] = dedupedEvents.map((ev) => {
     const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
-    const placeObj = ev.place_id ? placeById.get(ev.place_id) : undefined;
-    const rawPlaceName = placeObj?.name ?? '';
-    const cleanPlName = rawPlaceName
-      ? restoreNordicPlaceDiacritics(typographize(rawPlaceName.replace(/\s*\([^)]*\)/g, '').trim()))
-      : '';
-    const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
+    const placeDisp = ctx.getEventPlaceDisplay(ev.place_id);
+    const rawPlaceName = placeDisp.rawPlaceName;
+    const cleanPlName = placeDisp.cleanPlName ? restoreNordicPlaceDiacritics(placeDisp.cleanPlName) : '';
+    const baseCounty =
+      cleanPlName === placeDisp.cleanPlName
+        ? placeDisp.baseCounty
+        : cleanPlName.replace(/\s+County$/i, '').trim();
+    const baseCity =
+      cleanPlName === placeDisp.cleanPlName
+        ? placeDisp.baseCity
+        : cleanPlName.replace(/,\s*D\.C\.$/i, '').trim();
 
     let evTitle = normalizeEventTitleProse(ev.title ?? ev.summary ?? ev.category ?? 'Recorded event', {
       cleanPlaceName: cleanPlName,
@@ -805,21 +884,29 @@ export function compileDossierChronologicalEvents(
     if (deathYr && typeof evYr === 'number' && evYr > deathYr + 1 && !/posthumous|estate/i.test(evTitle)) {
       evTitle = `${evTitle} (posthumous estate record)`;
     }
-    const baseCity = cleanPlName.replace(/,\s*D\.C\.$/i, '').trim();
     const hasExplicitTitleLocality =
       /\b(?:in|at|near|from|to)\s+[A-Z][A-Za-z.'’() -]+,\s*[A-Z][A-Za-z.'’ -]+/.test(evTitle) ||
       /\bin\s+London\b/i.test(evTitle) ||
       /\bBattle of\s+[A-Z][A-Za-z’' -]+\s+in\s+[A-Z]/.test(evTitle);
+    const evTitleLow = evTitle.toLowerCase();
+    const cleanPlNameLow =
+      cleanPlName === placeDisp.cleanPlName ? placeDisp.cleanPlNameLow : cleanPlName.toLowerCase();
+    const baseCountyLow =
+      baseCounty === placeDisp.baseCounty ? placeDisp.baseCountyLow : baseCounty.toLowerCase();
+    const baseCityLow = baseCity === placeDisp.baseCity ? placeDisp.baseCityLow : baseCity.toLowerCase();
     const showPlace =
       Boolean(cleanPlName) &&
       !hasExplicitTitleLocality &&
-      !evTitle.toLowerCase().includes(cleanPlName.toLowerCase()) &&
-      !(baseCounty && baseCounty.length >= 4 && evTitle.toLowerCase().includes(baseCounty.toLowerCase())) &&
-      !(baseCity && baseCity.length >= 5 && evTitle.toLowerCase().includes(baseCity.toLowerCase()));
+      !evTitleLow.includes(cleanPlNameLow) &&
+      !(baseCounty.length >= 4 && evTitleLow.includes(baseCountyLow)) &&
+      !(baseCity.length >= 5 && evTitleLow.includes(baseCityLow));
 
-    const evPlaceIdSet = new Set<string>(
-      hasExplicitTitleLocality ? [] : collectPlaceHierarchyIds(ev.place_id)
-    );
+    const evPlaceIdSet = new Set<string>();
+    if (!hasExplicitTitleLocality) {
+      for (const id of collectPlaceHierarchyIds(ev.place_id)) {
+        evPlaceIdSet.add(id);
+      }
+    }
     if (placeMentionMatcher) {
       for (const em of placeMentionMatcher.findMatches(evTitle)) {
         for (const plId of searchablePlaceIdsByLowerName.get(em.key) ?? []) {
@@ -841,64 +928,74 @@ export function compileDossierChronologicalEvents(
       }
     }
     const evPlaceIds = [...evPlaceIdSet];
-    const renderedRowText = `${evTitle} ${showPlace ? cleanPlName : ''}`;
-    const renderedRowLow = renderedRowText.toLowerCase();
-    const isNamedInRenderedRow = (relObj: Person): boolean => {
-      const fullClean = cleanPersonDisplayName(relObj.full_name);
-      const strippedNick = fullClean.replace(/\s+“[^”]+”/g, '').trim();
-      for (const surf of [fullClean, strippedNick]) {
-        if (!surf) continue;
-        const escSurf = surf.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        if (new RegExp(`\\b${escSurf}(?=$|[^A-Za-z])`, 'i').test(renderedRowText)) {
-          return true;
-        }
-      }
-      const givenFirst = cleanPersonDisplayName(relObj.given_name || '')
-        .replace(/“[^”]*”/g, '')
-        .trim()
-        .split(/\s+/)[0]
-        ?.toLowerCase();
-      const surLow = (relObj.surname ?? '').trim().toLowerCase();
-      if (givenFirst && givenFirst.length >= 3 && surLow && surLow.length >= 3) {
-        const escGiv = givenFirst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const escSur = surLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        // Require word-bounded given name followed within 0-2 tokens (or shared "given and X surname") by word-bounded surname
-        if (
-          new RegExp(`\\b${escGiv}\\b(?:\\s+(?:[a-z.]+|“[^”]+”)){0,2}\\s+\\b${escSur}\\b`, 'i').test(
-            renderedRowLow
-          )
-        ) {
-          return true;
-        }
-      }
-      return false;
-    };
     const evPartPids: string[] = [];
-    for (const pt of ev.participants ?? []) {
-      if (pt.person_id !== person.id && scopedPersonIds.has(pt.person_id)) {
-        const relObj = personById.get(pt.person_id);
-        if (relObj && isNamedInRenderedRow(relObj)) {
-          evPartPids.push(pt.person_id);
-          recordPersonIndexMention(
-            buildPersonIndexName(relObj, formatDeceasedLifespan(relObj), hasHomonym(relObj)),
-            person.id,
-            false
-          );
+    const participants = ev.participants;
+    if (participants && participants.length > 0) {
+      let renderedRowLow: string | null = null;
+      const isNamedInRenderedRow = (relObj: Person, rowLow: string): boolean => {
+        const fullClean = ctx.getCleanDisplayName(relObj);
+        const fullLow = fullClean.toLowerCase();
+        if (matchesWordBoundedNamePrefix(rowLow, fullLow)) {
+          return true;
+        }
+        if (fullClean.indexOf('“') !== -1) {
+          const strippedNick = fullClean.replace(/\s+“[^”]+”/g, '').trim();
+          if (strippedNick && strippedNick !== fullClean) {
+            if (matchesWordBoundedNamePrefix(rowLow, strippedNick.toLowerCase())) {
+              return true;
+            }
+          }
+        }
+        const surLow = (relObj.surname ?? '').trim().toLowerCase();
+        if (surLow.length >= 3 && rowLow.includes(surLow)) {
+          const givenFirst = cleanPersonDisplayName(relObj.given_name || '')
+            .replace(/“[^”]*”/g, '')
+            .trim()
+            .split(/\s+/)[0]
+            ?.toLowerCase();
+          if (givenFirst && givenFirst.length >= 3 && rowLow.includes(givenFirst)) {
+            if (ctx.getGivenSurnameRowRegex(givenFirst, surLow).test(rowLow)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+      for (const pt of participants) {
+        if (pt.person_id !== person.id && scopedPersonIds.has(pt.person_id)) {
+          const relObj = personById.get(pt.person_id);
+          if (relObj) {
+            if (renderedRowLow === null) {
+              renderedRowLow = `${evTitleLow} ${showPlace ? cleanPlNameLow : ''}`;
+            }
+            if (isNamedInRenderedRow(relObj, renderedRowLow)) {
+              evPartPids.push(pt.person_id);
+              recordPersonIndexMention(
+                ctx.getPersonIndexName(relObj, formatDeceasedLifespan(relObj)),
+                person.id,
+                false
+              );
+            }
+          }
         }
       }
     }
-    const bestConfRank = Math.max(
-      0,
-      ...(ev.sources ?? [])
-        .filter((s) => {
-          const sObj = sourceById.get(s.source_id);
-          return sObj ? !isDraftPlaceholderSource(sObj) : true;
-        })
-        .map((s) => {
-          const c = (s.confidence ?? 'high').toLowerCase();
-          return c === 'high' || c === 'confirmed' ? 3 : c === 'medium' || c === 'inferred' ? 2 : 1;
-        })
-    );
+    let bestConfRank = 0;
+    const evSources = ev.sources;
+    if (evSources) {
+      for (let si = 0; si < evSources.length; si += 1) {
+        const s = evSources[si];
+        if (!s) continue;
+        const sObj = sourceById.get(s.source_id);
+        if (sObj && isDraftPlaceholderSource(sObj)) continue;
+        const c = (s.confidence ?? 'high').toLowerCase();
+        const rank = c === 'high' || c === 'confirmed' ? 3 : c === 'medium' || c === 'inferred' ? 2 : 1;
+        if (rank > bestConfRank) {
+          bestConfRank = rank;
+          if (bestConfRank === 3) break;
+        }
+      }
+    }
     const bestConfStr =
       bestConfRank >= 3 ? 'high' : bestConfRank === 2 ? 'medium' : (ev.sources?.[0]?.confidence ?? 'low');
     const badge = formatConfidenceBadge(bestConfStr);

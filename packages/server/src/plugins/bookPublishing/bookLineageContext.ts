@@ -195,6 +195,73 @@ export function resolveFocalAnchorCouple(params: {
   };
 }
 
+interface BfsTree {
+  readonly rootId: string;
+  readonly parentEdge: ReadonlyMap<string, { readonly prevId: string; readonly node: Person }>;
+}
+
+function buildBfsTree(startId: string, nextOf: ReadonlyMap<string, readonly Person[]>): BfsTree {
+  const parentEdge = new Map<string, { readonly prevId: string; readonly node: Person }>();
+  const visited = new Set<string>([startId]);
+  const queue: string[] = [startId];
+  for (let qi = 0; qi < queue.length; qi += 1) {
+    const cur = queue[qi] as string;
+    for (const nxt of nextOf.get(cur) ?? []) {
+      if (visited.has(nxt.id)) continue;
+      visited.add(nxt.id);
+      parentEdge.set(nxt.id, { prevId: cur, node: nxt });
+      queue.push(nxt.id);
+    }
+  }
+  return { rootId: startId, parentEdge };
+}
+
+function reconstructBfsPath(tree: BfsTree, targetId: string): readonly Person[] | null {
+  if (tree.rootId === targetId) return [];
+  if (!tree.parentEdge.has(targetId)) return null;
+  const path: Person[] = [];
+  let cursor = targetId;
+  while (cursor !== tree.rootId) {
+    const step = tree.parentEdge.get(cursor);
+    if (!step) break;
+    path.push(step.node);
+    cursor = step.prevId;
+  }
+  return path.reverse();
+}
+
+export interface AnchorShortestPathIndex {
+  readonly upByTargetId: ReadonlyMap<string, BfsTree>;
+  readonly downByTargetId: ReadonlyMap<string, BfsTree>;
+  readonly parentIdsByTargetId: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly spouseChildIds: ReadonlySet<string>;
+}
+
+/**
+ * Precomputes single-source BFS shortest-path trees from the focal anchor couple
+ * (at most 4 BFS traversals total), turning per-dossier lineage lookups from O(N^2) into O(depth).
+ */
+export function createAnchorShortestPathIndex(
+  anchor: FocalAnchorCouple | null,
+  parentsOf: ReadonlyMap<string, readonly Person[]>,
+  childrenOf: ReadonlyMap<string, readonly Person[]>
+): AnchorShortestPathIndex | undefined {
+  if (!anchor) return undefined;
+  const targets = anchor.spouse ? [anchor.primary, anchor.spouse] : [anchor.primary];
+  const upByTargetId = new Map<string, BfsTree>();
+  const downByTargetId = new Map<string, BfsTree>();
+  const parentIdsByTargetId = new Map<string, ReadonlySet<string>>();
+  for (const target of targets) {
+    upByTargetId.set(target.id, buildBfsTree(target.id, parentsOf));
+    downByTargetId.set(target.id, buildBfsTree(target.id, childrenOf));
+    parentIdsByTargetId.set(target.id, new Set((parentsOf.get(target.id) ?? []).map((p) => p.id)));
+  }
+  const spouseChildIds = new Set<string>(
+    anchor.spouse ? (childrenOf.get(anchor.spouse.id) ?? []).map((c) => c.id) : []
+  );
+  return { upByTargetId, downByTargetId, parentIdsByTargetId, spouseChildIds };
+}
+
 function findShortestPath(
   startId: string,
   targetId: string,
@@ -392,6 +459,7 @@ export function buildDossierLineageContext(params: {
   readonly childrenOf: ReadonlyMap<string, readonly Person[]>;
   readonly spousesOf: ReadonlyMap<string, readonly Person[]>;
   readonly toKinLink: (rel: Person) => BookIrKinLink;
+  readonly anchorPathIndex?: AnchorShortestPathIndex | undefined;
 }): BookIrLineageContext | undefined {
   const {
     person,
@@ -405,7 +473,17 @@ export function buildDossierLineageContext(params: {
     childrenOf,
     spousesOf,
     toKinLink,
+    anchorPathIndex,
   } = params;
+
+  const lookupPathUp = (targetId: string, destId: string): readonly Person[] | null => {
+    const tree = anchorPathIndex?.upByTargetId.get(targetId);
+    return tree ? reconstructBfsPath(tree, destId) : findShortestPath(targetId, destId, parentsOf);
+  };
+  const lookupPathDown = (targetId: string, destId: string): readonly Person[] | null => {
+    const tree = anchorPathIndex?.downByTargetId.get(targetId);
+    return tree ? reconstructBfsPath(tree, destId) : findShortestPath(targetId, destId, childrenOf);
+  };
 
   if (!anchor) {
     return undefined;
@@ -482,7 +560,7 @@ export function buildDossierLineageContext(params: {
   // 3. Direct Ancestor of Focal Anchor (or Co-Anchor Spouse)
   const ancTargets: readonly Person[] = anchor.spouse ? [anchor.primary, anchor.spouse] : [anchor.primary];
   for (const target of ancTargets) {
-    const pathUp = findShortestPath(target.id, person.id, parentsOf);
+    const pathUp = lookupPathUp(target.id, person.id);
     if (pathUp && pathUp.length > 0) {
       const depth = pathUp.length;
       const relPhrase = ancestorRelationPhrase(person.sex, depth);
@@ -534,7 +612,7 @@ export function buildDossierLineageContext(params: {
 
   // 4. Direct Descendant of Focal Anchor (or Co-Anchor Spouse)
   for (const target of ancTargets) {
-    const pathDown = findShortestPath(target.id, person.id, childrenOf);
+    const pathDown = lookupPathDown(target.id, person.id);
     if (pathDown && pathDown.length > 0) {
       const depth = pathDown.length;
       const relPhrase = descendantRelationPhrase(person.sex, depth);
@@ -542,7 +620,9 @@ export function buildDossierLineageContext(params: {
       const sharedWithSpouse = Boolean(
         anchor.spouse &&
           firstChild &&
-          (childrenOf.get(anchor.spouse.id) ?? []).some((c) => c.id === firstChild.id)
+          (anchorPathIndex
+            ? anchorPathIndex.spouseChildIds.has(firstChild.id)
+            : (childrenOf.get(anchor.spouse.id) ?? []).some((c) => c.id === firstChild.id))
       );
       const segs: BookIrStubSegment[] = [{ text: `${relPhrase} of ` }];
       if (target.id === anchor.primary.id && sharedWithSpouse) {
@@ -588,7 +668,7 @@ export function buildDossierLineageContext(params: {
   for (const sp of spousesOf.get(person.id) ?? []) {
     if (sp.is_living && !includeLiving) continue;
     for (const target of ancTargets) {
-      const spPathDown = findShortestPath(target.id, sp.id, childrenOf);
+      const spPathDown = lookupPathDown(target.id, sp.id);
       if (spPathDown && spPathDown.length > 0) {
         const spName = cleanPersonDisplayName(sp.full_name);
         const spDepth = spPathDown.length;
@@ -597,7 +677,9 @@ export function buildDossierLineageContext(params: {
         const sharedWithSpouse = Boolean(
           anchor.spouse &&
             firstChild &&
-            (childrenOf.get(anchor.spouse.id) ?? []).some((c) => c.id === firstChild.id)
+            (anchorPathIndex
+              ? anchorPathIndex.spouseChildIds.has(firstChild.id)
+              : (childrenOf.get(anchor.spouse.id) ?? []).some((c) => c.id === firstChild.id))
         );
         const segs: BookIrStubSegment[] = [{ text: 'Married ' }];
         if (sp.is_living) {
@@ -641,7 +723,9 @@ export function buildDossierLineageContext(params: {
   // 6. Collateral Relative (sibling of anchor or shared ancestor)
   const myParents = parentsOf.get(person.id) ?? [];
   for (const target of ancTargets) {
-    const targetParents = new Set((parentsOf.get(target.id) ?? []).map((p) => p.id));
+    const targetParents =
+      anchorPathIndex?.parentIdsByTargetId.get(target.id) ??
+      new Set((parentsOf.get(target.id) ?? []).map((p) => p.id));
     if (myParents.some((p) => targetParents.has(p.id))) {
       const sibWord = sexWord(person.sex, 'Brother', 'Sister', 'Sibling');
       const segs: BookIrStubSegment[] = [

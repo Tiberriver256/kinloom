@@ -1,7 +1,6 @@
 import { formatDeceasedLifespan, type MediaItem, type Person } from '@kinloom/core';
 import {
   cleanArchivalCaptionText,
-  cleanPersonDisplayName,
   formatUniquePlateMeta,
   restoreNordicPlaceDiacritics,
 } from '../bookArchivalText.js';
@@ -42,6 +41,40 @@ import {
   estimateRailProofExhibitPt,
   renderInlineProofExhibitHtml,
 } from './proofExhibits.js';
+
+const NON_SUBJECT_ROLES = new Set(['parent', 'spouse', 'child', 'sibling', 'household', 'witness']);
+const CITE_REF_OPEN_TAG = '<sup class="cite-ref">';
+const CITE_REF_CLOSE_TAG = '</sup>';
+
+function isAsciiWordCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+  );
+}
+
+function findFirstCiteRefEndIndex(html: string, fn: number): number {
+  const fnStr = String(fn);
+  const fnLen = fnStr.length;
+  let pos = html.indexOf(CITE_REF_OPEN_TAG);
+  while (pos !== -1) {
+    const innerStart = pos + CITE_REF_OPEN_TAG.length;
+    const nextLt = html.indexOf('<', innerStart);
+    if (nextLt === -1) return -1;
+    if (html.startsWith(CITE_REF_CLOSE_TAG, nextLt)) {
+      let idx = html.indexOf(fnStr, innerStart);
+      while (idx !== -1 && idx + fnLen <= nextLt) {
+        const leftOk = idx === innerStart || !isAsciiWordCode(html.charCodeAt(idx - 1));
+        const rightOk = idx + fnLen === nextLt || !isAsciiWordCode(html.charCodeAt(idx + fnLen));
+        if (leftOk && rightOk) {
+          return nextLt + CITE_REF_CLOSE_TAG.length;
+        }
+        idx = html.indexOf(fnStr, idx + 1);
+      }
+    }
+    pos = html.indexOf(CITE_REF_OPEN_TAG, nextLt + 1);
+  }
+  return -1;
+}
 
 /**
  * Emits the complete HTML biographical dossier for one person (opener leaf, optional
@@ -95,7 +128,7 @@ export function emitHtmlPersonDossier(
 
   ctx.globalDossierNum += 1;
   const dossierNum = ctx.globalDossierNum;
-  const cleanName = cleanPersonDisplayName(person.full_name);
+  const cleanName = ctx.getCleanDisplayName(person);
   const lifespan = formatDeceasedLifespan(person);
   const gen = generationalModel.displayGenerationByPersonId.get(person.id) ?? 1;
   const personEvents = eventsByPersonId.get(person.id) ?? [];
@@ -125,14 +158,14 @@ export function emitHtmlPersonDossier(
   }
 
   // Vital records extraction
-  const nonSubjectRoles = new Set(['parent', 'spouse', 'child', 'sibling', 'household', 'witness']);
+  const cleanNameLow = cleanName.toLowerCase();
   const isPrimarySubject = (e: (typeof personEvents)[number]): boolean => {
     const myPt = e.participants.find((pt) => pt.person_id === person.id);
     if (myPt?.role) {
       if (myPt.role === 'principal' || myPt.role === 'subject' || myPt.role === 'primary') return true;
-      if (nonSubjectRoles.has(myPt.role)) return false;
+      if (NON_SUBJECT_ROLES.has(myPt.role)) return false;
     }
-    return e.title.toLowerCase().includes(cleanName.toLowerCase());
+    return e.title.toLowerCase().includes(cleanNameLow);
   };
   const birthEv = personEvents.find(
     (e) =>
@@ -279,18 +312,17 @@ export function emitHtmlPersonDossier(
 
   const formattedEvents = dedupedEvents.map((ev) => {
     const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
-    const placeObj = ev.place_id ? placeById.get(ev.place_id) : undefined;
-    const placeName = placeObj?.name ?? '';
-    const cleanPlName = placeName ? typographize(placeName.replace(/\s*\([^)]*\)/g, '').trim()) : '';
-    const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
+    const placeDisp = ctx.getEventPlaceDisplay(ev.place_id);
+    const { placeName, cleanPlName, baseCounty } = placeDisp;
     const evTitle = normalizeEventTitleProse(ev.title, {
       cleanPlaceName: cleanPlName,
       baseCounty,
     });
+    const evTitleLow = evTitle.toLowerCase();
     const showPlace =
       Boolean(cleanPlName) &&
-      !evTitle.toLowerCase().includes(cleanPlName.toLowerCase()) &&
-      !(baseCounty && baseCounty.length >= 4 && evTitle.toLowerCase().includes(baseCounty.toLowerCase()));
+      !evTitleLow.includes(placeDisp.cleanPlNameLow) &&
+      !(baseCounty.length >= 4 && evTitleLow.includes(placeDisp.baseCountyLow));
     const citeNums = ev.sources
       .map((s) => registerSource(s.source_id))
       .filter((n): n is number => n !== null);
@@ -304,8 +336,8 @@ export function emitHtmlPersonDossier(
 
     const plainTitle = typographize(ev.title);
     const plainSuffix =
-      placeName && !plainTitle.toLowerCase().includes(placeName.toLowerCase())
-        ? ` — ${typographize(placeName)}`
+      placeName && !plainTitle.toLowerCase().includes(placeDisp.placeNameLow)
+        ? ` — ${placeDisp.typographizedPlaceName}`
         : '';
     const plainLine = `• ${dateStr}: ${plainTitle}${plainSuffix}`;
 
@@ -543,7 +575,7 @@ export function emitHtmlPersonDossier(
   const kinCpl = Math.max(14, Math.floor(railInnerWidthPt / (0.5 * kinFontPt)));
 
   const estimateKinEntryPt = (rel: Person, prefix = ''): number => {
-    const rName = cleanPersonDisplayName(rel.full_name);
+    const rName = ctx.getCleanDisplayName(rel);
     const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
     const pgSuffix = scopedPersonIds.has(rel.id) ? ' p.\u00A0999' : '';
     const plain = `${prefix ? `${prefix} ` : ''}${rName}${rLife ? ` (${rLife})` : ''}${pgSuffix}`;
@@ -562,7 +594,7 @@ export function emitHtmlPersonDossier(
       (e) =>
         ((e.category ?? '').toLowerCase() === 'marriage' || /\bmarri/i.test(e.title)) &&
         (e.participants.some((pt) => pt.person_id === s.id) ||
-          e.title.toLowerCase().includes(cleanPersonDisplayName(s.full_name).toLowerCase()))
+          e.title.toLowerCase().includes(ctx.getCleanDisplayName(s).toLowerCase()))
     );
     const mDate = mEv?.edtf_date ? formatArchivalDate(mEv.edtf_date) : '';
     const marriagePt = mDate ? countWrappedTextLines(`m. ${mDate}`, kinCpl) * 9.8 : 0;
@@ -744,7 +776,7 @@ export function emitHtmlPersonDossier(
 
   // Structured Kinship Block (with placeholder tokens `{{PG:personId}}` resolved after all chapters!)
   const renderKinshipEntry = (rel: Person, prefix = ''): string => {
-    const rName = cleanPersonDisplayName(rel.full_name);
+    const rName = ctx.getCleanDisplayName(rel);
     const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
     return `<p class="kinship-item">${prefix ? `<em>${prefix}</em> ` : ''}${escapeHtml(rName)}${rLife ? ` (${escapeHtml(rLife)})` : ''}<span class="kinship-pg">{{PG:${rel.id}}}</span></p>`;
   };
@@ -875,10 +907,10 @@ export function emitHtmlPersonDossier(
             const out = narrativeHtmlBlocks.map((h) => {
               if (placed || !h.includes('<sup class="cite-ref">')) return h;
               for (const fn of activeOpenerMainExhibit.footnoteNums) {
-                const reSup = new RegExp(`(<sup class="cite-ref">[^<]*\\b${fn}\\b[^<]*</sup>)`);
-                if (reSup.test(h)) {
+                const endIdx = findFirstCiteRefEndIndex(h, fn);
+                if (endIdx !== -1) {
                   placed = true;
-                  return h.replace(reSup, `$1${tag}`);
+                  return `${h.slice(0, endIdx)}${tag}${h.slice(endIdx)}`;
                 }
               }
               return h;
@@ -911,11 +943,9 @@ export function emitHtmlPersonDossier(
       `Lifespan: ${lifespan}`,
       ...(primaryPlace ? [`Primary Place: ${typographize(primaryPlace)}`] : []),
       ...(parents.length > 0
-        ? [`Parents: ${parents.map((p) => cleanPersonDisplayName(p.full_name)).join(', ')}`]
+        ? [`Parents: ${parents.map((p) => ctx.getCleanDisplayName(p)).join(', ')}`]
         : []),
-      ...(spouses.length > 0
-        ? [`Spouse: ${spouses.map((s) => cleanPersonDisplayName(s.full_name)).join(', ')}`]
-        : []),
+      ...(spouses.length > 0 ? [`Spouse: ${spouses.map((s) => ctx.getCleanDisplayName(s)).join(', ')}`] : []),
       ...plainNarrativeLines,
       ...(plainEventLines.length > 0 ? ['', 'Chronological Life Events:', ...plainEventLines] : []),
     ],

@@ -24,7 +24,7 @@ import {
 } from '../bookDataModel.js';
 import { buildDossierLineageContext } from '../bookLineageContext.js';
 import { formatInlineProofCaption, trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
-import { buildPersonIndexName, formatVitalCoverageNote } from '../bookPersonFormatting.js';
+import { formatVitalCoverageNote } from '../bookPersonFormatting.js';
 import { formatArchivalDate, pluralize, toRomanLower, typographize } from '../bookTypography.js';
 import type { BookIrCompileContext } from './context.js';
 import { isIrRenderableImageFile, resolveMediaCropInsets } from './irHelpers.js';
@@ -77,7 +77,7 @@ export function buildDossierKinshipAndSiblings(
     if (s.is_living) {
       return toKinLink(s, { marriageDateLabel: undefined });
     }
-    const sClean = cleanPersonDisplayName(s.full_name).toLowerCase();
+    const sClean = ctx.getCleanDisplayName(s).toLowerCase();
     const mEv = personEvents.find(
       (e) =>
         ((e.category ?? '').toLowerCase() === 'marriage' || /\bmarri/i.test(e.title ?? '')) &&
@@ -95,7 +95,7 @@ export function buildDossierKinshipAndSiblings(
     const coParent = cParents[0];
     let coParentLabel: string | undefined;
     if (coParent && (spouses.length > 1 || !spouseIdSet.has(coParent.id))) {
-      coParentLabel = `with ${cleanPersonDisplayName(coParent.full_name)}`;
+      coParentLabel = `with ${ctx.getCleanDisplayName(coParent)}`;
     } else if (!coParent && spouses.length > 0) {
       const anySpouseIsParent = spouses.some((sp) =>
         (childrenOf.get(sp.id) ?? safeFullChildrenOf.get(sp.id) ?? []).some((sc) => sc.id === c.id)
@@ -275,7 +275,7 @@ export function buildDossierStubContext(
   });
 
   const makePersonSeg = (rel: Person): BookIrStubSegment => {
-    const rName = cleanPersonDisplayName(rel.full_name);
+    const rName = ctx.getCleanDisplayName(rel);
     const rLife = formatMinimalRelativeLifespan(rel);
     return {
       text: `${rName}${rLife ? ` (${rLife})` : ''}`,
@@ -586,7 +586,6 @@ export function buildDossierPlatesAndIndexMentions(
     childrenOf,
     focalAnchorCouple,
     buildMinimalKinLink,
-    hasHomonym,
     formatMinimalRelativeLifespan,
     allDossierDisplayedMediaIds,
     marriedAliasSyncPairs,
@@ -653,6 +652,7 @@ export function buildDossierPlatesAndIndexMentions(
     hasPortrait: Boolean(cameoMedia),
     includeLiving,
     anchor: focalAnchorCouple,
+    anchorPathIndex: ctx.anchorPathIndex,
     dossierPersonIds: scopedPersonIds,
     parentsOf,
     childrenOf,
@@ -661,12 +661,30 @@ export function buildDossierPlatesAndIndexMentions(
   });
 
   // Record index mentions (principal dossier + kinship appearances + married-woman maiden cross-ref)
-  const idxName = buildPersonIndexName(person, lifespan, hasHomonym(person));
+  const idxName = ctx.getPersonIndexName(person, lifespan);
   recordPersonIndexMention(idxName, person.id, true);
-  for (const rel of [...parents, ...spouses, ...children]) {
+  for (const rel of parents) {
     const relLife = formatMinimalRelativeLifespan(rel);
     recordPersonIndexMention(
-      buildPersonIndexName(rel, relLife, hasHomonym(rel)),
+      ctx.getPersonIndexName(rel, relLife),
+      person.id,
+      false,
+      rel.is_living ? rel.id : undefined
+    );
+  }
+  for (const rel of spouses) {
+    const relLife = formatMinimalRelativeLifespan(rel);
+    recordPersonIndexMention(
+      ctx.getPersonIndexName(rel, relLife),
+      person.id,
+      false,
+      rel.is_living ? rel.id : undefined
+    );
+  }
+  for (const rel of children) {
+    const relLife = formatMinimalRelativeLifespan(rel);
+    recordPersonIndexMention(
+      ctx.getPersonIndexName(rel, relLife),
       person.id,
       false,
       rel.is_living ? rel.id : undefined

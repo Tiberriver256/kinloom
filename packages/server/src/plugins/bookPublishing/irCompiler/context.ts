@@ -38,8 +38,14 @@ import {
   prepareBookArchive,
   resolveMediaPersonIds,
 } from '../bookDataModel.js';
-import { type FocalAnchorCouple, resolveFocalAnchorCouple } from '../bookLineageContext.js';
+import {
+  type AnchorShortestPathIndex,
+  createAnchorShortestPathIndex,
+  type FocalAnchorCouple,
+  resolveFocalAnchorCouple,
+} from '../bookLineageContext.js';
 import { createMentionMatcher, type MentionMatcher } from '../bookMentionMatcher.js';
+import { buildPersonIndexName } from '../bookPersonFormatting.js';
 import { formatArchivalDate, formatLongProseDate, typographize } from '../bookTypography.js';
 import { type NgsqSequencingResult, sequenceNgsqBook } from '../ngsqSequencer.js';
 import type { BookEdition } from '../types.js';
@@ -143,7 +149,19 @@ export interface BookIrCompileContext {
   readonly spousePairs: ReadonlySet<string>;
   readonly childrenOf: ReadonlyMap<string, readonly Person[]>;
   readonly hasHomonym: (person: Person) => boolean;
+  readonly getCleanDisplayName: (person: Person) => string;
+  readonly getPersonIndexName: (person: Person, lifespan: string) => string;
   readonly formatMinimalRelativeLifespan: (rel: Person) => string;
+  readonly getEventPlaceDisplay: (placeId: string | null | undefined) => {
+    readonly rawPlaceName: string;
+    readonly cleanPlName: string;
+    readonly cleanPlNameLow: string;
+    readonly baseCounty: string;
+    readonly baseCountyLow: string;
+    readonly baseCity: string;
+    readonly baseCityLow: string;
+  };
+  readonly getGivenSurnameRowRegex: (givenFirst: string, surLow: string) => RegExp;
   readonly sequencingStrategy: BookSequencingStrategy;
   readonly numberingSystem: BookNumberingMode;
   readonly ngsqResult: NgsqSequencingResult | undefined;
@@ -157,6 +175,7 @@ export interface BookIrCompileContext {
     }
   ) => BookIrKinLink;
   readonly focalAnchorCouple: FocalAnchorCouple | null;
+  readonly anchorPathIndex: AnchorShortestPathIndex | undefined;
   readonly gazetteerPlaces: readonly Place[];
   readonly searchablePlaceIdsByLowerName: ReadonlyMap<string, readonly string[]>;
   readonly placeMentionMatcher: MentionMatcher | null;
@@ -176,7 +195,7 @@ export interface BookIrCompileContext {
     globalPlateNum: number;
   };
   readonly registerBackwardCompatPhotoPlate: (med: MediaItem, fallbackTitle: string) => void;
-  readonly collectPlaceHierarchyIds: (startPlaceId: string | null | undefined) => string[];
+  readonly collectPlaceHierarchyIds: (startPlaceId: string | null | undefined) => readonly string[];
   readonly recordPlacePersonLink: (startPlaceId: string | null | undefined, personId: string) => void;
   readonly recordPersonIndexMention: (
     term: string,
@@ -317,6 +336,16 @@ export async function createBookIrCompileContext(params: {
     symmetricSpouses: true,
   });
 
+  // Memoize per-person clean display names, homonym flags, and index names (reused across kinship links & mentions)
+  const cleanDisplayNameCache = new Map<string, string>();
+  const getCleanDisplayName = (person: Person): string => {
+    const cached = cleanDisplayNameCache.get(person.id);
+    if (cached !== undefined) return cached;
+    const computed = cleanPersonDisplayName(person.full_name);
+    cleanDisplayNameCache.set(person.id, computed);
+    return computed;
+  };
+
   // Homonym & near-homonym detection for NGSQ disambiguated personal-name indexing
   // (shared surname + primary given token, e.g. Mary/Mary Ann/Mary “Mamie”, Robert/Robert Smith/Robert Todd, “Virginia” John)
   const extractPrimaryGivenKey = (person: Person): string => {
@@ -327,7 +356,7 @@ export async function createBookIrCompileContext(params: {
     const firstWord = cleaned.split(/\s+/)[0] ?? cleaned;
     return person.surname
       ? `${person.surname.toLowerCase()}::${firstWord.toLowerCase()}`
-      : cleanPersonDisplayName(person.full_name).toLowerCase();
+      : getCleanDisplayName(person).toLowerCase();
   };
   const baseNameCounts = new Map<string, number>();
   for (const person of scopedAllPeople) {
@@ -350,11 +379,83 @@ export async function createBookIrCompileContext(params: {
       }
     }
   }
+  const homonymCache = new Map<string, boolean>();
   const hasHomonym = (person: Person): boolean => {
-    if (/^[“"]/.test(cleanPersonDisplayName(person.full_name))) {
-      return true;
+    const cached = homonymCache.get(person.id);
+    if (cached !== undefined) return cached;
+    const cleanFull = getCleanDisplayName(person);
+    const result = /^[“"]/.test(cleanFull) || (baseNameCounts.get(extractPrimaryGivenKey(person)) ?? 0) > 1;
+    homonymCache.set(person.id, result);
+    return result;
+  };
+
+  const personIndexNameCache = new Map<string, string>();
+  const getPersonIndexName = (person: Person, lifespan: string): string => {
+    const cacheKey = `${person.id}\u0000${lifespan}`;
+    const cached = personIndexNameCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const computed = buildPersonIndexName(person, lifespan, hasHomonym(person));
+    personIndexNameCache.set(cacheKey, computed);
+    return computed;
+  };
+
+  const EMPTY_EVENT_PLACE_DISPLAY = {
+    rawPlaceName: '',
+    cleanPlName: '',
+    cleanPlNameLow: '',
+    baseCounty: '',
+    baseCountyLow: '',
+    baseCity: '',
+    baseCityLow: '',
+  } as const;
+  const eventPlaceDisplayCache = new Map<
+    string,
+    {
+      readonly rawPlaceName: string;
+      readonly cleanPlName: string;
+      readonly cleanPlNameLow: string;
+      readonly baseCounty: string;
+      readonly baseCountyLow: string;
+      readonly baseCity: string;
+      readonly baseCityLow: string;
     }
-    return (baseNameCounts.get(extractPrimaryGivenKey(person)) ?? 0) > 1;
+  >();
+  const getEventPlaceDisplay = (placeId: string | null | undefined) => {
+    if (!placeId) return EMPTY_EVENT_PLACE_DISPLAY;
+    const cached = eventPlaceDisplayCache.get(placeId);
+    if (cached !== undefined) return cached;
+    const placeObj = placeById.get(placeId);
+    const rawPlaceName = placeObj?.name ?? '';
+    if (!rawPlaceName) {
+      eventPlaceDisplayCache.set(placeId, EMPTY_EVENT_PLACE_DISPLAY);
+      return EMPTY_EVENT_PLACE_DISPLAY;
+    }
+    const cleanPlName = typographize(rawPlaceName.replace(/\s*\([^)]*\)/g, '').trim());
+    const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
+    const baseCity = cleanPlName.replace(/,\s*D\.C\.$/i, '').trim();
+    const computed = {
+      rawPlaceName,
+      cleanPlName,
+      cleanPlNameLow: cleanPlName.toLowerCase(),
+      baseCounty,
+      baseCountyLow: baseCounty.toLowerCase(),
+      baseCity,
+      baseCityLow: baseCity.toLowerCase(),
+    };
+    eventPlaceDisplayCache.set(placeId, computed);
+    return computed;
+  };
+
+  const givenSurnameRowRegexCache = new Map<string, RegExp>();
+  const getGivenSurnameRowRegex = (givenFirst: string, surLow: string): RegExp => {
+    const key = `${givenFirst}\u0000${surLow}`;
+    const cached = givenSurnameRowRegexCache.get(key);
+    if (cached !== undefined) return cached;
+    const escGiv = givenFirst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escSur = surLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`\\b${escGiv}\\b(?:\\s+(?:[a-z.]+|“[^”]+”)){0,2}\\s+\\b${escSur}\\b`, 'i');
+    givenSurnameRowRegexCache.set(key, re);
+    return re;
   };
 
   const formatMinimalRelativeLifespan = (rel: Person): string => {
@@ -407,7 +508,7 @@ export async function createBookIrCompileContext(params: {
       const hasInlineLivingUnit = ngsqResult?.statusByPersonId.get(rel.id) === 'living_minimal';
       return {
         personId: rel.id,
-        displayName: cleanPersonDisplayName(rel.full_name),
+        displayName: getCleanDisplayName(rel),
         lifespan: rLife || undefined,
         marriageDateLabel: undefined,
         numeral: extra?.numeral,
@@ -420,7 +521,7 @@ export async function createBookIrCompileContext(params: {
     }
     return {
       personId: rel.id,
-      displayName: cleanPersonDisplayName(rel.full_name),
+      displayName: getCleanDisplayName(rel),
       lifespan: rLife || undefined,
       marriageDateLabel: extra?.marriageDateLabel,
       numeral: extra?.numeral,
@@ -439,6 +540,7 @@ export async function createBookIrCompileContext(params: {
     siteConfig: params.siteConfig,
     rootPersonId: opts.rootPersonId,
   });
+  const anchorPathIndex = createAnchorShortestPathIndex(focalAnchorCouple, parentsOf, childrenOf);
 
   // Gazetteer places (excluding macro 'country' records when place_type is specified)
   const gazetteerPlaces = redacted.places
@@ -567,56 +669,78 @@ export async function createBookIrCompileContext(params: {
     });
   };
 
-  const collectPlaceHierarchyIds = (startPlaceId: string | null | undefined): string[] => {
+  const EMPTY_STRINGS: readonly string[] = [];
+  const placeHierarchyCache = new Map<string, readonly string[]>();
+  const collectPlaceHierarchyIds = (startPlaceId: string | null | undefined): readonly string[] => {
+    if (!startPlaceId) return EMPTY_STRINGS;
+    const cached = placeHierarchyCache.get(startPlaceId);
+    if (cached !== undefined) return cached;
     const ids: string[] = [];
-    let curPlaceId = startPlaceId;
+    let curPlaceId: string | null | undefined = startPlaceId;
     const visited = new Set<string>();
     while (curPlaceId && !visited.has(curPlaceId)) {
       visited.add(curPlaceId);
       ids.push(curPlaceId);
       curPlaceId = placeById.get(curPlaceId)?.parent_id;
     }
+    placeHierarchyCache.set(startPlaceId, ids);
     return ids;
   };
 
   const recordPlacePersonLink = (startPlaceId: string | null | undefined, personId: string): void => {
     for (const pid of collectPlaceHierarchyIds(startPlaceId)) {
-      const set = placeLinkedPersonIdsMap.get(pid) ?? new Set<string>();
+      let set = placeLinkedPersonIdsMap.get(pid);
+      if (!set) {
+        set = new Set<string>();
+        placeLinkedPersonIdsMap.set(pid, set);
+      }
       set.add(personId);
-      placeLinkedPersonIdsMap.set(pid, set);
     }
   };
 
   // Index tracking by person references (resolved dynamically to exact page numbers in Typst & EPUB)
   const rawIndexAccum = new Map<string, MutableIndexAccum>();
+  const rawTermIndexAccumCache = new Map<string, MutableIndexAccum | null>();
   const recordPersonIndexMention = (
     term: string,
     mentioningPersonId: string | null,
     isPrincipal = false,
     livingLedgerPersonId?: string
   ): void => {
-    const cleaned = typographize(term.trim());
-    if (!cleaned) return;
-    const key = `person::${cleaned.toLowerCase()}`;
-    const existing = rawIndexAccum.get(key);
-    if (existing) {
-      if (mentioningPersonId) {
-        existing.mentioningPersonIds.add(mentioningPersonId);
-        if (isPrincipal) {
-          existing.principalPersonId = mentioningPersonId;
-        }
+    let existing = rawTermIndexAccumCache.get(term);
+    if (existing === undefined) {
+      const cleaned = typographize(term.trim());
+      if (!cleaned) {
+        rawTermIndexAccumCache.set(term, null);
+        return;
       }
-      if (livingLedgerPersonId) {
-        existing.livingLedgerPersonId = livingLedgerPersonId;
+      const key = `person::${cleaned.toLowerCase()}`;
+      const found = rawIndexAccum.get(key);
+      if (found) {
+        existing = found;
+        rawTermIndexAccumCache.set(term, found);
+      } else {
+        const created: MutableIndexAccum = {
+          term: cleaned,
+          category: 'person',
+          principalPersonId: isPrincipal && mentioningPersonId ? mentioningPersonId : undefined,
+          ...(livingLedgerPersonId ? { livingLedgerPersonId } : {}),
+          mentioningPersonIds: new Set(mentioningPersonId ? [mentioningPersonId] : []),
+        };
+        rawIndexAccum.set(key, created);
+        rawTermIndexAccumCache.set(term, created);
+        return;
       }
-    } else {
-      rawIndexAccum.set(key, {
-        term: cleaned,
-        category: 'person',
-        principalPersonId: isPrincipal && mentioningPersonId ? mentioningPersonId : undefined,
-        ...(livingLedgerPersonId ? { livingLedgerPersonId } : {}),
-        mentioningPersonIds: new Set(mentioningPersonId ? [mentioningPersonId] : []),
-      });
+    }
+    if (existing === null) return;
+    if (mentioningPersonId) {
+      existing.mentioningPersonIds.add(mentioningPersonId);
+      if (isPrincipal) {
+        existing.principalPersonId = mentioningPersonId;
+      }
+    }
+    if (livingLedgerPersonId) {
+      existing.livingLedgerPersonId = livingLedgerPersonId;
     }
   };
 
@@ -658,12 +782,17 @@ export async function createBookIrCompileContext(params: {
     spousePairs,
     childrenOf,
     hasHomonym,
+    getCleanDisplayName,
+    getPersonIndexName,
     formatMinimalRelativeLifespan,
+    getEventPlaceDisplay,
+    getGivenSurnameRowRegex,
     sequencingStrategy,
     numberingSystem,
     ngsqResult,
     buildMinimalKinLink,
     focalAnchorCouple,
+    anchorPathIndex,
     gazetteerPlaces,
     searchablePlaceIdsByLowerName,
     placeMentionMatcher,
