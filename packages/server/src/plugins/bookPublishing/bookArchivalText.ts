@@ -55,8 +55,11 @@ function trimTrailingChars(value: string, chars: string): string {
  */
 export function cleanPersonDisplayName(fullName: string): string {
   const trimmed = fullName.trim();
-  const withoutBirthYear = /\(\d{4}\)$/.test(trimmed) ? trimmed.slice(0, -6).trimEnd() : trimmed;
-  const base = withoutBirthYear.replace(/\bThomas Tad Lincoln\b/g, 'Thomas “Tad” Lincoln').trim();
+  const withoutBirthYear =
+    trimmed.endsWith(')') && /\(\d{4}\)$/.test(trimmed) ? trimmed.slice(0, -6).trimEnd() : trimmed;
+  const base = withoutBirthYear.includes('Thomas Tad Lincoln')
+    ? withoutBirthYear.replace(/\bThomas Tad Lincoln\b/g, 'Thomas “Tad” Lincoln').trim()
+    : withoutBirthYear;
   return typographize(base);
 }
 
@@ -288,7 +291,13 @@ export function cleanArchivalCaptionText(caption: string): string {
   return softWrapLongArchivalTokens(cleaned);
 }
 
+const RE_NORDIC_PLACE_DIACRITIC_TRIGGER =
+  /\b(?:Alvsborgs|Orebro|Hosjo|Carl Erik Sjogren|Anders Sjogren|Stina Nystrom|Vastergotland|Vastra Gotaland|Hjulsjo|Ostergotland|Osterbotten|Terjarv)\b/i;
+
 export function restoreNordicPlaceDiacritics(text: string): string {
+  if (!text || !RE_NORDIC_PLACE_DIACRITIC_TRIGGER.test(text)) {
+    return text;
+  }
   return text
     .replace(/\bAlvsborgs lan\b/g, 'Älvsborgs län')
     .replace(/\bOrebro lan\b/gi, 'Örebro län')

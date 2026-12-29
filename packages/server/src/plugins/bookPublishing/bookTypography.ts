@@ -35,6 +35,39 @@ const ROMAN_PAIRS: readonly (readonly [number, string])[] = [
 const PRIME_SINGLE_SENTINEL = '\uE001';
 const PRIME_DOUBLE_SENTINEL = '\uE002';
 
+// Necessary-condition trigger patterns allow 95%+ of plain names, dates, and labels to return
+// immediately without invoking the full typographic regex pipeline.
+const RE_TYPO_FAST_TRIGGER = /["'\-/\u00A0\u00A7\uE001\uE002]|\.[.\s]|Ward[ \t]|\d[ \t]+[amfilcDd]/;
+const RE_BIND_FAST_TRIGGER = /[\u00A0\u00A7]|\.[ \t]|Ward[ \t]|\d[ \t]+[amfilcDd]/;
+const RE_NUM_UNIT_TRIGGER = /\d[ \t]+[amfilcDd]/;
+
+const RE_DASH_NBSP = /([—–])\u00A0+/g;
+const RE_ABBREV_NUM =
+  /\b(pp?\.|fols?\.|Vol\.|Lib\.|No\.|Nos\.|Gen\.|Fig\.|Figs\.|Ch\.|Sec\.|Art\.|Ward)[ \t]+(\d{1,6}(?:[–-]\d{1,6})?(?![_A-Za-z/\d])|[IVXLCDM]+\b)/g;
+const RE_CIRCA = /\bc\.[ \t]+(\d{3,4}(?![_A-Za-z/\d])|[A-Z][a-z]{1,9}\b)/g;
+const RE_SECTION = /§[ \t]*(\d{1,6}(?![_A-Za-z/\d])|[IVXLCDM]+\b)/g;
+const RE_NUM_UNIT =
+  /(?<!\u00A0)\b(\d{1,6}(?:\.\d{1,3})?)[ \t]+(acres?|miles?|ft\.|in\.|lb\.|mm|cm|DPI|dpi)\b/g;
+const RE_NBSP_RUN = /[^ \t\r\n]*\u00A0[^ \t\r\n]+/g;
+
+const RE_URI =
+  /\b(?:https?:\/\/[^\s<>)"']+|ark:\/[^\s<>)"']+|10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)(?<![.,;:])/gi;
+const RE_DMS_DEG = /(\d+(?:\.\d+)?\s*°\s*\d+(?:\.\d+)?)(\s*)'(?:(\s*\d+(?:\.\d+)?)(\s*)")?/g;
+const RE_DMS_MIN = /(\b\d{1,2}(?:\.\d+)?)(\s*)'(\s*\d{1,2}(?:\.\d+)?)(\s*)"(?=\s*[NSEW]\b)/g;
+const RE_FT_IN = /(\b\d+(?:\s+\d+\/\d+|\.\d+)?)(\s*)'(\s*\d+(?:\s+\d+\/\d+|\.\d+)?)(\s*)"/g;
+const RE_DIM_PAIR = /(\b\d+(?:\.\d+)?)\s*(['"])(\s*(?:×|x|by)\s*\d+(?:\.\d+)?)\s*(['"])/g;
+const RE_CA = /\bca\.\s+/g;
+const RE_YR_YR = /(\d{4})-(\d{4})/g;
+const RE_YR_2D = /(\d{4})-(\d{2})\b/g;
+const RE_PP_RANGE = /\b(pp?\.|fols?\.|ll\.)[ \t]*(\d+)-(\d+)\b/g;
+const RE_ELIDED_YR = /(^|[\s\u00A0([{\u2014\u2013\u201C\u2018])'(?=\d{2}s?\b)/g;
+const RE_OPEN_DQUOTE = /(^|[\s\u00A0([{\u2014\u2013\u2018])"([^\s"])/g;
+const RE_OPEN_SQUOTE = /(^|[\s\u00A0([{\u2014\u2013\u201C])'([^\s'])/g;
+const RE_SLASH_TOK = /[^\s]+\/[^\s]+/g;
+const RE_SLASH_NUMERIC = /^[\d/.,–—-]+$/;
+const RE_SLASH_INSERT = /([A-Za-z0-9)])\/(?=[A-Za-z(])/g;
+const RE_URI_RESTORE = /\uE010(\d+)\uE011/g;
+
 export function escapeHtml(text: string): string {
   return escapeXml(text);
 }
@@ -69,33 +102,47 @@ export function bindNonBreakingJoins(text: string): string {
   if (!text) {
     return '';
   }
-  const bound = text
-    // Always preserve a natural line-break opportunity immediately after em/en dashes
-    .replace(/([—–])\u00A0+/g, '$1 ')
-    .replace(
-      /\b(pp?\.|fols?\.|Vol\.|Lib\.|No\.|Nos\.|Gen\.|Fig\.|Figs\.|Ch\.|Sec\.|Art\.|Ward)[ \t]+(\d{1,6}(?:[–-]\d{1,6})?(?![_A-Za-z/\d])|[IVXLCDM]+\b)/g,
-      '$1\u00A0$2'
-    )
-    .replace(/\bc\.[ \t]+(\d{3,4}(?![_A-Za-z/\d])|[A-Z][a-z]{1,9}\b)/g, 'c.\u00A0$1')
-    .replace(/§[ \t]*(\d{1,6}(?![_A-Za-z/\d])|[IVXLCDM]+\b)/g, '§\u00A0$1')
-    .replace(
-      /(?<!\u00A0)\b(\d{1,6}(?:\.\d{1,3})?)[ \t]+(acres?|miles?|ft\.|in\.|lb\.|mm|cm|DPI|dpi)\b/g,
-      '$1\u00A0$2'
-    );
+  if (!RE_BIND_FAST_TRIGGER.test(text)) {
+    return text;
+  }
+  let bound = text;
+  // Always preserve a natural line-break opportunity immediately after em/en dashes
+  if (bound.indexOf('\u00A0') !== -1 && (bound.indexOf('—') !== -1 || bound.indexOf('–') !== -1)) {
+    bound = bound.replace(RE_DASH_NBSP, '$1 ');
+  }
+  const hasSpace = bound.indexOf(' ') !== -1 || bound.indexOf('\t') !== -1;
+  if (hasSpace) {
+    const hasDot = bound.indexOf('.') !== -1;
+    if (hasDot || bound.indexOf('Ward') !== -1) {
+      bound = bound.replace(RE_ABBREV_NUM, '$1\u00A0$2');
+    }
+    if (hasDot && bound.indexOf('c.') !== -1) {
+      bound = bound.replace(RE_CIRCA, 'c.\u00A0$1');
+    }
+  }
+  if (bound.indexOf('§') !== -1) {
+    bound = bound.replace(RE_SECTION, '§\u00A0$1');
+  }
+  if (hasSpace && RE_NUM_UNIT_TRIGGER.test(bound)) {
+    bound = bound.replace(RE_NUM_UNIT, '$1\u00A0$2');
+  }
+  if (bound.indexOf('\u00A0') === -1) {
+    return bound;
+  }
 
   // Never chain >1 non-breaking space in a row (e.g. 42°\u00A052'\u00A014"\u00A0N -> 42°\u00A052' 14"\u00A0N)
   // and release \u00A0 when a bound compound run exceeds 18 visible characters.
-  return bound.replace(/[^ \t\r\n]*\u00A0[^ \t\r\n]+/g, (run) => {
+  return bound.replace(RE_NBSP_RUN, (run) => {
     const parts = run.split('\u00A0');
     if (parts.length <= 1) {
       return run;
     }
     let out = parts[0] ?? '';
-    let curLen = out.replaceAll('\u200B', '').length;
+    let curLen = out.indexOf('\u200B') === -1 ? out.length : out.replaceAll('\u200B', '').length;
     let curHasNbsp = false;
     for (let i = 1; i < parts.length; i += 1) {
       const next = parts[i] ?? '';
-      const nextLen = next.replaceAll('\u200B', '').length;
+      const nextLen = next.indexOf('\u200B') === -1 ? next.length : next.replaceAll('\u200B', '').length;
       if (!curHasNbsp && curLen + 1 + nextLen <= 18) {
         out += `\u00A0${next}`;
         curLen += 1 + nextLen;
@@ -120,75 +167,117 @@ export function typographize(raw: string): string {
   if (!raw) {
     return '';
   }
+  if (!RE_TYPO_FAST_TRIGGER.test(raw)) {
+    return raw;
+  }
 
   // 0. Protect machine-readable URLs, ARKs, and DOIs verbatim so numeric hyphens/quotes inside URIs never mutate
-  const protectedUris: string[] = [];
-  const uriProtectedRaw = raw.replace(
-    /\b(?:https?:\/\/[^\s<>)"']+|ark:\/[^\s<>)"']+|10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)(?<![.,;:])/gi,
-    (uri) => {
+  let text = raw;
+  let protectedUris: string[] | null = null;
+  if (raw.indexOf('/') !== -1 && (raw.indexOf(':/') !== -1 || raw.indexOf('10.') !== -1)) {
+    text = raw.replace(RE_URI, (uri) => {
+      if (protectedUris === null) {
+        protectedUris = [];
+      }
       const idx = protectedUris.length;
       protectedUris.push(uri);
       return `\uE010${idx}\uE011`;
-    }
-  );
+    });
+  }
 
   // 1. Protect straight primes on geographic DMS coordinates and feet/inches measurements
-  let text = uriProtectedRaw
+  const hasSq = text.indexOf("'") !== -1;
+  const hasDq = text.indexOf('"') !== -1;
+  let hadPrimes = false;
+  if (hasSq || hasDq) {
     // Degrees + minutes + optional seconds: e.g. 42° 52' 14" N, 42°52'N, 85° 51.4' W
-    .replace(
-      /(\d+(?:\.\d+)?\s*°\s*\d+(?:\.\d+)?)(\s*)'(?:(\s*\d+(?:\.\d+)?)(\s*)")?/g,
-      (_m, degMin: string, sp1: string, sec: string | undefined, sp2: string | undefined) =>
-        sec !== undefined
-          ? `${degMin}${sp1}${PRIME_SINGLE_SENTINEL}${sec}${sp2 ?? ''}${PRIME_DOUBLE_SENTINEL}`
-          : `${degMin}${sp1}${PRIME_SINGLE_SENTINEL}`
-    )
-    // Standalone minutes + seconds before cardinal direction: e.g. 52' 14" N
-    .replace(
-      /(\b\d{1,2}(?:\.\d+)?)(\s*)'(\s*\d{1,2}(?:\.\d+)?)(\s*)"(?=\s*[NSEW]\b)/g,
-      `$1$2${PRIME_SINGLE_SENTINEL}$3$4${PRIME_DOUBLE_SENTINEL}`
-    )
-    // Physical feet + inches measurements: e.g. 5' 10", 5'10", 6' 2.5", 5' 10 1/2"
-    .replace(
-      /(\b\d+(?:\s+\d+\/\d+|\.\d+)?)(\s*)'(\s*\d+(?:\s+\d+\/\d+|\.\d+)?)(\s*)"/g,
-      `$1$2${PRIME_SINGLE_SENTINEL}$3$4${PRIME_DOUBLE_SENTINEL}`
-    )
+    if (hasSq && text.indexOf('°') !== -1) {
+      const next = text.replace(
+        RE_DMS_DEG,
+        (_m, degMin: string, sp1: string, sec: string | undefined, sp2: string | undefined) =>
+          sec !== undefined
+            ? `${degMin}${sp1}${PRIME_SINGLE_SENTINEL}${sec}${sp2 ?? ''}${PRIME_DOUBLE_SENTINEL}`
+            : `${degMin}${sp1}${PRIME_SINGLE_SENTINEL}`
+      );
+      if (next !== text) {
+        text = next;
+        hadPrimes = true;
+      }
+    }
+    if (hasSq && hasDq) {
+      // Standalone minutes + seconds before cardinal direction: e.g. 52' 14" N
+      const nextMin = text.replace(RE_DMS_MIN, `$1$2${PRIME_SINGLE_SENTINEL}$3$4${PRIME_DOUBLE_SENTINEL}`);
+      if (nextMin !== text) {
+        text = nextMin;
+        hadPrimes = true;
+      }
+      // Physical feet + inches measurements: e.g. 5' 10", 5'10", 6' 2.5", 5' 10 1/2"
+      const nextFt = text.replace(RE_FT_IN, `$1$2${PRIME_SINGLE_SENTINEL}$3$4${PRIME_DOUBLE_SENTINEL}`);
+      if (nextFt !== text) {
+        text = nextFt;
+        hadPrimes = true;
+      }
+    }
     // Dimension pairs with × or by: e.g. 8' × 10', 4" × 5"
-    .replace(
-      /(\b\d+(?:\.\d+)?)\s*(['"])(\s*(?:×|x|by)\s*\d+(?:\.\d+)?)\s*(['"])/g,
+    const nextDim = text.replace(
+      RE_DIM_PAIR,
       (_m, d1: string, q1: string, mid: string, q2: string) =>
         `${d1}${q1 === "'" ? PRIME_SINGLE_SENTINEL : PRIME_DOUBLE_SENTINEL}${mid}${q2 === "'" ? PRIME_SINGLE_SENTINEL : PRIME_DOUBLE_SENTINEL}`
     );
+    if (nextDim !== text) {
+      text = nextDim;
+      hadPrimes = true;
+    }
+  }
 
   // 2. Ellipses, em/en dashes, numeric/locator ranges, directional quotes, elided years, and slash wrap points
-  text = text
-    .replace(/\bca\.\s+/g, 'c. ')
-    .replaceAll('...', '…')
-    .replaceAll(' -- ', ' — ')
-    .replaceAll('--', '—')
-    .replace(/(\d{4})-(\d{4})/g, '$1–$2')
-    .replace(/(\d{4})-(\d{2})\b/g, '$1–$2')
-    .replace(/\b(pp?\.|fols?\.|ll\.)[ \t]*(\d+)-(\d+)\b/g, '$1\u00A0$2–$3')
-    // Leading decade/year elision ('98 -> ’98) uses true apostrophe U+2019 rather than opening single quote
-    .replace(/(^|[\s\u00A0([{\u2014\u2013\u201C\u2018])'(?=\d{2}s?\b)/g, '$1’')
-    .replace(/(^|[\s\u00A0([{\u2014\u2013\u2018])"([^\s"])/g, '$1“$2')
-    .replaceAll('"', '”')
-    .replace(/(^|[\s\u00A0([{\u2014\u2013\u201C])'([^\s'])/g, '$1‘$2')
-    .replaceAll("'", '’')
-    // Allow narrow columns to wrap after '/' in long unspaced slash-joined compounds (e.g. "Grand Rapids/Hudsonville")
-    .replace(/[^\s]+\/[^\s]+/g, (token) => {
-      if (token.includes('\uE010') || token.length < 12 || /^[\d/.,–—-]+$/.test(token)) {
+  if (text.indexOf('ca.') !== -1) {
+    text = text.replace(RE_CA, 'c. ');
+  }
+  if (text.indexOf('...') !== -1) {
+    text = text.replaceAll('...', '…');
+  }
+  if (text.indexOf('-') !== -1) {
+    if (text.indexOf('--') !== -1) {
+      text = text.replaceAll(' -- ', ' — ').replaceAll('--', '—');
+    }
+    if (text.indexOf('-') !== -1) {
+      text = text.replace(RE_YR_YR, '$1–$2').replace(RE_YR_2D, '$1–$2');
+      if (text.indexOf('.') !== -1) {
+        text = text.replace(RE_PP_RANGE, '$1\u00A0$2–$3');
+      }
+    }
+  }
+  // Leading decade/year elision ('98 -> ’98) uses true apostrophe U+2019 rather than opening single quote
+  if (hasSq && text.indexOf("'") !== -1) {
+    text = text.replace(RE_ELIDED_YR, '$1’');
+  }
+  if (hasDq && text.indexOf('"') !== -1) {
+    text = text.replace(RE_OPEN_DQUOTE, '$1“$2').replaceAll('"', '”');
+  }
+  if (hasSq && text.indexOf("'") !== -1) {
+    text = text.replace(RE_OPEN_SQUOTE, '$1‘$2').replaceAll("'", '’');
+  }
+  // Allow narrow columns to wrap after '/' in long unspaced slash-joined compounds (e.g. "Grand Rapids/Hudsonville")
+  if (text.indexOf('/') !== -1) {
+    text = text.replace(RE_SLASH_TOK, (token) => {
+      if (token.length < 12 || token.indexOf('\uE010') !== -1 || RE_SLASH_NUMERIC.test(token)) {
         return token;
       }
-      return token.replace(/([A-Za-z0-9)])\/(?=[A-Za-z(])/g, '$1/\u200B');
+      return token.replace(RE_SLASH_INSERT, '$1/\u200B');
     });
+  }
 
   // 3. Restore protected straight primes + URIs and bind non-breaking markers/units
-  const withPrimes = bindNonBreakingJoins(
-    text.replaceAll(PRIME_SINGLE_SENTINEL, "'").replaceAll(PRIME_DOUBLE_SENTINEL, '"')
-  );
-  return protectedUris.length === 0
-    ? withPrimes
-    : withPrimes.replace(/\uE010(\d+)\uE011/g, (_m, idxStr: string) => protectedUris[Number(idxStr)] ?? '');
+  if (hadPrimes || text.indexOf(PRIME_SINGLE_SENTINEL) !== -1 || text.indexOf(PRIME_DOUBLE_SENTINEL) !== -1) {
+    text = text.replaceAll(PRIME_SINGLE_SENTINEL, "'").replaceAll(PRIME_DOUBLE_SENTINEL, '"');
+  }
+  const withPrimes = bindNonBreakingJoins(text);
+  if (protectedUris === null) {
+    return withPrimes;
+  }
+  const uris = protectedUris;
+  return withPrimes.replace(RE_URI_RESTORE, (_m, idxStr: string) => uris[Number(idxStr)] ?? '');
 }
 
 /**

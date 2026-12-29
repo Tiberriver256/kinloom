@@ -1146,6 +1146,15 @@ describe('bookPlates, bookStyles, compiler, and pdfEngine end-to-end archival co
 
     // Non-breaking joins on section/page/generation/unit markers
     expect(bindNonBreakingJoins('')).toBe('');
+    expect(typographize('Alex Alder lived in Cedar Valley.')).toBe('Alex Alder lived in Cedar Valley.');
+    expect(typographize('See p.12-14, Ward\tIV, ca.\n1890, and §9.')).toBe(
+      'See p.\u00A012–14, Ward\u00A0IV, c.\u00A01890, and §\u00A09.'
+    );
+    expect(typographize('10.1234/alder-1840-1890 and ark:/61903/1:1:1840-1890')).toBe(
+      '10.1234/alder-1840-1890 and ark:/61903/1:1:1840-1890'
+    );
+    expect(bindNonBreakingJoins('—\u00A0\u00A0after dash')).toBe('— after dash');
+    expect(bindNonBreakingJoins('superlongwordhere\u00A0another')).toBe('superlongwordhere another');
     const nb = typographize('See p. 14, pp. 22-25, Gen. III, § 2, No. 4, Ward 2, and 80 acres at 300 DPI.');
     expect(nb).toContain('p.\u00A014');
     expect(nb).toContain('pp.\u00A022–25');
