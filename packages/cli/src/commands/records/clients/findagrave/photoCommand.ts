@@ -8,7 +8,12 @@ import {
   parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import { atomicWriteFileSync, withAdvisoryLock } from '../../runtime/cache.js';
-import { atomicCopyFileSync, isPlainRecord, resolveSafeChildPath } from '../../runtime/primitives.js';
+import {
+  atomicCopyFileSync,
+  isPlainRecord,
+  resolveSafeChildPath,
+  runWithConcurrency,
+} from '../../runtime/primitives.js';
 import {
   emitJsonStdout,
   emitStdout,
@@ -37,6 +42,18 @@ import {
   photoCacheFresh,
   storePhotoCache,
 } from './transport.js';
+
+const PHOTO_DOWNLOAD_CONCURRENCY = 4;
+
+type PhotoDownloadOutcome =
+  | {
+      readonly kind: 'saved';
+      readonly item: PhotoSavedItem;
+      readonly dest: string;
+      readonly fromCache: boolean;
+    }
+  | { readonly kind: 'rejected'; readonly errorMessage: string }
+  | { readonly kind: 'missing' };
 
 export async function runPhoto(
   argv: readonly string[],
@@ -103,74 +120,93 @@ export async function runPhoto(
 
   fs.mkdirSync(outDir, { recursive: true });
   const photosCacheDir = path.join(cacheRoot, 'photos', cleanId);
+
+  const outcomes = await runWithConcurrency(
+    photoList,
+    PHOTO_DOWNLOAD_CONCURRENCY,
+    async (item): Promise<PhotoDownloadOutcome> => {
+      const url = validatePhotoUrl(typeof item['path'] === 'string' ? item['path'] : '');
+      const cacheFilename = safePhotoFilename(item['id'], url);
+      const cachedPath = resolveSafeChildPath(photosCacheDir, cacheFilename);
+      const dest = resolveSafeChildPath(outDir, `${stemPrefix}${cacheFilename}`);
+
+      let fromCache = false;
+      let size = 0;
+
+      if (!refresh && photoCacheFresh(cachedPath, ttlHours, ctx.nowMs)) {
+        fromCache = true;
+        atomicCopyFileSync(cachedPath, dest);
+        size = fs.statSync(dest).size;
+      } else {
+        const lockPath = resolveSafeChildPath(
+          path.join(cacheRoot, '_locks'),
+          `photo_${cleanId}_${cacheFilename}.lock`
+        );
+        let rejectedMessage: string | undefined;
+        await withAdvisoryLock(
+          lockPath,
+          async () => {
+            if (!refresh && photoCacheFresh(cachedPath, ttlHours, ctx.nowMs)) {
+              fromCache = true;
+              return;
+            }
+            const { content, contentType } = await fetchPhotoBytes(ctx, url);
+            if (!photoBytesAccepted(content, contentType)) {
+              const photoLabel = item['id'] !== null && item['id'] !== undefined ? String(item['id']) : url;
+              rejectedMessage = `Rejected non-image body for photo ${photoLabel}`;
+              return;
+            }
+            storePhotoCache(cachedPath, content, contentType);
+          },
+          { nowMs: ctx.nowMs, sleepFn: ctx.sleepFn }
+        );
+        if (rejectedMessage !== undefined) {
+          return { kind: 'rejected', errorMessage: rejectedMessage };
+        }
+        if (!fs.existsSync(cachedPath)) {
+          return { kind: 'missing' };
+        }
+        atomicCopyFileSync(cachedPath, dest);
+        size = fs.statSync(dest).size;
+      }
+
+      return {
+        kind: 'saved',
+        dest,
+        fromCache,
+        item: {
+          id: item['id'] ?? null,
+          type: item['type'] ?? null,
+          caption: item['caption'] ?? null,
+          url,
+          file: path.basename(dest),
+          bytes: size,
+          cache_hit: fromCache,
+        },
+      };
+    }
+  );
+
   const savedItems: PhotoSavedItem[] = [];
   const fileHits: boolean[] = [];
   let rejected = false;
   let bytesOut = 0;
 
-  for (const item of photoList) {
-    const url = validatePhotoUrl(typeof item['path'] === 'string' ? item['path'] : '');
-    const cacheFilename = safePhotoFilename(item['id'], url);
-    const cachedPath = resolveSafeChildPath(photosCacheDir, cacheFilename);
-    const dest = resolveSafeChildPath(outDir, `${stemPrefix}${cacheFilename}`);
-
-    const copyCached = (fromCache: boolean): number => {
-      atomicCopyFileSync(cachedPath, dest);
-      const size = fs.statSync(dest).size;
-      if (!asJson) {
-        const suffixNote = fromCache ? ', cached' : '';
-        bytesOut += emitStdout(ctx.io, `${dest} (${size} bytes${suffixNote})`);
-      }
-      return size;
-    };
-
-    let fromCache = false;
-    let size = 0;
-
-    if (!refresh && photoCacheFresh(cachedPath, ttlHours, ctx.nowMs)) {
-      fromCache = true;
-      size = copyCached(true);
-    } else {
-      const lockPath = resolveSafeChildPath(
-        path.join(cacheRoot, '_locks'),
-        `photo_${cleanId}_${cacheFilename}.lock`
-      );
-      let itemRejected = false;
-      await withAdvisoryLock(
-        lockPath,
-        async () => {
-          if (!refresh && photoCacheFresh(cachedPath, ttlHours, ctx.nowMs)) {
-            fromCache = true;
-            return;
-          }
-          const { content, contentType } = await fetchPhotoBytes(ctx, url);
-          if (!photoBytesAccepted(content, contentType)) {
-            rejected = true;
-            itemRejected = true;
-            const photoLabel = item['id'] !== null && item['id'] !== undefined ? String(item['id']) : url;
-            ctx.io.stderr(`Rejected non-image body for photo ${photoLabel}`);
-            return;
-          }
-          storePhotoCache(cachedPath, content, contentType);
-        },
-        { nowMs: ctx.nowMs, sleepFn: ctx.sleepFn }
-      );
-      if (itemRejected || !fs.existsSync(cachedPath)) {
-        continue;
-      }
-      size = copyCached(fromCache);
+  for (const outcome of outcomes) {
+    if (outcome.kind === 'rejected') {
+      rejected = true;
+      ctx.io.stderr(outcome.errorMessage);
+      continue;
     }
-
-    fileHits.push(fromCache);
-    savedItems.push({
-      id: item['id'] ?? null,
-      type: item['type'] ?? null,
-      caption: item['caption'] ?? null,
-      url,
-      file: path.basename(dest),
-      bytes: size,
-      cache_hit: fromCache,
-    });
+    if (outcome.kind === 'missing') {
+      continue;
+    }
+    if (!asJson) {
+      const suffixNote = outcome.fromCache ? ', cached' : '';
+      bytesOut += emitStdout(ctx.io, `${outcome.dest} (${outcome.item.bytes} bytes${suffixNote})`);
+    }
+    fileHits.push(outcome.fromCache);
+    savedItems.push(outcome.item);
   }
 
   let metadataPath: string | undefined;

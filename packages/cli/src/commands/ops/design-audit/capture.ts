@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runWithConcurrency } from '../../records/runtime/primitives.js';
 import { classifyDiscoveredNavLinks, type DiscoveredNavLink } from '../shared/routeDiscovery.js';
 import { resolveDesignAuditArchetype } from './archetypes.js';
 import type {
@@ -38,6 +39,7 @@ export interface DesignAuditBrowserPage {
   evaluate: <T = unknown>(fn: string | ((...args: never[]) => T)) => Promise<T>;
   addStyleTag?: (opts: { content: string }) => Promise<unknown>;
   keyboard?: { press: (key: string) => Promise<void> };
+  close?: () => Promise<void>;
 }
 
 export interface DesignAuditCookieSpec {
@@ -56,6 +58,9 @@ export interface DesignAuditBrowser {
   newContext: (opts: {
     viewport: { width: number; height: number };
     deviceScaleFactor?: number;
+    colorScheme?: 'light' | 'dark' | 'no-preference';
+    contrast?: 'more' | 'no-preference';
+    reducedMotion?: 'reduce' | 'no-preference';
     extraHTTPHeaders?: Readonly<Record<string, string>>;
   }) => Promise<DesignAuditBrowserContext>;
   close: () => Promise<void>;
@@ -438,24 +443,90 @@ export function parseDesignAuditCookieSpecs(
   return specs;
 }
 
+const DEFAULT_DESIGN_AUDIT_CONCURRENCY = 4;
+
+interface DesignAuditContextKeyOptions {
+  readonly width: number;
+  readonly height: number;
+  readonly deviceScaleFactor?: number | undefined;
+  readonly colorScheme: 'light' | 'dark';
+  readonly contrast: 'more' | 'no-preference';
+  readonly reducedMotion: 'reduce' | 'no-preference';
+}
+
+type DesignAuditCaptureTask =
+  | {
+      readonly kind: 'standard';
+      readonly routeCfg: DesignAuditPlan['routes'][number];
+      readonly viewport: { readonly width: number; readonly height: number };
+      readonly theme: DesignAuditTheme;
+      readonly uiState: DesignAuditUiState;
+    }
+  | {
+      readonly kind: 'reduced-motion';
+      readonly routeCfg: DesignAuditPlan['routes'][number];
+    };
+
+interface ExecutedCaptureCell {
+  readonly record: DesignAuditCaptureRecord;
+  readonly stylesheets: ReadonlyArray<{ readonly href: string; readonly cssText: string }>;
+  readonly navLinks?: readonly DiscoveredNavLink[] | undefined;
+}
+
 async function openAuthenticatedContext(
   browser: DesignAuditBrowser,
-  viewport: { readonly width: number; readonly height: number },
+  contextOpts: DesignAuditContextKeyOptions,
   auth: {
     readonly extraHTTPHeaders?: Readonly<Record<string, string>> | undefined;
     readonly cookieSpecs: readonly DesignAuditCookieSpec[];
-  },
-  deviceScaleFactor?: number
+  }
 ): Promise<DesignAuditBrowserContext> {
   const context = await browser.newContext({
-    viewport: { width: viewport.width, height: viewport.height },
-    ...(deviceScaleFactor !== undefined ? { deviceScaleFactor } : {}),
+    viewport: { width: contextOpts.width, height: contextOpts.height },
+    colorScheme: contextOpts.colorScheme,
+    contrast: contextOpts.contrast,
+    reducedMotion: contextOpts.reducedMotion,
+    ...(contextOpts.deviceScaleFactor !== undefined
+      ? { deviceScaleFactor: contextOpts.deviceScaleFactor }
+      : {}),
     ...(auth.extraHTTPHeaders ? { extraHTTPHeaders: auth.extraHTTPHeaders } : {}),
   });
   if (auth.cookieSpecs.length > 0 && context.addCookies) {
     await context.addCookies(auth.cookieSpecs);
   }
   return context;
+}
+
+function buildRouteCaptureTasks(
+  routeCfg: DesignAuditPlan['routes'][number],
+  themes: readonly DesignAuditTheme[]
+): DesignAuditCaptureTask[] {
+  const arch = resolveDesignAuditArchetype(routeCfg.archetype);
+  const states: readonly DesignAuditUiState[] = routeCfg.uiStates ?? ['ideal'];
+  const tasks: DesignAuditCaptureTask[] = [];
+  for (const vp of arch.viewports) {
+    for (const theme of themes) {
+      for (const uiState of states) {
+        if (uiState !== 'ideal' && vp.width !== 360 && vp.width !== 1440) {
+          continue;
+        }
+        tasks.push({
+          kind: 'standard',
+          routeCfg,
+          viewport: { width: vp.width, height: vp.height },
+          theme,
+          uiState,
+        });
+      }
+      if (vp.width === 1440 && theme === 'light') {
+        tasks.push({
+          kind: 'reduced-motion',
+          routeCfg,
+        });
+      }
+    }
+  }
+  return tasks;
 }
 
 export async function runDesignAuditCaptureMatrix(options: {
@@ -466,6 +537,7 @@ export async function runDesignAuditCaptureMatrix(options: {
   readonly authCookie?: string | undefined;
   readonly authHeaders?: Readonly<Record<string, string>> | undefined;
   readonly autoDiscoverPluginRoutes?: boolean | undefined;
+  readonly concurrency?: number | undefined;
 }): Promise<DesignAuditManifest> {
   const { plan, bundleDir } = options;
   const shotsDir = path.join(bundleDir, 'screenshots');
@@ -486,179 +558,236 @@ export async function runDesignAuditCaptureMatrix(options: {
     cookieSpecs,
   };
 
+  const concurrency = Math.max(
+    1,
+    Math.min(16, Math.floor(options.concurrency ?? DEFAULT_DESIGN_AUDIT_CONCURRENCY))
+  );
+  const themes: readonly DesignAuditTheme[] = plan.themes ?? ['light', 'dark'];
   const browser = await (options.browserFactory ?? defaultBrowserFactory)();
+  const contextPool = new Map<string, Promise<DesignAuditBrowserContext>>();
+
+  const getPooledContext = (ctxOpts: DesignAuditContextKeyOptions): Promise<DesignAuditBrowserContext> => {
+    const key = `${ctxOpts.width}x${ctxOpts.height}|dsf=${ctxOpts.deviceScaleFactor ?? 'default'}|cs=${ctxOpts.colorScheme}|ct=${ctxOpts.contrast}|rm=${ctxOpts.reducedMotion}`;
+    let pending = contextPool.get(key);
+    if (!pending) {
+      pending = openAuthenticatedContext(browser, ctxOpts, authContextConfig);
+      contextPool.set(key, pending);
+    }
+    return pending;
+  };
+
+  const executeTask = async (task: DesignAuditCaptureTask): Promise<ExecutedCaptureCell> => {
+    if (task.kind === 'reduced-motion') {
+      const { routeCfg } = task;
+      const rmCtx = await getPooledContext({
+        width: 1440,
+        height: 900,
+        colorScheme: 'light',
+        contrast: 'no-preference',
+        reducedMotion: 'reduce',
+      });
+      const rmPage = await rmCtx.newPage();
+      try {
+        if (rmPage.emulateMedia) {
+          await rmPage.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+        }
+        await rmPage.goto(new URL(routeCfg.path, plan.baseUrl).toString(), {
+          waitUntil: 'networkidle',
+          timeout: 20_000,
+        });
+        const runningSpatialAnims = await rmPage.evaluate<number>(RUNNING_ANIMS_EXPR);
+        const rmBase = `${slugifyRoute(routeCfg.path)}__1440x900__light__reduced-motion`;
+        const rmShot = path.join(shotsDir, `${rmBase}.png`);
+        await rmPage.screenshot({ path: rmShot, fullPage: false, caret: 'hide' });
+        return {
+          record: {
+            id: rmBase,
+            route: routeCfg.path,
+            archetype: routeCfg.archetype,
+            viewport: '1440x900',
+            theme: 'light',
+            uiState: 'reduced-motion',
+            runningAnimationsUnderReducedMotion: runningSpatialAnims,
+            screenshotUri: path.relative(bundleDir, rmShot),
+            screenshotSha256: sha256File(rmShot),
+          },
+          stylesheets: [],
+        };
+      } finally {
+        await rmPage.close?.().catch(() => undefined);
+      }
+    }
+
+    const { routeCfg, viewport: vp, theme, uiState } = task;
+    const context = await getPooledContext({
+      width: vp.width,
+      height: vp.height,
+      deviceScaleFactor: 1,
+      colorScheme: theme === 'dark' ? 'dark' : 'light',
+      contrast: theme === 'more-contrast' ? 'more' : 'no-preference',
+      reducedMotion: 'no-preference',
+    });
+    const page = await context.newPage();
+    try {
+      if (page.emulateMedia) {
+        await page.emulateMedia({
+          colorScheme: theme === 'dark' ? 'dark' : 'light',
+          contrast: theme === 'more-contrast' ? 'more' : 'no-preference',
+          reducedMotion: 'no-preference',
+        });
+      }
+      await configureUiStateRoute(
+        page,
+        routeCfg.apiInterceptPattern,
+        routeCfg.partialPayload,
+        uiState,
+        options.loadingDelayMs
+      );
+      const targetUrl = new URL(routeCfg.path, plan.baseUrl).toString();
+      try {
+        await page.goto(targetUrl, {
+          waitUntil: uiState === 'loading' ? 'domcontentloaded' : 'networkidle',
+          timeout: 20_000,
+        });
+      } catch {
+        await page.waitForTimeout?.(400);
+      }
+      if (uiState === 'loading') {
+        await page.waitForTimeout?.(300);
+      }
+      await page
+        .evaluate(
+          `(() => { try { window.localStorage?.removeItem('kinloom-theme'); } catch {} const root = document.documentElement; if (root && root.hasAttribute('data-theme')) { root.setAttribute('data-theme', '${theme === 'dark' ? 'dark' : 'light'}'); } })()`
+        )
+        .catch(() => undefined);
+
+      const baseName = `${slugifyRoute(routeCfg.path)}__${vp.width}x${vp.height}__${theme}__${uiState}`;
+      const shotPath = path.join(shotsDir, `${baseName}.png`);
+      await page.evaluate(FREEZE_TIMELINES_EXPR).catch(() => 0);
+      await page.screenshot({
+        path: shotPath,
+        fullPage: false,
+        animations: 'disabled',
+        caret: 'hide',
+      });
+
+      const rawTelemetry = await page.evaluate<RawTelemetryWithStylesheets>(COLLECT_TELEMETRY_EXPR);
+      const { stylesheets = [], navLinks, ...telemetryBase } = rawTelemetry;
+
+      let focusIssues: DesignAuditFocusIssue[] = [];
+      let textSpacingClipped: DesignAuditClippedTextSample[] = [];
+      if (uiState === 'ideal' && (vp.width === 360 || vp.width === 1440)) {
+        focusIssues = await auditFocusOcclusion(page);
+        if (page.addStyleTag) {
+          await page.addStyleTag({
+            content:
+              '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }',
+          });
+        }
+        textSpacingClipped = await page.evaluate<DesignAuditClippedTextSample[]>(TEXT_SPACING_CLIP_EXPR);
+      }
+
+      const telemetryPath = path.join(domDir, `${baseName}.telemetry.json`);
+      fs.writeFileSync(
+        telemetryPath,
+        JSON.stringify({ ...telemetryBase, focusIssues, textSpacingClipped }, null, 2)
+      );
+
+      return {
+        record: {
+          id: baseName,
+          route: routeCfg.path,
+          archetype: routeCfg.archetype,
+          viewport: `${vp.width}x${vp.height}`,
+          theme,
+          uiState,
+          screenshotUri: path.relative(bundleDir, shotPath),
+          screenshotSha256: sha256File(shotPath),
+          telemetryUri: path.relative(bundleDir, telemetryPath),
+        },
+        stylesheets,
+        navLinks,
+      };
+    } finally {
+      await page.close?.().catch(() => undefined);
+    }
+  };
+
   const captures: DesignAuditCaptureRecord[] = [];
   const cssExtracted = new Map<string, string>();
   const routeQueue = [...plan.routes];
   const seenRoutePaths = new Set(routeQueue.map((r) => r.path));
-  let inspectedRootPluginNav = false;
+  const tasks: DesignAuditCaptureTask[] = [];
+  for (const routeCfg of routeQueue) {
+    tasks.push(...buildRouteCaptureTasks(routeCfg, themes));
+  }
 
   try {
-    for (let routeIdx = 0; routeIdx < routeQueue.length; routeIdx += 1) {
-      const routeCfg = routeQueue[routeIdx];
-      if (!routeCfg) {
-        continue;
-      }
-      const arch = resolveDesignAuditArchetype(routeCfg.archetype);
-      const themes: readonly DesignAuditTheme[] = plan.themes ?? ['light', 'dark'];
-      const states: readonly DesignAuditUiState[] = routeCfg.uiStates ?? ['ideal'];
+    const preExecuted = new Map<number, ExecutedCaptureCell>();
 
-      for (const vp of arch.viewports) {
-        for (const theme of themes) {
-          for (const uiState of states) {
-            if (uiState !== 'ideal' && vp.width !== 360 && vp.width !== 1440) {
-              continue;
-            }
-            const context = await openAuthenticatedContext(
-              browser,
-              { width: vp.width, height: vp.height },
-              authContextConfig,
-              1
-            );
-            try {
-              const page = await context.newPage();
-              if (page.emulateMedia) {
-                await page.emulateMedia({
-                  colorScheme: theme === 'dark' ? 'dark' : 'light',
-                  contrast: theme === 'more-contrast' ? 'more' : 'no-preference',
-                  reducedMotion: 'no-preference',
-                });
-              }
-              await configureUiStateRoute(
-                page,
-                routeCfg.apiInterceptPattern,
-                routeCfg.partialPayload,
-                uiState,
-                options.loadingDelayMs
-              );
-              const targetUrl = new URL(routeCfg.path, plan.baseUrl).toString();
-              try {
-                await page.goto(targetUrl, {
-                  waitUntil: uiState === 'loading' ? 'domcontentloaded' : 'networkidle',
-                  timeout: 20_000,
-                });
-              } catch {
-                await page.waitForTimeout?.(400);
-              }
-              if (uiState === 'loading') {
-                await page.waitForTimeout?.(300);
-              }
-              await page
-                .evaluate(
-                  `(() => { try { window.localStorage?.removeItem('kinloom-theme'); } catch {} const root = document.documentElement; if (root && root.hasAttribute('data-theme')) { root.setAttribute('data-theme', '${theme === 'dark' ? 'dark' : 'light'}'); } })()`
-                )
-                .catch(() => undefined);
-
-              const baseName = `${slugifyRoute(routeCfg.path)}__${vp.width}x${vp.height}__${theme}__${uiState}`;
-              const shotPath = path.join(shotsDir, `${baseName}.png`);
-              await page.evaluate(FREEZE_TIMELINES_EXPR).catch(() => 0);
-              await page.screenshot({
-                path: shotPath,
-                fullPage: false,
-                animations: 'disabled',
-                caret: 'hide',
-              });
-
-              const rawTelemetry = await page.evaluate<RawTelemetryWithStylesheets>(COLLECT_TELEMETRY_EXPR);
-              for (const sheet of rawTelemetry.stylesheets ?? []) {
-                cssExtracted.set(sheet.href, sheet.cssText);
-              }
-              if (
-                options.autoDiscoverPluginRoutes &&
-                !inspectedRootPluginNav &&
-                routeCfg.path === '/' &&
-                Array.isArray(rawTelemetry.navLinks) &&
-                rawTelemetry.navLinks.length > 0
-              ) {
-                inspectedRootPluginNav = true;
-                const { pluginRoutes } = classifyDiscoveredNavLinks(rawTelemetry.navLinks, plan.baseUrl);
-                for (const discovered of pluginRoutes) {
-                  if (!seenRoutePaths.has(discovered.route)) {
-                    seenRoutePaths.add(discovered.route);
-                    routeQueue.push({
-                      path: discovered.route,
-                      archetype: routeCfg.archetype,
-                      ...(routeCfg.uiStates ? { uiStates: routeCfg.uiStates } : {}),
-                    });
-                  }
-                }
-              }
-              const { stylesheets: _omitStyles, navLinks: _omitNav, ...telemetryBase } = rawTelemetry;
-
-              let focusIssues: DesignAuditFocusIssue[] = [];
-              let textSpacingClipped: DesignAuditClippedTextSample[] = [];
-              if (uiState === 'ideal' && (vp.width === 360 || vp.width === 1440)) {
-                focusIssues = await auditFocusOcclusion(page);
-                if (page.addStyleTag) {
-                  await page.addStyleTag({
-                    content:
-                      '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }',
-                  });
-                }
-                textSpacingClipped =
-                  await page.evaluate<DesignAuditClippedTextSample[]>(TEXT_SPACING_CLIP_EXPR);
-              }
-
-              const telemetryPath = path.join(domDir, `${baseName}.telemetry.json`);
-              fs.writeFileSync(
-                telemetryPath,
-                JSON.stringify({ ...telemetryBase, focusIssues, textSpacingClipped }, null, 2)
-              );
-
-              captures.push({
-                id: baseName,
-                route: routeCfg.path,
-                archetype: routeCfg.archetype,
-                viewport: `${vp.width}x${vp.height}`,
-                theme,
-                uiState,
-                screenshotUri: path.relative(bundleDir, shotPath),
-                screenshotSha256: sha256File(shotPath),
-                telemetryUri: path.relative(bundleDir, telemetryPath),
-              });
-            } finally {
-              await context.close();
-            }
-          }
-
-          if (vp.width === 1440 && theme === 'light') {
-            const rmCtx = await openAuthenticatedContext(
-              browser,
-              { width: 1440, height: 900 },
-              authContextConfig
-            );
-            try {
-              const rmPage = await rmCtx.newPage();
-              if (rmPage.emulateMedia) {
-                await rmPage.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-              }
-              await rmPage.goto(new URL(routeCfg.path, plan.baseUrl).toString(), {
-                waitUntil: 'networkidle',
-                timeout: 20_000,
-              });
-              const runningSpatialAnims = await rmPage.evaluate<number>(RUNNING_ANIMS_EXPR);
-              const rmBase = `${slugifyRoute(routeCfg.path)}__1440x900__light__reduced-motion`;
-              const rmShot = path.join(shotsDir, `${rmBase}.png`);
-              await rmPage.screenshot({ path: rmShot, fullPage: false, caret: 'hide' });
-              captures.push({
-                id: rmBase,
-                route: routeCfg.path,
-                archetype: routeCfg.archetype,
-                viewport: '1440x900',
-                theme: 'light',
-                uiState: 'reduced-motion',
-                runningAnimationsUnderReducedMotion: runningSpatialAnims,
-                screenshotUri: path.relative(bundleDir, rmShot),
-                screenshotSha256: sha256File(rmShot),
-              });
-            } finally {
-              await rmCtx.close();
+    if (options.autoDiscoverPluginRoutes) {
+      const rootTaskIdx = tasks.findIndex((t) => t.kind === 'standard' && t.routeCfg.path === '/');
+      const rootTask = rootTaskIdx !== -1 ? tasks[rootTaskIdx] : undefined;
+      if (rootTask) {
+        const rootCell = await executeTask(rootTask);
+        preExecuted.set(rootTaskIdx, rootCell);
+        if (Array.isArray(rootCell.navLinks) && rootCell.navLinks.length > 0) {
+          const { pluginRoutes } = classifyDiscoveredNavLinks(rootCell.navLinks, plan.baseUrl);
+          for (const discovered of pluginRoutes) {
+            if (!seenRoutePaths.has(discovered.route)) {
+              seenRoutePaths.add(discovered.route);
+              const discoveredCfg: DesignAuditPlan['routes'][number] = {
+                path: discovered.route,
+                archetype: rootTask.routeCfg.archetype,
+                ...(rootTask.routeCfg.uiStates ? { uiStates: rootTask.routeCfg.uiStates } : {}),
+              };
+              tasks.push(...buildRouteCaptureTasks(discoveredCfg, themes));
             }
           }
         }
       }
     }
+
+    const pendingIndices: number[] = [];
+    for (let idx = 0; idx < tasks.length; idx += 1) {
+      if (!preExecuted.has(idx)) {
+        pendingIndices.push(idx);
+      }
+    }
+
+    const executedPending = await runWithConcurrency(
+      pendingIndices,
+      concurrency,
+      async (taskIdx): Promise<ExecutedCaptureCell | undefined> => {
+        const task = tasks[taskIdx];
+        return task ? executeTask(task) : undefined;
+      }
+    );
+
+    const allCells = new Array<ExecutedCaptureCell>(tasks.length);
+    for (const [idx, cell] of preExecuted.entries()) {
+      allCells[idx] = cell;
+    }
+    for (let i = 0; i < pendingIndices.length; i += 1) {
+      const taskIdx = pendingIndices[i];
+      const cell = executedPending[i];
+      if (taskIdx !== undefined && cell) {
+        allCells[taskIdx] = cell;
+      }
+    }
+
+    for (const cell of allCells) {
+      if (!cell) continue;
+      captures.push(cell.record);
+      for (const sheet of cell.stylesheets) {
+        cssExtracted.set(sheet.href, sheet.cssText);
+      }
+    }
   } finally {
+    const openContexts = await Promise.allSettled([...contextPool.values()]);
+    await Promise.allSettled(
+      openContexts.map((res) => (res.status === 'fulfilled' ? res.value.close() : Promise.resolve()))
+    );
     await browser.close();
   }
 

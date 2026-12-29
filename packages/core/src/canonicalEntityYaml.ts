@@ -47,6 +47,7 @@ function markCanonicalVerified<T>(items: T[]): T[] {
   return items;
 }
 
+const FAST_REJECT_PREFILTER_RE = /[\t\r#]/;
 const FAST_REJECT_RE = /[\t\r]| #/;
 const NUMERIC_SCALAR_RE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0x[0-9a-fA-F]+|0o[0-7]+)$/;
 const CORE_KEYWORD_SET = new Set([
@@ -92,6 +93,7 @@ interface ScanState {
   readonly text: string;
   readonly len: number;
   nextColon: number;
+  pos: number;
 }
 
 function initCanonicalScan(text: string): ScanState | null {
@@ -107,13 +109,14 @@ function initCanonicalScan(text: string): ScanState | null {
   if (len >= 3 && text.charCodeAt(1) === 45 && text.charCodeAt(2) === 45) {
     return null;
   }
-  if (FAST_REJECT_RE.test(text)) {
+  if (FAST_REJECT_PREFILTER_RE.test(text) && FAST_REJECT_RE.test(text)) {
     return null;
   }
   return {
     text,
     len,
     nextColon: text.indexOf(':'),
+    pos: 0,
   };
 }
 
@@ -238,7 +241,13 @@ function readStrictString(st: ScanState, start: number, end: number): string | n
 }
 
 function readNullableStrictString(st: ScanState, start: number, end: number): string | null | undefined {
-  if (end - start === 4 && matchExact(st.text, start, end, 'null')) {
+  if (
+    end - start === 4 &&
+    st.text.charCodeAt(start) === 110 &&
+    st.text.charCodeAt(start + 1) === 117 &&
+    st.text.charCodeAt(start + 2) === 108 &&
+    st.text.charCodeAt(start + 3) === 108
+  ) {
     return null;
   }
   const s = readStrictString(st, start, end);
@@ -247,10 +256,23 @@ function readNullableStrictString(st: ScanState, start: number, end: number): st
 
 function readBoolean(text: string, start: number, end: number): boolean | null {
   const len = end - start;
-  if (len === 4 && matchExact(text, start, end, 'true')) {
+  if (
+    len === 4 &&
+    text.charCodeAt(start) === 116 &&
+    text.charCodeAt(start + 1) === 114 &&
+    text.charCodeAt(start + 2) === 117 &&
+    text.charCodeAt(start + 3) === 101
+  ) {
     return true;
   }
-  if (len === 5 && matchExact(text, start, end, 'false')) {
+  if (
+    len === 5 &&
+    text.charCodeAt(start) === 102 &&
+    text.charCodeAt(start + 1) === 97 &&
+    text.charCodeAt(start + 2) === 108 &&
+    text.charCodeAt(start + 3) === 115 &&
+    text.charCodeAt(start + 4) === 101
+  ) {
     return false;
   }
   return null;
@@ -282,8 +304,30 @@ function readFiniteNumber(text: string, start: number, end: number): number | nu
 function readEventScope(text: string, start: number, end: number): EventScope | null {
   const len = end - start;
   const c0 = text.charCodeAt(start);
-  if (len === 8 && c0 === 112 && matchExact(text, start, end, 'personal')) return 'personal';
-  if (len === 6 && c0 === 102 && matchExact(text, start, end, 'family')) return 'family';
+  if (
+    len === 8 &&
+    c0 === 112 &&
+    text.charCodeAt(start + 1) === 101 &&
+    text.charCodeAt(start + 2) === 114 &&
+    text.charCodeAt(start + 3) === 115 &&
+    text.charCodeAt(start + 4) === 111 &&
+    text.charCodeAt(start + 5) === 110 &&
+    text.charCodeAt(start + 6) === 97 &&
+    text.charCodeAt(start + 7) === 108
+  ) {
+    return 'personal';
+  }
+  if (
+    len === 6 &&
+    c0 === 102 &&
+    text.charCodeAt(start + 1) === 97 &&
+    text.charCodeAt(start + 2) === 109 &&
+    text.charCodeAt(start + 3) === 105 &&
+    text.charCodeAt(start + 4) === 108 &&
+    text.charCodeAt(start + 5) === 121
+  ) {
+    return 'family';
+  }
   if (len === 5 && c0 === 108 && matchExact(text, start, end, 'local')) return 'local';
   if (len === 5 && c0 === 115 && matchExact(text, start, end, 'state')) return 'state';
   if (len === 8 && c0 === 110 && matchExact(text, start, end, 'national')) return 'national';
@@ -303,9 +347,19 @@ function readEventKind(text: string, start: number, end: number): EventKind | nu
 function readSourceConfidence(text: string, start: number, end: number): SourceConfidence | null {
   const len = end - start;
   const c0 = text.charCodeAt(start);
-  if (len === 4 && c0 === 104 && matchExact(text, start, end, 'high')) return 'high';
+  if (
+    len === 4 &&
+    c0 === 104 &&
+    text.charCodeAt(start + 1) === 105 &&
+    text.charCodeAt(start + 2) === 103 &&
+    text.charCodeAt(start + 3) === 104
+  ) {
+    return 'high';
+  }
   if (len === 6 && c0 === 109 && matchExact(text, start, end, 'medium')) return 'medium';
-  if (len === 3 && c0 === 108 && matchExact(text, start, end, 'low')) return 'low';
+  if (len === 3 && c0 === 108 && text.charCodeAt(start + 1) === 111 && text.charCodeAt(start + 2) === 119) {
+    return 'low';
+  }
   return null;
 }
 
@@ -313,11 +367,39 @@ function readCommonCategory(st: ScanState, start: number, end: number): string |
   const text = st.text;
   const len = end - start;
   const c0 = text.charCodeAt(start);
-  if (len === 6 && c0 === 99 && matchExact(text, start, end, 'census')) return 'census';
-  if (len === 5 && c0 === 98 && matchExact(text, start, end, 'birth')) return 'birth';
+  if (
+    len === 6 &&
+    c0 === 99 &&
+    text.charCodeAt(start + 1) === 101 &&
+    text.charCodeAt(start + 2) === 110 &&
+    text.charCodeAt(start + 3) === 115 &&
+    text.charCodeAt(start + 4) === 117 &&
+    text.charCodeAt(start + 5) === 115
+  ) {
+    return 'census';
+  }
+  if (
+    len === 5 &&
+    c0 === 98 &&
+    text.charCodeAt(start + 1) === 105 &&
+    text.charCodeAt(start + 2) === 114 &&
+    text.charCodeAt(start + 3) === 116 &&
+    text.charCodeAt(start + 4) === 104
+  ) {
+    return 'birth';
+  }
   if (len === 9 && c0 === 114 && matchExact(text, start, end, 'residence')) return 'residence';
   if (len === 9 && c0 === 109 && matchExact(text, start, end, 'milestone')) return 'milestone';
-  if (len === 5 && c0 === 100 && matchExact(text, start, end, 'death')) return 'death';
+  if (
+    len === 5 &&
+    c0 === 100 &&
+    text.charCodeAt(start + 1) === 101 &&
+    text.charCodeAt(start + 2) === 97 &&
+    text.charCodeAt(start + 3) === 116 &&
+    text.charCodeAt(start + 4) === 104
+  ) {
+    return 'death';
+  }
   if (len === 8 && c0 === 109 && matchExact(text, start, end, 'marriage')) return 'marriage';
   if (len === 14 && c0 === 108 && matchExact(text, start, end, 'life_milestone')) return 'life_milestone';
   return readStrictString(st, start, end);
@@ -327,11 +409,29 @@ function readCommonRole(st: ScanState, start: number, end: number): string | nul
   const text = st.text;
   const len = end - start;
   const c0 = text.charCodeAt(start);
+  if (
+    len === 4 &&
+    c0 === 104 &&
+    text.charCodeAt(start + 1) === 101 &&
+    text.charCodeAt(start + 2) === 97 &&
+    text.charCodeAt(start + 3) === 100
+  ) {
+    return 'head';
+  }
   if (len === 9 && c0 === 112 && matchExact(text, start, end, 'principal')) return 'principal';
-  if (len === 4 && c0 === 104 && matchExact(text, start, end, 'head')) return 'head';
   if (len === 8 && c0 === 114 && matchExact(text, start, end, 'resident')) return 'resident';
   if (len === 8 && c0 === 97 && matchExact(text, start, end, 'attendee')) return 'attendee';
-  if (len === 6 && c0 === 115 && matchExact(text, start, end, 'spouse')) return 'spouse';
+  if (
+    len === 6 &&
+    c0 === 115 &&
+    text.charCodeAt(start + 1) === 112 &&
+    text.charCodeAt(start + 2) === 111 &&
+    text.charCodeAt(start + 3) === 117 &&
+    text.charCodeAt(start + 4) === 115 &&
+    text.charCodeAt(start + 5) === 101
+  ) {
+    return 'spouse';
+  }
   return readStrictString(st, start, end);
 }
 
@@ -534,10 +634,7 @@ function parseSimplePronunciationBlock(
   return { value: out, nextPos: pos };
 }
 
-function parseEventParticipantsBlock(
-  st: ScanState,
-  startPos: number
-): { values: EventParticipant[]; nextPos: number } | null {
+function parseEventParticipantsBlock(st: ScanState, startPos: number): EventParticipant[] | null {
   const text = st.text;
   const len = st.len;
   let pos = startPos;
@@ -554,7 +651,8 @@ function parseEventParticipantsBlock(
         if (!personId) return null;
         const role = readCommonRole(st, pNl + 13, rNl);
         if (!role) return null;
-        return { values: [{ person_id: personId, role }], nextPos: afterRole };
+        st.pos = afterRole;
+        return [{ person_id: personId, role }];
       }
     }
   }
@@ -606,53 +704,53 @@ function parseEventParticipantsBlock(
     pArr.push({ person_id: personId, role });
   }
   if (pArr.length === 0) return null;
-  return { values: pArr, nextPos: pos };
+  st.pos = pos;
+  return pArr;
 }
 
-function parseEventSourcesBlock(
-  st: ScanState,
-  startPos: number
-): { values: EventSourceRef[]; nextPos: number } | null {
+function parseEventSourcesBlock(st: ScanState, startPos: number): EventSourceRef[] | null {
   const text = st.text;
   const len = st.len;
   let pos = startPos;
 
   // Fast path: canonical single source emitted with alphabetical keys
   // (`citation_detail`, `confidence`, `source_id`) or (`confidence`, `source_id`).
-  if (pos + 23 < len && text.startsWith('    - citation_detail: ', pos)) {
-    const cdNl = text.indexOf('\n', pos + 23);
-    if (cdNl !== -1 && text.startsWith('      confidence: ', cdNl + 1)) {
-      const cfNl = text.indexOf('\n', cdNl + 19);
+  if (pos + 18 < len && text.charCodeAt(pos + 6) === 99) {
+    const c7 = text.charCodeAt(pos + 7);
+    if (c7 === 105 && pos + 23 < len && text.startsWith('    - citation_detail: ', pos)) {
+      const cdNl = text.indexOf('\n', pos + 23);
+      if (cdNl !== -1 && text.startsWith('      confidence: ', cdNl + 1)) {
+        const cfNl = text.indexOf('\n', cdNl + 19);
+        if (cfNl !== -1 && text.startsWith('      source_id: ', cfNl + 1)) {
+          let siNl = text.indexOf('\n', cfNl + 18);
+          if (siNl === -1) siNl = len;
+          const afterSrc = siNl + 1;
+          if (!hasFourSpaces(text, afterSrc, len)) {
+            const citationDetail = readNullableStrictString(st, pos + 23, cdNl);
+            if (citationDetail === undefined) return null;
+            const confidence = readSourceConfidence(text, cdNl + 19, cfNl);
+            if (confidence === null) return null;
+            const sourceId = readStrictString(st, cfNl + 18, siNl);
+            if (!sourceId) return null;
+            st.pos = afterSrc;
+            return [{ source_id: sourceId, confidence, citation_detail: citationDetail }];
+          }
+        }
+      }
+    } else if (c7 === 111 && text.startsWith('    - confidence: ', pos)) {
+      const cfNl = text.indexOf('\n', pos + 18);
       if (cfNl !== -1 && text.startsWith('      source_id: ', cfNl + 1)) {
         let siNl = text.indexOf('\n', cfNl + 18);
         if (siNl === -1) siNl = len;
         const afterSrc = siNl + 1;
         if (!hasFourSpaces(text, afterSrc, len)) {
-          const citationDetail = readNullableStrictString(st, pos + 23, cdNl);
-          if (citationDetail === undefined) return null;
-          const confidence = readSourceConfidence(text, cdNl + 19, cfNl);
+          const confidence = readSourceConfidence(text, pos + 18, cfNl);
           if (confidence === null) return null;
           const sourceId = readStrictString(st, cfNl + 18, siNl);
           if (!sourceId) return null;
-          return {
-            values: [{ source_id: sourceId, confidence, citation_detail: citationDetail }],
-            nextPos: afterSrc,
-          };
+          st.pos = afterSrc;
+          return [{ source_id: sourceId, confidence }];
         }
-      }
-    }
-  } else if (pos + 18 < len && text.startsWith('    - confidence: ', pos)) {
-    const cfNl = text.indexOf('\n', pos + 18);
-    if (cfNl !== -1 && text.startsWith('      source_id: ', cfNl + 1)) {
-      let siNl = text.indexOf('\n', cfNl + 18);
-      if (siNl === -1) siNl = len;
-      const afterSrc = siNl + 1;
-      if (!hasFourSpaces(text, afterSrc, len)) {
-        const confidence = readSourceConfidence(text, pos + 18, cfNl);
-        if (confidence === null) return null;
-        const sourceId = readStrictString(st, cfNl + 18, siNl);
-        if (!sourceId) return null;
-        return { values: [{ source_id: sourceId, confidence }], nextPos: afterSrc };
       }
     }
   }
@@ -759,7 +857,8 @@ function parseEventSourcesBlock(
     sArr.push(sItem);
   }
   if (sArr.length === 0) return null;
-  return { values: sArr, nextPos: pos };
+  st.pos = pos;
+  return sArr;
 }
 
 export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null {
@@ -802,6 +901,165 @@ export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null 
     let alternateDates: AlternateDate[] | undefined;
     let hasPrimarySource: boolean | undefined;
     let seen = 1; // bit 0 = id
+
+    // Straight-line fast path for canonical EVENT_KEY_ORDER emitted by serializeEventsYaml.
+    // Falls through cleanly into the general key-dispatch loop on any non-standard key or order.
+    if (pos + 9 < len && text.startsWith('  title: ', pos)) {
+      nl = text.indexOf('\n', pos + 9);
+      if (nl === -1) nl = len;
+      const vTitle = readStrictString(st, pos + 9, nl);
+      if (vTitle === null) return null;
+      title = vTitle;
+      seen |= 2;
+      pos = nl + 1;
+
+      if (pos + 9 < len && text.startsWith('  scope: ', pos)) {
+        nl = text.indexOf('\n', pos + 9);
+        if (nl === -1) nl = len;
+        const vScope = readEventScope(text, pos + 9, nl);
+        if (vScope === null) return null;
+        scope = vScope;
+        seen |= 4;
+        pos = nl + 1;
+
+        if (pos + 14 < len && text.startsWith('  event_kind: ', pos)) {
+          nl = text.indexOf('\n', pos + 14);
+          if (nl === -1) nl = len;
+          const vKind = readEventKind(text, pos + 14, nl);
+          if (vKind === null) return null;
+          eventKind = vKind;
+          seen |= 32;
+          pos = nl + 1;
+
+          if (pos + 12 < len && text.charCodeAt(pos + 2) === 99 && text.startsWith('  category: ', pos)) {
+            nl = text.indexOf('\n', pos + 12);
+            if (nl === -1) nl = len;
+            if (
+              nl - (pos + 12) === 4 &&
+              text.charCodeAt(pos + 12) === 110 &&
+              text.charCodeAt(pos + 13) === 117 &&
+              text.charCodeAt(pos + 14) === 108 &&
+              text.charCodeAt(pos + 15) === 108
+            ) {
+              category = null;
+            } else {
+              const vCat = readCommonCategory(st, pos + 12, nl);
+              if (vCat === null) return null;
+              category = vCat;
+            }
+            seen |= 128;
+            pos = nl + 1;
+          }
+
+          if (pos + 13 < len && text.charCodeAt(pos + 2) === 101 && text.startsWith('  edtf_date: ', pos)) {
+            nl = text.indexOf('\n', pos + 13);
+            if (nl === -1) nl = len;
+            const vDate = readNullableStrictString(st, pos + 13, nl);
+            if (vDate === undefined) return null;
+            edtfDate = vDate ?? '';
+            seen |= 64;
+            pos = nl + 1;
+
+            if (pos + 12 < len && text.charCodeAt(pos + 2) === 112 && text.startsWith('  place_id: ', pos)) {
+              nl = text.indexOf('\n', pos + 12);
+              if (nl === -1) nl = len;
+              const vPlace = readNullableStrictString(st, pos + 12, nl);
+              if (vPlace === undefined) return null;
+              placeId = vPlace;
+              seen |= 256;
+              pos = nl + 1;
+
+              if (pos + 11 < len && text.charCodeAt(pos + 2) === 115 && text.startsWith('  summary: ', pos)) {
+                nl = text.indexOf('\n', pos + 11);
+                if (nl === -1) nl = len;
+                const vSummary = readNullableStrictString(st, pos + 11, nl);
+                if (vSummary === undefined) return null;
+                summary = vSummary ?? '';
+                seen |= 8;
+                pos = nl + 1;
+
+                if (
+                  pos + 15 < len &&
+                  text.charCodeAt(pos + 2) === 112 &&
+                  text.startsWith('  participants:', pos)
+                ) {
+                  nl = text.indexOf('\n', pos + 15);
+                  if (nl === -1) nl = len;
+                  if (pos + 15 === nl) {
+                    const parsedParticipants = parseEventParticipantsBlock(st, nl + 1);
+                    if (!parsedParticipants) return null;
+                    participants = parsedParticipants;
+                    seen |= 512;
+                    pos = st.pos;
+                  } else if (matchExact(text, pos + 15, nl, ' []')) {
+                    participants = [];
+                    seen |= 512;
+                    pos = nl + 1;
+                  }
+                }
+
+                if (
+                  (seen & 512) !== 0 &&
+                  pos + 10 < len &&
+                  text.charCodeAt(pos + 2) === 115 &&
+                  text.startsWith('  sources:', pos)
+                ) {
+                  nl = text.indexOf('\n', pos + 10);
+                  if (nl === -1) nl = len;
+                  if (pos + 10 === nl) {
+                    const parsedSources = parseEventSourcesBlock(st, nl + 1);
+                    if (!parsedSources) return null;
+                    sources = parsedSources;
+                    seen |= 16;
+                    pos = st.pos;
+                  } else if (matchExact(text, pos + 10, nl, ' []')) {
+                    sources = [];
+                    seen |= 16;
+                    pos = nl + 1;
+                  }
+                }
+
+                if (
+                  (seen & 16) !== 0 &&
+                  pos + 22 < len &&
+                  text.charCodeAt(pos + 2) === 104 &&
+                  text.startsWith('  has_primary_source: ', pos)
+                ) {
+                  nl = text.indexOf('\n', pos + 22);
+                  if (nl === -1) nl = len;
+                  const b = readBoolean(text, pos + 22, nl);
+                  if (b === null) return null;
+                  hasPrimarySource = b;
+                  seen |= 2048;
+                  pos = nl + 1;
+                }
+
+                if (
+                  (pos >= len || text.charCodeAt(pos) === 45) &&
+                  category !== undefined &&
+                  hasPrimarySource !== undefined
+                ) {
+                  out.push({
+                    id,
+                    title,
+                    scope,
+                    event_kind: eventKind,
+                    edtf_date: edtfDate,
+                    place_id: placeId,
+                    summary,
+                    participants,
+                    sources,
+                    category,
+                    has_primary_source: hasPrimarySource,
+                  });
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
 
     while (pos < len) {
       const ch0 = text.charCodeAt(pos);
@@ -850,8 +1108,8 @@ export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null 
           if (kStart + 8 === nl) {
             const parsedSources = parseEventSourcesBlock(st, nl + 1);
             if (!parsedSources) return null;
-            sources = parsedSources.values;
-            pos = parsedSources.nextPos;
+            sources = parsedSources;
+            pos = st.pos;
           } else if (matchExact(text, kStart, nl, 'sources: []')) {
             sources = [];
             pos = nl + 1;
@@ -913,8 +1171,8 @@ export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null 
           if (kStart + 13 === nl) {
             const parsedParticipants = parseEventParticipantsBlock(st, nl + 1);
             if (!parsedParticipants) return null;
-            participants = parsedParticipants.values;
-            pos = parsedParticipants.nextPos;
+            participants = parsedParticipants;
+            pos = st.pos;
           } else if (matchExact(text, kStart, nl, 'participants: []')) {
             participants = [];
             pos = nl + 1;

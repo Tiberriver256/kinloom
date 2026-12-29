@@ -942,4 +942,43 @@ describe('findagrave native client', () => {
     expect(parsed2[0]?.cache_hit).toBe(true);
     expect(calls).toBe(1);
   });
+
+  it('downloads multiple memorial photos with bounded concurrency while preserving deterministic ordering', async () => {
+    const { cacheRoot, workDir } = await makeTempEnv();
+    const outDir = path.join(workDir, 'multi-photos');
+    const photoMeta: SamplePhoto[] = Array.from({ length: 6 }, (_, idx) => ({
+      id: String(7000 + idx),
+      type: 'Grave',
+      caption: `Photo ${idx}`,
+      path: `https://images.findagrave.com/photos/${7000 + idx}.jpg`,
+    }));
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === GRAPHQL_URL) {
+        return gqlJsonResponse({ memorialsById: [sampleMemorial('627', 'Abraham', 'Lincoln', photoMeta)] });
+      }
+      const idNum = Number.parseInt(url.replace(/\D+/g, ''), 10) - 7000;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, (6 - idNum) * 10));
+      inFlight -= 1;
+      const body = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(`IMG-${idNum}`)]);
+      return new Response(body, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    };
+
+    const res = await invokeFindagrave(['photo', '627', '--out', outDir, '--json'], {
+      cacheRoot,
+      cwd: workDir,
+      fetchImpl,
+    });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    const payload = JSON.parse(res.stdout) as { files: Array<{ id: string; file: string }> };
+    expect(payload.files.map((f) => f.id)).toEqual(photoMeta.map((p) => p.id));
+    expect(payload.files.map((f) => f.file)).toEqual(photoMeta.map((p) => `${p.id}.jpg`));
+  });
 });

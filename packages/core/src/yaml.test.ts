@@ -559,4 +559,88 @@ theme:
     expect(isCanonicalVerifiedCollection(parsedFallback)).toBe(false);
     expect(isCanonicalVerifiedCollection(capturedFallback)).toBe(false);
   });
+
+  it('maintains byte-for-byte parity for fast event serialization and parsing across mixed shapes and edge-case scalars', () => {
+    const mixedEvents: RawEvent[] = [
+      {
+        id: 'evt_mix_1',
+        title: 'Birth of Zhang Wei',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'birth',
+        edtf_date: '1850-05-01',
+        place_id: 'plc_oak',
+        summary: 'Recorded in parish book#12.',
+        participants: [{ person_id: 'per_zhang', role: 'principal' }],
+        sources: [{ source_id: 'src_1', confidence: 'high', citation_detail: 'Folio 4' }],
+        has_primary_source: true,
+      },
+      {
+        id: 'evt_mix_2',
+        title: '123e-4 scientific edge and 1850~ date',
+        scope: 'family',
+        event_kind: 'residence_anchor',
+        category: null,
+        edtf_date: '1850~',
+        place_id: null,
+        summary: 'Note: contains colon and https://example.com#ref',
+        participants: [],
+        sources: [{ source_id: 'src_2', confidence: 'medium', citation_detail: null }],
+        has_primary_source: false,
+      },
+      {
+        id: 'evt_mix_3',
+        title: '1234',
+        scope: 'local',
+        event_kind: 'context_span',
+        edtf_date: '1860/1865',
+        place_id: 'plc_oak',
+        summary: 'Event with alternate dates and source_url.',
+        alternate_dates: [{ edtf_date: '1861', source_id: 'src_1', note: 'County tax roll' }],
+        source_url: 'https://example.org/rolls/1860#p2',
+        participants: [
+          { person_id: 'per_zhang', role: 'head' },
+          { person_id: 'per_alex', role: 'resident' },
+        ],
+        sources: [{ source_id: 'src_1', confidence: 'low' }],
+      },
+    ];
+
+    const fastYaml = serializeEventsYaml(mixedEvents, { sortById: true });
+    const genericYaml = stringifyYaml(mixedEvents, {
+      preferredKeyOrder: [
+        'id',
+        'title',
+        'scope',
+        'event_kind',
+        'category',
+        'edtf_date',
+        'alternate_dates',
+        'alternate_places',
+        'fact_conflicts',
+        'place_id',
+        'place_precision',
+        'summary',
+        'severity_rank',
+        'weather_metrics',
+        'source_url',
+        'photo_url',
+        'photo_placeholder_caption',
+        'participants',
+        'sources',
+        'extensions',
+      ],
+    });
+    expect(fastYaml).toBe(genericYaml);
+
+    const reparsed = parseEventsYaml(fastYaml);
+    expect(reparsed).toEqual(mixedEvents);
+    expect(isCanonicalVerifiedCollection(reparsed)).toBe(true);
+
+    // Inline comment (` #`) must still fail closed out of the canonical fast path.
+    const withInlineComment = `${fastYaml.replace('Folio 4', 'Folio 4 # inline comment')}`;
+    const parsedComment = parseEventsYaml(withInlineComment);
+    expect(isCanonicalVerifiedCollection(parsedComment)).toBe(false);
+    expect(parsedComment[0]?.sources[0]?.citation_detail).toBe('Folio 4');
+  });
 });

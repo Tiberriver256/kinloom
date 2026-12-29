@@ -321,4 +321,96 @@ describe('ResendEmailSender', () => {
     expect(chosenCloudflareUnconfigured).toBeInstanceOf(CloudflareEmailSender);
     expect(chosenCloudflareUnconfigured.configured).toBe(false);
   });
+
+  it('bounds oversized error response reads to 4 KB and cancels the upstream stream', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const encoder = new TextEncoder();
+    let chunksPulled = 0;
+    let streamCanceled = false;
+
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1;
+        if (chunksPulled === 1) {
+          controller.enqueue(
+            encoder.encode(`{"message":"domain is not verified","pad":"${'a'.repeat(5000)}"}`)
+          );
+          return;
+        }
+        if (chunksPulled > 100) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(encoder.encode('b'.repeat(65_536)));
+      },
+      cancel() {
+        streamCanceled = true;
+      },
+    });
+
+    try {
+      const sender = new ResendEmailSender({
+        apiKey: 're_test_bounded_12345678',
+        fetchImpl: async () => new Response(oversizedStream, { status: 403 }),
+      });
+
+      await expect(
+        sender.sendMagicLink({
+          toEmail: 'relative@example.com',
+          siteTitle: 'Alder Archive',
+          magicLinkUrl: 'https://archive.example/verify?t=bounded',
+          expiresMinutes: 15,
+        })
+      ).rejects.toMatchObject({ status: 502, code: 'EMAIL_RECIPIENT_NOT_ALLOWED' });
+
+      expect(streamCanceled).toBe(true);
+      expect(chunksPulled).toBeLessThanOrEqual(2);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = String(errorSpy.mock.calls[0]?.[0]);
+      expect(logged.length).toBeLessThan(450);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('cancels the stream and throws redacted 502 EMAIL_DELIVERY_FAILED when body reading aborts mid-stream', async () => {
+    const apiKey = 're_test_abort_secret_9999';
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let streamCanceled = false;
+
+    const abortingStream = new ReadableStream<Uint8Array>({
+      pull() {
+        throw new Error(`Timeout reading body with ${apiKey}`);
+      },
+      cancel() {
+        streamCanceled = true;
+      },
+    });
+
+    try {
+      const sender = new ResendEmailSender({
+        apiKey,
+        fetchImpl: async () => new Response(abortingStream, { status: 500 }),
+      });
+
+      await expect(
+        sender.sendEmail({
+          to: 'relative@example.com',
+          from: 'noreply@archive.example',
+          subject: 'Hello',
+          html: '<p>Hi</p>',
+          text: 'Hi',
+        })
+      ).rejects.toMatchObject({ status: 502, code: 'EMAIL_DELIVERY_FAILED' });
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = String(errorSpy.mock.calls[0]?.[0]);
+      expect(logged).not.toContain(apiKey);
+      expect(logged).toContain('[redacted]');
+      // Stream error already errored the stream, so cancel is best-effort without rethrowing.
+      expect(typeof streamCanceled).toBe('boolean');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

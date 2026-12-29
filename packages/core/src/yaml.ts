@@ -34,7 +34,7 @@ import {
   parsePlacesArrayFast,
   parseSourcesArrayFast,
 } from './schemas/fastEntities.js';
-import { emitCanonicalYaml, parseYamlFast } from './yamlCodec.js';
+import { emitCanonicalEventsYamlFast, emitCanonicalYaml, parseYamlFast } from './yamlCodec.js';
 
 /**
  * Parses a YAML string into a plain JavaScript value, returning `null` for blank input.
@@ -309,7 +309,7 @@ export function parseEventsYaml(text: string, options?: ParseListYamlOptions): R
 
 export function serializeEventsYaml(events: readonly RawEvent[], options?: { sortById?: boolean }): string {
   const list = options?.sortById ? sortByEntityId(events) : events;
-  return emitCanonicalYaml(list, { preferredKeyOrder: EVENT_KEY_ORDER });
+  return emitCanonicalEventsYamlFast(list, EVENT_KEY_ORDER);
 }
 
 export function parsePlacesYaml(text: string, options?: ParseListYamlOptions): Place[] {

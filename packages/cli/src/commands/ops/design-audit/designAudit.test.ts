@@ -1736,4 +1736,112 @@ describe('design-audit Issue #125 extension route discovery', () => {
     );
     expect(cliPlan.routes.find((r) => r.path === '/')?.label).toBeUndefined();
   });
+
+  it('reuses browser contexts per (viewport, theme, reducedMotion), bounds concurrency, closes pages, and preserves deterministic capture ordering', async () => {
+    const tmp = await makeTempDir('kinloom-da-pool-');
+    let contextsOpened = 0;
+    let contextsClosed = 0;
+    let pagesOpened = 0;
+    let pagesClosed = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const fakeBrowser: DesignAuditBrowser = {
+      newContext: async () => {
+        contextsOpened += 1;
+        return {
+          newPage: async (): Promise<DesignAuditBrowserPage> => {
+            pagesOpened += 1;
+            return {
+              emulateMedia: async () => undefined,
+              goto: async (url) => {
+                inFlight += 1;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                // Make earlier routes slower than later routes to prove output ordering stays deterministic.
+                const delayMs = url.endsWith('/') ? 35 : url.includes('/places') ? 20 : 5;
+                await new Promise((r) => setTimeout(r, delayMs));
+                inFlight -= 1;
+              },
+              addStyleTag: async () => undefined,
+              keyboard: { press: async () => undefined },
+              screenshot: async (opts) => {
+                fs.writeFileSync(opts.path, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+              },
+              evaluate: async <T = unknown>(expr: string | ((...args: never[]) => T)): Promise<T> => {
+                const s = String(expr);
+                if (s.includes('aboveFoldMainRatio')) {
+                  return {
+                    viewport: '1440x900',
+                    docOverflowX: 0,
+                    aboveFoldMainRatio: 0.72,
+                    aboveFoldChromeRatio: 0.12,
+                    navLinkCount: 5,
+                    title: 'Kinloom',
+                    h1Text: 'Archive',
+                    h1Truncated: false,
+                    h1Rect: [20, 80, 200, 36],
+                    viewportMeta: 'width=device-width, initial-scale=1',
+                    interactives: [],
+                    textSamples: [],
+                    stylesheets: [{ href: 'main.css', cssText: 'body { color: #23272e; }' }],
+                  } as T;
+                }
+                if (s.includes('getAnimations') && s.includes('playState')) {
+                  return 0 as T;
+                }
+                if (s.includes('sticky') || s.includes('overflowY')) {
+                  return [] as T;
+                }
+                return null as T;
+              },
+              close: async () => {
+                pagesClosed += 1;
+              },
+            };
+          },
+          close: async () => {
+            contextsClosed += 1;
+          },
+        };
+      },
+      close: async () => undefined,
+    };
+
+    const plan: DesignAuditPlan = {
+      runId: 'pool-test',
+      baseUrl: 'http://127.0.0.1:4173',
+      mode: 'audit-only',
+      themes: ['light', 'dark'],
+      routes: [
+        { path: '/', archetype: 'editorial', uiStates: ['ideal'] },
+        { path: '/places', archetype: 'editorial', uiStates: ['ideal'] },
+        { path: '/time', archetype: 'editorial', uiStates: ['ideal'] },
+      ],
+    };
+
+    const manifest = await runDesignAuditCaptureMatrix({
+      plan,
+      bundleDir: tmp,
+      browserFactory: async () => fakeBrowser,
+      concurrency: 4,
+    });
+
+    // 3 routes × (4 viewports × 2 themes + 1 reduced-motion) = 27 captures
+    expect(manifest.captureCount).toBe(27);
+    // Context reuse: only 9 unique (viewport, theme, reducedMotion) contexts instead of 27!
+    expect(contextsOpened).toBe(9);
+    expect(contextsClosed).toBe(9);
+    expect(pagesOpened).toBe(27);
+    expect(pagesClosed).toBe(27);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+
+    // Deterministic capture order: all '/' captures, then '/places', then '/time'.
+    expect(manifest.captures.slice(0, 9).every((c) => c.route === '/')).toBe(true);
+    expect(manifest.captures.slice(9, 18).every((c) => c.route === '/places')).toBe(true);
+    expect(manifest.captures.slice(18, 27).every((c) => c.route === '/time')).toBe(true);
+    expect(manifest.captures[0]?.id).toBe('root__360x800__light__ideal');
+    expect(manifest.captures[7]?.id).toBe('root__1440x900__light__reduced-motion');
+    expect(manifest.captures[26]?.id).toBe('time__1440x900__dark__ideal');
+  });
 });

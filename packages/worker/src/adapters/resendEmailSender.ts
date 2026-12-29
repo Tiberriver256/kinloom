@@ -22,6 +22,57 @@ const RESEND_RECIPIENT_REJECTION_PATTERNS = [
 ];
 
 const MAX_LOGGED_ERROR_CHARS = 300;
+const MAX_ERROR_RESPONSE_BYTES = 4096;
+const MAX_OK_RESPONSE_BYTES = 16_384;
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    return text.length > maxBytes ? text.slice(0, maxBytes) : text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  let bytesRead = 0;
+  let canceled = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value || value.byteLength === 0) {
+        continue;
+      }
+      const remaining = maxBytes - bytesRead;
+      if (value.byteLength > remaining) {
+        if (remaining > 0) {
+          out += decoder.decode(value.subarray(0, remaining), { stream: true });
+          bytesRead += remaining;
+        }
+        canceled = true;
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+      out += decoder.decode(value, { stream: true });
+      bytesRead += value.byteLength;
+      if (bytesRead >= maxBytes) {
+        canceled = true;
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+    }
+    out += decoder.decode();
+    return out;
+  } catch (err) {
+    if (!canceled) {
+      await reader.cancel().catch(() => undefined);
+    }
+    throw err;
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 export interface ResendEmailSenderOptions {
   readonly apiKey: string;
@@ -173,7 +224,22 @@ export class ResendEmailSender implements EmailSender {
       throw new KinloomHttpError(502, 'EMAIL_DELIVERY_FAILED', params.deliveryErrorMessage);
     }
 
-    const bodyText = await response.text();
+    let bodyText: string;
+    try {
+      bodyText = await readBoundedResponseText(
+        response,
+        response.ok ? MAX_OK_RESPONSE_BYTES : MAX_ERROR_RESPONSE_BYTES
+      );
+    } catch (error) {
+      if (error instanceof KinloomHttpError) {
+        throw error;
+      }
+      const raw = error instanceof Error ? error.message : String(error);
+      const detail = redactResendErrorDetail(raw, [this.apiKey, ...params.secretsToRedact]);
+      console.error(`[kinloom/worker] Resend API response read failed: ${detail}`);
+      throw new KinloomHttpError(502, 'EMAIL_DELIVERY_FAILED', params.deliveryErrorMessage);
+    }
+
     if (response.ok) {
       const messageId = readResendMessageId(bodyText);
       return messageId ? { messageId } : {};

@@ -334,10 +334,26 @@ function isSafeUnquotedString(val: string, maxLen: number): boolean {
       }
     }
   }
-  if (((first >= 48 && first <= 57) || first === 43 || first === 46) && isNumericLike(val, len, first)) {
+  if (first >= 48 && first <= 57) {
+    if (len >= 5) {
+      const c4 = val.charCodeAt(4);
+      if (
+        c4 !== 126 &&
+        c4 !== 47 &&
+        c4 !== 32 &&
+        !(c4 === 45 && val.charCodeAt(3) !== 101 && val.charCodeAt(3) !== 69)
+      ) {
+        if (isNumericLike(val, len, first)) {
+          return false;
+        }
+      }
+    } else if (isNumericLike(val, len, first)) {
+      return false;
+    }
+  } else if ((first === 43 || first === 46) && isNumericLike(val, len, first)) {
     return false;
   }
-  if (len > 16) {
+  if (len > 32) {
     return !UNSAFE_PLAIN_CHAR_RE.test(val);
   }
   for (let i = 1; i < len; i += 1) {
@@ -502,11 +518,28 @@ function emitFieldValue(
     return true;
   }
   if (Array.isArray(v)) {
-    if (v.length === 0) {
+    const arrLen = v.length;
+    if (arrLen === 0) {
       writer.out += `${prefixScalar}[]\n`;
       return true;
     }
     writer.out += prefixHeader;
+    if (arrLen === 1) {
+      const only = v[0];
+      if (typeof only === 'object' && only !== null && !Array.isArray(only)) {
+        const proto = Object.getPrototypeOf(only);
+        if (proto === Object.prototype || proto === null) {
+          return emitUnorderedMapping(
+            only as Record<string, unknown>,
+            depth + 2,
+            getItemPrefix(depth + 1),
+            maxPlainLen,
+            writer
+          );
+        }
+        return false;
+      }
+    }
     return emitSequenceLines(v, depth + 1, undefined, maxPlainLen, writer);
   }
   if (typeof v === 'object') {
@@ -874,6 +907,7 @@ function tryEmitOrderedShape(
   if (inOrder) {
     let pos = 0;
     const savedOut = writer.out;
+    let chunk = '';
     for (const k in obj) {
       if (pos >= len || rawKeys[pos] !== k) {
         writer.out = savedOut;
@@ -887,24 +921,33 @@ function tryEmitOrderedShape(
       const sp = scalarPrefixes[pos] ?? '';
       if (typeof v === 'string') {
         const scalar = isSafeUnquotedString(v, maxPlainLen) ? v : JSON.stringify(v);
-        writer.out += `${sp}${scalar}\n`;
+        chunk += `${sp}${scalar}\n`;
       } else if (typeof v === 'boolean') {
-        writer.out += `${sp}${v ? 'true' : 'false'}\n`;
+        chunk += `${sp}${v ? 'true' : 'false'}\n`;
       } else if (v === null) {
-        writer.out += `${sp}null\n`;
+        chunk += `${sp}null\n`;
       } else if (typeof v === 'number') {
         if (!Number.isFinite(v) || Object.is(v, -0)) {
           return -1;
         }
-        writer.out += `${sp}${v}\n`;
-      } else if (!emitFieldValue(sp, headerPrefixes[pos] ?? '', v, depth, maxPlainLen, writer)) {
-        return -1;
+        chunk += `${sp}${v}\n`;
+      } else {
+        if (chunk.length > 0) {
+          writer.out += chunk;
+          chunk = '';
+        }
+        if (!emitFieldValue(sp, headerPrefixes[pos] ?? '', v, depth, maxPlainLen, writer)) {
+          return -1;
+        }
       }
       pos += 1;
     }
     if (pos !== len) {
       writer.out = savedOut;
       return 0;
+    }
+    if (chunk.length > 0) {
+      writer.out += chunk;
     }
     return 1;
   }
@@ -919,6 +962,7 @@ function tryEmitOrderedShape(
   if (pos !== len) {
     return 0;
   }
+  let chunk = '';
   for (let i = 0; i < len; i += 1) {
     const k = sortedKeys[i];
     if (k === undefined) {
@@ -928,19 +972,28 @@ function tryEmitOrderedShape(
     const sp = scalarPrefixes[i] ?? '';
     if (typeof v === 'string') {
       const scalar = isSafeUnquotedString(v, maxPlainLen) ? v : JSON.stringify(v);
-      writer.out += `${sp}${scalar}\n`;
+      chunk += `${sp}${scalar}\n`;
     } else if (typeof v === 'boolean') {
-      writer.out += `${sp}${v ? 'true' : 'false'}\n`;
+      chunk += `${sp}${v ? 'true' : 'false'}\n`;
     } else if (v === null) {
-      writer.out += `${sp}null\n`;
+      chunk += `${sp}null\n`;
     } else if (typeof v === 'number') {
       if (!Number.isFinite(v) || Object.is(v, -0)) {
         return -1;
       }
-      writer.out += `${sp}${v}\n`;
-    } else if (!emitFieldValue(sp, headerPrefixes[i] ?? '', v, depth, maxPlainLen, writer)) {
-      return -1;
+      chunk += `${sp}${v}\n`;
+    } else {
+      if (chunk.length > 0) {
+        writer.out += chunk;
+        chunk = '';
+      }
+      if (!emitFieldValue(sp, headerPrefixes[i] ?? '', v, depth, maxPlainLen, writer)) {
+        return -1;
+      }
     }
+  }
+  if (chunk.length > 0) {
+    writer.out += chunk;
   }
   return 1;
 }
@@ -1171,15 +1224,6 @@ function emitSequenceLines(
   const useOrderedShapeCache = itemOrderMeta !== undefined && !writer.checkOwn && len >= 2;
   let shape0: OrderedMappingShape | undefined;
   let shape1: OrderedMappingShape | undefined;
-  const itemWriter: YamlWriter = {
-    out: '',
-    checkOwn: writer.checkOwn,
-    uShape0: writer.uShape0,
-    uShape1: writer.uShape1,
-    uShape2: writer.uShape2,
-    uShape3: writer.uShape3,
-    uNextSlot: writer.uNextSlot,
-  };
 
   for (let i = 0; i < len; i += 1) {
     const item = arr[i];
@@ -1209,11 +1253,9 @@ function emitSequenceLines(
       if (proto === Object.prototype || proto === null) {
         const record = item as Record<string, unknown>;
         if (useOrderedShapeCache && itemOrderMeta !== undefined) {
-          itemWriter.out = '';
           if (shape0 !== undefined) {
-            const r0 = tryEmitOrderedShape(record, shape0, depth + 1, maxPlainLen, itemWriter);
+            const r0 = tryEmitOrderedShape(record, shape0, depth + 1, maxPlainLen, writer);
             if (r0 === 1) {
-              writer.out += itemWriter.out;
               continue;
             }
             if (r0 === -1) {
@@ -1221,9 +1263,8 @@ function emitSequenceLines(
             }
           }
           if (shape1 !== undefined) {
-            const r1 = tryEmitOrderedShape(record, shape1, depth + 1, maxPlainLen, itemWriter);
+            const r1 = tryEmitOrderedShape(record, shape1, depth + 1, maxPlainLen, writer);
             if (r1 === 1) {
-              writer.out += itemWriter.out;
               continue;
             }
             if (r1 === -1) {
@@ -1233,9 +1274,8 @@ function emitSequenceLines(
           if (shape0 === undefined) {
             shape0 = captureOrderedMappingShape(record, depth + 1, itemPrefix, itemOrderMeta);
             if (shape0 !== undefined) {
-              const r0 = tryEmitOrderedShape(record, shape0, depth + 1, maxPlainLen, itemWriter);
+              const r0 = tryEmitOrderedShape(record, shape0, depth + 1, maxPlainLen, writer);
               if (r0 === 1) {
-                writer.out += itemWriter.out;
                 continue;
               }
               if (r0 === -1) {
@@ -1245,9 +1285,8 @@ function emitSequenceLines(
           } else if (shape1 === undefined) {
             shape1 = captureOrderedMappingShape(record, depth + 1, itemPrefix, itemOrderMeta);
             if (shape1 !== undefined) {
-              const r1 = tryEmitOrderedShape(record, shape1, depth + 1, maxPlainLen, itemWriter);
+              const r1 = tryEmitOrderedShape(record, shape1, depth + 1, maxPlainLen, writer);
               if (r1 === 1) {
-                writer.out += itemWriter.out;
                 continue;
               }
               if (r1 === -1) {
@@ -1255,10 +1294,9 @@ function emitSequenceLines(
               }
             }
           }
-          if (!emitMappingLines(record, depth + 1, itemPrefix, itemOrderMeta, maxPlainLen, itemWriter)) {
+          if (!emitMappingLines(record, depth + 1, itemPrefix, itemOrderMeta, maxPlainLen, writer)) {
             return false;
           }
-          writer.out += itemWriter.out;
         } else {
           if (!emitMappingLines(record, depth + 1, itemPrefix, itemOrderMeta, maxPlainLen, writer)) {
             return false;
@@ -1287,6 +1325,297 @@ function canonicalizeFallback(value: unknown, orderMeta?: PreferredOrderMeta): u
     out[k] = canonicalizeFallback(value[k]);
   }
   return out;
+}
+
+const CANONICAL_EVENT_BASE_KEYS = new Set([
+  'id',
+  'title',
+  'scope',
+  'event_kind',
+  'category',
+  'edtf_date',
+  'place_id',
+  'summary',
+  'participants',
+  'sources',
+  'has_primary_source',
+]);
+
+function isSafeEventScope(v: string): boolean {
+  return (
+    v === 'personal' || v === 'family' || v === 'local' || v === 'state' || v === 'national' || v === 'global'
+  );
+}
+
+function isSafeEventKind(v: string): boolean {
+  return v === 'point_event' || v === 'residence_anchor' || v === 'context_span';
+}
+
+function isSafeCommonCategory(v: string): boolean {
+  return (
+    v === 'birth' ||
+    v === 'census' ||
+    v === 'residence' ||
+    v === 'milestone' ||
+    v === 'death' ||
+    v === 'marriage' ||
+    v === 'life_milestone'
+  );
+}
+
+function isSafeCommonRole(v: string): boolean {
+  return v === 'principal' || v === 'head' || v === 'resident' || v === 'attendee' || v === 'spouse';
+}
+
+function isSafeConfidence(v: string): boolean {
+  return v === 'high' || v === 'medium' || v === 'low';
+}
+
+function formatFastString(v: string, maxPlainLen: number): string {
+  return isSafeUnquotedString(v, maxPlainLen) ? v : JSON.stringify(v);
+}
+
+function formatSingleParticipantBlock(p: unknown, maxPlainLen: number): string | null {
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) {
+    return null;
+  }
+  const proto = Object.getPrototypeOf(p);
+  if (proto !== Object.prototype && proto !== null) {
+    return null;
+  }
+  const rec = p as Record<string, unknown>;
+  let count = 0;
+  for (const k in rec) {
+    if (rec[k] === undefined) {
+      continue;
+    }
+    if (k !== 'person_id' && k !== 'role') {
+      return null;
+    }
+    count += 1;
+  }
+  if (count !== 2) {
+    return null;
+  }
+  const pid = rec['person_id'];
+  const role = rec['role'];
+  if (typeof pid !== 'string' || typeof role !== 'string') {
+    return null;
+  }
+  const sPid = formatFastString(pid, maxPlainLen);
+  const sRole = isSafeCommonRole(role) ? role : formatFastString(role, maxPlainLen);
+  return `  participants:\n    - person_id: ${sPid}\n      role: ${sRole}\n`;
+}
+
+function formatSingleSourceBlock(s: unknown, maxPlainLen: number): string | null {
+  if (typeof s !== 'object' || s === null || Array.isArray(s)) {
+    return null;
+  }
+  const proto = Object.getPrototypeOf(s);
+  if (proto !== Object.prototype && proto !== null) {
+    return null;
+  }
+  const rec = s as Record<string, unknown>;
+  let count = 0;
+  let hasCitation = false;
+  for (const k in rec) {
+    if (rec[k] === undefined) {
+      continue;
+    }
+    if (k === 'source_id' || k === 'confidence') {
+      count += 1;
+    } else if (k === 'citation_detail') {
+      hasCitation = true;
+      count += 1;
+    } else {
+      return null;
+    }
+  }
+  const sid = rec['source_id'];
+  const conf = rec['confidence'];
+  if (typeof sid !== 'string' || typeof conf !== 'string') {
+    return null;
+  }
+  if (hasCitation) {
+    if (count !== 3) {
+      return null;
+    }
+    const cd = rec['citation_detail'];
+    let sCd: string;
+    if (cd === null) {
+      sCd = 'null';
+    } else if (typeof cd === 'string') {
+      sCd = formatFastString(cd, maxPlainLen);
+    } else {
+      return null;
+    }
+    const sConf = isSafeConfidence(conf) ? conf : formatFastString(conf, maxPlainLen);
+    const sSid = formatFastString(sid, maxPlainLen);
+    return `  sources:\n    - citation_detail: ${sCd}\n      confidence: ${sConf}\n      source_id: ${sSid}\n`;
+  }
+  if (count !== 2) {
+    return null;
+  }
+  const sConf = isSafeConfidence(conf) ? conf : formatFastString(conf, maxPlainLen);
+  const sSid = formatFastString(sid, maxPlainLen);
+  return `  sources:\n    - confidence: ${sConf}\n      source_id: ${sSid}\n`;
+}
+
+/**
+ * Fail-closed fast canonical YAML emitter for `RawEvent[]` in `EVENT_KEY_ORDER`.
+ * Guarantees 100% byte-for-byte parity with `emitCanonicalYaml(events, { preferredKeyOrder })`
+ * by delegating any event with extra/non-standard keys or multi-item blocks to `emitMappingLines`.
+ */
+export function emitCanonicalEventsYamlFast(
+  events: readonly unknown[],
+  preferredKeyOrder: readonly string[],
+  lineWidth = 110
+): string {
+  const len = events.length;
+  if (len === 0) {
+    return '[]\n';
+  }
+  const maxPlainLen = Math.max(40, lineWidth - 16);
+  const orderMeta = getPreferredOrderMeta(preferredKeyOrder);
+  const checkOwn = hasEnumerableObjectPrototypeKeys();
+  if (checkOwn || orderMeta === undefined) {
+    return emitCanonicalYaml(events, { preferredKeyOrder, lineWidth });
+  }
+
+  const writer: YamlWriter = {
+    out: '',
+    checkOwn: false,
+    uShape0: undefined,
+    uShape1: undefined,
+    uShape2: undefined,
+    uShape3: undefined,
+    uNextSlot: 0,
+  };
+
+  let fastKeyList: string[] | undefined;
+  let fastKeyCount = 0;
+
+  for (let i = 0; i < len; i += 1) {
+    const item = events[i];
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      return emitCanonicalYaml(events, { preferredKeyOrder, lineWidth });
+    }
+    const proto = Object.getPrototypeOf(item);
+    if (proto !== Object.prototype && proto !== null) {
+      return emitCanonicalYaml(events, { preferredKeyOrder, lineWidth });
+    }
+    const rec = item as Record<string, unknown>;
+
+    // Verify every enumerable defined key belongs strictly to CANONICAL_EVENT_BASE_KEYS.
+    let keyMatch = true;
+    if (fastKeyList !== undefined) {
+      let pos = 0;
+      for (const k in rec) {
+        if (pos >= fastKeyCount || fastKeyList[pos] !== k || rec[k] === undefined) {
+          keyMatch = false;
+          break;
+        }
+        pos += 1;
+      }
+      if (pos !== fastKeyCount) {
+        keyMatch = false;
+      }
+    } else {
+      const captured: string[] = [];
+      for (const k in rec) {
+        if (rec[k] === undefined) {
+          keyMatch = false;
+          break;
+        }
+        if (!CANONICAL_EVENT_BASE_KEYS.has(k)) {
+          keyMatch = false;
+          break;
+        }
+        captured.push(k);
+      }
+      if (keyMatch && captured.length >= 9) {
+        fastKeyList = captured;
+        fastKeyCount = captured.length;
+      } else {
+        keyMatch = false;
+      }
+    }
+
+    if (keyMatch) {
+      const id = rec['id'];
+      const title = rec['title'];
+      const scope = rec['scope'];
+      const eventKind = rec['event_kind'];
+      const category = rec['category'];
+      const edtfDate = rec['edtf_date'];
+      const placeId = rec['place_id'];
+      const summary = rec['summary'];
+      const participants = rec['participants'];
+      const sources = rec['sources'];
+      const hasPrimary = rec['has_primary_source'];
+
+      if (
+        typeof id === 'string' &&
+        typeof title === 'string' &&
+        typeof scope === 'string' &&
+        typeof eventKind === 'string' &&
+        typeof edtfDate === 'string' &&
+        (placeId === null || typeof placeId === 'string') &&
+        typeof summary === 'string' &&
+        Array.isArray(participants) &&
+        Array.isArray(sources) &&
+        (category === undefined || category === null || typeof category === 'string') &&
+        (hasPrimary === undefined || typeof hasPrimary === 'boolean')
+      ) {
+        let pBlock: string | null = null;
+        if (participants.length === 0) {
+          pBlock = '  participants: []\n';
+        } else if (participants.length === 1) {
+          pBlock = formatSingleParticipantBlock(participants[0], maxPlainLen);
+        }
+
+        let sBlock: string | null = null;
+        if (pBlock !== null) {
+          if (sources.length === 0) {
+            sBlock = '  sources: []\n';
+          } else if (sources.length === 1) {
+            sBlock = formatSingleSourceBlock(sources[0], maxPlainLen);
+          }
+        }
+
+        if (pBlock !== null && sBlock !== null) {
+          const sId = formatFastString(id, maxPlainLen);
+          const sTitle = formatFastString(title, maxPlainLen);
+          const sScope = isSafeEventScope(scope) ? scope : formatFastString(scope, maxPlainLen);
+          const sKind = isSafeEventKind(eventKind) ? eventKind : formatFastString(eventKind, maxPlainLen);
+          const sCatLine =
+            category === undefined
+              ? ''
+              : category === null
+                ? '  category: null\n'
+                : `  category: ${isSafeCommonCategory(category) ? category : formatFastString(category, maxPlainLen)}\n`;
+          const sDate = formatFastString(edtfDate, maxPlainLen);
+          const sPlace = placeId === null ? 'null' : formatFastString(placeId, maxPlainLen);
+          const sSummary = formatFastString(summary, maxPlainLen);
+          const sPrimaryLine =
+            hasPrimary === undefined
+              ? ''
+              : hasPrimary
+                ? '  has_primary_source: true\n'
+                : '  has_primary_source: false\n';
+
+          writer.out += `- id: ${sId}\n  title: ${sTitle}\n  scope: ${sScope}\n  event_kind: ${sKind}\n${sCatLine}  edtf_date: ${sDate}\n  place_id: ${sPlace}\n  summary: ${sSummary}\n${pBlock}${sBlock}${sPrimaryLine}`;
+          continue;
+        }
+      }
+    }
+
+    if (!emitMappingLines(rec, 1, '- ', orderMeta, maxPlainLen, writer)) {
+      return emitCanonicalYaml(events, { preferredKeyOrder, lineWidth });
+    }
+  }
+
+  return writer.out;
 }
 
 export function emitCanonicalYaml(

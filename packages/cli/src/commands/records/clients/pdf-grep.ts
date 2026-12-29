@@ -36,6 +36,7 @@ import {
   looksLikeHtmlBuffer,
   resolveEnvCacheTtlHours,
   resolveUserPathFromContext,
+  runWithConcurrency,
 } from '../runtime/primitives.js';
 import {
   emitJsonStdout,
@@ -48,6 +49,7 @@ import {
 
 export const DEFAULT_PDF_GREP_TTL_HOURS = 168;
 export const DEFAULT_PDF_GREP_TIMEOUT_S = 60;
+const PDF_GREP_CONCURRENCY = 4;
 const PDF_MAGIC = Buffer.from('%PDF');
 
 export const PDF_GREP_OPTIONS: readonly OptionSpec[] = [
@@ -495,34 +497,38 @@ export const runPdfGrepCommand: RecordHandler = async (args, ctx): Promise<Recor
     );
     const timeoutMs = Math.round(timeoutS * 1000);
 
-    const sources: PdfGrepSourceResult[] = [];
-    for (const rawSource of parsed.positionals) {
-      const resolved = await resolvePdfInput(rawSource, cacheDir, { refresh, ttlHours, timeoutMs }, ctx);
-      const extracted = await loadCachedPdfText(
-        resolved.pdfPath,
-        resolved.sha256,
-        cacheDir,
-        { refresh, timeoutMs },
-        ctx
-      );
-      const { matches, hitPages, total } = grepPagesText(extracted.pages, regex, {
-        pageFilter,
-        contextLen,
-        limit,
-      });
-      sources.push({
-        source: rawSource,
-        kind: resolved.kind,
-        sha256: resolved.sha256,
-        page_count: extracted.pages.length,
-        match_count: total,
-        returned: matches.length,
-        truncated: total > matches.length,
-        pages: hitPages,
-        cache_hit: resolved.downloadCacheHit && extracted.cacheHit,
-        matches,
-      });
-    }
+    const sources = await runWithConcurrency(
+      parsed.positionals,
+      PDF_GREP_CONCURRENCY,
+      async (rawSource): Promise<PdfGrepSourceResult> => {
+        const resolved = await resolvePdfInput(rawSource, cacheDir, { refresh, ttlHours, timeoutMs }, ctx);
+        const extracted = await loadCachedPdfText(
+          resolved.pdfPath,
+          resolved.sha256,
+          cacheDir,
+          { refresh, timeoutMs },
+          ctx
+        );
+        const sourceRegex = new RegExp(regex.source, regex.flags);
+        const { matches, hitPages, total } = grepPagesText(extracted.pages, sourceRegex, {
+          pageFilter,
+          contextLen,
+          limit,
+        });
+        return {
+          source: rawSource,
+          kind: resolved.kind,
+          sha256: resolved.sha256,
+          page_count: extracted.pages.length,
+          match_count: total,
+          returned: matches.length,
+          truncated: total > matches.length,
+          pages: hitPages,
+          cache_hit: resolved.downloadCacheHit && extracted.cacheHit,
+          matches,
+        };
+      }
+    );
 
     const totalMatches = sources.reduce((sum, s) => sum + s.match_count, 0);
     const allCacheHit = sources.every((s) => s.cache_hit);

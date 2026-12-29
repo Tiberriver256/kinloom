@@ -320,4 +320,49 @@ describe('kinloom pdf-grep', () => {
     expect(failedPrimitive.exitCode).toBe(1);
     expect(failedPrimitive.stderr).toContain('plain failure');
   });
+
+  it('processes multiple PDF sources with bounded concurrency while preserving positional output order', async () => {
+    const tmp = await makeTempDir();
+    const files: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const p = path.join(tmp, `doc-${i}.pdf`);
+      await writeFile(p, Buffer.concat([SAMPLE_PDF, Buffer.from(`%doc-${i}\n`)]));
+      files.push(p);
+    }
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const execFileImpl: ExecFileFn = async (_cmd, args) => {
+      const pdfArg = args[2] ?? '';
+      const idx = Number.parseInt(path.basename(pdfArg).replace(/\D+/g, ''), 10);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      // Reverse delay so later inputs finish first, proving output order is preserved.
+      await new Promise((r) => setTimeout(r, (6 - idx) * 10));
+      inFlight -= 1;
+      return {
+        stdout: Buffer.from(`Archive Record ${idx}\nAlder match ${idx}\f`),
+        stderr: Buffer.alloc(0),
+      };
+    };
+
+    const res = await invokePdfGrep([...files, '--pattern', 'Alder', '--json'], {
+      cacheDir: tmp,
+      execFileImpl,
+    });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    const parsed = JSON.parse(res.stdout) as {
+      source_count: number;
+      total_matches: number;
+      sources: Array<{ source: string; matches: Array<{ snippet: string }> }>;
+    };
+    expect(parsed.source_count).toBe(6);
+    expect(parsed.total_matches).toBe(6);
+    expect(parsed.sources.map((s) => s.source)).toEqual(files);
+    expect(parsed.sources.map((s) => s.matches[0]?.snippet)).toEqual(
+      files.map((_, idx) => `Archive Record ${idx} Alder match ${idx}`)
+    );
+  });
 });
