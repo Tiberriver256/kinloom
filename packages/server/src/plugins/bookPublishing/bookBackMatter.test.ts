@@ -12,6 +12,7 @@ import {
   resolveIndexCollationKey,
   splitArchivalPlateCaption,
   splitCitationHtmlAtClauseBoundary,
+  stripHtmlToPlainText,
 } from './bookBackMatter.js';
 import { computeInteriorGeometry } from './geometry.js';
 import { BOOK_TRIM_PRESET_IDS, type BookIndexEntry, type BookTrimPresetId } from './types.js';
@@ -597,5 +598,19 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     expect(resolveIndexCollationKey('4th Street NW', 'place').letter).toBe('F');
     expect(resolveIndexCollationKey('1945', 'place').letter).toBe('#');
     expect(resolveIndexCollationKey('"Quoted Place"', 'place').letter).toBe('Q');
+  });
+
+  it('stripHtmlToPlainText and estimateWrappedLines preserve exact parity on tags, stray delimiters, entities, and Unicode spaces', () => {
+    expect(stripHtmlToPlainText('Plain text without markup')).toBe('Plain text without markup');
+    expect(
+      stripHtmlToPlainText('<em>Book</em> &amp; &quot;Roll&quot;&nbsp;No.&#160;4 &lt;1&gt; &#39;A&#39;')
+    ).toBe('Book & "Roll" No. 4 <1> \'A\'');
+    expect(stripHtmlToPlainText('a > b')).toBe('a  b');
+    expect(stripHtmlToPlainText('a < unclosed')).toBe('a ');
+    expect(stripHtmlToPlainText('a << b > c')).toBe('a  c');
+
+    expect(estimateWrappedLines('   \t\n\u00A0  ', 30)).toBe(0);
+    expect(estimateWrappedLines('Alpha\u00A0Beta  Gamma', 10)).toBe(2);
+    expect(estimateWrappedLines('01234567890123456789', 10)).toBe(2);
   });
 });

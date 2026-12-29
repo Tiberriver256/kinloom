@@ -410,37 +410,63 @@ export function compressPageRanges(
   principalPages?: ReadonlySet<number>,
   asHtml = false
 ): string {
-  const sorted = [...new Set(pages)].toSorted((a, b) => a - b);
-  if (sorted.length === 0) {
+  const len = pages.length;
+  if (len === 0) {
     return '';
   }
-  const ranges: { start: number; end: number }[] = [];
-  const first = sorted[0];
+  const highlightPrincipal = asHtml && principalPages !== undefined && principalPages.size > 0;
+  if (len === 1) {
+    const first = pages[0];
+    if (first === undefined) {
+      return '';
+    }
+    const label = String(first);
+    return highlightPrincipal && principalPages.has(first)
+      ? `<strong class="idx-principal">${label}</strong>`
+      : label;
+  }
+
+  let strictlyAscending = true;
+  for (let i = 1; i < len; i += 1) {
+    const curVal = pages[i];
+    const prevVal = pages[i - 1];
+    if (curVal === undefined || prevVal === undefined || curVal <= prevVal) {
+      strictlyAscending = false;
+      break;
+    }
+  }
+  const ordered = strictlyAscending ? pages : pages.slice().sort((a, b) => a - b);
+
+  const first = ordered[0];
   if (first === undefined) {
     return '';
   }
+
+  let out = '';
   let start = first;
-  let prev = start;
-  for (let i = 1; i < sorted.length; i += 1) {
-    const cur = sorted[i];
-    if (cur === undefined) continue;
+  let prev = first;
+  const emitRange = (s: number, e: number): void => {
+    const label = s === e ? String(s) : `${s}–${e}`;
+    const formatted =
+      highlightPrincipal && (principalPages.has(s) || principalPages.has(e))
+        ? `<strong class="idx-principal">${label}</strong>`
+        : label;
+    out = out.length === 0 ? formatted : `${out}, ${formatted}`;
+  };
+
+  for (let i = 1; i < ordered.length; i += 1) {
+    const cur = ordered[i];
+    if (cur === undefined || cur === prev) {
+      continue;
+    }
     if (cur === prev + 1) {
       prev = cur;
     } else {
-      ranges.push({ start, end: prev });
+      emitRange(start, prev);
       start = cur;
       prev = cur;
     }
   }
-  ranges.push({ start, end: prev });
-
-  return ranges
-    .map(({ start: s, end: e }) => {
-      const label = s === e ? String(s) : `${s}–${e}`;
-      if (asHtml && principalPages && (principalPages.has(s) || principalPages.has(e))) {
-        return `<strong class="idx-principal">${label}</strong>`;
-      }
-      return label;
-    })
-    .join(', ');
+  emitRange(start, prev);
+  return out;
 }

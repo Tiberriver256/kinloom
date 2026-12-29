@@ -38,12 +38,15 @@ export function createAdminBookPublishingRoutes(
       async handle(ctx): Promise<Response> {
         assertExactRoutePath(ctx, 'GET', BOOK_PUBLISHING_STATUS_ROUTE);
         const serverPorts = ctx.ports as KinloomServerPorts;
-        const { config, secrets } = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
-        const bundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+        const jobsStore = runtime.resolveJobsStore(ctx);
+        const [{ config, secrets }, bundle, jobs, latestCached] = await Promise.all([
+          loadEffectiveConfigAndSecrets(runtime, serverPorts),
+          loadArchiveBundleForBook(serverPorts, ctx.siteConfig),
+          jobsStore.listJobs(),
+          loadCachedRenderManifest(serverPorts, BOOK_RENDER_CACHE_LATEST_KEY),
+        ]);
         const nowIso = serverPorts.clock.nowIso();
 
-        const jobsStore = runtime.resolveJobsStore(ctx);
-        const jobs = await jobsStore.listJobs();
         const activePdfRenderer = runtime.resolvePdfRenderer({
           config,
           secrets,
@@ -52,7 +55,6 @@ export function createAdminBookPublishingRoutes(
         const rendererKind = activePdfRenderer?.adapterKind ?? 'unconfigured';
         const nowMs = Date.parse(nowIso) || Date.now();
 
-        const latestCached = await loadCachedRenderManifest(serverPorts, BOOK_RENDER_CACHE_LATEST_KEY);
         const effectiveSpec = latestCached ? latestCached.spec : normalizeBookRenderSpec({}, config);
         const currentContentHash = await computeBookContentHash({
           bundle,
@@ -162,8 +164,10 @@ export function createAdminBookPublishingRoutes(
         });
 
         const serverPorts = ctx.ports as KinloomServerPorts;
-        const { config, secrets } = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
-        const rawBundle = await loadArchiveBundleForBook(serverPorts, ctx.siteConfig);
+        const [{ config, secrets }, rawBundle] = await Promise.all([
+          loadEffectiveConfigAndSecrets(runtime, serverPorts),
+          loadArchiveBundleForBook(serverPorts, ctx.siteConfig),
+        ]);
         const nowIso = serverPorts.clock.nowIso();
         const nowMs = Date.parse(nowIso) || Date.now();
         const normalizedSpec = normalizeBookRenderSpec(requestData, config);

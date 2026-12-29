@@ -217,9 +217,11 @@ export function createFulfillmentRoutes(runtime: BookPublishingRuntimeContext): 
         }
 
         const serverPorts = ctx.ports as KinloomServerPorts;
-        const state = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
+        const [state, existingRow] = await Promise.all([
+          loadEffectiveConfigAndSecrets(runtime, serverPorts),
+          jobsStore.getJob(jobId),
+        ]);
         const provider = runtime.resolvePublisherProvider(state);
-        const existingRow = await jobsStore.getJob(jobId);
         const existing = existingRow?.job;
         try {
           const refreshed = await provider.getPrintJobStatus(jobId);

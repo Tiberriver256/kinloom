@@ -584,13 +584,20 @@ describe('bookFormatting archival typography and citation utilities', () => {
     ).toBe('Library of Congress, LCCN 2009630691');
 
     expect(compressPageRanges([])).toBe('');
-    expect(compressPageRanges([10, 51, 52, 53, 54], new Set([51]), true)).toBe(
+    expect(compressPageRanges([42])).toBe('42');
+    expect(compressPageRanges([42], new Set([42]), true)).toBe('<strong class="idx-principal">42</strong>');
+    expect(compressPageRanges([54, 51, 52, 52, 10, 53], new Set([51]), true)).toBe(
       '10, <strong class="idx-principal">51–54</strong>'
     );
+    expect(compressPageRanges([7, 7, 7])).toBe('7');
 
     expect(stripMarkdownLinksAndImages('Plain text')).toBe('Plain text');
     expect(stripMarkdownLinksAndImages('See [Book](https://example.org) and ![Img](a.png) and [broken')).toBe(
       'See Book and Img and [broken'
+    );
+    expect(stripMarkdownLinksAndImages('![a] ![b](u) and ![unclosed')).toBe('![a] b and ![unclosed');
+    expect(stripMarkdownLinksAndImages('Footnotes [^src_1] stay untouched.')).toBe(
+      'Footnotes [^src_1] stay untouched.'
     );
     expect(stripMarkdownToPlain('# Title\n\n**Bold** text')).toBe('Title\n\nBold text');
 

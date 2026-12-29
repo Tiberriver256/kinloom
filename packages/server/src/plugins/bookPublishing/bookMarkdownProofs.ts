@@ -7,41 +7,56 @@ import { hasBalancedParens, softWrapLongArchivalTokens, stripRawArchivalJargon }
 import { escapeHtml, typographize } from './bookTypography.js';
 
 export function stripMarkdownLinksAndImages(input: string): string {
-  if (!input.includes('[')) {
+  const firstBracket = input.indexOf('[');
+  if (firstBracket === -1) {
     return input;
   }
   let out = '';
-  let i = 0;
-  while (i < input.length) {
-    const isImage = input[i] === '!' && input[i + 1] === '[';
-    const openBracket = isImage ? i + 1 : input[i] === '[' ? i : -1;
+  let lastCopied = 0;
+  let i = firstBracket > 0 && input.charCodeAt(firstBracket - 1) === 33 ? firstBracket - 1 : firstBracket;
+  const len = input.length;
+  while (i < len) {
+    const ch = input.charCodeAt(i);
+    const isImage = ch === 33 /* '!' */ && i + 1 < len && input.charCodeAt(i + 1) === 91 /* '[' */;
+    const openBracket = isImage ? i + 1 : ch === 91 /* '[' */ ? i : -1;
     if (openBracket === -1) {
-      out += input[i];
-      i += 1;
+      const nextBracket = input.indexOf('[', i + 1);
+      if (nextBracket === -1) {
+        break;
+      }
+      i = nextBracket > 0 && input.charCodeAt(nextBracket - 1) === 33 ? nextBracket - 1 : nextBracket;
       continue;
     }
     const closeBracket = input.indexOf(']', openBracket + 1);
     if (closeBracket === -1) {
-      out += input.slice(i);
       break;
     }
-    if (input[closeBracket + 1] === '(') {
+    if (input.charCodeAt(closeBracket + 1) === 40 /* '(' */) {
       const closeParen = input.indexOf(')', closeBracket + 2);
       if (closeParen === -1) {
-        out += input.slice(i);
         break;
       }
-      const label = input.slice(openBracket + 1, closeBracket);
-      if (isImage || label.length > 0) {
-        out += label;
+      const labelLen = closeBracket - (openBracket + 1);
+      if (isImage || labelLen > 0) {
+        out += input.slice(lastCopied, i);
+        if (labelLen > 0) {
+          out += input.slice(openBracket + 1, closeBracket);
+        }
         i = closeParen + 1;
+        lastCopied = i;
         continue;
       }
     }
-    out += input[i];
-    i += 1;
+    const nextBracket = input.indexOf('[', openBracket + 1);
+    if (nextBracket === -1) {
+      break;
+    }
+    i = nextBracket > 0 && input.charCodeAt(nextBracket - 1) === 33 ? nextBracket - 1 : nextBracket;
   }
-  return out;
+  if (lastCopied === 0) {
+    return input;
+  }
+  return lastCopied < len ? out + input.slice(lastCopied) : out;
 }
 
 export function stripMarkdownToPlain(md: string): string {
@@ -164,37 +179,89 @@ export function formatInlineProofCaption(caption: string, maxChars = 340): strin
   return `${truncated || cleaned.slice(0, limit)}…`;
 }
 
+const MD_BOLD_RE = /\*\*([^*]+)\*\*/g;
+const MD_ITALIC_RE = /\*([^*]+)\*/g;
+const MD_CODE_RE = /`([^`]+)`/g;
+const MD_FOOTNOTE_CLUSTER_RE = /(?:\s*\[\^[^\]]+\]|\s*\[src_[A-Za-z0-9_|-]+\])+/g;
+const MD_FOOTNOTE_TOKEN_RE = /\[(?:\^([^\]]+)|(src_[A-Za-z0-9_|-]+))\]/g;
+const MD_HEADING_ISOLATE_RE = /(?:^|\n)[ \t]*(#{1,6}[ \t]+[^\n]+)(?=\n|$)/g;
+const MD_MEDIA_ISOLATE_RE = /(?:^|\n)[ \t]*(\[\[media:[^\n\]]*\]\])(?=\n|$)/g;
+const MD_BLANK_LINE_SPLIT_RE = /\n{2,}/;
+const MD_MEDIA_DIRECTIVE_RE = /^\[\[media:[^\]]*\]\]$/;
+const MD_H1_LINE_RE = /^#\s+(.+)$/;
+const MD_HEADING_LINE_RE = /^#{1,6}\s+(.+)$/;
+const MD_HEADING_CIRCA_RE = /\b(?:ca|CA|Ca)\.\s*/g;
+const MD_HEADING_C_HTML_RE = /\bc\.\s*/g;
+const MD_QUOTE_PREFIX_RE = /^>\s?/;
+const MD_ENTITY_ID_PAREN_COMMA_RE = /\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\s*,\s*/gi;
+const MD_ENTITY_ID_PAREN_RE = /\s*\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\)/gi;
+const MD_ENTITY_ID_BARE_RE = /`(?:per|src|evt|pla|med)_[a-z0-9_]+`/gi;
+const MD_FOOTNOTE_STRIP_RE = /\[\^[^\]]+\]/g;
+const MD_SRC_TOKEN_STRIP_RE = /\[src_[A-Za-z0-9_|-]+\]/g;
+const MD_UNDERSCORE_EM_RE = /(^|[^\p{L}\p{N}])_([^_]+)_(?=$|[^\p{L}\p{N}])/gu;
+const MD_INLINE_PUNCT_STRIP_RE = /[*`~]/g;
+
+function stripInlineEntityIds(text: string): string {
+  if (!text.includes('`')) {
+    return text;
+  }
+  return text
+    .replace(MD_ENTITY_ID_PAREN_COMMA_RE, '(')
+    .replace(MD_ENTITY_ID_PAREN_RE, '')
+    .replace(MD_ENTITY_ID_BARE_RE, '');
+}
+
+function stripMarkdownToPlainLine(joined: string): string {
+  let plain = joined;
+  if (plain.includes('[')) {
+    plain = plain.replaceAll(MD_FOOTNOTE_STRIP_RE, '').replaceAll(MD_SRC_TOKEN_STRIP_RE, '');
+  }
+  if (plain.includes('_')) {
+    plain = plain.replace(MD_UNDERSCORE_EM_RE, '$1$2');
+  }
+  if (plain.includes('*') || plain.includes('`') || plain.includes('~')) {
+    plain = plain.replaceAll(MD_INLINE_PUNCT_STRIP_RE, '');
+  }
+  return plain.trim();
+}
+
 function formatInlineMarkdownAndFootnotes(
   joined: string,
   proofRefs: InlineProofToken[],
   resolveFootnote?: ((sourceId: string) => number | null) | undefined
 ): string {
-  return escapeHtml(joined)
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/(?:\s*\[\^[^\]]+\]|\s*\[src_[A-Za-z0-9_|-]+\])+/g, (cluster) => {
-      const nums: number[] = [];
-      for (const m of cluster.matchAll(/\[(?:\^([^\]]+)|(src_[A-Za-z0-9_|-]+))\]/g)) {
-        const matchedBody = m[1] ?? m[2] ?? '';
-        const rawToken = matchedBody.trim();
-        const pipeIdx = rawToken.indexOf('|');
-        const sourceId = (pipeIdx >= 0 ? rawToken.slice(0, pipeIdx) : rawToken).trim();
-        const mediaId = pipeIdx >= 0 ? rawToken.slice(pipeIdx + 1).trim() || undefined : undefined;
-        const n = resolveFootnote?.(sourceId) ?? null;
-        if (n && !nums.includes(n)) {
-          nums.push(n);
-        }
-        if (sourceId) {
-          proofRefs.push({
-            sourceId,
-            mediaId,
-            footnoteNum: n ?? undefined,
-          });
-        }
+  let out = escapeHtml(joined);
+  if (out.includes('*')) {
+    out = out.replace(MD_BOLD_RE, '<strong>$1</strong>').replace(MD_ITALIC_RE, '<em>$1</em>');
+  }
+  if (out.includes('`')) {
+    out = out.replace(MD_CODE_RE, '<code>$1</code>');
+  }
+  if (!out.includes('[')) {
+    return out;
+  }
+  return out.replace(MD_FOOTNOTE_CLUSTER_RE, (cluster) => {
+    const nums: number[] = [];
+    for (const m of cluster.matchAll(MD_FOOTNOTE_TOKEN_RE)) {
+      const matchedBody = m[1] ?? m[2] ?? '';
+      const rawToken = matchedBody.trim();
+      const pipeIdx = rawToken.indexOf('|');
+      const sourceId = (pipeIdx >= 0 ? rawToken.slice(0, pipeIdx) : rawToken).trim();
+      const mediaId = pipeIdx >= 0 ? rawToken.slice(pipeIdx + 1).trim() || undefined : undefined;
+      const n = resolveFootnote?.(sourceId) ?? null;
+      if (n && !nums.includes(n)) {
+        nums.push(n);
       }
-      return nums.length > 0 ? `<sup class="cite-ref">${nums.toSorted((a, b) => a - b).join(',')}</sup>` : '';
-    });
+      if (sourceId) {
+        proofRefs.push({
+          sourceId,
+          mediaId,
+          footnoteNum: n ?? undefined,
+        });
+      }
+    }
+    return nums.length > 0 ? `<sup class="cite-ref">${nums.toSorted((a, b) => a - b).join(',')}</sup>` : '';
+  });
 }
 
 /**
@@ -212,19 +279,22 @@ export function renderMarkdownBlocksWithProofs(
     readonly stripLeadingH1?: boolean | undefined;
   }
 ): RenderedNarrativeBlock[] {
-  let cleaned = stripMarkdownLinksAndImages(md).replaceAll(/\r\n/g, '\n').trim();
+  let cleaned = stripMarkdownLinksAndImages(md);
+  if (cleaned.includes('\r')) {
+    cleaned = cleaned.replaceAll(/\r\n/g, '\n');
+  }
+  cleaned = cleaned.trim();
   if (!cleaned) {
     return [];
   }
-  cleaned = cleaned
-    .replace(/(?:^|\n)[ \t]*(#{1,6}[ \t]+[^\n]+)(?=\n|$)/g, '\n\n$1\n\n')
-    .replace(/(?:^|\n)[ \t]*(\[\[media:[^\n\]]*\]\])(?=\n|$)/g, '\n\n$1\n\n');
+  if (cleaned.includes('#')) {
+    cleaned = cleaned.replace(MD_HEADING_ISOLATE_RE, '\n\n$1\n\n');
+  }
+  if (cleaned.includes('[[media:')) {
+    cleaned = cleaned.replace(MD_MEDIA_ISOLATE_RE, '\n\n$1\n\n');
+  }
 
-  const rawBlocks = cleaned
-    .split(/\n{2,}/)
-    .map((b) => b.trim())
-    .filter(Boolean);
-
+  const rawSegments = cleaned.split(MD_BLANK_LINE_SPLIT_RE);
   const blocks: RenderedNarrativeBlock[] = [];
   const pendingLeadingStrips: ParsedInlineMediaStrip[] = [];
   const appendBlock = (next: RenderedNarrativeBlock): void => {
@@ -236,10 +306,15 @@ export function renderMarkdownBlocksWithProofs(
     blocks.push(next);
   };
   let appliedDropCap = false;
-
   let isFirstBlock = true;
-  for (const block of rawBlocks) {
-    if (/^\[\[media:[^\]]*\]\]$/.test(block)) {
+
+  for (let sIdx = 0; sIdx < rawSegments.length; sIdx += 1) {
+    const block = rawSegments[sIdx]?.trim() ?? '';
+    if (!block) {
+      continue;
+    }
+    const firstCode = block.charCodeAt(0);
+    if (firstCode === 91 /* '[' */ && MD_MEDIA_DIRECTIVE_RE.test(block)) {
       const parsedStrip = parseInlineMediaStripLine(block);
       if (parsedStrip) {
         const last = blocks[blocks.length - 1];
@@ -254,72 +329,65 @@ export function renderMarkdownBlocksWithProofs(
       }
       continue;
     }
-    const h1Match = /^#\s+(.+)$/.exec(block);
-    if (h1Match && isFirstBlock && options?.stripLeadingH1) {
+    if (firstCode === 35 /* '#' */) {
+      if (isFirstBlock && options?.stripLeadingH1 && MD_H1_LINE_RE.test(block)) {
+        isFirstBlock = false;
+        continue;
+      }
       isFirstBlock = false;
-      continue;
-    }
-    isFirstBlock = false;
-    const headingMatch = /^#{1,6}\s+(.+)$/.exec(block);
-    if (headingMatch?.[1]) {
-      const normalizedHead = typographize(headingMatch[1].trim()).replace(/\b(?:ca|CA|Ca)\.\s*/g, 'c.\u00A0');
-      // Protect lowercase scholarly "c." from CSS text-transform: uppercase on .bio-subhead
-      const headHtml = escapeHtml(normalizedHead).replace(/\bc\.\s*/g, '<span class="no-caps">c.</span> ');
-      appendBlock({
-        kind: 'heading',
-        html: `<h4 class="bio-subhead">${headHtml}</h4>`,
-        plainText: normalizedHead,
-        proofRefs: [],
-      });
-      continue;
+      const headingMatch = MD_HEADING_LINE_RE.exec(block);
+      if (headingMatch?.[1]) {
+        const normalizedHead = typographize(headingMatch[1].trim()).replace(MD_HEADING_CIRCA_RE, 'c.\u00A0');
+        // Protect lowercase scholarly "c." from CSS text-transform: uppercase on .bio-subhead
+        const headHtml = escapeHtml(normalizedHead).replace(
+          MD_HEADING_C_HTML_RE,
+          '<span class="no-caps">c.</span> '
+        );
+        appendBlock({
+          kind: 'heading',
+          html: `<h4 class="bio-subhead">${headHtml}</h4>`,
+          plainText: normalizedHead,
+          proofRefs: [],
+        });
+        continue;
+      }
+    } else {
+      isFirstBlock = false;
     }
 
     // Set-off Markdown blockquote (`> ...`) rendered as a classic indented italic block
-    const blockLines = block.split('\n');
-    if (blockLines.every((ln) => /^>\s?/.test(ln.trim()))) {
-      const unwrappedQuote = typographize(
-        blockLines
-          .map((ln) => ln.trim().replace(/^>\s?/, ''))
-          .join(' ')
-          .replace(/\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\s*,\s*/gi, '(')
-          .replace(/\s*\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\)/gi, '')
-          .replace(/`(?:per|src|evt|pla|med)_[a-z0-9_]+`/gi, '')
-          .replaceAll(/\s{2,}/g, ' ')
-          .trim()
-      );
-      if (unwrappedQuote) {
-        const quoteProofRefs: InlineProofToken[] = [];
-        const quoteFormatted = formatInlineMarkdownAndFootnotes(
-          unwrappedQuote,
-          quoteProofRefs,
-          options?.resolveFootnote
+    if (firstCode === 62 /* '>' */) {
+      const blockLines = block.split('\n');
+      if (blockLines.every((ln) => MD_QUOTE_PREFIX_RE.test(ln.trim()))) {
+        const unwrappedQuote = typographize(
+          stripInlineEntityIds(blockLines.map((ln) => ln.trim().replace(MD_QUOTE_PREFIX_RE, '')).join(' '))
+            .replaceAll(/\s{2,}/g, ' ')
+            .trim()
         );
-        const quotePlain = unwrappedQuote
-          .replaceAll(/\[\^[^\]]+\]/g, '')
-          .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
-          .replace(/(^|[^\p{L}\p{N}])_([^_]+)_(?=$|[^\p{L}\p{N}])/gu, '$1$2')
-          .replaceAll(/[*`~]/g, '')
-          .trim();
-        appendBlock({
-          kind: 'blockquote',
-          html: `<blockquote class="bio-blockquote">${quoteFormatted}</blockquote>`,
-          plainText: quotePlain,
-          proofRefs: quoteProofRefs,
-        });
+        if (unwrappedQuote) {
+          const quoteProofRefs: InlineProofToken[] = [];
+          const quoteFormatted = formatInlineMarkdownAndFootnotes(
+            unwrappedQuote,
+            quoteProofRefs,
+            options?.resolveFootnote
+          );
+          appendBlock({
+            kind: 'blockquote',
+            html: `<blockquote class="bio-blockquote">${quoteFormatted}</blockquote>`,
+            plainText: stripMarkdownToPlainLine(unwrappedQuote),
+            proofRefs: quoteProofRefs,
+          });
+        }
+        continue;
       }
-      continue;
     }
 
     // Unwrap single newlines inside a paragraph so text flows cleanly with zero sawtooth orphans
-    const joined = typographize(
-      block
-        .replace(/\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\s*,\s*/gi, '(')
-        .replace(/\s*\(`(?:per|src|evt|pla|med)_[a-z0-9_]+`\)/gi, '')
-        .replace(/`(?:per|src|evt|pla|med)_[a-z0-9_]+`/gi, '')
-        .replaceAll(/\n+/g, ' ')
-        .replaceAll(/\s{2,}/g, ' ')
-        .trim()
-    );
+    let normalizedPara = stripInlineEntityIds(block);
+    if (normalizedPara.includes('\n')) {
+      normalizedPara = normalizedPara.replaceAll(/\n+/g, ' ');
+    }
+    const joined = typographize(normalizedPara.replaceAll(/\s{2,}/g, ' ').trim());
     if (!joined) {
       continue;
     }
@@ -332,23 +400,20 @@ export function renderMarkdownBlocksWithProofs(
       appliedDropCap = true;
     }
     const cls = isFirstProse ? 'bio-para bio-para-opening' : 'bio-para';
-    const plainText = joined
-      .replaceAll(/\[\^[^\]]+\]/g, '')
-      .replaceAll(/\[src_[A-Za-z0-9_|-]+\]/g, '')
-      .replace(/(^|[^\p{L}\p{N}])_([^_]+)_(?=$|[^\p{L}\p{N}])/gu, '$1$2')
-      .replaceAll(/[*`~]/g, '')
-      .trim();
     appendBlock({
       kind: 'paragraph',
       html: `<p class="${cls}">${formatted}</p>`,
-      plainText,
+      plainText: stripMarkdownToPlainLine(joined),
       proofRefs,
     });
   }
 
   // Only append fallback narrative-level superscript if NO inline footnotes were already rendered
-  const hasAnyInlineSup = blocks.some((b) => b.html.includes('class="cite-ref"'));
-  if (!hasAnyInlineSup && options?.citeSuperscript && blocks.length > 0) {
+  if (
+    options?.citeSuperscript &&
+    blocks.length > 0 &&
+    !blocks.some((b) => b.html.includes('class="cite-ref"'))
+  ) {
     for (let i = blocks.length - 1; i >= 0; i -= 1) {
       const target = blocks[i];
       if (target && target.kind === 'paragraph' && target.html.endsWith('</p>')) {

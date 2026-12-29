@@ -1,6 +1,7 @@
 import {
   type ArchiveBundle,
   type AtomicMutationOp,
+  type BundleCache,
   compileArchive,
   type KinloomSiteConfig,
   type MediaItem,
@@ -18,6 +19,7 @@ import type { FixedClock } from '../adapters/systemClock.js';
 import { base64UrlEncodeString, hmacSignBase64Url, sha256Hex } from '../crypto.js';
 import { createKinloomServer } from '../http/router.js';
 import { getSessionCookieName, signSessionToken } from '../http/session.js';
+import { loadArchiveBundleForBook } from './bookPublishing/archiveReadiness.js';
 import { compileArchivalBook } from './bookPublishing/compiler.js';
 import {
   BOOK_TRIM_PRESETS,
@@ -2847,14 +2849,15 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       ],
     };
 
+    const headRev = await ports.repository.getHeadRevisionId();
     let cacheReads = 0;
     ports.bundleCache.getCached = async () => {
       cacheReads += 1;
       return {
         status: 'hit' as const,
         object: {
-          etag: '"r1-fast"',
-          revision_id: 1 as never,
+          etag: `"r${headRev}-fast"`,
+          revision_id: headRev,
           body: '',
           byteLength: 0,
           generated_at: '2026-12-08T10:00:00.000Z',
@@ -3018,5 +3021,246 @@ describe('createBookPublishingServerPlugin off-by-default isolation, RBAC, secre
       settings: {},
       secrets: {},
     });
+  });
+
+  it('loadArchiveBundleForBook reuses fresh private bundleCache hits (memo and R2), cancels unused streams, and fails closed on stale or public entries', async () => {
+    const { bundle, siteConfig } = makeSyntheticBundle();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(ports);
+    const headRev = await ports.repository.getHeadRevisionId();
+
+    let snapshotLoads = 0;
+    const origLoad = ports.repository.loadActiveSnapshot.bind(ports.repository);
+    ports.repository.loadActiveSnapshot = async () => {
+      snapshotLoads += 1;
+      return origLoad();
+    };
+
+    const freshPrivateBundle: ArchiveBundle = {
+      ...bundle,
+      meta: { ...bundle.meta, build_mode: 'private', max_revision_id: headRev },
+    };
+    const publicOnlyBundle: ArchiveBundle = {
+      ...bundle,
+      meta: { ...bundle.meta, build_mode: 'public', max_revision_id: headRev },
+      people: bundle.people.filter((p) => !p.is_living),
+    };
+
+    const makeTrackedStream = (text: string) => {
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return { stream, wasCancelled: () => cancelled };
+    };
+
+    // 1. Warm memo hit returns private bundle with zero snapshot loads and zero R2 getCached calls
+    let r2Reads = 0;
+    const cachePort: BundleCache = ports.bundleCache;
+    cachePort.hasWarmMemo = () => true;
+    cachePort.getCachedFromMemo = (_etag, expectedRev) =>
+      expectedRev === headRev
+        ? {
+            status: 'hit' as const,
+            object: {
+              etag: `"r${headRev}"`,
+              revision_id: headRev,
+              body: '',
+              byteLength: 0,
+              generated_at: ports.clock.nowIso(),
+              parsedBundle: freshPrivateBundle,
+            },
+          }
+        : { status: 'miss' as const };
+    cachePort.getCached = async () => {
+      r2Reads += 1;
+      return { status: 'miss' as const };
+    };
+
+    const fromMemo = await loadArchiveBundleForBook(ports, siteConfig);
+    expect(fromMemo.meta.build_mode).toBe('private');
+    expect(fromMemo.people.length).toBe(freshPrivateBundle.people.length);
+    expect(snapshotLoads).toBe(0);
+    expect(r2Reads).toBe(0);
+
+    // 2. R2 hit with parsedBundle + ReadableStream cancels unused stream body and skips snapshot reload
+    cachePort.hasWarmMemo = () => false;
+    const trackedHitStream = makeTrackedStream(JSON.stringify(freshPrivateBundle));
+    cachePort.getCached = async () => {
+      r2Reads += 1;
+      return {
+        status: 'hit' as const,
+        object: {
+          etag: `"r${headRev}"`,
+          revision_id: headRev,
+          body: trackedHitStream.stream,
+          byteLength: 100,
+          generated_at: ports.clock.nowIso(),
+          parsedBundle: freshPrivateBundle,
+        },
+      };
+    };
+
+    const fromR2 = await loadArchiveBundleForBook(ports, siteConfig);
+    expect(fromR2.meta.build_mode).toBe('private');
+    expect(trackedHitStream.wasCancelled()).toBe(true);
+    expect(snapshotLoads).toBe(0);
+    expect(r2Reads).toBe(1);
+
+    // 3. Stale revision_id cancels stream and falls back to fresh snapshot compile
+    const trackedStaleStream = makeTrackedStream(JSON.stringify(freshPrivateBundle));
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit' as const,
+      object: {
+        etag: `"r${Math.max(0, Number(headRev) - 1)}"`,
+        revision_id: Math.max(0, Number(headRev) - 1) as never,
+        body: trackedStaleStream.stream,
+        byteLength: 100,
+        generated_at: ports.clock.nowIso(),
+        parsedBundle: freshPrivateBundle,
+      },
+    });
+
+    const fromStaleFallback = await loadArchiveBundleForBook(ports, siteConfig);
+    expect(trackedStaleStream.wasCancelled()).toBe(true);
+    expect(snapshotLoads).toBe(1);
+    expect(fromStaleFallback.meta.build_mode).toBe('private');
+    expect(fromStaleFallback.people.some((p) => p.is_living)).toBe(true);
+
+    // 4. Public-mode cached bundle is rejected fail-closed so living names are never missed
+    const trackedPublicStream = makeTrackedStream(JSON.stringify(publicOnlyBundle));
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit' as const,
+      object: {
+        etag: `"r${headRev}-pub"`,
+        revision_id: headRev,
+        body: trackedPublicStream.stream,
+        byteLength: 100,
+        generated_at: ports.clock.nowIso(),
+        parsedBundle: publicOnlyBundle,
+      },
+    });
+
+    const fromPublicFallback = await loadArchiveBundleForBook(ports, siteConfig);
+    expect(trackedPublicStream.wasCancelled()).toBe(true);
+    expect(snapshotLoads).toBe(2);
+    expect(fromPublicFallback.meta.build_mode).toBe('private');
+    expect(fromPublicFallback.people.some((p) => p.is_living)).toBe(true);
+
+    // 5. Corrupt JSON body in bundleCache fails closed and falls back to snapshot compile
+    ports.bundleCache.getCached = async () => ({
+      status: 'hit' as const,
+      object: {
+        etag: `"r${headRev}-corrupt"`,
+        revision_id: headRev,
+        body: '{invalid-json',
+        byteLength: 13,
+        generated_at: ports.clock.nowIso(),
+      },
+    });
+
+    const fromCorruptFallback = await loadArchiveBundleForBook(ports, siteConfig);
+    expect(snapshotLoads).toBe(3);
+    expect(fromCorruptFallback.meta.build_mode).toBe('private');
+  });
+
+  it('GET /api/plugins/book-publishing/status runs settings, bundleCache, jobs, and latest manifest reads concurrently without snapshot reload', async () => {
+    const { bundle, siteConfig } = makeSyntheticBundle();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await seedInMemoryRepo(ports);
+    const headRev = await ports.repository.getHeadRevisionId();
+    await ports.repository.upsertUser({
+      email: 'steward@archive.example',
+      display_name: 'Archive Steward',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-12-08T10:00:00.000Z',
+      last_login_at: '2026-12-08T10:00:00.000Z',
+    });
+    const adminCookie = await createSessionCookie({
+      clock: ports.clock,
+      email: 'steward@archive.example',
+      role: 'admin',
+      displayName: 'Archive Steward',
+    });
+
+    let snapshotLoads = 0;
+    const origLoad = ports.repository.loadActiveSnapshot.bind(ports.repository);
+    ports.repository.loadActiveSnapshot = async () => {
+      snapshotLoads += 1;
+      return origLoad();
+    };
+
+    const cachedPrivateBundle: ArchiveBundle = {
+      ...bundle,
+      meta: { ...bundle.meta, build_mode: 'private', max_revision_id: headRev },
+    };
+
+    let activeIo = 0;
+    let maxActiveIo = 0;
+    const trackIo = async <T>(fn: () => Promise<T>): Promise<T> => {
+      activeIo += 1;
+      if (activeIo > maxActiveIo) maxActiveIo = activeIo;
+      await new Promise((r) => setTimeout(r, 10));
+      try {
+        return await fn();
+      } finally {
+        activeIo -= 1;
+      }
+    };
+
+    const origSettingsGet = ports.pluginSettingsStore!.getSettings.bind(ports.pluginSettingsStore!);
+    ports.pluginSettingsStore!.getSettings = (id) => trackIo(() => origSettingsGet(id));
+    const origHeadRev = ports.repository.getHeadRevisionId.bind(ports.repository);
+    ports.repository.getHeadRevisionId = () => trackIo(() => origHeadRev());
+    const origMediaGet = ports.mediaStore.get.bind(ports.mediaStore);
+    ports.mediaStore.get = (key) => trackIo(() => origMediaGet(key));
+    const cachePort: BundleCache = ports.bundleCache;
+    cachePort.hasWarmMemo = () => true;
+    cachePort.getCachedFromMemo = (_etag, expectedRev) =>
+      expectedRev === headRev
+        ? {
+            status: 'hit' as const,
+            object: {
+              etag: `"r${headRev}"`,
+              revision_id: headRev,
+              body: '',
+              byteLength: 0,
+              generated_at: ports.clock.nowIso(),
+              parsedBundle: cachedPrivateBundle,
+            },
+          }
+        : { status: 'miss' as const };
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        plugins: [createBookPublishingServerPlugin({ pdfRenderer: createDeterministicPdfRenderer() })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    const res = await server.fetch(
+      new Request('https://archive.example/api/plugins/book-publishing/status', {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      readiness: { included_people: number; excluded_living_people: number };
+      jobs: unknown[];
+    };
+    expect(snapshotLoads).toBe(0);
+    expect(maxActiveIo).toBeGreaterThanOrEqual(3);
+    expect(body.readiness.included_people).toBeGreaterThan(0);
+    expect(body.readiness.excluded_living_people).toBe(1);
+    expect(body.jobs).toEqual([]);
   });
 });

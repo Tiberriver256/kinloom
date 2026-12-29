@@ -238,6 +238,7 @@ describe('Lightweight status readiness and linear compiler regressions', () => {
       operations: ops,
     });
 
+    const headRev = await basePorts.repository.getHeadRevisionId();
     const serializedBundle = JSON.stringify(largeBundle);
     const plugin = createBookPublishingServerPlugin({
       pdfRenderer: createDeterministicPdfRenderer(),
@@ -252,7 +253,14 @@ describe('Lightweight status readiness and linear compiler regressions', () => {
         bundleCache: {
           getCached: async () => ({
             status: 'hit' as const,
-            object: { body: serializedBundle, parsedBundle: largeBundle },
+            object: {
+              etag: `"r${headRev}"`,
+              revision_id: headRev,
+              byteLength: serializedBundle.length,
+              generated_at: basePorts.clock.nowIso(),
+              body: serializedBundle,
+              parsedBundle: largeBundle,
+            },
           }),
           setCached: async () => undefined,
           invalidate: async () => undefined,

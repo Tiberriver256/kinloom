@@ -103,7 +103,22 @@ export function createMemberStatusRoute(
         throw new KinloomHttpError(404, 'NOT_FOUND', `Route GET ${ctx.url.pathname} was not found.`);
       }
       const serverPorts = ctx.ports as KinloomServerPorts;
-      const { config, secrets } = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
+      const branchesPayload = ctx.siteConfig.branches.map((b) => ({ id: b.id, label: b.label }));
+      const isLite = ctx.url.searchParams.get('lite') === '1';
+
+      let config: Awaited<ReturnType<typeof loadEffectiveConfigAndSecrets>>['config'];
+      let secrets: Awaited<ReturnType<typeof loadEffectiveConfigAndSecrets>>['secrets'];
+      let preloadedBundle: Awaited<ReturnType<typeof loadArchiveBundleFastForStatus>> | null = null;
+      if (isLite) {
+        ({ config, secrets } = await loadEffectiveConfigAndSecrets(runtime, serverPorts));
+      } else {
+        const [configAndSecrets, loadedBundle] = await Promise.all([
+          loadEffectiveConfigAndSecrets(runtime, serverPorts),
+          loadArchiveBundleFastForStatus(serverPorts, ctx.siteConfig),
+        ]);
+        ({ config, secrets } = configAndSecrets);
+        preloadedBundle = loadedBundle;
+      }
       const activePdfRenderer = runtime.resolvePdfRenderer({
         config,
         secrets,
@@ -111,8 +126,6 @@ export function createMemberStatusRoute(
       });
       const rendererKind = activePdfRenderer?.adapterKind ?? 'unconfigured';
       const pdfAvailable = rendererKind !== 'unconfigured';
-      const branchesPayload = ctx.siteConfig.branches.map((b) => ({ id: b.id, label: b.label }));
-      const isLite = ctx.url.searchParams.get('lite') === '1';
 
       if (isLite && !pdfAvailable) {
         return jsonResponse(
@@ -130,7 +143,7 @@ export function createMemberStatusRoute(
         );
       }
 
-      const bundle = await loadArchiveBundleFastForStatus(serverPorts, ctx.siteConfig);
+      const bundle = preloadedBundle ?? (await loadArchiveBundleFastForStatus(serverPorts, ctx.siteConfig));
       const nowIso = serverPorts.clock.nowIso();
       const { redacted: publicRedacted, redactedBundle: publicRedactedBundle } =
         buildPublicRedactedArchiveForReadiness({

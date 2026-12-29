@@ -95,43 +95,70 @@ export function computeBackMatterBoxMetrics(geom: BookInteriorGeometry): BackMat
   };
 }
 
+function isJsWhitespaceCode(code: number): boolean {
+  if (code === 32) return true;
+  if (code <= 13) return code >= 9;
+  if (code < 160) return false;
+  return (
+    code === 160 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
+
 /**
  * Simulates greedy word and long-URI/DOI/ARK wrapping (`overflow-wrap: anywhere`)
  * so line budgets accurately reflect ragged-right breaks and machine identifiers.
  */
 export function estimateWrappedLines(text: string, charsPerLine: number): number {
-  const normalized = text.trim().replace(/\s+/g, ' ');
-  if (!normalized) {
+  const len = text.length;
+  if (len === 0) {
     return 0;
   }
   const limit = Math.max(10, Math.floor(charsPerLine));
-  const tokens = normalized.split(' ');
-  let lines = 1;
+  let lines = 0;
   let col = 0;
+  let i = 0;
 
-  for (const tok of tokens) {
-    if (!tok) {
-      continue;
+  while (i < len) {
+    while (i < len && isJsWhitespaceCode(text.charCodeAt(i))) {
+      i += 1;
     }
-    if (col === 0) {
-      if (tok.length <= limit) {
-        col = tok.length;
+    if (i >= len) {
+      break;
+    }
+    const tokStart = i;
+    i += 1;
+    while (i < len && !isJsWhitespaceCode(text.charCodeAt(i))) {
+      i += 1;
+    }
+    const tokLen = i - tokStart;
+    if (lines === 0) {
+      lines = 1;
+      if (tokLen <= limit) {
+        col = tokLen;
       } else {
-        const extra = Math.floor((tok.length - 1) / limit);
+        const extra = Math.floor((tokLen - 1) / limit);
         lines += extra;
-        col = ((tok.length - 1) % limit) + 1;
+        col = ((tokLen - 1) % limit) + 1;
       }
-    } else if (col + 1 + tok.length <= limit) {
-      col += 1 + tok.length;
-    } else if (tok.length <= limit) {
+    } else if (col + 1 + tokLen <= limit) {
+      col += 1 + tokLen;
+    } else if (tokLen <= limit) {
       lines += 1;
-      col = tok.length;
+      col = tokLen;
     } else {
       // Long unbroken URL/ARK/path token wraps via overflow-wrap: anywhere
       lines += 1;
-      const extra = Math.floor((tok.length - 1) / limit);
+      const extra = Math.floor((tokLen - 1) / limit);
       lines += extra;
-      col = ((tok.length - 1) % limit) + 1;
+      col = ((tokLen - 1) % limit) + 1;
     }
   }
 
@@ -866,20 +893,33 @@ export interface PaginateScholarlyEndnotesOptions {
 
 export function stripHtmlToPlainText(html: string): string {
   let out = '';
-  let inTag = false;
-  for (let i = 0; i < html.length; i += 1) {
-    const ch = html[i];
-    if (ch === '<') {
-      inTag = true;
+  let pos = 0;
+  const len = html.length;
+  while (pos < len) {
+    const lt = html.indexOf('<', pos);
+    const gt = html.indexOf('>', pos);
+    if (lt === -1 && gt === -1) {
+      out = pos === 0 ? html : out + html.slice(pos);
+      break;
+    }
+    if (gt !== -1 && (lt === -1 || gt < lt)) {
+      if (gt > pos) {
+        out += html.slice(pos, gt);
+      }
+      pos = gt + 1;
       continue;
     }
-    if (ch === '>') {
-      inTag = false;
-      continue;
+    if (lt > pos) {
+      out += html.slice(pos, lt);
     }
-    if (!inTag && ch !== undefined) {
-      out += ch;
+    const closeGt = html.indexOf('>', lt + 1);
+    if (closeGt === -1) {
+      break;
     }
+    pos = closeGt + 1;
+  }
+  if (!out.includes('&')) {
+    return out;
   }
   return out
     .replaceAll('&nbsp;', ' ')
@@ -1667,6 +1707,24 @@ export interface PaginateIndexOptions {
 const INDEX_LETTER_HEADER_PT = 21;
 const INDEX_SECTION_BANNER_PT = 18;
 const INDEX_FOSTRUM_SEE_ALSO_PT = 13.2;
+const INDEX_LETTER_COLLATOR = new Intl.Collator('en');
+const INDEX_BASE_COLLATOR = new Intl.Collator('en', { sensitivity: 'base' });
+const INDEX_TRAILING_YEAR_PAREN_RE = /\(([^)]*\d{4}[^)]*)\)$/;
+
+function sortNumericSet(values: ReadonlySet<number>): number[] {
+  const size = values.size;
+  if (size === 0) {
+    return [];
+  }
+  if (size === 1) {
+    for (const v of values) {
+      return [v];
+    }
+  }
+  const arr = Array.from(values);
+  arr.sort((a, b) => a - b);
+  return arr;
+}
 
 function normalizeAndMergeSectionEntries(
   rawEntries: readonly BookIndexEntry[],
@@ -1695,7 +1753,9 @@ function normalizeAndMergeSectionEntries(
     const existing = merged.get(dedupeKey);
     if (existing) {
       for (const p of entry.pages) existing.pages.add(p);
-      for (const pp of entry.principalPages ?? []) existing.principalPages.add(pp);
+      if (entry.principalPages) {
+        for (const pp of entry.principalPages) existing.principalPages.add(pp);
+      }
     } else {
       merged.set(dedupeKey, {
         displayTerm: keyInfo.displayTerm,
@@ -1707,29 +1767,33 @@ function normalizeAndMergeSectionEntries(
     }
   }
 
-  return [...merged.values()]
-    .map((m) => ({
+  const out: NormalizedBookIndexEntry[] = [];
+  for (const m of merged.values()) {
+    out.push({
       term: m.displayTerm,
       category,
-      pages: [...m.pages].toSorted((a, b) => a - b),
-      principalPages: [...m.principalPages].toSorted((a, b) => a - b),
+      pages: sortNumericSet(m.pages),
+      principalPages: sortNumericSet(m.principalPages),
       letter: m.letter,
       sortKey: m.sortKey,
-    }))
-    .toSorted(
-      (a, b) =>
-        a.letter.localeCompare(b.letter, 'en') ||
-        a.sortKey.localeCompare(b.sortKey, 'en', { sensitivity: 'base' }) ||
-        a.term.localeCompare(b.term, 'en', { sensitivity: 'base' })
-    );
+    });
+  }
+  out.sort(
+    (a, b) =>
+      (a.letter === b.letter ? 0 : INDEX_LETTER_COLLATOR.compare(a.letter, b.letter)) ||
+      (a.sortKey === b.sortKey ? 0 : INDEX_BASE_COLLATOR.compare(a.sortKey, b.sortKey)) ||
+      (a.term === b.term ? 0 : INDEX_BASE_COLLATOR.compare(a.term, b.term))
+  );
+  return out;
 }
 
 function estimateSingleIndexEntryPt(
   entry: NormalizedBookIndexEntry,
+  compressedPages: string,
   charsPerLine: number,
   attachesFostrumSeeAlso: boolean
 ): number {
-  const plain = `${entry.term}, ${compressPageRanges(entry.pages)}`;
+  const plain = `${entry.term}, ${compressedPages}`;
   const lines = Math.max(1, estimateWrappedLines(plain, charsPerLine));
   return Number((lines * 11.0 + 2.2 + (attachesFostrumSeeAlso ? INDEX_FOSTRUM_SEE_ALSO_PT : 0)).toFixed(2));
 }
@@ -1778,77 +1842,85 @@ function partitionSectionIntoBalancedPages(
     return [[...entries]];
   }
 
+  const basePtsArr = new Float64Array(n);
+  const letterPrefix = new Int32Array(n);
+  let prevLetter = entries[0]?.letter ?? '';
+  let transitionSum = 0;
+  for (let idx = 0; idx < n; idx += 1) {
+    basePtsArr[idx] = entryBasePts[idx] ?? 13.2;
+    const curLetter = entries[idx]?.letter ?? '';
+    if (idx > 0 && curLetter !== prevLetter) {
+      transitionSum += 1;
+      prevLetter = curLetter;
+    }
+    letterPrefix[idx] = transitionSum;
+  }
+
   const avgBudget = (firstPageBudgetPt + contPageBudgetPt) / 2;
   let k = Math.max(2, Math.ceil((singleStreamPt - firstPageBudgetPt) / Math.max(1, contPageBudgetPt)) + 1);
   const maxK = n;
+  const maxLookback = Math.min(n, Math.max(48, Math.ceil((avgBudget / 11.5) * 1.9)));
+  const stride = n + 1;
 
   while (k <= maxK) {
     const totalBudgetPt = firstPageBudgetPt + (k - 1) * contPageBudgetPt;
     const estStreamPt = singleStreamPt + (k - 1) * INDEX_LETTER_HEADER_PT * 0.5;
     const targetRatio = Math.min(0.92, estStreamPt / Math.max(1, totalBudgetPt));
-    const budgetForPage = (p: number): number => (p === 0 ? firstPageBudgetPt : contPageBudgetPt);
 
-    const dpCost: number[][] = Array.from({ length: k + 1 }, () =>
-      Array.from({ length: n + 1 }, () => Number.POSITIVE_INFINITY)
-    );
-    const dpPrev: number[][] = Array.from({ length: k + 1 }, () => Array.from({ length: n + 1 }, () => -1));
-    const row0 = dpCost[0];
-    if (row0) {
-      row0[0] = 0;
-    }
-
-    const maxLookback = Math.min(n, Math.max(48, Math.ceil((avgBudget / 11.5) * 1.9)));
+    const dpCost = new Float64Array((k + 1) * stride);
+    dpCost.fill(Number.POSITIVE_INFINITY);
+    dpCost[0] = 0;
+    const dpPrev = new Int32Array((k + 1) * stride);
+    dpPrev.fill(-1);
 
     for (let p = 1; p <= k; p += 1) {
-      const pageBudget = budgetForPage(p - 1);
-      const prevCostRow = dpCost[p - 1];
-      const curCostRow = dpCost[p];
-      const curPrevRow = dpPrev[p];
-      if (!prevCostRow || !curCostRow || !curPrevRow) continue;
+      const pageBudget = p === 1 ? firstPageBudgetPt : contPageBudgetPt;
+      const invPageBudget = 1 / Math.max(1, pageBudget);
+      const prevRowOffset = (p - 1) * stride;
+      const curRowOffset = p * stride;
+      const maxI = n - (k - p);
 
-      for (let i = p; i <= n - (k - p); i += 1) {
+      for (let i = p; i <= maxI; i += 1) {
         const jMin = Math.max(p - 1, i - maxLookback);
+        const endLetterPrefix = letterPrefix[i - 1] ?? 0;
         let runningEntriesPt = 0;
-        let letterTransitions = 0;
+        let bestScore = Number.POSITIVE_INFINITY;
+        let bestPrev = -1;
+
         for (let j = i - 1; j >= jMin; j -= 1) {
-          runningEntriesPt += entryBasePts[j] ?? 13.2;
-          if (j + 1 < i) {
-            const curE = entries[j];
-            const nextE = entries[j + 1];
-            if (curE && nextE && curE.letter !== nextE.letter) {
-              letterTransitions += 1;
-            }
-          }
+          runningEntriesPt += basePtsArr[j] ?? 13.2;
+          const letterTransitions = endLetterPrefix - (letterPrefix[j] ?? 0);
           const chunkPt = runningEntriesPt + (1 + letterTransitions) * INDEX_LETTER_HEADER_PT;
           if (chunkPt > pageBudget && i - j > 1) {
             break;
           }
-          const prevVal = prevCostRow[j] ?? Number.POSITIVE_INFINITY;
-          if (!Number.isFinite(prevVal)) {
+          const prevVal = dpCost[prevRowOffset + j] ?? Number.POSITIVE_INFINITY;
+          if (!Number.isFinite(prevVal) || chunkPt > pageBudget) {
             continue;
           }
-          if (chunkPt > pageBudget) {
-            continue;
-          }
-          const ratio = chunkPt / Math.max(1, pageBudget);
+          const ratio = chunkPt * invPageBudget;
           const diff = ratio - targetRatio;
           const sparsePenalty = ratio < 0.48 ? (0.48 - ratio) * (0.48 - ratio) * 10 : 0;
           const totalScore = prevVal + diff * diff + sparsePenalty;
-          if (totalScore < (curCostRow[i] ?? Number.POSITIVE_INFINITY)) {
-            curCostRow[i] = totalScore;
-            curPrevRow[i] = j;
+          if (totalScore < bestScore) {
+            bestScore = totalScore;
+            bestPrev = j;
           }
+        }
+        if (bestPrev !== -1) {
+          dpCost[curRowOffset + i] = bestScore;
+          dpPrev[curRowOffset + i] = bestPrev;
         }
       }
     }
 
-    const finalScore = dpCost[k]?.[n] ?? Number.POSITIVE_INFINITY;
-    if (Number.isFinite(finalScore)) {
-      const chunks: NormalizedBookIndexEntry[][] = [];
+    const finalCost = dpCost[k * stride + n] ?? Number.POSITIVE_INFINITY;
+    if (Number.isFinite(finalCost)) {
+      const chunks: NormalizedBookIndexEntry[][] = new Array(k);
       let curEnd = n;
       for (let p = k; p >= 1; p -= 1) {
-        const start = dpPrev[p]?.[curEnd] ?? 0;
-        chunks.unshift(entries.slice(start, curEnd));
+        const start = dpPrev[p * stride + curEnd] ?? 0;
+        chunks[p - 1] = entries.slice(start, curEnd);
         curEnd = start;
       }
       return chunks;
@@ -1869,46 +1941,55 @@ function shortIndexGuideWord(term: string): string {
 
 function renderIndexSectionBlockHtml(
   block: PaginatedIndexSectionBlock,
-  isSecondCoalescedBlock: boolean
+  isSecondCoalescedBlock: boolean,
+  compressedPages?: readonly string[],
+  chunkStartOffset = 0
 ): string {
-  if (block.entries.length === 0) {
+  const entryCount = block.entries.length;
+  if (entryCount === 0) {
     return '';
   }
   let lastLetter = '';
   let emittedFostrum = false;
+  const parts: string[] = new Array(entryCount);
 
-  const itemsHtml = block.entries
-    .map((entry, eIdx) => {
-      const letter = entry.letter;
-      const isNewLetter = letter !== lastLetter;
-      const isContinuedFromPrev =
-        eIdx === 0 && Boolean(block.prevLastLetter) && block.prevLastLetter === letter;
-      lastLetter = letter;
+  for (let eIdx = 0; eIdx < entryCount; eIdx += 1) {
+    const entry = block.entries[eIdx];
+    if (!entry) continue;
+    const letter = entry.letter;
+    const isNewLetter = letter !== lastLetter;
+    const isContinuedFromPrev =
+      eIdx === 0 && Boolean(block.prevLastLetter) && block.prevLastLetter === letter;
+    lastLetter = letter;
 
-      const principalSet = new Set(entry.principalPages ?? []);
-      const rangeHtml = compressPageRanges(entry.pages, principalSet, true);
-      const safeTermHtml = escapeHtml(entry.term).replace(
-        /\(([^)]*\d{4}[^)]*)\)$/,
-        '<span class="nowrap">($1)</span>'
-      );
-      const entryDiv = `<div class="index-entry"><span class="index-term">${safeTermHtml}</span>, <span class="index-pages">${rangeHtml}</span></div>`;
+    const hasPrincipals = entry.principalPages !== undefined && entry.principalPages.length > 0;
+    const rangeHtml = hasPrincipals
+      ? compressPageRanges(entry.pages, new Set(entry.principalPages), true)
+      : (compressedPages?.[chunkStartOffset + eIdx] ?? compressPageRanges(entry.pages, undefined, true));
+    const escapedTerm = escapeHtml(entry.term);
+    const safeTermHtml = escapedTerm.endsWith(')')
+      ? escapedTerm.replace(INDEX_TRAILING_YEAR_PAREN_RE, '<span class="nowrap">($1)</span>')
+      : escapedTerm;
+    const entryDiv = `<div class="index-entry"><span class="index-term">${safeTermHtml}</span>, <span class="index-pages">${rangeHtml}</span></div>`;
 
-      let prefixSeeAlso = '';
-      if (block.includeFostrumSeeAlso && !emittedFostrum && entry.term.startsWith('Fostrum,')) {
-        emittedFostrum = true;
-        prefixSeeAlso = `<div class="index-entry"><span class="index-term">Fostrum.</span> <em>See also</em> Fostrom</div>`;
-      }
+    let prefixSeeAlso = '';
+    if (block.includeFostrumSeeAlso && !emittedFostrum && entry.term.startsWith('Fostrum,')) {
+      emittedFostrum = true;
+      prefixSeeAlso = `<div class="index-entry"><span class="index-term">Fostrum.</span> <em>See also</em> Fostrom</div>`;
+    }
 
-      if (isNewLetter) {
-        const letterLabelHtml = isContinuedFromPrev
-          ? `${escapeHtml(letter)} <span class="no-caps" style="font-weight:400;font-size:8pt;color:#6B6458;">(continued)</span>`
-          : escapeHtml(letter);
-        return `<div class="index-letter-block"><div class="index-letter">${letterLabelHtml}</div>${prefixSeeAlso}${entryDiv}</div>`;
-      }
-      return `${prefixSeeAlso}${entryDiv}`;
-    })
-    .join('\n');
+    if (isNewLetter) {
+      const letterLabelHtml = isContinuedFromPrev
+        ? `${escapeHtml(letter)} <span class="no-caps" style="font-weight:400;font-size:8pt;color:#6B6458;">(continued)</span>`
+        : escapeHtml(letter);
+      parts[eIdx] =
+        `<div class="index-letter-block"><div class="index-letter">${letterLabelHtml}</div>${prefixSeeAlso}${entryDiv}</div>`;
+    } else {
+      parts[eIdx] = `${prefixSeeAlso}${entryDiv}`;
+    }
+  }
 
+  const itemsHtml = parts.join('\n');
   const topSpacer = isSecondCoalescedBlock ? '<div style="height:10pt;"></div>' : '';
   const banner = block.showSectionBanner
     ? `<div class="index-section-title">${escapeHtml(block.label)}</div>`
@@ -1948,15 +2029,30 @@ export function paginateIndexSectionsBalanced(
     return { personEntries, placeEntries, pages: [] };
   }
 
-  const hasFostrom = personEntries.some((e) => e.term.startsWith('Fostrom,'));
-  const hasFostrum = personEntries.some((e) => e.term.startsWith('Fostrum,'));
-  const firstFostrumIdx =
-    hasFostrom && hasFostrum ? personEntries.findIndex((e) => e.term.startsWith('Fostrum,')) : -1;
+  let hasFostrom = false;
+  let firstFostrumIdx = -1;
+  for (let i = 0; i < personEntries.length; i += 1) {
+    const term = personEntries[i]?.term ?? '';
+    if (!hasFostrom && term.startsWith('Fostrom,')) {
+      hasFostrom = true;
+    }
+    if (firstFostrumIdx === -1 && term.startsWith('Fostrum,')) {
+      firstFostrumIdx = i;
+    }
+  }
+  if (!hasFostrom) {
+    firstFostrumIdx = -1;
+  }
+
+  const personCompressedPages = personEntries.map((e) => compressPageRanges(e.pages));
+  const placeCompressedPages = placeEntries.map((e) => compressPageRanges(e.pages));
 
   const personBasePts = personEntries.map((e, idx) =>
-    estimateSingleIndexEntryPt(e, charsPerLine, idx === firstFostrumIdx)
+    estimateSingleIndexEntryPt(e, personCompressedPages[idx] ?? '', charsPerLine, idx === firstFostrumIdx)
   );
-  const placeBasePts = placeEntries.map((e) => estimateSingleIndexEntryPt(e, charsPerLine, false));
+  const placeBasePts = placeEntries.map((e, idx) =>
+    estimateSingleIndexEntryPt(e, placeCompressedPages[idx] ?? '', charsPerLine, false)
+  );
 
   const streamBudgetFor = (liveContentPt: number, hasBanner: boolean): number => {
     const availColPt = Math.max(90, liveContentPt - (hasBanner ? INDEX_SECTION_BANNER_PT : 0));
@@ -1975,6 +2071,7 @@ export function paginateIndexSectionsBalanced(
     label: string,
     allEntries: readonly NormalizedBookIndexEntry[],
     basePts: readonly number[],
+    compressedPages: readonly string[],
     chunks: readonly (readonly NormalizedBookIndexEntry[])[],
     startChunkIdx: number,
     initialOffset: number,
@@ -2021,6 +2118,12 @@ export function paginateIndexSectionsBalanced(
         ? `${pluralize(personEntries.length, 'personal name')} · ${pluralize(placeEntries.length, 'historic place')} · Bold folios indicate principal dossiers or Gazetteer entries`
         : `${guideRange}${pluralize(chunk.length, 'indexed entry', 'indexed entries')}`;
 
+      const lines: string[] = new Array(chunk.length);
+      for (let i = 0; i < chunk.length; i += 1) {
+        const chunkEntry = chunk[i];
+        lines[i] = `${chunkEntry?.term ?? ''}  ${compressedPages[chunkStart + i] ?? ''}`;
+      }
+
       pages.push({
         heading,
         subtitle,
@@ -2028,8 +2131,8 @@ export function paginateIndexSectionsBalanced(
         sections: [block],
         estimatedHeightPt: estPt,
         budgetHeightPt: budgetPt,
-        htmlContent: renderIndexSectionBlockHtml(block, false),
-        lines: chunk.map((e) => `${e.term}  ${compressPageRanges(e.pages)}`),
+        htmlContent: renderIndexSectionBlockHtml(block, false, compressedPages, chunkStart),
+        lines,
       });
 
       const lastEntry = chunk[chunk.length - 1];
@@ -2049,6 +2152,7 @@ export function paginateIndexSectionsBalanced(
       'Index of Historic Places',
       placeEntries,
       placeBasePts,
+      placeCompressedPages,
       placeChunks,
       0,
       0,
@@ -2069,6 +2173,7 @@ export function paginateIndexSectionsBalanced(
     'Index of Personal Names',
     personEntries,
     personBasePts,
+    personCompressedPages,
     personChunks,
     0,
     0,
@@ -2129,16 +2234,20 @@ export function paginateIndexSectionsBalanced(
             ? lastPersonPage.subtitle
             : `${pluralize(upgradedPersonBlock.entries.length, 'personal name')} · ${pluralize(firstPlaceChunk.length, 'historic place')}`;
 
+          const lastPersonChunkStart = personEntries.length - upgradedPersonBlock.entries.length;
+          const firstPlaceLines: string[] = new Array(firstPlaceChunk.length);
+          for (let i = 0; i < firstPlaceChunk.length; i += 1) {
+            const placeEntry = firstPlaceChunk[i];
+            firstPlaceLines[i] = `${placeEntry?.term ?? ''}  ${placeCompressedPages[i] ?? ''}`;
+          }
+
           pages[lastPersonPageIdx] = {
             ...lastPersonPage,
             subtitle: coalescedSubtitle,
             sections: [upgradedPersonBlock, placeOpenerBlock],
             estimatedHeightPt: combinedStreamPt,
-            htmlContent: `${renderIndexSectionBlockHtml(upgradedPersonBlock, false)}\n${renderIndexSectionBlockHtml(placeOpenerBlock, true)}`,
-            lines: [
-              ...lastPersonPage.lines,
-              ...firstPlaceChunk.map((e) => `${e.term}  ${compressPageRanges(e.pages)}`),
-            ],
+            htmlContent: `${renderIndexSectionBlockHtml(upgradedPersonBlock, false, personCompressedPages, lastPersonChunkStart)}\n${renderIndexSectionBlockHtml(placeOpenerBlock, true, placeCompressedPages, 0)}`,
+            lines: [...lastPersonPage.lines, ...firstPlaceLines],
           };
 
           const firstPlaceLastLetter = firstPlaceChunk[firstPlaceChunk.length - 1]?.letter ?? '';
@@ -2147,6 +2256,7 @@ export function paginateIndexSectionsBalanced(
             'Index of Historic Places',
             placeEntries,
             placeBasePts,
+            placeCompressedPages,
             placeChunks,
             1,
             firstPlaceChunk.length,
@@ -2170,6 +2280,7 @@ export function paginateIndexSectionsBalanced(
     'Index of Historic Places',
     placeEntries,
     placeBasePts,
+    placeCompressedPages,
     placeChunks,
     0,
     0,

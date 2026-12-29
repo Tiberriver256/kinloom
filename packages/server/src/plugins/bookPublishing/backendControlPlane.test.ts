@@ -1783,7 +1783,9 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     expect(healthAfterJson.contentHashDrift).toBe(true);
     expect(healthAfterJson.publishedContentHash).toBe(check1Json.currentContentHash);
     expect(healthAfterJson.currentContentHash).not.toBe(check1Json.currentContentHash);
-    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+    // The entity mutation updated bundleCache to the new head_revision_id, so hash recomputation
+    // reads the fresh private bundle from bundleCache without a second loadActiveSnapshot() call.
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
 
     // 5. Subsequent /build-check at the new revision hits the updated cache without reloading snapshot
     const checkAfterEdit = await server.fetch(
@@ -1795,7 +1797,7 @@ describe('Book Publishing Backend Control Plane & Auto-Sync', () => {
     expect(((await checkAfterEdit.json()) as { currentContentHash: string }).currentContentHash).toBe(
       healthAfterJson.currentContentHash
     );
-    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
   });
 
   it('caches public and private editions independently and invalidates on engine, IR schema, config, or referenceYear changes', async () => {

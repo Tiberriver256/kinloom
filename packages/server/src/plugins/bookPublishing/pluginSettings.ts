@@ -409,18 +409,29 @@ export async function loadEffectiveConfigAndSecrets(
 
   if (ports.pluginSettingsStore) {
     try {
-      const stored = await ports.pluginSettingsStore.getSettings(BOOK_PUBLISHING_PLUGIN_ID);
+      const store = ports.pluginSettingsStore;
+      const getSecretValue =
+        typeof store.getSecretValue === 'function' ? store.getSecretValue.bind(store) : null;
+      const [stored, secretValues] = await Promise.all([
+        store.getSettings(BOOK_PUBLISHING_PLUGIN_ID),
+        getSecretValue
+          ? Promise.all([
+              getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_client_id'),
+              getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_client_secret'),
+              getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_webhook_secret'),
+              getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'cloudflare_browser_api_token'),
+            ])
+          : Promise.resolve<[string | null, string | null, string | null, string | null]>([
+              null,
+              null,
+              null,
+              null,
+            ]),
+      ]);
       if (stored) {
         config = applySettingsValuesToConfig(stored.values, runtime.runtimeConfig);
       }
-      if (typeof ports.pluginSettingsStore.getSecretValue === 'function') {
-        [luluClientId, luluClientSecret, luluWebhookSecret, cloudflareBrowserApiToken] = await Promise.all([
-          ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_client_id'),
-          ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_client_secret'),
-          ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'lulu_webhook_secret'),
-          ports.pluginSettingsStore.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'cloudflare_browser_api_token'),
-        ]);
-      }
+      [luluClientId, luluClientSecret, luluWebhookSecret, cloudflareBrowserApiToken] = secretValues;
     } catch {
       // Fall back to in-memory runtime config if settings store is unavailable.
     }
@@ -440,17 +451,18 @@ export async function getBookPublishingStatus(
   let browserToken: string | null = null;
   if (ctx?.ports.pluginSettingsStore) {
     try {
-      const stored = await ctx.ports.pluginSettingsStore.getSettings(BOOK_PUBLISHING_PLUGIN_ID);
+      const store = ctx.ports.pluginSettingsStore;
+      const [stored, secretVal] = await Promise.all([
+        store.getSettings(BOOK_PUBLISHING_PLUGIN_ID),
+        typeof store.getSecretValue === 'function'
+          ? store.getSecretValue(BOOK_PUBLISHING_PLUGIN_ID, 'cloudflare_browser_api_token')
+          : Promise.resolve(null),
+      ]);
       if (stored) {
         effective = applySettingsValuesToConfig(stored.values, runtime.initialConfig);
         runtime.runtimeConfig = effective;
       }
-      if (typeof ctx.ports.pluginSettingsStore.getSecretValue === 'function') {
-        browserToken = await ctx.ports.pluginSettingsStore.getSecretValue(
-          BOOK_PUBLISHING_PLUGIN_ID,
-          'cloudflare_browser_api_token'
-        );
-      }
+      browserToken = secretVal;
     } catch {
       // Keep in-memory fallback when settings store is unavailable.
     }

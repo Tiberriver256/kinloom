@@ -276,44 +276,88 @@ export function buildBookIrVisualsAndBackMatter(ctx: BookIrCompileContext): Book
     };
   };
 
+  const formattedMilestoneByIdx = new Map<number, BookIrOverviewMilestone>();
+  const getFormattedOverviewMilestone = (idx: number): BookIrOverviewMilestone | undefined => {
+    const cached = formattedMilestoneByIdx.get(idx);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const ev = datedEvents[idx];
+    if (!ev) {
+      return undefined;
+    }
+    const formatted = formatOverviewMilestone(ev);
+    formattedMilestoneByIdx.set(idx, formatted);
+    return formatted;
+  };
+
+  // Precompute pivotal high-rank/focal anchor indices once across all 6 trim presets
+  const scoredAnchors: { readonly idx: number; readonly score: number }[] = [];
+  for (let idx = 0; idx < datedEvents.length; idx += 1) {
+    const ev = datedEvents[idx];
+    if (!ev) continue;
+    let score = ev.severity_rank ?? 0;
+    const rawTitle = ev.title ?? '';
+    if (rawTitle.length > 0) {
+      if (idx < 6 && /sailed|atlantic|emigrat/i.test(rawTitle)) score += 14;
+      if (score >= 12 || /lincoln|emancipation/i.test(rawTitle)) {
+        if (/birth of abraham lincoln at sinking spring|birth of abraham lincoln\b/i.test(rawTitle)) {
+          score += 20;
+        }
+        if (/marriage of abraham lincoln and mary/i.test(rawTitle)) score += 15;
+        if (/emancipation proclamation/i.test(rawTitle)) score += 18;
+        if (/death of abraham lincoln in washington/i.test(rawTitle)) score += 20;
+      }
+    }
+    if (score >= 12) {
+      scoredAnchors.push({ idx, score });
+    }
+  }
+  scoredAnchors.sort((a, b) => b.score - a.score);
+
+  const milestonesByTargetCount = new Map<number, readonly BookIrOverviewMilestone[]>();
   const sampleMilestonesForTrim = (preset: BookTrimPresetId): readonly BookIrOverviewMilestone[] => {
     const target = resolveOverviewMilestoneCount(preset);
+    const cachedForTarget = milestonesByTargetCount.get(target);
+    if (cachedForTarget !== undefined) {
+      return cachedForTarget;
+    }
+    let result: BookIrOverviewMilestone[];
     if (datedEvents.length <= target) {
-      return datedEvents.map(formatOverviewMilestone);
+      result = [];
+      for (let idx = 0; idx < datedEvents.length; idx += 1) {
+        const formatted = getFormattedOverviewMilestone(idx);
+        if (formatted) result.push(formatted);
+      }
+    } else {
+      // Pin foundational & focal anchor milestones first (earliest, latest, plus pivotal high-rank/focal subject milestones)
+      const anchorIndices = new Set<number>([0, datedEvents.length - 1]);
+      const anchorCap = Math.min(target, 6);
+      for (let i = 0; i < scoredAnchors.length && anchorIndices.size < anchorCap; i += 1) {
+        const cand = scoredAnchors[i];
+        if (cand) anchorIndices.add(cand.idx);
+      }
+      const stepDenom = Math.max(1, target - 1);
+      for (let i = 0; i < target && anchorIndices.size < target; i += 1) {
+        const idx = Math.round((i * (datedEvents.length - 1)) / stepDenom);
+        anchorIndices.add(idx);
+      }
+      for (let idx = 0; idx < datedEvents.length && anchorIndices.size < target; idx += 1) {
+        anchorIndices.add(idx);
+      }
+      const sortedIndices = Array.from(anchorIndices);
+      sortedIndices.sort((a, b) => a - b);
+      const count = Math.min(target, sortedIndices.length);
+      result = [];
+      for (let i = 0; i < count; i += 1) {
+        const targetIdx = sortedIndices[i];
+        if (targetIdx === undefined) continue;
+        const formatted = getFormattedOverviewMilestone(targetIdx);
+        if (formatted) result.push(formatted);
+      }
     }
-    // Pin foundational & focal anchor milestones first (earliest, latest, plus pivotal high-rank/focal subject milestones)
-    const anchorIndices = new Set<number>([0, datedEvents.length - 1]);
-    const scoredAnchors = datedEvents
-      .map((ev, idx) => {
-        const tLow = (ev.title ?? '').toLowerCase();
-        let score = ev.severity_rank ?? 0;
-        if (/sailed|atlantic|emigrat/i.test(tLow) && idx < 6) score += 14;
-        if (/birth of abraham lincoln at sinking spring|birth of abraham lincoln\b/i.test(tLow)) score += 20;
-        if (/marriage of abraham lincoln and mary/i.test(tLow)) score += 15;
-        if (/emancipation proclamation/i.test(tLow)) score += 18;
-        if (/death of abraham lincoln in washington/i.test(tLow)) score += 20;
-        return { idx, score };
-      })
-      .filter((x) => x.score >= 12)
-      .toSorted((a, b) => b.score - a.score);
-    for (const cand of scoredAnchors) {
-      if (anchorIndices.size >= Math.min(target, 6)) break;
-      anchorIndices.add(cand.idx);
-    }
-    const stepDenom = Math.max(1, target - 1);
-    for (let i = 0; i < target && anchorIndices.size < target; i += 1) {
-      const idx = Math.round((i * (datedEvents.length - 1)) / stepDenom);
-      anchorIndices.add(idx);
-    }
-    for (let idx = 0; idx < datedEvents.length && anchorIndices.size < target; idx += 1) {
-      anchorIndices.add(idx);
-    }
-    return [...anchorIndices]
-      .toSorted((a, b) => a - b)
-      .slice(0, target)
-      .map((idx) => datedEvents[idx])
-      .filter((ev): ev is (typeof datedEvents)[number] => Boolean(ev))
-      .map(formatOverviewMilestone);
+    milestonesByTargetCount.set(target, result);
+    return result;
   };
 
   // Build Tier 2 minimal living ledger for Private Family Editions ONLY (zero living entries in Public Edition)

@@ -3375,14 +3375,38 @@ describe('BookPublishing serverPlugin behavioral edge cases and HTTP error contr
       kinship: [],
       narratives: [],
     };
+    const headRev = await basePorts.repository.getHeadRevisionId();
     const serialized = JSON.stringify(cachedBundle);
 
     const cacheVariants = [
-      async () => ({ status: 'hit' as const, object: { body: serialized, parsedBundle: cachedBundle } }),
-      async () => ({ status: 'hit' as const, object: { body: serialized } }),
       async () => ({
         status: 'hit' as const,
         object: {
+          etag: `"r${headRev}"`,
+          revision_id: headRev,
+          byteLength: serialized.length,
+          generated_at: basePorts.clock.nowIso(),
+          body: serialized,
+          parsedBundle: cachedBundle,
+        },
+      }),
+      async () => ({
+        status: 'hit' as const,
+        object: {
+          etag: `"r${headRev}"`,
+          revision_id: headRev,
+          byteLength: serialized.length,
+          generated_at: basePorts.clock.nowIso(),
+          body: serialized,
+        },
+      }),
+      async () => ({
+        status: 'hit' as const,
+        object: {
+          etag: `"r${headRev}"`,
+          revision_id: headRev,
+          byteLength: serialized.length,
+          generated_at: basePorts.clock.nowIso(),
           body: new ReadableStream<Uint8Array>({
             start(c) {
               c.enqueue(new TextEncoder().encode(serialized));

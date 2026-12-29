@@ -1,9 +1,11 @@
 import {
   type ArchiveBundle,
   type BookIntermediateRepresentation,
+  type CachedBundleObject,
   compileArchive,
   extractCollectionsFromSnapshot,
   type KinloomServerPluginContext,
+  type RevisionId,
 } from '@kinloom/core';
 import { KinloomHttpError } from '../../errors.js';
 import type { KinloomServerPorts } from '../../http/pluginLifecycle.js';
@@ -175,10 +177,120 @@ export function wrapBookRenderError(
   );
 }
 
+function isUsablePrivateArchiveBundle(candidate: unknown): candidate is ArchiveBundle {
+  if (candidate === null || typeof candidate !== 'object') {
+    return false;
+  }
+  const bundle = candidate as Partial<ArchiveBundle>;
+  return (
+    bundle.meta !== undefined &&
+    bundle.meta !== null &&
+    typeof bundle.meta === 'object' &&
+    bundle.meta.build_mode === 'private' &&
+    Array.isArray(bundle.people) &&
+    Array.isArray(bundle.events) &&
+    Array.isArray(bundle.places) &&
+    Array.isArray(bundle.sources) &&
+    Array.isArray(bundle.kinship) &&
+    Array.isArray(bundle.media) &&
+    Array.isArray(bundle.narratives)
+  );
+}
+
+/**
+ * Attempts to read a fresh `'private'`-mode {@link ArchiveBundle} from `ports.bundleCache`
+ * matching `ports.repository.getHeadRevisionId()`.
+ *
+ * Privacy-filter state (raw vs. pre-filtered):
+ * - Returns an unfiltered `'private'`-mode bundle ONLY when `cached.object.revision_id === headRev`
+ *   and `parsed.meta.build_mode === 'private'`, so downstream `runBookPrivacyGate()` has complete
+ *   living-person visibility to scrub prose, strip portraits, and report accurate counts.
+ * - Fail-closed: rejects stale revisions, `'public'`-mode cached bundles, or corrupt payloads,
+ *   cancelling any unconsumed `ReadableStream` body before returning `null`.
+ */
+async function tryLoadFreshPrivateBundleFromCache(ports: KinloomServerPorts): Promise<ArchiveBundle | null> {
+  const bundleCache = ports.bundleCache;
+  if (!bundleCache) {
+    return null;
+  }
+  const hasMemoReader =
+    Boolean(bundleCache.hasWarmMemo?.()) && typeof bundleCache.getCachedFromMemo === 'function';
+  const hasAsyncReader = typeof bundleCache.getCached === 'function';
+  if (!hasMemoReader && !hasAsyncReader) {
+    return null;
+  }
+
+  let cached:
+    | { status: 'not_modified'; etag: string }
+    | { status: 'hit'; object: CachedBundleObject }
+    | { status: 'miss' } = { status: 'miss' };
+
+  try {
+    let headRev: RevisionId;
+    if (hasMemoReader && bundleCache.getCachedFromMemo) {
+      headRev = await ports.repository.getHeadRevisionId();
+      const memoResult = bundleCache.getCachedFromMemo(null, headRev);
+      if (memoResult.status !== 'miss') {
+        cached = memoResult;
+      } else if (hasAsyncReader) {
+        cached = await bundleCache.getCached(null);
+      }
+    } else {
+      [headRev, cached] = await Promise.all([
+        ports.repository.getHeadRevisionId(),
+        bundleCache.getCached(null),
+      ]);
+    }
+
+    if (cached.status !== 'hit') {
+      return null;
+    }
+
+    if (cached.object.revision_id !== headRev) {
+      if (typeof cached.object.body !== 'string') {
+        await cached.object.body.cancel().catch(() => undefined);
+      }
+      return null;
+    }
+
+    let parsed: unknown;
+    if (cached.object.parsedBundle !== undefined) {
+      parsed = cached.object.parsedBundle;
+      if (typeof cached.object.body !== 'string') {
+        await cached.object.body.cancel().catch(() => undefined);
+      }
+    } else if (typeof cached.object.body === 'string') {
+      parsed = JSON.parse(cached.object.body);
+    } else {
+      parsed = await new Response(cached.object.body).json();
+    }
+
+    return isUsablePrivateArchiveBundle(parsed) ? parsed : null;
+  } catch {
+    if (cached.status === 'hit' && typeof cached.object.body !== 'string') {
+      await cached.object.body.cancel().catch(() => undefined);
+    }
+    return null;
+  }
+}
+
+/**
+ * Loads the current `'private'`-mode {@link ArchiveBundle} for book compilation and readiness checks.
+ *
+ * Privacy-filter state (raw vs. pre-filtered):
+ * - Always returns a raw `'private'`-mode bundle (reusing a revision-matched `'private'` entry from
+ *   `ports.bundleCache` when fresh, or compiling from `loadActiveSnapshot()` otherwise) so
+ *   `runBookPrivacyGate()` has full living-person visibility before public/PDF/EPUB redaction.
+ */
 export async function loadArchiveBundleForBook(
   ports: KinloomServerPorts,
   siteConfig: Parameters<typeof compileArchive>[0]['siteConfig']
 ): Promise<ArchiveBundle> {
+  const cachedBundle = await tryLoadFreshPrivateBundleFromCache(ports);
+  if (cachedBundle !== null) {
+    return cachedBundle;
+  }
+
   const snapshot = await ports.repository.loadActiveSnapshot();
   const collections = extractCollectionsFromSnapshot(snapshot);
   const nowIso = ports.clock.nowIso();
@@ -205,24 +317,6 @@ export async function loadArchiveBundleFastForStatus(
   ports: KinloomServerPorts,
   siteConfig: Parameters<typeof compileArchive>[0]['siteConfig']
 ): Promise<ArchiveBundle> {
-  if (ports.bundleCache && typeof ports.bundleCache.getCached === 'function') {
-    try {
-      const cached = await ports.bundleCache.getCached(null);
-      if (cached.status === 'hit') {
-        const rawBody = cached.object.body;
-        const parsed =
-          cached.object.parsedBundle ??
-          (typeof rawBody === 'string'
-            ? (JSON.parse(rawBody) as ArchiveBundle)
-            : ((await new Response(rawBody as ReadableStream<Uint8Array>).json()) as ArchiveBundle));
-        if (parsed?.meta?.build_mode === 'private' && Array.isArray(parsed.people)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Fall back to fresh snapshot compile when bundleCache is unavailable.
-    }
-  }
   return loadArchiveBundleForBook(ports, siteConfig);
 }
 

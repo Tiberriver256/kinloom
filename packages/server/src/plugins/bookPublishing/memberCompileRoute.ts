@@ -40,7 +40,6 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
         emitProgress?: (evt: MemberCompileProgressEvent) => void
       ): Promise<Record<string, unknown>> => {
         const serverPorts = ctx.ports as KinloomServerPorts;
-        const { config, secrets } = await loadEffectiveConfigAndSecrets(runtime, serverPorts);
         const requestedFormat = requestData.format;
         emitProgress?.({
           type: 'progress',
@@ -48,7 +47,10 @@ export function createMemberCompileRoute(runtime: BookPublishingRuntimeContext):
           percent: 5,
           message: 'Checking archive & cached editions…',
         });
-        const rawBundle = await loadArchiveBundleFastForStatus(serverPorts, ctx.siteConfig);
+        const [{ config, secrets }, rawBundle] = await Promise.all([
+          loadEffectiveConfigAndSecrets(runtime, serverPorts),
+          loadArchiveBundleFastForStatus(serverPorts, ctx.siteConfig),
+        ]);
         const nowIso = serverPorts.clock.nowIso();
         const nowMs = Date.parse(nowIso) || Date.now();
 
