@@ -1468,4 +1468,67 @@ describe('peopleDirectoryModel', () => {
       toSortedSpy.mockRestore();
     }
   });
+
+  it('defers storyHooks derivation until first read and caches the map across model rebuilds', () => {
+    const places = [makePlace('plc_hud', 'Hudsonville', 'Hudsonville, Ottawa County, Michigan')];
+    const placesById = new Map(places.map((p) => [p.id, p]));
+    const siteConfig = makeSiteConfig();
+    const person = makePerson({
+      id: 'p_henry',
+      full_name: 'Henry Alder',
+      birth_year: 1855,
+      death_year: 1928,
+      branch: 'alder',
+      primary_place_id: 'plc_hud',
+    });
+    const baseEvents: ArchiveBundle['events'] = [
+      {
+        id: 'evt_henry',
+        title: 'Cleared orchard homestead in Hudsonville',
+        scope: 'personal',
+        event_kind: 'residence_anchor',
+        category: 'homestead',
+        edtf_date: '1880',
+        display_date: '1880',
+        year: 1880,
+        time_min: 1880,
+        time_max: 1880,
+        place_id: 'plc_hud',
+        summary: '',
+        participants: [{ person_id: 'p_henry', role: 'principal' }],
+        sources: [],
+      },
+    ];
+    let eventsReads = 0;
+    const bundle: ArchiveBundle = {
+      ...makeBundle([person], places),
+      get events() {
+        eventsReads += 1;
+        return baseEvents;
+      },
+    };
+
+    const archiveBase = buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
+    const genModel = buildPeopleDirectoryModel({
+      bundle,
+      siteConfig,
+      placesById,
+      archiveBase,
+      filter: { view: 'generation', branch: 'all', onlyWithPhotos: false, query: '' },
+    });
+    const azModel = buildPeopleDirectoryModel({
+      bundle,
+      siteConfig,
+      placesById,
+      archiveBase,
+      filter: { view: 'az', branch: 'all', onlyWithPhotos: false, query: '' },
+    });
+
+    expect(eventsReads).toBe(0);
+    expect(genModel.storyHooks.get('p_henry')).toBe('Cleared orchard homestead in Hudsonville');
+    expect(eventsReads).toBe(1);
+    expect(azModel.storyHooks).toBe(genModel.storyHooks);
+    expect(archiveBase.storyHooks).toBe(genModel.storyHooks);
+    expect(eventsReads).toBe(1);
+  });
 });

@@ -494,14 +494,16 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           hasActiveQuery={false}
           hasActiveFilters={false}
           expandedSectionIds={new Set()}
+          isGroupOpen={() => false}
+          hasAnyOpenSection={false}
           placesById={new Map()}
           personThumbMap={new Map()}
           baseUrl="/"
           canEdit={false}
           canManageSite={false}
           onboarding={null}
-          accordionRef={{ current: null }}
-          onSyncAllExpanded={() => {}}
+          onToggleGroup={() => {}}
+          onOpenGroup={() => {}}
           onAddPerson={() => {}}
           onClearFilters={() => {}}
           onExpandSection={() => {}}
@@ -524,14 +526,16 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
           hasActiveQuery={false}
           hasActiveFilters={false}
           expandedSectionIds={new Set()}
+          isGroupOpen={() => false}
+          hasAnyOpenSection={false}
           placesById={new Map()}
           personThumbMap={new Map()}
           baseUrl="/"
           canEdit={true}
           canManageSite={true}
           onboarding={null}
-          accordionRef={{ current: null }}
-          onSyncAllExpanded={() => {}}
+          onToggleGroup={() => {}}
+          onOpenGroup={() => {}}
           onAddPerson={() => {}}
           onClearFilters={() => {}}
           onExpandSection={() => {}}

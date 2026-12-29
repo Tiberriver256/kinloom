@@ -2467,6 +2467,9 @@ describe('TreePage, ArchiveDataContext, and IndexPage branch coverage', () => {
       act(() => {
         clearBtn?.click();
       });
+      act(() => {
+        mounted.container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+      });
       expect(mounted.container.textContent).toContain('Henry Alder');
     }
 

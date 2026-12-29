@@ -1,6 +1,6 @@
 import type { Person, Place } from '@kinloom/core';
 import type React from 'react';
-import { memo, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef } from 'react';
+import { memo, Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
@@ -23,6 +23,9 @@ import {
 import { formatEventCount, formatPhotoDocumentCount } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import indexStyles from '../IndexPage.module.css';
+
+const EMPTY_STORY_HOOKS: ReadonlyMap<string, string> = new Map();
+const LIVING_GROUP_ID = buildDirectoryJumpTargetId('living');
 
 const LazyDirectoryJumpStrip = lazyImport(async () => {
   const module = await import('../../components/atoms/DirectoryJumpStrip.js');
@@ -165,55 +168,64 @@ const LivingRelativeRow = memo<LivingRelativeRowProps>(function LivingRelativeRo
 
 interface LivingRelativesSectionProps {
   readonly people: readonly Person[];
+  readonly isOpen: boolean;
   readonly placesById: ReadonlyMap<string, Place>;
   readonly personThumbMap: ReadonlyMap<string, string>;
   readonly baseUrl: string;
-  readonly onToggle: () => void;
+  readonly onToggleGroup: (groupId: string, nextOpen: boolean) => void;
 }
 
-const LivingRelativesSection: React.FC<LivingRelativesSectionProps> = ({
+const LivingRelativesSection = memo<LivingRelativesSectionProps>(function LivingRelativesSection({
   people,
+  isOpen,
   placesById,
   personThumbMap,
   baseUrl,
-  onToggle,
-}) => (
-  <details
-    id={buildDirectoryJumpTargetId('living')}
-    data-directory-group="true"
-    className={cx(indexStyles, 'index-directory-section index-group-card index-living-section')}
-    onToggle={onToggle}
-  >
-    <summary className={cx(indexStyles, 'index-group-summary')}>
-      <GroupChevron />
-      <span className={cx(indexStyles, 'index-group-label')}>
-        <span className={cx(indexStyles, 'index-group-title')}>Living relatives</span>
-      </span>
-      <span className={cx(indexStyles, 'index-group-count')}>
-        {formatNonBreakingCount(people.length, 'person', 'people')}
-      </span>
-    </summary>
-    <div className={cx(indexStyles, 'index-group-body')}>
-      <ul className={cx(indexStyles, 'living-row-list')}>
-        {people.map((person) => {
-          const primaryPlaceFullName = person.primary_place_id
-            ? (placesById.get(person.primary_place_id)?.full_name ?? null)
-            : null;
-          const thumbUrl = personThumbMap.get(person.id) || person.portrait_url;
-          return (
-            <LivingRelativeRow
-              key={person.id}
-              person={person}
-              primaryPlaceFullName={primaryPlaceFullName}
-              thumbUrl={thumbUrl}
-              baseUrl={baseUrl}
-            />
-          );
-        })}
-      </ul>
-    </div>
-  </details>
-);
+  onToggleGroup,
+}) {
+  return (
+    <details
+      id={LIVING_GROUP_ID}
+      data-directory-group="true"
+      className={cx(indexStyles, 'index-directory-section index-group-card index-living-section')}
+      open={isOpen}
+      onToggle={(event) => {
+        onToggleGroup(LIVING_GROUP_ID, event.currentTarget.open);
+      }}
+    >
+      <summary className={cx(indexStyles, 'index-group-summary')}>
+        <GroupChevron />
+        <span className={cx(indexStyles, 'index-group-label')}>
+          <span className={cx(indexStyles, 'index-group-title')}>Living relatives</span>
+        </span>
+        <span className={cx(indexStyles, 'index-group-count')}>
+          {formatNonBreakingCount(people.length, 'person', 'people')}
+        </span>
+      </summary>
+      {isOpen && (
+        <div className={cx(indexStyles, 'index-group-body')}>
+          <ul className={cx(indexStyles, 'living-row-list')}>
+            {people.map((person) => {
+              const primaryPlaceFullName = person.primary_place_id
+                ? (placesById.get(person.primary_place_id)?.full_name ?? null)
+                : null;
+              const thumbUrl = personThumbMap.get(person.id) || person.portrait_url;
+              return (
+                <LivingRelativeRow
+                  key={person.id}
+                  person={person}
+                  primaryPlaceFullName={primaryPlaceFullName}
+                  thumbUrl={thumbUrl}
+                  baseUrl={baseUrl}
+                />
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </details>
+  );
+});
 
 interface EmptyArchiveNoticeProps {
   readonly canEdit: boolean;
@@ -293,6 +305,8 @@ function buildFilteredEmptyBody(hasActiveQuery: boolean, onlyWithPhotos: boolean
 
 interface IndexDirectorySectionBlockProps {
   readonly section: DirectorySection;
+  readonly groupId: string;
+  readonly isOpen: boolean;
   readonly isExpanded: boolean;
   readonly hasActiveQuery: boolean;
   readonly placesById: ReadonlyMap<string, Place>;
@@ -300,11 +314,13 @@ interface IndexDirectorySectionBlockProps {
   readonly storyHooks: ReadonlyMap<string, string>;
   readonly baseUrl: string;
   readonly onExpandSection: (sectionId: string) => void;
-  readonly onToggle: () => void;
+  readonly onToggleGroup: (groupId: string, nextOpen: boolean) => void;
 }
 
-const IndexDirectorySectionBlock: React.FC<IndexDirectorySectionBlockProps> = ({
+const IndexDirectorySectionBlock = memo<IndexDirectorySectionBlockProps>(function IndexDirectorySectionBlock({
   section,
+  groupId,
+  isOpen,
   isExpanded,
   hasActiveQuery,
   placesById,
@@ -312,20 +328,25 @@ const IndexDirectorySectionBlock: React.FC<IndexDirectorySectionBlockProps> = ({
   storyHooks,
   baseUrl,
   onExpandSection,
-  onToggle,
-}) => {
-  const { visible, hiddenCount } = computeVisibleSectionPeople({
-    people: section.people,
-    isExpanded,
-    hasActiveQuery,
-  });
+  onToggleGroup,
+}) {
+  const visibleInfo = isOpen
+    ? computeVisibleSectionPeople({
+        people: section.people,
+        isExpanded,
+        hasActiveQuery,
+      })
+    : null;
 
   return (
     <details
-      id={buildDirectoryJumpTargetId(section.id)}
+      id={groupId}
       data-directory-group="true"
       className={cx(indexStyles, 'index-directory-section index-group-card')}
-      onToggle={onToggle}
+      open={isOpen}
+      onToggle={(event) => {
+        onToggleGroup(groupId, event.currentTarget.open);
+      }}
     >
       <summary className={cx(indexStyles, 'index-group-summary')}>
         <GroupChevron />
@@ -340,60 +361,62 @@ const IndexDirectorySectionBlock: React.FC<IndexDirectorySectionBlockProps> = ({
         </span>
       </summary>
 
-      <div className={cx(indexStyles, 'index-group-body')}>
-        {section.kind === 'generation' && section.snapshotYear !== null && (
-          <div className={cx(indexStyles, 'index-group-body-header')}>
-            <Link
-              to={`/time?year=${section.snapshotYear}`}
-              className={cx(indexStyles, 'index-era-snapshot-link')}
-            >
-              {section.snapshotYear} snapshot →
-            </Link>
+      {visibleInfo && (
+        <div className={cx(indexStyles, 'index-group-body')}>
+          {section.kind === 'generation' && section.snapshotYear !== null && (
+            <div className={cx(indexStyles, 'index-group-body-header')}>
+              <Link
+                to={`/time?year=${section.snapshotYear}`}
+                className={cx(indexStyles, 'index-era-snapshot-link')}
+              >
+                {section.snapshotYear} snapshot →
+              </Link>
+            </div>
+          )}
+
+          <div className={cx(indexStyles, 'person-grid')}>
+            {visibleInfo.visible.map((p) => {
+              const primaryPlaceFullName = p.primary_place_id
+                ? (placesById.get(p.primary_place_id)?.full_name ?? null)
+                : null;
+              const thumbUrl = personThumbMap.get(p.id) || p.portrait_url;
+              const storyHook = storyHooks.get(p.id) ?? null;
+
+              return (
+                <DirectoryPersonCard
+                  key={p.id}
+                  person={p}
+                  primaryPlaceFullName={primaryPlaceFullName}
+                  thumbUrl={thumbUrl}
+                  baseUrl={baseUrl}
+                  eagerPortrait={false}
+                  storyHook={storyHook}
+                />
+              );
+            })}
           </div>
-        )}
 
-        <div className={cx(indexStyles, 'person-grid')}>
-          {visible.map((p) => {
-            const primaryPlaceFullName = p.primary_place_id
-              ? (placesById.get(p.primary_place_id)?.full_name ?? null)
-              : null;
-            const thumbUrl = personThumbMap.get(p.id) || p.portrait_url;
-            const storyHook = storyHooks.get(p.id) ?? null;
-
-            return (
-              <DirectoryPersonCard
-                key={p.id}
-                person={p}
-                primaryPlaceFullName={primaryPlaceFullName}
-                thumbUrl={thumbUrl}
-                baseUrl={baseUrl}
-                eagerPortrait={false}
-                storyHook={storyHook}
-              />
-            );
-          })}
+          {visibleInfo.hiddenCount > 0 && (
+            <div className={cx(indexStyles, 'index-section-expand-row')}>
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(indexStyles, 'index-section-expand-btn')
+                )}
+                onClick={() => {
+                  onExpandSection(section.id);
+                }}
+              >
+                Show all {section.people.length}
+              </button>
+            </div>
+          )}
         </div>
-
-        {hiddenCount > 0 && (
-          <div className={cx(indexStyles, 'index-section-expand-row')}>
-            <button
-              type="button"
-              className={joinClasses(
-                cx(controlStyles, 'pill-btn'),
-                cx(indexStyles, 'index-section-expand-btn')
-              )}
-              onClick={() => {
-                onExpandSection(section.id);
-              }}
-            >
-              Show all {section.people.length}
-            </button>
-          </div>
-        )}
-      </div>
+      )}
     </details>
   );
-};
+});
 
 export interface IndexDirectoryContentProps {
   readonly totalPeopleCount: number;
@@ -404,14 +427,16 @@ export interface IndexDirectoryContentProps {
   readonly hasActiveQuery: boolean;
   readonly hasActiveFilters: boolean;
   readonly expandedSectionIds: ReadonlySet<string>;
+  readonly isGroupOpen: (groupId: string) => boolean;
+  readonly hasAnyOpenSection: boolean;
   readonly placesById: ReadonlyMap<string, Place>;
   readonly personThumbMap: ReadonlyMap<string, string>;
   readonly baseUrl: string;
   readonly canEdit: boolean;
   readonly canManageSite: boolean;
   readonly onboarding: OnboardingContextValue | null;
-  readonly accordionRef: React.RefObject<HTMLElement | null>;
-  readonly onSyncAllExpanded: () => void;
+  readonly onToggleGroup: (groupId: string, nextOpen: boolean) => void;
+  readonly onOpenGroup: (groupId: string) => void;
   readonly onAddPerson: () => void;
   readonly onClearFilters: () => void;
   readonly onExpandSection: (sectionId: string) => void;
@@ -426,107 +451,20 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
   hasActiveQuery,
   hasActiveFilters,
   expandedSectionIds,
+  isGroupOpen,
+  hasAnyOpenSection,
   placesById,
   personThumbMap,
   baseUrl,
   canEdit,
   canManageSite,
   onboarding,
-  accordionRef,
-  onSyncAllExpanded,
+  onToggleGroup,
+  onOpenGroup,
   onAddPerson,
   onClearFilters,
   onExpandSection,
 }) {
-  const prevHasActiveQueryRef = useRef<boolean>(false);
-  const syncExpandedFromEffect = useEffectEvent(onSyncAllExpanded);
-
-  const groupIdsKey = useMemo(() => {
-    const ids: string[] = [];
-    if (view === 'generation' && model.livingPeople.length > 0) {
-      ids.push(buildDirectoryJumpTargetId('living'));
-    }
-    for (const sec of model.sections) {
-      ids.push(buildDirectoryJumpTargetId(sec.id));
-    }
-    return ids.join('|');
-  }, [view, model.livingPeople.length, model.sections]);
-
-  const handleOpenJumpTarget = useCallback(
-    (targetId: string): void => {
-      const container = accordionRef.current;
-      if (!container) {
-        return;
-      }
-      const target = Array.from(
-        container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')
-      ).find((item) => item.id === targetId);
-      if (target && !target.open) {
-        target.open = true;
-        onSyncAllExpanded();
-      }
-    },
-    [accordionRef, onSyncAllExpanded]
-  );
-
-  // Open matching groups automatically while searching; collapse back when the search query clears.
-  useEffect(() => {
-    const container = accordionRef.current;
-    if (!container) {
-      prevHasActiveQueryRef.current = hasActiveQuery;
-      return;
-    }
-    const items = container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]');
-    if (hasActiveQuery) {
-      const visibleIds = new Set(groupIdsKey ? groupIdsKey.split('|') : []);
-      for (const item of items) {
-        if (visibleIds.has(item.id)) {
-          item.open = true;
-        }
-      }
-      syncExpandedFromEffect();
-    } else if (prevHasActiveQueryRef.current) {
-      for (const item of items) {
-        item.open = false;
-      }
-      syncExpandedFromEffect();
-    }
-    prevHasActiveQueryRef.current = hasActiveQuery;
-  }, [accordionRef, hasActiveQuery, groupIdsKey]);
-
-  // Expand collapsed groups before printing and restore them afterwards.
-  useEffect(() => {
-    const openedForPrint = new Set<HTMLDetailsElement>();
-
-    const handleBeforePrint = (): void => {
-      const container = accordionRef.current;
-      if (!container) {
-        return;
-      }
-      for (const item of container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')) {
-        if (!item.open) {
-          openedForPrint.add(item);
-          item.open = true;
-        }
-      }
-    };
-
-    const handleAfterPrint = (): void => {
-      for (const item of openedForPrint) {
-        item.open = false;
-      }
-      openedForPrint.clear();
-      syncExpandedFromEffect();
-    };
-
-    window.addEventListener('beforeprint', handleBeforePrint);
-    window.addEventListener('afterprint', handleAfterPrint);
-    return () => {
-      window.removeEventListener('beforeprint', handleBeforePrint);
-      window.removeEventListener('afterprint', handleAfterPrint);
-    };
-  }, [accordionRef]);
-
   const hasVisibleResults = model.sections.length > 0 || model.livingPeople.length > 0;
 
   if (!hasVisibleResults) {
@@ -563,6 +501,8 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
     );
   }
 
+  const storyHooks = hasAnyOpenSection ? model.storyHooks : EMPTY_STORY_HOOKS;
+
   return (
     <div className={cx(indexStyles, 'index-directory-shell')}>
       {view === 'az' && model.showJumpStrip && (
@@ -577,7 +517,7 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
               count: item.count,
               title: `${item.label} (${item.count})`,
               onSelect: () => {
-                handleOpenJumpTarget(item.id);
+                onOpenGroup(item.id);
               },
             }))}
           />
@@ -585,7 +525,6 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
       )}
 
       <section
-        ref={accordionRef}
         className={cx(indexStyles, 'index-directory-accordion')}
         aria-labelledby="directory-groups-heading"
       >
@@ -597,27 +536,33 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
           {view === 'generation' && model.livingPeople.length > 0 && (
             <LivingRelativesSection
               people={model.livingPeople}
+              isOpen={isGroupOpen(LIVING_GROUP_ID)}
               placesById={placesById}
               personThumbMap={personThumbMap}
               baseUrl={baseUrl}
-              onToggle={onSyncAllExpanded}
+              onToggleGroup={onToggleGroup}
             />
           )}
 
-          {model.sections.map((section) => (
-            <IndexDirectorySectionBlock
-              key={section.id}
-              section={section}
-              isExpanded={expandedSectionIds.has(section.id)}
-              hasActiveQuery={hasActiveQuery}
-              placesById={placesById}
-              personThumbMap={personThumbMap}
-              storyHooks={model.storyHooks}
-              baseUrl={baseUrl}
-              onExpandSection={onExpandSection}
-              onToggle={onSyncAllExpanded}
-            />
-          ))}
+          {model.sections.map((section) => {
+            const groupId = buildDirectoryJumpTargetId(section.id);
+            return (
+              <IndexDirectorySectionBlock
+                key={section.id}
+                section={section}
+                groupId={groupId}
+                isOpen={isGroupOpen(groupId)}
+                isExpanded={expandedSectionIds.has(section.id)}
+                hasActiveQuery={hasActiveQuery}
+                placesById={placesById}
+                personThumbMap={personThumbMap}
+                storyHooks={storyHooks}
+                baseUrl={baseUrl}
+                onExpandSection={onExpandSection}
+                onToggleGroup={onToggleGroup}
+              />
+            );
+          })}
         </div>
       </section>
     </div>

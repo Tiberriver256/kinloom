@@ -460,6 +460,9 @@ describe('CreateEntityModal all kinds, EntityEditDrawer conflict/retry/dirty-clo
       });
       await flushUi();
     }
+    act(() => {
+      idxEl.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
     expect(idxEl.textContent).toContain('Henry Alder');
   });
 

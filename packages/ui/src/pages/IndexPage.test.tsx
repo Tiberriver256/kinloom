@@ -253,9 +253,9 @@ describe('IndexPage People Directory (#65)', () => {
       '1\u00A0person',
       '1\u00A0person',
     ]);
-    expect(container.querySelector('a[href="/time?year=1640"]')?.textContent).toBe('1640 snapshot →');
-    expect(container.querySelector('a[href="/time?year=1821"]')?.textContent).toBe('1821 snapshot →');
-    expect(container.querySelector('.index-section-meta-sep')).toBeNull();
+    // Closed groups defer mounting person cards and snapshot links until opened
+    expect(container.querySelectorAll('.index-group-body').length).toBe(0);
+    expect(container.querySelectorAll('.person-card, .living-row-item').length).toBe(0);
 
     // No headings or interactive controls nested inside <summary>
     for (const g of groups) {
@@ -263,6 +263,14 @@ describe('IndexPage People Directory (#65)', () => {
       expect(summary?.querySelector('h1,h2,h3,h4,h5,h6')).toBeNull();
       expect(summary?.querySelector('a,button,input,select,textarea')).toBeNull();
     }
+
+    // Expand all mounts era snapshot links and living rows cleanly
+    act(() => {
+      toggleAllBtn?.click();
+    });
+    expect(container.querySelector('a[href="/time?year=1640"]')?.textContent).toBe('1640 snapshot →');
+    expect(container.querySelector('a[href="/time?year=1821"]')?.textContent).toBe('1821 snapshot →');
+    expect(container.querySelector('.index-section-meta-sep')).toBeNull();
 
     // Compact living section renders named living relative with b. YYYY · Living and suppresses boilerplate
     const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
@@ -302,6 +310,13 @@ describe('IndexPage People Directory (#65)', () => {
     expect(container.querySelector('#dir-sec-living')).toBeNull();
     const rSection = container.querySelector<HTMLDetailsElement>('#dir-sec-az-r');
     expect(rSection?.open).toBe(false);
+    expect(rSection?.querySelector('.index-group-body')).toBeNull();
+
+    // Expand all in A-Z view mounts cards for active branch
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
+    expect(rSection?.open).toBe(true);
     expect(rSection?.textContent).toContain('Sam Rowan');
     expect(rSection?.textContent).toContain('b. 1991 · Living');
     expect(rSection?.textContent).not.toContain('Location unrecorded');
@@ -329,6 +344,9 @@ describe('IndexPage People Directory (#65)', () => {
       clearBtn?.click();
     });
     expect(container.querySelector('[data-testid="location-echo"]')?.textContent).toBe('/?view=az');
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
     expect(container.textContent).toContain('Henry Alder');
 
     // External URL query navigation syncs input value cleanly
@@ -436,6 +454,9 @@ describe('IndexPage People Directory (#65)', () => {
     expect(searchInput?.value).toBe('');
     expect(document.activeElement).toBe(searchInput);
     expect(container.querySelector('button[aria-label="Clear search query"]')).toBeNull();
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
     expect(container.textContent).toContain('Clara Birch');
 
     if (searchInput) {
@@ -452,6 +473,9 @@ describe('IndexPage People Directory (#65)', () => {
     );
     act(() => {
       clearEmptyBtn?.click();
+    });
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
     });
     expect(container.textContent).toContain('Clara Birch');
   });
@@ -526,14 +550,15 @@ describe('IndexPage People Directory (#65)', () => {
     const livingSection = container.querySelector<HTMLDetailsElement>('#dir-sec-living');
     expect(livingSection?.open).toBe(false);
     expect(eraSection?.open).toBe(false);
-    expect(eraSection?.querySelectorAll('.person-card').length).toBe(18);
-    expect(livingSection?.querySelectorAll('li').length).toBe(14);
+    expect(eraSection?.querySelectorAll('.person-card').length).toBe(0);
+    expect(livingSection?.querySelectorAll('li').length).toBe(0);
 
     await act(async () => {
       eraSection?.querySelector<HTMLElement>('summary')?.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(eraSection?.open).toBe(true);
+    expect(eraSection?.querySelectorAll('.person-card').length).toBe(18);
 
     const showAllBtn = [...(eraSection?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
       (b) => b.textContent?.trim() === 'Show all 25'
@@ -549,6 +574,7 @@ describe('IndexPage People Directory (#65)', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(livingSection?.open).toBe(true);
+    expect(livingSection?.querySelectorAll('li').length).toBe(14);
     expect(container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.textContent).toBe(
       'Collapse all'
     );
@@ -847,6 +873,12 @@ describe('IndexPage People Directory (#65)', () => {
     expect(gen1Summary?.querySelector('.index-group-count')?.textContent).toBe('9\u00A0people');
     expect(gen1Summary?.querySelector('.index-group-subtitle')?.textContent).toBe('1640-1647');
     expect(gen1Summary?.querySelector('.index-era-snapshot-link')).toBeNull();
+    expect(gen1Card?.querySelector('.index-group-body')).toBeNull();
+
+    await act(async () => {
+      gen1Summary?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(gen1Card?.querySelector('.index-group-body .index-era-snapshot-link')?.textContent).toBe(
       '1644 snapshot →'
     );
@@ -1034,6 +1066,8 @@ describe('IndexPage People Directory (#65)', () => {
       window.dispatchEvent(new Event('beforeprint'));
     });
     expect(groups.every((g) => g.open)).toBe(true);
+    expect(container.querySelectorAll('.person-card').length).toBe(2);
+    expect(container.querySelectorAll('.living-row-item').length).toBe(1);
 
     act(() => {
       window.dispatchEvent(new Event('afterprint'));
@@ -1041,6 +1075,8 @@ describe('IndexPage People Directory (#65)', () => {
     expect(groups[0]?.open).toBe(false);
     expect(groups[1]?.open).toBe(true);
     expect(groups[2]?.open).toBe(false);
+    expect(container.querySelectorAll('.person-card').length).toBe(1);
+    expect(container.querySelectorAll('.living-row-item').length).toBe(0);
     expect(toggleAllBtn?.getAttribute('aria-expanded')).toBe('false');
   });
 
@@ -1310,26 +1346,31 @@ describe('IndexPage People Directory (#65)', () => {
         event_count: 0,
       }),
     ];
+    const baseEvents: ArchiveBundle['events'] = [
+      {
+        id: 'evt_henry',
+        title: 'Cleared orchard homestead in Hudsonville',
+        scope: 'personal',
+        event_kind: 'residence_anchor',
+        category: 'homestead',
+        edtf_date: '1880',
+        display_date: '1880',
+        year: 1880,
+        time_min: 1880,
+        time_max: 1880,
+        place_id: 'plc_hud',
+        summary: '',
+        participants: [{ person_id: 'p_henry', role: 'principal' }],
+        sources: [],
+      },
+    ];
+    let eventsReads = 0;
     const bundle: ArchiveBundle = {
       ...makeBundle(people, [place]),
-      events: [
-        {
-          id: 'evt_henry',
-          title: 'Cleared orchard homestead in Hudsonville',
-          scope: 'personal',
-          event_kind: 'residence_anchor',
-          category: 'homestead',
-          edtf_date: '1880',
-          display_date: '1880',
-          year: 1880,
-          time_min: 1880,
-          time_max: 1880,
-          place_id: 'plc_hud',
-          summary: '',
-          participants: [{ person_id: 'p_henry', role: 'principal' }],
-          sources: [],
-        },
-      ],
+      get events() {
+        eventsReads += 1;
+        return baseEvents;
+      },
     };
     const config = parseKinloomConfig({
       site: { title: 'Alder & Birch Archive', familyName: 'Alder & Birch', gedcomSourceName: 'ALDER_BIRCH' },
@@ -1354,6 +1395,14 @@ describe('IndexPage People Directory (#65)', () => {
     expect(archiveBaseSpy).toHaveBeenCalledTimes(1);
     const initialModelCallCount = modelSpy.mock.calls.length;
     expect(initialModelCallCount).toBeGreaterThanOrEqual(1);
+    // All groups start collapsed, so story hook derivation and card subtrees are deferred until opened.
+    const readsBeforeFirstExpand = eventsReads;
+    expect(container.querySelectorAll('.person-card').length).toBe(0);
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
+    expect(eventsReads).toBe(readsBeforeFirstExpand + 1);
     expect(container.textContent).toContain('Cleared orchard homestead in Hudsonville');
 
     // Simulate multiple search keystrokes
@@ -1399,11 +1448,15 @@ describe('IndexPage People Directory (#65)', () => {
 
     // Archive-invariant base (and its storyHooks scan) must have run only once across all interactions
     expect(archiveBaseSpy).toHaveBeenCalledTimes(1);
+    expect(eventsReads).toBe(readsBeforeFirstExpand + 1);
     expect(modelSpy.mock.calls.length).toBeGreaterThan(initialModelCallCount);
     const firstBase = archiveBaseSpy.mock.results[0]?.value;
     for (const [callArg] of modelSpy.mock.calls) {
       expect(callArg.archiveBase).toBe(firstBase);
     }
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
     expect(container.textContent).toContain('Cleared orchard homestead in Hudsonville');
   });
 

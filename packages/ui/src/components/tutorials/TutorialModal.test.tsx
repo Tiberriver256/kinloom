@@ -592,6 +592,7 @@ describe('TutorialModal first-login auto-open, persistence, Guide menu reopen, d
     await act(async () => {
       guideBtn?.click();
     });
+    await waitFor(() => Boolean(findButtonByText(secondMount.container, 'Jump to chapter…▾')));
     await act(async () => {
       findButtonByText(secondMount.container, 'Jump to chapter…▾')?.click();
     });

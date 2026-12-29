@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -22,6 +23,7 @@ import { cx, joinClasses } from '../lib/cx.js';
 import { resolveCalendarFeedSupport } from '../lib/feedSupport.js';
 import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
+  buildDirectoryJumpTargetId,
   buildDirectoryUrlParams,
   buildPeopleDirectoryArchiveBase,
   buildPeopleDirectoryModel,
@@ -310,37 +312,136 @@ function useDirectoryQuerySync(urlQuery: string, setSearchParams: ReturnType<typ
   };
 }
 
-function useDirectoryAccordionState(view: PeopleDirectoryView) {
-  const accordionRef = useRef<HTMLElement | null>(null);
-  const [allExpanded, setAllExpanded] = useState<boolean>(false);
-  const [prevView, setPrevView] = useState<PeopleDirectoryView>(view);
-  if (view !== prevView) {
-    setPrevView(view);
-    setAllExpanded(false);
+const EMPTY_THUMB_MAP: ReadonlyMap<string, string> = new Map();
+const LIVING_GROUP_ID = buildDirectoryJumpTargetId('living');
+
+function useDirectoryAccordionState(params: {
+  readonly view: PeopleDirectoryView;
+  readonly hasActiveQuery: boolean;
+  readonly visibleGroupIds: readonly string[];
+}) {
+  const { view, hasActiveQuery, visibleGroupIds } = params;
+  const [openGroupIds, setOpenGroupIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [closedWhileSearchingIds, setClosedWhileSearchingIds] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [printExpanded, setPrintExpanded] = useState<boolean>(false);
+  const [prevResetKey, setPrevResetKey] = useState<{
+    readonly view: PeopleDirectoryView;
+    readonly hasActiveQuery: boolean;
+  }>({ view, hasActiveQuery });
+
+  if (prevResetKey.view !== view || prevResetKey.hasActiveQuery !== hasActiveQuery) {
+    const wasSearching = prevResetKey.hasActiveQuery;
+    const viewChanged = prevResetKey.view !== view;
+    setPrevResetKey({ view, hasActiveQuery });
+    if (viewChanged || (wasSearching && !hasActiveQuery)) {
+      setOpenGroupIds(new Set());
+      setClosedWhileSearchingIds(new Set());
+    } else if (!wasSearching && hasActiveQuery) {
+      setClosedWhileSearchingIds(new Set());
+    }
   }
 
-  const syncAllExpanded = useCallback((): void => {
-    const container = accordionRef.current;
-    if (!container) {
-      return;
-    }
-    const items = container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]');
-    setAllExpanded(items.length > 0 && Array.from(items).every((item) => item.open));
+  // Expand collapsed groups synchronously before printing and restore prior open state afterwards.
+  useEffect(() => {
+    const handleBeforePrint = (): void => {
+      flushSync(() => {
+        setPrintExpanded(true);
+      });
+    };
+    const handleAfterPrint = (): void => {
+      setPrintExpanded(false);
+    };
+    window.addEventListener('beforeprint', handleBeforePrint);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      window.removeEventListener('afterprint', handleAfterPrint);
+    };
   }, []);
 
+  const isGroupOpen = useCallback(
+    (groupId: string): boolean => {
+      if (printExpanded) {
+        return true;
+      }
+      if (hasActiveQuery) {
+        return !closedWhileSearchingIds.has(groupId);
+      }
+      return openGroupIds.has(groupId);
+    },
+    [printExpanded, hasActiveQuery, closedWhileSearchingIds, openGroupIds]
+  );
+
+  const allExpanded = visibleGroupIds.length > 0 && visibleGroupIds.every(isGroupOpen);
+  const hasAnyOpenGroup = visibleGroupIds.some(isGroupOpen);
+  const hasAnyOpenSection = visibleGroupIds.some(
+    (groupId) => groupId !== LIVING_GROUP_ID && isGroupOpen(groupId)
+  );
+
+  const handleGroupToggle = useCallback(
+    (groupId: string, nextOpen: boolean): void => {
+      if (printExpanded) {
+        return;
+      }
+      if (hasActiveQuery) {
+        setClosedWhileSearchingIds((prev) => {
+          const currentlyClosed = prev.has(groupId);
+          if (nextOpen ? !currentlyClosed : currentlyClosed) {
+            return prev;
+          }
+          const next = new Set(prev);
+          if (nextOpen) {
+            next.delete(groupId);
+          } else {
+            next.add(groupId);
+          }
+          return next;
+        });
+        return;
+      }
+      setOpenGroupIds((prev) => {
+        if (prev.has(groupId) === nextOpen) {
+          return prev;
+        }
+        const next = new Set(prev);
+        if (nextOpen) {
+          next.add(groupId);
+        } else {
+          next.delete(groupId);
+        }
+        return next;
+      });
+    },
+    [printExpanded, hasActiveQuery]
+  );
+
+  const handleOpenGroup = useCallback(
+    (groupId: string): void => {
+      handleGroupToggle(groupId, true);
+    },
+    [handleGroupToggle]
+  );
+
   const handleToggleAll = useCallback((): void => {
-    const container = accordionRef.current;
-    if (!container) {
+    const nextOpen = !allExpanded;
+    if (hasActiveQuery) {
+      setClosedWhileSearchingIds(nextOpen ? new Set() : new Set(visibleGroupIds));
       return;
     }
-    const nextOpen = !allExpanded;
-    for (const item of container.querySelectorAll<HTMLDetailsElement>('details[data-directory-group]')) {
-      item.open = nextOpen;
-    }
-    setAllExpanded(nextOpen);
-  }, [allExpanded]);
+    setOpenGroupIds(nextOpen ? new Set(visibleGroupIds) : new Set());
+  }, [allExpanded, hasActiveQuery, visibleGroupIds]);
 
-  return { accordionRef, allExpanded, syncAllExpanded, handleToggleAll };
+  return {
+    allExpanded,
+    hasAnyOpenGroup,
+    hasAnyOpenSection,
+    isGroupOpen,
+    handleGroupToggle,
+    handleOpenGroup,
+    handleToggleAll,
+  };
 }
 
 export const IndexPage: React.FC = () => {
@@ -387,10 +488,6 @@ export const IndexPage: React.FC = () => {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [expandedSectionIds, setExpandedSectionIds] = useState<ReadonlySet<string>>(() => new Set());
 
-  const personThumbMap = useMemo(
-    () => (bundle ? buildPersonThumbMap(bundle) : new Map<string, string>()),
-    [bundle]
-  );
   const frontispiece = useMemo(() => resolveArchiveFrontispiece(siteConfig, bundle), [siteConfig, bundle]);
   const archiveBase = useMemo(
     () => buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById }),
@@ -411,13 +508,39 @@ export const IndexPage: React.FC = () => {
     () => parseDirectoryFilterUrlParams(searchParams, model.populatedBranches),
     [searchParams, model.populatedBranches]
   );
-  const { accordionRef, allExpanded, syncAllExpanded, handleToggleAll } = useDirectoryAccordionState(view);
+  const hasActiveQuery = deferredQuery.trim().length > 0;
+  const visibleGroupIds = useMemo(() => {
+    const ids: string[] = [];
+    if (view === 'generation' && model.livingPeople.length > 0) {
+      ids.push(LIVING_GROUP_ID);
+    }
+    for (const sec of model.sections) {
+      ids.push(buildDirectoryJumpTargetId(sec.id));
+    }
+    return ids;
+  }, [view, model.livingPeople.length, model.sections]);
+  const {
+    allExpanded,
+    hasAnyOpenGroup,
+    hasAnyOpenSection,
+    isGroupOpen,
+    handleGroupToggle,
+    handleOpenGroup,
+    handleToggleAll,
+  } = useDirectoryAccordionState({ view, hasActiveQuery, visibleGroupIds });
+  const [hasEverOpenedGroup, setHasEverOpenedGroup] = useState<boolean>(hasAnyOpenGroup);
+  if (hasAnyOpenGroup && !hasEverOpenedGroup) {
+    setHasEverOpenedGroup(true);
+  }
+  const personThumbMap = useMemo(
+    () => (bundle && hasEverOpenedGroup ? buildPersonThumbMap(bundle) : EMPTY_THUMB_MAP),
+    [bundle, hasEverOpenedGroup]
+  );
   const activeBranchConfig = useMemo(
     () => (branch !== 'all' ? model.populatedBranches.find((b) => b.id === branch) : undefined),
     [branch, model.populatedBranches]
   );
-  const hasVisibleDirectoryGroups =
-    model.sections.length > 0 || (view === 'generation' && model.livingPeople.length > 0);
+  const hasVisibleDirectoryGroups = visibleGroupIds.length > 0;
 
   const resetExpanded = useCallback((): void => {
     setExpandedSectionIds(new Set());
@@ -591,17 +714,19 @@ export const IndexPage: React.FC = () => {
               view={view}
               query={deferredQuery}
               onlyWithPhotos={onlyWithPhotos}
-              hasActiveQuery={deferredQuery.trim().length > 0}
+              hasActiveQuery={hasActiveQuery}
               hasActiveFilters={model.activeFilterCount > 0}
               expandedSectionIds={expandedSectionIds}
+              isGroupOpen={isGroupOpen}
+              hasAnyOpenSection={hasAnyOpenSection}
               placesById={placesById}
               personThumbMap={personThumbMap}
               baseUrl={baseUrl}
               canEdit={capabilities.canEdit}
               canManageSite={capabilities.canManageSite}
               onboarding={onboarding}
-              accordionRef={accordionRef}
-              onSyncAllExpanded={syncAllExpanded}
+              onToggleGroup={handleGroupToggle}
+              onOpenGroup={handleOpenGroup}
               onAddPerson={openCreate}
               onClearFilters={handleClearFilters}
               onExpandSection={handleExpandSection}

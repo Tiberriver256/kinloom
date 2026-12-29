@@ -510,9 +510,12 @@ describe('ArchivalPrimitives and ARIA widget accessibility fixes', () => {
     }
   });
 
-  it('removes un-roled span children from role="menu" in TopBarGuideMenu while preserving aria-describedby', () => {
+  it('removes un-roled span children from role="menu" in TopBarGuideMenu while preserving aria-describedby', async () => {
     const { container, unmount } = mount(<GuideMenuHarness guideOpen chapterPickerOpen />);
     try {
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="menu"]')).not.toBeNull();
+      });
       const menu = container.querySelector('[role="menu"]');
       expect(menu).not.toBeNull();
       for (const child of Array.from(menu?.children ?? [])) {

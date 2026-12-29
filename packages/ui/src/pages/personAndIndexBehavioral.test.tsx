@@ -397,6 +397,9 @@ describe('PersonPage, IndexPage, PlacePage, LocalSurveyMap, and TreePage behavio
     await flushUi();
 
     expect(idx.textContent).toContain('Generation I');
+    act(() => {
+      idx.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
     expect(idx.textContent).toContain('Henry Alder');
 
     const searchInput = idx.querySelector(
@@ -710,8 +713,12 @@ describe('Issue #75: named living relatives on private archives vs redacted publ
     );
     await flushUi();
 
-    const livingSection = indexEl.querySelector('#dir-sec-living');
+    const livingSection = indexEl.querySelector<HTMLDetailsElement>('#dir-sec-living');
     expect(livingSection).not.toBeNull();
+    act(() => {
+      indexEl.querySelector<HTMLButtonElement>('.index-directory-toggle-all')?.click();
+    });
+    expect(livingSection?.open).toBe(true);
     expect(livingSection?.textContent).toContain('Nora Alder');
     expect(livingSection?.textContent).toContain('b. 1954 · Living');
     expect(livingSection?.textContent).toContain('Jordan Alder');

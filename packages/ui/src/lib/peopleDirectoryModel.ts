@@ -520,8 +520,14 @@ export function buildPeopleDirectoryArchiveBase(params: {
     );
   }
   const defaultBranchId = resolveDefaultBranchId(siteConfig);
-  const storyHooks = buildPersonStoryHookMap(bundle, placesById);
   const genByPersonId = computeDirectoryGenerations(bundle);
+  let cachedStoryHooks: ReadonlyMap<string, string> | undefined;
+  const getStoryHooks = (): ReadonlyMap<string, string> => {
+    if (cachedStoryHooks === undefined) {
+      cachedStoryHooks = buildPersonStoryHookMap(bundle, placesById);
+    }
+    return cachedStoryHooks;
+  };
 
   const publicPeople: Person[] = new Array(keyedPublic.length);
   const branchCounts: Record<string, number> = { all: keyedPublic.length };
@@ -569,7 +575,9 @@ export function buildPeopleDirectoryArchiveBase(params: {
     branchCounts,
     branchWithPhotosCounts,
     populatedBranches,
-    storyHooks,
+    get storyHooks(): ReadonlyMap<string, string> {
+      return getStoryHooks();
+    },
     genByPersonId,
   };
 }
@@ -588,8 +596,8 @@ export function buildPeopleDirectoryModel(params: {
   readonly archiveBase?: PeopleDirectoryArchiveBase | undefined;
 }): PeopleDirectoryModel {
   const { bundle, siteConfig, placesById, filter, archiveBase } = params;
-  const { publicPeople, indexedPeople, branchCounts, branchWithPhotosCounts, populatedBranches, storyHooks } =
-    archiveBase ?? buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
+  const base = archiveBase ?? buildPeopleDirectoryArchiveBase({ bundle, siteConfig, placesById });
+  const { publicPeople, indexedPeople, branchCounts, branchWithPhotosCounts, populatedBranches } = base;
 
   const activeBranch =
     filter.branch !== 'all' && populatedBranches.some((b) => b.id === filter.branch) ? filter.branch : 'all';
@@ -669,7 +677,9 @@ export function buildPeopleDirectoryModel(params: {
       showJumpStrip: filteredPeople.length > DIRECTORY_JUMP_STRIP_THRESHOLD,
       autoCollapseLiving: false,
       jumpItems,
-      storyHooks,
+      get storyHooks(): ReadonlyMap<string, string> {
+        return base.storyHooks;
+      },
     };
   }
 
@@ -753,7 +763,9 @@ export function buildPeopleDirectoryModel(params: {
     showJumpStrip: false,
     autoCollapseLiving,
     jumpItems,
-    storyHooks,
+    get storyHooks(): ReadonlyMap<string, string> {
+      return base.storyHooks;
+    },
   };
 }
 
