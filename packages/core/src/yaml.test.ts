@@ -359,4 +359,65 @@ theme:
     ).toThrow();
     expect(calledOnSyntaxError).toBe(false);
   });
+
+  it('fails closed to Zod validation on malformed canonical YAML inputs and preserves allowAliasedRaw unknown-key detection', () => {
+    // Bare numeric literal in a non-EDTF string field must still fail Zod validation.
+    expect(() =>
+      parsePeopleYaml(
+        '- id: per_num_name\n  slug: num-name\n  full_name: 12345\n  given_name: Sam\n  surname: Jones\n'
+      )
+    ).toThrow();
+
+    // Disallowed javascript: URI scheme in portrait_url / media file must fail Zod validation.
+    expect(() =>
+      parsePeopleYaml(
+        '- id: per_xss\n  slug: xss\n  full_name: Alex Garcia\n  given_name: Alex\n  surname: Garcia\n  portrait_url: "javascript:alert(1)"\n'
+      )
+    ).toThrow();
+    expect(() =>
+      parseMediaYaml('- id: med_xss\n  kind: portrait\n  file: "javascript:alert(1)"\n  caption: Unsafe\n')
+    ).toThrow();
+
+    // Duplicate keys in canonical YAML must fall back and throw under js-yaml.
+    expect(() =>
+      parseEventsYaml(
+        '- id: evt_dup\n  title: First\n  title: Second\n  scope: personal\n  event_kind: point_event\n'
+      )
+    ).toThrow();
+
+    // Out-of-range coordinates in places.yaml must still fail Zod validation.
+    expect(() =>
+      parsePlacesYaml(
+        '- id: plc_bad\n  slug: bad\n  name: Bad\n  full_name: Bad\n  place_type: town\n  parent_id: null\n  lat: 91.5\n  lng: -82.0\n'
+      )
+    ).toThrow();
+
+    // Unknown top-level keys must bypass the canonical fast path even when allowAliasedRaw is true.
+    let capturedRaw: unknown;
+    const parsedWithUnknown = parsePeopleYaml(
+      '- id: per_unknown_key\n  slug: unknown-key\n  full_name: Zhang Wei\n  given_name: Zhang\n  surname: Wei\n  extra_typo_key: hello\n',
+      {
+        allowAliasedRaw: true,
+        onRawParsed: (raw) => {
+          capturedRaw = raw;
+        },
+      }
+    );
+    expect(parsedWithUnknown).toHaveLength(1);
+    expect((capturedRaw as Array<Record<string, unknown>>)[0]?.['extra_typo_key']).toBe('hello');
+
+    // Clean canonical YAML with allowAliasedRaw invokes onRawParsed with the parsed entries.
+    let capturedClean: unknown;
+    const cleanPlaces = parsePlacesYaml(
+      '- id: plc_clean\n  slug: clean-town\n  name: Clean Town\n  full_name: Clean Town, Ohio\n  place_type: town\n  parent_id: null\n  lat: 40.25\n  lng: -82.75\n',
+      {
+        allowAliasedRaw: true,
+        onRawParsed: (raw) => {
+          capturedClean = raw;
+        },
+      }
+    );
+    expect(capturedClean).toBe(cleanPlaces);
+    expect(cleanPlaces[0]?.lat).toBe(40.25);
+  });
 });

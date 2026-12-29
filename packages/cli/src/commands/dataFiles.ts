@@ -66,6 +66,7 @@ export interface LoadLocalArchiveRepoOptions {
   includeEnrichments?: boolean;
   includeYamlTexts?: boolean;
   includeParsedYaml?: boolean;
+  allowAliasedParsedYaml?: boolean;
 }
 
 export interface LoadedLocalArchiveRepo extends LocalArchiveData {
@@ -175,7 +176,7 @@ function extractArchiveLoadIssues(file: string, err: unknown): ArchiveLoadIssue[
 
 function parseLocalArchiveTexts(
   texts: RawLocalArchiveTexts,
-  options?: { includeParsedYaml?: boolean | undefined }
+  options?: { includeParsedYaml?: boolean | undefined; allowAliasedParsedYaml?: boolean | undefined }
 ): LocalArchiveData & {
   siteConfig: KinloomSiteConfig | null;
   enrichments: NarrativeEnrichment[];
@@ -184,6 +185,7 @@ function parseLocalArchiveTexts(
   const issues: ArchiveLoadIssue[] = [];
   let firstCause: unknown;
   const parsedYamlCollections = options?.includeParsedYaml ? new Map<string, unknown>() : undefined;
+  const allowAliasedRaw = Boolean(options?.allowAliasedParsedYaml);
 
   const parseStep = <T>(file: string, text: string | null, parseFn: (raw: string) => T, fallback: T): T => {
     if (!text) {
@@ -204,7 +206,13 @@ function parseLocalArchiveTexts(
     file: string,
     baseName: string,
     text: string | null,
-    parseFn: (raw: string, parseOpts?: { onRawParsed?: ((raw: unknown) => void) | undefined }) => T,
+    parseFn: (
+      raw: string,
+      parseOpts?: {
+        onRawParsed?: ((raw: unknown) => void) | undefined;
+        allowAliasedRaw?: boolean | undefined;
+      }
+    ) => T,
     fallback: T
   ): T => {
     if (text === null) {
@@ -217,6 +225,7 @@ function parseLocalArchiveTexts(
     try {
       return parsedYamlCollections
         ? parseFn(text, {
+            allowAliasedRaw,
             onRawParsed: (raw) => {
               parsedYamlCollections.set(baseName, raw);
             },
@@ -376,6 +385,7 @@ export function loadLocalArchiveRepoSync(
   };
   const parsed = parseLocalArchiveTexts(rawTexts, {
     includeParsedYaml: options.includeParsedYaml,
+    allowAliasedParsedYaml: options.allowAliasedParsedYaml,
   });
 
   let yamlTexts: Array<{ name: string; content: string }> = [];

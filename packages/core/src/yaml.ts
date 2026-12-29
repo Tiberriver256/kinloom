@@ -1,4 +1,13 @@
 import { z } from 'zod';
+import {
+  tryParseCanonicalEventsYaml,
+  tryParseCanonicalKinshipYaml,
+  tryParseCanonicalMediaYaml,
+  tryParseCanonicalNarrativesYaml,
+  tryParseCanonicalPeopleYaml,
+  tryParseCanonicalPlacesYaml,
+  tryParseCanonicalSourcesYaml,
+} from './canonicalEntityYaml.js';
 import { fastLocaleCompare } from './fastCompare.js';
 import { type KinloomSiteConfig, KinloomSiteConfigSchema } from './schemas/config.js';
 import {
@@ -71,13 +80,27 @@ export interface ParseListYamlOptions {
    * right after YAML decoding and before schema validation, or `null` for blank input.
    */
   onRawParsed?: ((raw: unknown) => void) | undefined;
+  /**
+   * When true alongside `onRawParsed`, permits passing the canonical parsed array directly
+   * to `onRawParsed` when the file uses canonical YAML with zero unknown keys or coercions.
+   * Callers enabling this option must not mutate the returned records before inspecting raw data.
+   */
+  allowAliasedRaw?: boolean | undefined;
 }
 
 function parseListYamlFast<T>(
   text: string,
   parseArray: (raw: unknown, ownsInput?: boolean) => T[],
-  options?: ParseListYamlOptions
+  options?: ParseListYamlOptions,
+  tryParseCanonical?: (rawText: string) => T[] | null
 ): T[] {
+  if (tryParseCanonical !== undefined && (options?.onRawParsed === undefined || options.allowAliasedRaw)) {
+    const fast = tryParseCanonical(text);
+    if (fast !== null) {
+      options?.onRawParsed?.(fast);
+      return fast;
+    }
+  }
   if (!text.trim()) {
     options?.onRawParsed?.(null);
     return [];
@@ -261,7 +284,7 @@ function sortByEntityId<T extends { readonly id: string }>(items: readonly T[]):
  * @returns Array of validated {@link RawPerson} records.
  */
 export function parsePeopleYaml(text: string, options?: ParseListYamlOptions): RawPerson[] {
-  return parseListYamlFast(text, parsePeopleArrayFast, options);
+  return parseListYamlFast(text, parsePeopleArrayFast, options, tryParseCanonicalPeopleYaml);
 }
 
 /**
@@ -277,7 +300,7 @@ export function serializePeopleYaml(people: readonly RawPerson[], options?: { so
 }
 
 export function parseEventsYaml(text: string, options?: ParseListYamlOptions): RawEvent[] {
-  return parseListYamlFast(text, parseEventsArrayFast, options);
+  return parseListYamlFast(text, parseEventsArrayFast, options, tryParseCanonicalEventsYaml);
 }
 
 export function serializeEventsYaml(events: readonly RawEvent[], options?: { sortById?: boolean }): string {
@@ -286,7 +309,7 @@ export function serializeEventsYaml(events: readonly RawEvent[], options?: { sor
 }
 
 export function parsePlacesYaml(text: string, options?: ParseListYamlOptions): Place[] {
-  return parseListYamlFast(text, parsePlacesArrayFast, options);
+  return parseListYamlFast(text, parsePlacesArrayFast, options, tryParseCanonicalPlacesYaml);
 }
 
 export function serializePlacesYaml(places: readonly Place[], options?: { sortById?: boolean }): string {
@@ -295,7 +318,7 @@ export function serializePlacesYaml(places: readonly Place[], options?: { sortBy
 }
 
 export function parseSourcesYaml(text: string, options?: ParseListYamlOptions): SourceRecord[] {
-  return parseListYamlFast(text, parseSourcesArrayFast, options);
+  return parseListYamlFast(text, parseSourcesArrayFast, options, tryParseCanonicalSourcesYaml);
 }
 
 export function serializeSourcesYaml(
@@ -307,7 +330,7 @@ export function serializeSourcesYaml(
 }
 
 export function parseKinshipYaml(text: string): KinshipEdge[] {
-  return parseListYamlFast(text, parseKinshipArrayFast);
+  return parseListYamlFast(text, parseKinshipArrayFast, undefined, tryParseCanonicalKinshipYaml);
 }
 
 export function serializeKinshipYaml(
@@ -344,7 +367,7 @@ export function serializeKinshipYaml(
 }
 
 export function parseMediaYaml(text: string, options?: ParseListYamlOptions): MediaItem[] {
-  return parseListYamlFast(text, parseMediaArrayFast, options);
+  return parseListYamlFast(text, parseMediaArrayFast, options, tryParseCanonicalMediaYaml);
 }
 
 export function serializeMediaYaml(media: readonly MediaItem[], options?: { sortById?: boolean }): string {
@@ -353,7 +376,7 @@ export function serializeMediaYaml(media: readonly MediaItem[], options?: { sort
 }
 
 export function parseNarrativesYaml(text: string, options?: ParseListYamlOptions): Narrative[] {
-  return parseListYamlFast(text, parseNarrativesArrayFast, options);
+  return parseListYamlFast(text, parseNarrativesArrayFast, options, tryParseCanonicalNarrativesYaml);
 }
 
 export function serializeNarrativesYaml(
