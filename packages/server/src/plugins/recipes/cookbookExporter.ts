@@ -1,4 +1,4 @@
-import { scrubLivingNames } from '@kinloom/core';
+import { computeCrc32, escapeXml, scrubLivingNames } from '@kinloom/core';
 import { z } from 'zod';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
 import { deflateBytes, inflateBytes, type PreparedPdfImage, preparePdfImage } from './pdfImages.js';
@@ -412,22 +412,41 @@ export function buildCookbookDocument(params: {
   };
 }
 
+const TYPST_ESCAPE_TRIGGER_RE = /[\\/#$@<>*_`[\]~=]/;
+
 function escapeTypst(text: string): string {
-  return text
-    .replaceAll('\\', '\\\\')
-    .replaceAll('/', '\\/')
-    .replaceAll('#', '\\#')
-    .replaceAll('$', '\\$')
-    .replaceAll('@', '\\@')
-    .replaceAll('<', '\\<')
-    .replaceAll('>', '\\>')
-    .replaceAll('*', '\\*')
-    .replaceAll('_', '\\_')
-    .replaceAll('`', '\\`')
-    .replaceAll('[', '\\[')
-    .replaceAll(']', '\\]')
-    .replaceAll('~', '\\~')
-    .replaceAll('=', '\\=');
+  if (!TYPST_ESCAPE_TRIGGER_RE.test(text)) {
+    return text;
+  }
+  const len = text.length;
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (
+      c === 92 || // \
+      c === 47 || // /
+      c === 35 || // #
+      c === 36 || // $
+      c === 64 || // @
+      c === 60 || // <
+      c === 62 || // >
+      c === 42 || // *
+      c === 95 || // _
+      c === 96 || // `
+      c === 91 || // [
+      c === 93 || // ]
+      c === 126 || // ~
+      c === 61 // =
+    ) {
+      if (i > last) {
+        out += text.slice(last, i);
+      }
+      out += `\\${text[i] ?? ''}`;
+      last = i + 1;
+    }
+  }
+  return last < len ? out + text.slice(last) : out;
 }
 
 function escapeTypstPathLiteral(raw: string): string {
@@ -696,55 +715,120 @@ function normalizeTextForPdf(raw: string): string {
   return raw.replaceAll(/[\r\n\t]+/g, ' ').trim();
 }
 
+const WHITESPACE_NORMALIZE_RE =
+  /[\r\n\t\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]| {2,}|^ | $/;
+const WIDTH_TIE_EPSILON_PT = 1e-6;
+
+function measureCodepointWidth(font: ParsedTrueTypeFont, cp: number, fontSize: number): number {
+  const unitsPerEm = font.metrics.unitsPerEm;
+  const bmpGid = font.bmpGid;
+  if (bmpGid && cp <= 0xffff) {
+    const gid = bmpGid[cp] ?? 0;
+    if (gid !== 0) {
+      return (font.advanceWidths[gid] ?? unitsPerEm * 0.5) * (fontSize / unitsPerEm);
+    }
+    return cp >= 0x3000 && isCjkCodePoint(cp) ? fontSize : fontSize * 0.5;
+  }
+  const gid = font.cmap.get(cp);
+  if (gid !== undefined) {
+    return (font.advanceWidths[gid] ?? unitsPerEm * 0.5) * (fontSize / unitsPerEm);
+  }
+  return isCjkCodePoint(cp) ? fontSize : fontSize * 0.5;
+}
+
 function wrapLineByWidth(
   font: ParsedTrueTypeFont,
   text: string,
   fontSize: number,
   maxWidthPt: number
 ): string[] {
-  const cleaned = text.replaceAll(/\s+/g, ' ').trim();
+  const cleaned = WHITESPACE_NORMALIZE_RE.test(text) ? text.replaceAll(/\s+/g, ' ').trim() : text;
   if (!cleaned) {
     return [];
   }
   const words = cleaned.split(' ');
   const out: string[] = [];
-  let cur = '';
+  const spaceW = measureCodepointWidth(font, 0x20, fontSize);
+  let curParts: string[] = [];
+  let curW = 0;
 
-  const pushWord = (word: string): void => {
-    if (!cur) {
-      if (measureUnicodeTextWidth(font, word, fontSize) <= maxWidthPt) {
-        cur = word;
-        return;
-      }
-      // Break long unbroken words (e.g. CJK sequences or long tokens) by codepoint
-      let chunk = '';
-      for (const ch of word) {
-        const next = chunk + ch;
-        if (chunk && measureUnicodeTextWidth(font, next, fontSize) > maxWidthPt) {
-          out.push(chunk);
-          chunk = ch;
-        } else {
-          chunk = next;
+  const breakLongWord = (word: string): void => {
+    const wLen = word.length;
+    let chunkStart = 0;
+    let chunkW = 0;
+    for (let i = 0; i < wLen; i += 1) {
+      const c = word.charCodeAt(i);
+      let cp = c;
+      let charLen = 1;
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < wLen) {
+        const next = word.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          cp = ((c - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+          charLen = 2;
         }
       }
-      cur = chunk;
-      return;
+      const chW = measureCodepointWidth(font, cp, fontSize);
+      const nextW = chunkW + chW;
+      const exceeds =
+        i > chunkStart &&
+        (Math.abs(nextW - maxWidthPt) < WIDTH_TIE_EPSILON_PT
+          ? measureUnicodeTextWidth(font, word.slice(chunkStart, i + charLen), fontSize) > maxWidthPt
+          : nextW > maxWidthPt);
+      if (exceeds) {
+        out.push(word.slice(chunkStart, i));
+        chunkStart = i;
+        chunkW = chW;
+      } else {
+        chunkW = nextW;
+      }
+      if (charLen === 2) {
+        i += 1;
+      }
     }
-    const candidate = `${cur} ${word}`;
-    if (measureUnicodeTextWidth(font, candidate, fontSize) <= maxWidthPt) {
-      cur = candidate;
-    } else {
-      out.push(cur);
-      cur = '';
-      pushWord(word);
+    const tail = word.slice(chunkStart);
+    if (tail) {
+      curParts = [tail];
+      curW = chunkW;
     }
   };
 
-  for (const word of words) {
-    pushWord(word);
+  for (let wi = 0; wi < words.length; wi += 1) {
+    const word = words[wi] ?? '';
+    const wordW = measureUnicodeTextWidth(font, word, fontSize);
+    if (curParts.length === 0) {
+      if (wordW <= maxWidthPt) {
+        curParts.push(word);
+        curW = wordW;
+      } else {
+        breakLongWord(word);
+      }
+      continue;
+    }
+    const candW = curW + spaceW + wordW;
+    let fits: boolean;
+    if (Math.abs(candW - maxWidthPt) < WIDTH_TIE_EPSILON_PT) {
+      const candidate = `${curParts.join(' ')} ${word}`;
+      fits = measureUnicodeTextWidth(font, candidate, fontSize) <= maxWidthPt;
+    } else {
+      fits = candW <= maxWidthPt;
+    }
+    if (fits) {
+      curParts.push(word);
+      curW = candW;
+    } else {
+      out.push(curParts.join(' '));
+      curParts = [];
+      curW = 0;
+      if (wordW <= maxWidthPt) {
+        curParts.push(word);
+        curW = wordW;
+      } else {
+        breakLongWord(word);
+      }
+    }
   }
-  if (cur) {
-    out.push(cur);
+  if (curParts.length > 0) {
+    out.push(curParts.join(' '));
   }
   return out;
 }
@@ -761,15 +845,36 @@ function truncateTextToWidth(
   }
   const ellipsis = '…';
   const ellipsisW = measureUnicodeTextWidth(font, ellipsis, fontSize);
-  let out = '';
-  for (const ch of cleaned) {
-    const next = out + ch;
-    if (measureUnicodeTextWidth(font, next, fontSize) + ellipsisW > maxWidthPt) {
+  const limitW = maxWidthPt - ellipsisW;
+  const len = cleaned.length;
+  let endIdx = 0;
+  let accW = 0;
+  for (let i = 0; i < len; i += 1) {
+    const c = cleaned.charCodeAt(i);
+    let cp = c;
+    let charLen = 1;
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = cleaned.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        cp = ((c - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+        charLen = 2;
+      }
+    }
+    const nextW = accW + measureCodepointWidth(font, cp, fontSize);
+    const exceeds =
+      Math.abs(nextW - limitW) < WIDTH_TIE_EPSILON_PT
+        ? measureUnicodeTextWidth(font, cleaned.slice(0, i + charLen), fontSize) + ellipsisW > maxWidthPt
+        : nextW > limitW;
+    if (exceeds) {
       break;
     }
-    out = next;
+    accW = nextW;
+    endIdx = i + charLen;
+    if (charLen === 2) {
+      i += 1;
+    }
   }
-  return `${out.trimEnd()}${ellipsis}`;
+  return `${cleaned.slice(0, endIdx).trimEnd()}${ellipsis}`;
 }
 
 interface TextRun {
@@ -783,48 +888,100 @@ function splitTextIntoFontRuns(
   serifFont: ParsedTrueTypeFont
 ): TextRun[] {
   const runs: TextRun[] = [];
-  const pushCp = (fontKey: PdfSerifKey | 'F4', cp: number): void => {
-    const last = runs[runs.length - 1];
-    if (last && last.fontKey === fontKey) {
-      last.codepoints.push(cp);
+  const bmpGid = serifFont.bmpGid;
+  const hasQuestionMark = bmpGid ? (bmpGid[0x3f] ?? 0) !== 0 : serifFont.cmap.has(0x3f);
+  let lastRun: TextRun | undefined;
+  const len = text.length;
+
+  const appendCp = (fontKey: PdfSerifKey | 'F4', cp: number): void => {
+    if (lastRun && lastRun.fontKey === fontKey) {
+      lastRun.codepoints.push(cp);
     } else {
-      runs.push({ fontKey, codepoints: [cp] });
+      lastRun = { fontKey, codepoints: [cp] };
+      runs.push(lastRun);
     }
   };
 
-  for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    if (cp === undefined) {
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 0xd800 || c > 0xdfff) {
+      if (c === 0x0a || c === 0x0d || c === 0x09) {
+        appendCp(serifKey, 0x20);
+        continue;
+      }
+      if (bmpGid ? (bmpGid[c] ?? 0) !== 0 : serifFont.cmap.has(c)) {
+        appendCp(serifKey, c);
+        continue;
+      }
+      if (c >= 0x3000 && isCjkCodePoint(c)) {
+        appendCp('F4', c);
+        continue;
+      }
+      const decomposed = text.charAt(i).normalize('NFKD');
+      let matchedAny = false;
+      for (let d = 0; d < decomposed.length; d += 1) {
+        const dc = decomposed.charCodeAt(d);
+        let dcp = dc;
+        if (dc >= 0xd800 && dc <= 0xdbff && d + 1 < decomposed.length) {
+          const dnext = decomposed.charCodeAt(d + 1);
+          if (dnext >= 0xdc00 && dnext <= 0xdfff) {
+            dcp = ((dc - 0xd800) << 10) + (dnext - 0xdc00) + 0x10000;
+            d += 1;
+          }
+        }
+        const hasDcp = bmpGid && dcp <= 0xffff ? (bmpGid[dcp] ?? 0) !== 0 : serifFont.cmap.has(dcp);
+        if (hasDcp) {
+          appendCp(serifKey, dcp);
+          matchedAny = true;
+        }
+      }
+      if (!matchedAny && hasQuestionMark) {
+        appendCp(serifKey, 0x3f);
+      }
       continue;
     }
-    if (cp === 0x0a || cp === 0x0d || cp === 0x09) {
-      pushCp(serifKey, 0x20);
-      continue;
+
+    let cp = c;
+    let charStr = text.charAt(i);
+    if (c <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        cp = ((c - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+        charStr = text.slice(i, i + 2);
+        i += 1;
+      }
     }
     if (serifFont.cmap.has(cp)) {
-      pushCp(serifKey, cp);
+      appendCp(serifKey, cp);
       continue;
     }
     if (isCjkCodePoint(cp)) {
-      pushCp('F4', cp);
+      appendCp('F4', cp);
       continue;
     }
-    // Attempt NFKD decomposition for rare precomposed Latin/symbol glyphs
-    const decomposed = ch.normalize('NFKD');
+    const decomposed = charStr.normalize('NFKD');
     let matchedAny = false;
-    for (const dch of decomposed) {
-      const dcp = dch.codePointAt(0);
-      if (dcp !== undefined && serifFont.cmap.has(dcp)) {
-        pushCp(serifKey, dcp);
+    for (let d = 0; d < decomposed.length; d += 1) {
+      const dc = decomposed.charCodeAt(d);
+      let dcp = dc;
+      if (dc >= 0xd800 && dc <= 0xdbff && d + 1 < decomposed.length) {
+        const dnext = decomposed.charCodeAt(d + 1);
+        if (dnext >= 0xdc00 && dnext <= 0xdfff) {
+          dcp = ((dc - 0xd800) << 10) + (dnext - 0xdc00) + 0x10000;
+          d += 1;
+        }
+      }
+      const hasDcp = bmpGid && dcp <= 0xffff ? (bmpGid[dcp] ?? 0) !== 0 : serifFont.cmap.has(dcp);
+      if (hasDcp) {
+        appendCp(serifKey, dcp);
         matchedAny = true;
       }
     }
     if (!matchedAny && cp > 0xffff) {
-      // Non-BMP symbols (e.g. emoji) are omitted cleanly rather than corrupting UTF-16BE streams
       continue;
     }
-    if (!matchedAny && serifFont.cmap.has(0x3f)) {
-      pushCp(serifKey, 0x3f);
+    if (!matchedAny && hasQuestionMark) {
+      appendCp(serifKey, 0x3f);
     }
   }
   return runs;
@@ -866,9 +1023,88 @@ async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
   const CONTENT_W = RIGHT - LEFT;
 
   const usedSerifCodepoints = new Set<number>([0x20]);
+  const usedSerifBmp = new Uint8Array(65536);
+  usedSerifBmp[0x20] = 1;
   const usedCjkCodepoints = new Set<number>();
+  const baseBmpGid = baseFont.bmpGid;
+  const baseHasQuestionMark = baseBmpGid ? (baseBmpGid[0x3f] ?? 0) !== 0 : baseFont.cmap.has(0x3f);
 
   const recordTextCodepoints = (text: string, font: PdfSerifKey): void => {
+    const len = text.length;
+    if (baseBmpGid) {
+      for (let i = 0; i < len; i += 1) {
+        const c = text.charCodeAt(i);
+        if (c < 0xd800 || c > 0xdfff) {
+          if (c === 0x0a || c === 0x0d || c === 0x09) {
+            continue;
+          }
+          if ((baseBmpGid[c] ?? 0) !== 0) {
+            if (usedSerifBmp[c] === 0) {
+              usedSerifBmp[c] = 1;
+              usedSerifCodepoints.add(c);
+            }
+            continue;
+          }
+          if (c >= 0x3000 && isCjkCodePoint(c)) {
+            usedCjkCodepoints.add(c);
+            continue;
+          }
+          const decomposed = text.charAt(i).normalize('NFKD');
+          let matchedAny = false;
+          for (let d = 0; d < decomposed.length; d += 1) {
+            const dc = decomposed.charCodeAt(d);
+            let dcp = dc;
+            if (dc >= 0xd800 && dc <= 0xdbff && d + 1 < decomposed.length) {
+              const dnext = decomposed.charCodeAt(d + 1);
+              if (dnext >= 0xdc00 && dnext <= 0xdfff) {
+                dcp = ((dc - 0xd800) << 10) + (dnext - 0xdc00) + 0x10000;
+                d += 1;
+              }
+            }
+            const hasDcp = dcp <= 0xffff ? (baseBmpGid[dcp] ?? 0) !== 0 : baseFont.cmap.has(dcp);
+            if (hasDcp) {
+              if (dcp <= 0xffff) {
+                if (usedSerifBmp[dcp] === 0) {
+                  usedSerifBmp[dcp] = 1;
+                  usedSerifCodepoints.add(dcp);
+                }
+              } else {
+                usedSerifCodepoints.add(dcp);
+              }
+              matchedAny = true;
+            }
+          }
+          if (!matchedAny && baseHasQuestionMark && usedSerifBmp[0x3f] === 0) {
+            usedSerifBmp[0x3f] = 1;
+            usedSerifCodepoints.add(0x3f);
+          }
+          continue;
+        }
+        // Surrogate pair or lone surrogate slow path
+        const runs = splitTextIntoFontRuns(text.slice(i), font, baseFont);
+        for (const run of runs) {
+          if (run.fontKey === 'F4') {
+            for (const cp of run.codepoints) {
+              usedCjkCodepoints.add(cp);
+            }
+          } else {
+            for (const cp of run.codepoints) {
+              if (cp <= 0xffff) {
+                if (usedSerifBmp[cp] === 0) {
+                  usedSerifBmp[cp] = 1;
+                  usedSerifCodepoints.add(cp);
+                }
+              } else {
+                usedSerifCodepoints.add(cp);
+              }
+            }
+          }
+        }
+        return;
+      }
+      return;
+    }
+
     const runs = splitTextIntoFontRuns(text, font, baseFont);
     for (const run of runs) {
       if (run.fontKey === 'F4') {
@@ -1329,52 +1565,203 @@ async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
   // Subset the embedded TrueType serif font to the exact glyphs used in this cookbook
   const serifSubset = subsetTrueTypeFont(baseFont, usedSerifCodepoints, 'KLRGAA');
 
-  // Serialize structured page ops into PDF content streams with <HEX> CID glyph strings
-  const serializePageOps = (page: FolioPageBuilder): string => {
-    const lines: string[] = [];
+  // Precompute flat ASCII lookup tables for zero-ConsString PDF content stream serialization
+  const hexByteAscii = new Uint8Array(512);
+  for (let b = 0; b < 256; b += 1) {
+    const hi = b >>> 4;
+    const lo = b & 0x0f;
+    hexByteAscii[b * 2] = hi < 10 ? 48 + hi : 55 + hi;
+    hexByteAscii[b * 2 + 1] = lo < 10 ? 48 + lo : 55 + lo;
+  }
+  const numNewGids = serifSubset.newAdvanceWidths.length;
+  const newGidHexBytes = new Uint8Array(numNewGids * 4);
+  for (let gid = 0; gid < numNewGids; gid += 1) {
+    const hi = (gid >>> 8) & 0xff;
+    const lo = gid & 0xff;
+    const off = gid * 4;
+    newGidHexBytes[off] = hexByteAscii[hi * 2] ?? 48;
+    newGidHexBytes[off + 1] = hexByteAscii[hi * 2 + 1] ?? 48;
+    newGidHexBytes[off + 2] = hexByteAscii[lo * 2] ?? 48;
+    newGidHexBytes[off + 3] = hexByteAscii[lo * 2 + 1] ?? 48;
+  }
+  const bmpNewGid = new Uint16Array(65536);
+  for (const cp of usedSerifCodepoints) {
+    if (cp >= 0 && cp <= 0xffff) {
+      const oldGid = baseBmpGid ? (baseBmpGid[cp] ?? 0) : (baseFont.cmap.get(cp) ?? 0);
+      if (oldGid !== 0) {
+        bmpNewGid[cp] = serifSubset.oldToNewGid.get(oldGid) ?? 0;
+      }
+    }
+  }
+  // Force whitespace control characters onto the multi-run fallback so they map to 0x20
+  bmpNewGid[0x09] = 0;
+  bmpNewGid[0x0a] = 0;
+  bmpNewGid[0x0d] = 0;
+
+  // Serialize structured page ops directly into an ASCII Uint8Array content stream
+  const serializePageOpsToBytes = (page: FolioPageBuilder): Uint8Array => {
+    let buf = new Uint8Array(Math.max(4096, page.ops.length * 192));
+    let pos = 0;
+    let hasLine = false;
+
+    const ensure = (extra: number): void => {
+      const needed = pos + extra;
+      if (needed <= buf.byteLength) {
+        return;
+      }
+      let nextLen = buf.byteLength * 2;
+      while (nextLen < needed) {
+        nextLen *= 2;
+      }
+      const next = new Uint8Array(nextLen);
+      next.set(buf.subarray(0, pos), 0);
+      buf = next;
+    };
+
+    const writeAscii = (s: string): void => {
+      const n = s.length;
+      ensure(n);
+      for (let i = 0; i < n; i += 1) {
+        buf[pos] = s.charCodeAt(i);
+        pos += 1;
+      }
+    };
+
+    const writeLine = (s: string): void => {
+      const n = s.length;
+      ensure(n + 1);
+      if (hasLine) {
+        buf[pos] = 10;
+        pos += 1;
+      } else {
+        hasLine = true;
+      }
+      for (let i = 0; i < n; i += 1) {
+        buf[pos] = s.charCodeAt(i);
+        pos += 1;
+      }
+    };
+
+    const writeU16Hex = (val: number): void => {
+      const hi = (val >>> 8) & 0xff;
+      const lo = val & 0xff;
+      buf[pos] = hexByteAscii[hi * 2] ?? 48;
+      buf[pos + 1] = hexByteAscii[hi * 2 + 1] ?? 48;
+      buf[pos + 2] = hexByteAscii[lo * 2] ?? 48;
+      buf[pos + 3] = hexByteAscii[lo * 2 + 1] ?? 48;
+      pos += 4;
+    };
+
+    const writeGidHex = (gid: number): void => {
+      const off = gid * 4;
+      buf[pos] = newGidHexBytes[off] ?? 48;
+      buf[pos + 1] = newGidHexBytes[off + 1] ?? 48;
+      buf[pos + 2] = newGidHexBytes[off + 2] ?? 48;
+      buf[pos + 3] = newGidHexBytes[off + 3] ?? 48;
+      pos += 4;
+    };
+
     for (const op of page.ops) {
       if (op.kind === 'raw') {
-        lines.push(op.cmd);
+        writeLine(op.cmd);
         continue;
       }
-      const runs = splitTextIntoFontRuns(op.text, op.font, baseFont);
+      const text = op.text;
+      const len = text.length;
+      let isFastSerif = len > 0;
+      for (let i = 0; i < len; i += 1) {
+        if ((bmpNewGid[text.charCodeAt(i)] ?? 0) === 0) {
+          isFastSerif = false;
+          break;
+        }
+      }
+
+      if (isFastSerif) {
+        const isBold = op.font === 'F2';
+        const isItalic = op.font === 'F3';
+        const skew = isItalic ? '0.2125' : '0';
+        const rgbStr = `${op.rgb[0]} ${op.rgb[1]} ${op.rgb[2]}`;
+        if (isBold) {
+          writeLine('q');
+          writeLine(`${(op.size * 0.032).toFixed(2)} w`);
+          writeLine(`${rgbStr} RG`);
+        }
+        writeLine('BT');
+        writeLine(`${rgbStr} rg`);
+        if (isBold) {
+          writeLine('2 Tr');
+        }
+        writeLine(`1 0 ${skew} 1 ${op.x.toFixed(1)} ${op.y.toFixed(1)} Tm`);
+        writeLine(`/F1 ${op.size} Tf`);
+        ensure(1 + 1 + len * 4 + 4);
+        buf[pos] = 10;
+        buf[pos + 1] = 60; // '<'
+        pos += 2;
+        for (let i = 0; i < len; i += 1) {
+          writeGidHex(bmpNewGid[text.charCodeAt(i)] ?? 0);
+        }
+        writeAscii('> Tj');
+        writeLine('ET');
+        if (isBold) {
+          writeLine('Q');
+        }
+        continue;
+      }
+
+      const runs = splitTextIntoFontRuns(text, op.font, baseFont);
       if (runs.length === 0) {
         continue;
       }
       const isBold = op.font === 'F2';
       const isItalic = op.font === 'F3';
       const skew = isItalic ? '0.2125' : '0';
+      const rgbStr = `${op.rgb[0]} ${op.rgb[1]} ${op.rgb[2]}`;
       if (isBold) {
-        lines.push('q', `${(op.size * 0.032).toFixed(2)} w`, `${op.rgb[0]} ${op.rgb[1]} ${op.rgb[2]} RG`);
+        writeLine('q');
+        writeLine(`${(op.size * 0.032).toFixed(2)} w`);
+        writeLine(`${rgbStr} RG`);
       }
-      lines.push(
-        'BT',
-        `${op.rgb[0]} ${op.rgb[1]} ${op.rgb[2]} rg`,
-        ...(isBold ? ['2 Tr'] : []),
-        `1 0 ${skew} 1 ${op.x.toFixed(1)} ${op.y.toFixed(1)} Tm`
-      );
+      writeLine('BT');
+      writeLine(`${rgbStr} rg`);
+      if (isBold) {
+        writeLine('2 Tr');
+      }
+      writeLine(`1 0 ${skew} 1 ${op.x.toFixed(1)} ${op.y.toFixed(1)} Tm`);
       for (const run of runs) {
-        let hex = '';
+        const cps = run.codepoints;
         if (run.fontKey === 'F4') {
-          for (const cp of run.codepoints) {
-            hex += cp.toString(16).toUpperCase().padStart(4, '0');
+          writeLine(`/F4 ${op.size} Tf`);
+          ensure(1 + 1 + cps.length * 4 + 4);
+          buf[pos] = 10;
+          buf[pos + 1] = 60;
+          pos += 2;
+          for (let i = 0; i < cps.length; i += 1) {
+            writeU16Hex(cps[i] ?? 0);
           }
-          lines.push(`/F4 ${op.size} Tf`, `<${hex}> Tj`);
+          writeAscii('> Tj');
         } else {
-          for (const cp of run.codepoints) {
-            const oldGid = baseFont.cmap.get(cp) ?? 0;
-            const newGid = serifSubset.oldToNewGid.get(oldGid) ?? 0;
-            hex += newGid.toString(16).toUpperCase().padStart(4, '0');
+          writeLine(`/F1 ${op.size} Tf`);
+          ensure(1 + 1 + cps.length * 4 + 4);
+          buf[pos] = 10;
+          buf[pos + 1] = 60;
+          pos += 2;
+          for (let i = 0; i < cps.length; i += 1) {
+            const cp = cps[i] ?? 0;
+            const newGid =
+              cp >= 0 && cp <= 0xffff
+                ? (bmpNewGid[cp] ?? 0)
+                : (serifSubset.oldToNewGid.get(baseFont.cmap.get(cp) ?? 0) ?? 0);
+            writeGidHex(newGid);
           }
-          lines.push(`/F1 ${op.size} Tf`, `<${hex}> Tj`);
+          writeAscii('> Tj');
         }
       }
-      lines.push('ET');
+      writeLine('ET');
       if (isBold) {
-        lines.push('Q');
+        writeLine('Q');
       }
     }
-    return lines.join('\n');
+    return buf.subarray(0, pos);
   };
 
   // Assemble binary PDF 1.4 container
@@ -1465,7 +1852,7 @@ async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
 
   const pageIds: number[] = [];
   for (const page of allPages) {
-    const streamBytes = encodeAscii(serializePageOps(page));
+    const streamBytes = serializePageOpsToBytes(page);
     const contentId = addObject(makeStreamObject('', streamBytes));
     const xObjectRefs = [...page.imageNames]
       .map((name) => {
@@ -1575,33 +1962,8 @@ export async function renderCookbookPdfBytes(
 // Pure-TS EPUB 3.0 Cookbook Emitter (Zero external dependencies)
 // ============================================================================
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    let c = i;
-    for (let k = 0; k < 8; k += 1) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
 function crc32(data: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < data.byteLength; i += 1) {
-    c = (CRC32_TABLE[(c ^ (data[i] ?? 0)) & 0xff] ?? 0) ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
+  return computeCrc32(data);
 }
 
 interface ZipFileEntry {

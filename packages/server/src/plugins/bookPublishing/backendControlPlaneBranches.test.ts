@@ -455,6 +455,50 @@ describe('backendControlPlane branch coverage', () => {
     expect(srcRes.headers.get('content-type')).toBe('image/webp');
   });
 
+  it('cancels unread ReadableStream body when BOOK_PUBLISHING_CI_MEDIA_ROUTE fails closed on non-image MIME', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    let cancelled = false;
+    const streamBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const getSpy = vi.spyOn(ports.mediaStore, 'get').mockResolvedValueOnce({
+      key: 'media/report.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 4,
+      body: streamBody,
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      mode: 'public',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [
+          createBookPublishingServerPlugin({
+            bookBackend: createFakeBackend(),
+            ciPublishToken: CI_TOKEN,
+          }),
+        ],
+      },
+    });
+
+    const res = await server.fetch(
+      new Request(`https://archive.example.com${BOOK_PUBLISHING_CI_MEDIA_ROUTE}/media/report.pdf`, {
+        headers: { authorization: `Bearer ${CI_TOKEN}` },
+      })
+    );
+    expect(res.status).toBe(404);
+    expect(getSpy).toHaveBeenCalledWith('media/report.pdf');
+    expect(cancelled).toBe(true);
+  });
+
   it('validates single-artifact PUT headers, body presence, storage size mismatch, and empty stored object cleanup', async () => {
     const siteConfig = makeSiteConfig();
     const ports = createInMemoryServerPorts(siteConfig);

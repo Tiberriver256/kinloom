@@ -37,6 +37,7 @@ import {
   PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX,
   planVolumeImagePixelBudget,
   printStagedRelativePath,
+  readImageFileDimensionsHeader,
   runBookPublishSubcommand,
   stageLocalArchiveMedia,
   stageOptimizedEpubMediaBytes,
@@ -3061,8 +3062,8 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       expect(stageSummary).toEqual({ total: 6, staged: 6, downscaled: 1, skipped: 0 });
       expect(maxActiveCalls).toBeGreaterThan(1);
       expect(maxActiveCalls).toBeLessThanOrEqual(3);
-      // 6 unique images * 2 Sharp pipelines (print + EPUB) = 12 calls (duplicate ?v=2 was NOT staged twice).
-      expect(loadSequence).toBe(12);
+      // 6 unique images * 1 shared Sharp decode pipeline (print + EPUB) = 6 calls (duplicate ?v=2 was NOT staged twice).
+      expect(loadSequence).toBe(6);
 
       // Deterministic insertion order matching collectDownloadableImageRefs(bundle) with first-ref precedence
       expect([...printIndex.keys()]).toEqual([
@@ -3239,6 +3240,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       );
 
       const readFileSyncSpy = vi.spyOn(fs, 'readFileSync');
+      const openSpy = vi.spyOn(fs.promises, 'open');
       try {
         const localCode = await runBookPublishSubcommand(
           ['--repo', repoDir, '--out', localOutDir, '--formats', 'portrait-pdf', '--json'],
@@ -3254,10 +3256,15 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
         const localMediaReads = readFileSyncSpy.mock.calls
           .map((call) => String(call[0]))
           .filter((p) => p.startsWith(path.join(localOutDir, 'media')));
-        expect(localMediaReads).toEqual([path.join(localOutDir, 'media', 'preexisting.png')]);
+        expect(localMediaReads).toEqual([]);
+        const localHeaderOpens = openSpy.mock.calls
+          .map((call) => String(call[0]))
+          .filter((p) => p.startsWith(path.join(localOutDir, 'media')));
+        expect(localHeaderOpens).toEqual([path.join(localOutDir, 'media', 'preexisting.png')]);
 
-        // 2. Remote mode: staged images perform 0 readFileSync calls; unstaged pre-existing image falls back.
+        // 2. Remote mode: staged images perform 0 readFileSync / open calls; unstaged pre-existing image uses bounded header open.
         readFileSyncSpy.mockClear();
+        openSpy.mockClear();
         const remoteOutDir = path.join(workDir, 'remote-out');
         await mkdir(path.join(remoteOutDir, 'media'), { recursive: true });
         await writeFile(path.join(remoteOutDir, 'media', 'preexisting.png'), preexistingPng);
@@ -3392,11 +3399,16 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
         const remoteMediaReads = readFileSyncSpy.mock.calls
           .map((call) => String(call[0]))
           .filter((p) => p.startsWith(path.join(remoteOutDir, 'media')));
-        expect(remoteMediaReads).toEqual([path.join(remoteOutDir, 'media', 'preexisting.png')]);
+        expect(remoteMediaReads).toEqual([]);
+        const remoteHeaderOpens = openSpy.mock.calls
+          .map((call) => String(call[0]))
+          .filter((p) => p.startsWith(path.join(remoteOutDir, 'media')));
+        expect(remoteHeaderOpens).toEqual([path.join(remoteOutDir, 'media', 'preexisting.png')]);
 
         // 3. Skip-write guard when srcAbs === destAbs: source file is never overwritten in place,
         //    and dimensions are still cached in memory with 0 readFileSync calls.
         readFileSyncSpy.mockClear();
+        openSpy.mockClear();
         const inPlaceRepoDir = path.join(workDir, 'in-place-repo');
         await mkdir(path.join(inPlaceRepoDir, 'data'), { recursive: true });
         await mkdir(path.join(inPlaceRepoDir, 'media'), { recursive: true });
@@ -3466,6 +3478,7 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
         expect(bytesOnDisk.equals(Buffer.from(largeJpeg))).toBe(true);
       } finally {
         readFileSyncSpy.mockRestore();
+        openSpy.mockRestore();
       }
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
@@ -4615,6 +4628,64 @@ describe('kinloom book publish (Unified Single-IR -> Typst + EPUB CI publisher)'
       expect(localInteriorTyp).toContain('/.typst-vol-media/v1/media/records/alex-portrait.png.jpg');
       expect(localInteriorTyp).not.toContain('/.typst-vol-media/v1/media/records/sidney-portrait.webp"');
       expect(localInteriorTyp).not.toContain('/.typst-vol-media/v1/media/records/alex-portrait.png"');
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('parses image dimensions from a bounded header slice and falls back cleanly when JPEG SOF extends past 64 KiB', async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kinloom-img-header-'));
+    try {
+      const baseJpeg = await sharp({
+        create: { width: 1234, height: 876, channels: 3, background: { r: 100, g: 120, b: 140 } },
+      })
+        .jpeg({ quality: 80 })
+        .toBuffer();
+      const basePng = await sharp({
+        create: { width: 912, height: 644, channels: 3, background: { r: 60, g: 80, b: 100 } },
+      })
+        .png()
+        .toBuffer();
+
+      // Pad both files past 256 KiB so a full read would load 4x+ more than the 64 KiB header slice.
+      const paddedPngPath = path.join(workDir, 'scan-large.png');
+      const paddedPng = Buffer.concat([basePng, Buffer.alloc(256 * 1024)]);
+      await writeFile(paddedPngPath, paddedPng);
+
+      const paddedJpegPath = path.join(workDir, 'scan-large.jpg');
+      const paddedJpeg = Buffer.concat([baseJpeg, Buffer.alloc(256 * 1024)]);
+      await writeFile(paddedJpegPath, paddedJpeg);
+
+      expect(await readImageFileDimensionsHeader(paddedPngPath)).toEqual({ widthPx: 912, heightPx: 644 });
+      expect(await readImageFileDimensionsHeader(paddedJpegPath)).toEqual({ widthPx: 1234, heightPx: 876 });
+
+      // Construct a valid JPEG with two 40 KiB APP1 segments (80 KiB total) before SOF0 so the
+      // 64 KiB initial slice misses SOF0 and triggers the full-read fallback.
+      const makeApp1Segment = (payloadLen: number): Buffer => {
+        const seg = Buffer.alloc(4 + payloadLen);
+        seg[0] = 0xff;
+        seg[1] = 0xe1;
+        seg.writeUInt16BE(payloadLen + 2, 2);
+        return seg;
+      };
+      const oversizedExifJpeg = Buffer.concat([
+        baseJpeg.subarray(0, 2),
+        makeApp1Segment(40_000),
+        makeApp1Segment(40_000),
+        baseJpeg.subarray(2),
+      ]);
+      const exifJpegPath = path.join(workDir, 'scan-huge-exif.jpg');
+      await writeFile(exifJpegPath, oversizedExifJpeg);
+
+      expect(await readImageFileDimensionsHeader(exifJpegPath, 65_536)).toEqual({
+        widthPx: 1234,
+        heightPx: 876,
+      });
+
+      // Non-image large file returns null without throwing.
+      const nonImagePath = path.join(workDir, 'notes-large.bin');
+      await writeFile(nonImagePath, Buffer.alloc(128 * 1024, 0x41));
+      expect(await readImageFileDimensionsHeader(nonImagePath)).toBeNull();
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }

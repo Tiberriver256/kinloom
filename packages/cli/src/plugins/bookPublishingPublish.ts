@@ -605,6 +605,217 @@ export async function stageOptimizedPrintMediaBytes(
   }
 }
 
+export interface StagedPrintAndEpubMediaResult {
+  readonly print: StagedPrintMediaResult;
+  readonly epub: StagedEpubMediaResult;
+}
+
+/**
+ * Decodes and normalizes an archival raster image ONCE into uncompressed sRGB pixels at
+ * `max(printMaxEdgePx, epubMaxEdgePx)` and encodes both the print baseline JPEG and the
+ * Kindle-safe EPUB baseline JPEG in parallel from that single decoded buffer.
+ */
+async function stageOptimizedPrintAndEpubMediaBytes(params: {
+  readonly rawBytes: Uint8Array;
+  readonly ext: string;
+  readonly printMaxEdgePx?: number | undefined;
+  readonly epubOptions?: StageOptimizedEpubMediaOptions | undefined;
+  readonly sharpLoader?: (() => Promise<SharpModuleFn | null>) | undefined;
+  readonly onSharpLoaded?: ((sharpFn: SharpModuleFn) => void) | undefined;
+}): Promise<StagedPrintAndEpubMediaResult> {
+  const { rawBytes, ext } = params;
+  const printMaxEdgePx = Math.max(200, Math.round(params.printMaxEdgePx ?? PRINT_DPI_MAX_EDGE_PX));
+  const epubMaxEdgePx = Math.max(
+    200,
+    Math.round(params.epubOptions?.maxEdgePx ?? EPUB_DEFAULT_IMAGE_MAX_EDGE_PX)
+  );
+  const epubQuality = Math.max(
+    30,
+    Math.min(95, Math.round(params.epubOptions?.quality ?? EPUB_DEFAULT_IMAGE_QUALITY))
+  );
+  const epubMaxImageBytes = Math.max(
+    64 * 1024,
+    Math.round(params.epubOptions?.maxImageBytes ?? EPUB_IMAGE_MAX_BYTES)
+  );
+  const sharpLoader = params.sharpLoader ?? loadDefaultSharp;
+
+  const normExt = ext.toLowerCase();
+  const detectedFormat = detectRasterFormatFromMagicBytes(rawBytes);
+  const declaredFormat = rasterFormatForExtension(normExt);
+  const magicMismatch = detectedFormat !== null && detectedFormat !== declaredFormat;
+  const effectiveExt = magicMismatch ? canonicalExtensionForRasterFormat(detectedFormat) : normExt;
+  const fallbackMime = detectedFormat ? mimeTypeForRasterFormat(detectedFormat) : mimeForExtension(normExt);
+
+  const printPassThrough: StagedPrintMediaResult = {
+    bytes: rawBytes,
+    downscaled: false,
+    ext: effectiveExt,
+    formatNormalized: magicMismatch,
+  };
+
+  if (
+    !PRINT_RASTER_OPTIMIZABLE_EXTS.has(effectiveExt) &&
+    !EPUB_RASTER_OPTIMIZABLE_EXTS.has(normExt) &&
+    detectedFormat === null
+  ) {
+    return {
+      print: printPassThrough,
+      epub: {
+        bytes: rawBytes,
+        mediaType: fallbackMime,
+        sha256: sha256HexOfBytes(rawBytes),
+        converted: false,
+        skipped: false,
+      },
+    };
+  }
+
+  const isWebpOrAvif =
+    detectedFormat === 'webp' || (detectedFormat === null && (normExt === '.webp' || normExt === '.avif'));
+  const epubFallback: StagedEpubMediaResult = isWebpOrAvif
+    ? { bytes: new Uint8Array(0), mediaType: '', sha256: '', converted: false, skipped: true }
+    : {
+        bytes: rawBytes,
+        mediaType: fallbackMime,
+        sha256: sha256HexOfBytes(rawBytes),
+        converted: false,
+        skipped: false,
+      };
+
+  const sharpFn = await sharpLoader();
+  if (!sharpFn) {
+    return { print: printPassThrough, epub: epubFallback };
+  }
+  if (typeof sharpFn.cache === 'function') {
+    sharpFn.cache(false);
+  }
+  params.onSharpLoaded?.(sharpFn);
+
+  const inputBuf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+
+  try {
+    const headerDims = parseImageBytesDimensions(rawBytes);
+    const knownOversizedForPrint =
+      headerDims !== null && (headerDims.width > printMaxEdgePx || headerDims.height > printMaxEdgePx);
+    const isAlreadyJpeg =
+      detectedFormat === 'jpeg' ||
+      (detectedFormat === null && (effectiveExt === '.jpg' || effectiveExt === '.jpeg'));
+
+    let needsPrintResize = knownOversizedForPrint;
+    let needsRotate = false;
+    if (!knownOversizedForPrint) {
+      const meta = await sharpFn(inputBuf, { limitInputPixels: false }).metadata();
+      const w = meta.width ?? 0;
+      const h = meta.height ?? 0;
+      needsRotate = (meta.orientation ?? 1) > 1;
+      needsPrintResize = w > printMaxEdgePx || h > printMaxEdgePx;
+
+      // If print can pass through untouched, only decode/encode once for EPUB.
+      if (isAlreadyJpeg && w > 0 && h > 0 && !needsPrintResize && !needsRotate) {
+        const epubRes = await stageOptimizedEpubMediaBytes(rawBytes, ext, {
+          ...params.epubOptions,
+          sharpLoader: async () => sharpFn,
+        });
+        return { print: printPassThrough, epub: epubRes };
+      }
+    }
+
+    const sharedEdgePx = Math.max(printMaxEdgePx, epubMaxEdgePx);
+    const decoded = await sharpFn(inputBuf, { limitInputPixels: false })
+      .rotate()
+      .resize({
+        width: sharedEdgePx,
+        height: sharedEdgePx,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .flatten({ background: EPUB_PAPER_FLATTEN_BG })
+      .toColorspace('srgb')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const rawSpec = {
+      raw: {
+        width: decoded.info.width,
+        height: decoded.info.height,
+        channels: decoded.info.channels,
+      },
+    } as const;
+
+    const encodePrintFromRaw = async (): Promise<StagedPrintMediaResult> => {
+      let pipeline = sharpFn(decoded.data, rawSpec);
+      if (decoded.info.width > printMaxEdgePx || decoded.info.height > printMaxEdgePx) {
+        pipeline = pipeline.resize({
+          width: printMaxEdgePx,
+          height: printMaxEdgePx,
+          fit: 'inside',
+          withoutEnlargement: true,
+        });
+      }
+      const outBuf = await pipeline
+        .jpeg({
+          quality: PRINT_DPI_JPEG_QUALITY,
+          progressive: false,
+          chromaSubsampling: '4:2:0',
+          mozjpeg: false,
+        })
+        .toBuffer();
+      const formatNormalized = magicMismatch || (normExt !== '.jpg' && normExt !== '.jpeg');
+      return {
+        bytes: new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength),
+        downscaled: needsPrintResize || needsRotate,
+        ext: '.jpg',
+        formatNormalized,
+      };
+    };
+
+    const encodeEpubFromRaw = async (): Promise<StagedEpubMediaResult> => {
+      const encodeOnce = async (edgePx: number, q: number): Promise<Uint8Array> => {
+        let pipeline = sharpFn(decoded.data, rawSpec);
+        if (decoded.info.width > edgePx || decoded.info.height > edgePx) {
+          pipeline = pipeline.resize({
+            width: edgePx,
+            height: edgePx,
+            fit: 'inside',
+            withoutEnlargement: true,
+          });
+        }
+        const outBuf = await pipeline
+          .jpeg({
+            quality: q,
+            progressive: false,
+            chromaSubsampling: '4:2:0',
+            mozjpeg: false,
+          })
+          .toBuffer();
+        return new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength);
+      };
+
+      let outBytes = await encodeOnce(epubMaxEdgePx, epubQuality);
+      if (outBytes.byteLength > epubMaxImageBytes) {
+        const lowerQuality = Math.max(55, Math.min(epubQuality - 10, 65));
+        outBytes = await encodeOnce(epubMaxEdgePx, lowerQuality);
+      }
+      if (outBytes.byteLength > epubMaxImageBytes) {
+        const compactEdge = Math.min(epubMaxEdgePx, 800);
+        outBytes = await encodeOnce(compactEdge, 62);
+      }
+      return {
+        bytes: outBytes,
+        mediaType: 'image/jpeg',
+        sha256: sha256HexOfBytes(outBytes),
+        converted: true,
+        skipped: false,
+      };
+    };
+
+    const [print, epub] = await Promise.all([encodePrintFromRaw(), encodeEpubFromRaw()]);
+    return { print, epub };
+  } catch {
+    return { print: printPassThrough, epub: epubFallback };
+  }
+}
+
 export const BOOK_ARTIFACT_MULTIPART_THRESHOLD_BYTES = 25 * 1024 * 1024;
 export const BOOK_ARTIFACT_MULTIPART_CHUNK_BYTES = 20 * 1024 * 1024;
 export const BOOK_ARTIFACT_LEGACY_INLINE_MAX_BYTES = 10 * 1024 * 1024;
@@ -687,9 +898,54 @@ interface RemoteMediaStageSummary {
   readonly ciMedia404Refs: ReadonlySet<string>;
 }
 
+export const IMAGE_DIMENSION_HEADER_BYTES = 65_536;
+
 function parseStagedImageDimensions(bytes: Uint8Array): ImagePixelDimensions | null {
   const dims = parseImageBytesDimensions(bytes);
   return dims ? { widthPx: dims.width, heightPx: dims.height } : null;
+}
+
+/**
+ * Reads only the leading 64 KiB header slice of a local image file to parse pixel dimensions,
+ * avoiding loading multi-megabyte archival scans into RAM. Falls back to a full read only if
+ * a JPEG has an oversized EXIF/ICC segment placing its SOF marker past the initial slice.
+ */
+export async function readImageFileDimensionsHeader(
+  filePath: string,
+  headerSliceBytes: number = IMAGE_DIMENSION_HEADER_BYTES
+): Promise<ImagePixelDimensions | null> {
+  const sliceLen = Math.max(32, Math.floor(headerSliceBytes));
+  const handle = await fs.promises.open(filePath, 'r');
+  let totalRead = 0;
+  const buf = Buffer.allocUnsafe(sliceLen);
+  try {
+    while (totalRead < sliceLen) {
+      const { bytesRead } = await handle.read(buf, totalRead, sliceLen - totalRead, totalRead);
+      if (bytesRead <= 0) {
+        break;
+      }
+      totalRead += bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+  if (totalRead === 0) {
+    return null;
+  }
+  const head = new Uint8Array(buf.buffer, buf.byteOffset, totalRead);
+  const dims = parseImageBytesDimensions(head);
+  if (dims) {
+    return { widthPx: dims.width, heightPx: dims.height };
+  }
+  const isJpeg = totalRead >= 2 && head[0] === 0xff && head[1] === 0xd8;
+  if (totalRead === sliceLen && (isJpeg || sliceLen < 64)) {
+    const fullBytes = new Uint8Array(await readFile(filePath));
+    const fullDims = parseImageBytesDimensions(fullBytes);
+    if (fullDims) {
+      return { widthPx: fullDims.width, heightPx: fullDims.height };
+    }
+  }
+  return null;
 }
 
 function sha256HexOfBytes(bytes: Uint8Array): string {
@@ -1108,6 +1364,26 @@ function epubStagedRelativePath(safeRel: string, mediaType: string): string {
   return safeRel;
 }
 
+async function writeStagedEpubMediaResult(params: {
+  readonly safeRel: string;
+  readonly epubMediaDir: string;
+  readonly optimized: StagedEpubMediaResult;
+}): Promise<StagedEpubMediaEntry | null> {
+  if (params.optimized.skipped || params.optimized.bytes.byteLength === 0) {
+    return null;
+  }
+  const stagedRel = epubStagedRelativePath(params.safeRel, params.optimized.mediaType);
+  const dest = path.join(params.epubMediaDir, stagedRel);
+  await mkdir(path.dirname(dest), { recursive: true });
+  await writeFile(dest, params.optimized.bytes);
+  return {
+    filePath: dest,
+    mediaType: params.optimized.mediaType,
+    bytes: params.optimized.bytes.byteLength,
+    sha256: params.optimized.sha256,
+  };
+}
+
 async function stageSingleEpubMediaFile(params: {
   readonly safeRel: string;
   readonly ext: string;
@@ -1127,19 +1403,11 @@ async function stageSingleEpubMediaFile(params: {
     };
   }
   const optimized = await stageOptimizedEpubMediaBytes(params.rawBytes, params.ext, params.epubImageOptions);
-  if (optimized.skipped || optimized.bytes.byteLength === 0) {
-    return null;
-  }
-  const stagedRel = epubStagedRelativePath(params.safeRel, optimized.mediaType);
-  const dest = path.join(params.epubMediaDir, stagedRel);
-  await mkdir(path.dirname(dest), { recursive: true });
-  await writeFile(dest, optimized.bytes);
-  return {
-    filePath: dest,
-    mediaType: optimized.mediaType,
-    bytes: optimized.bytes.byteLength,
-    sha256: optimized.sha256,
-  };
+  return writeStagedEpubMediaResult({
+    safeRel: params.safeRel,
+    epubMediaDir: params.epubMediaDir,
+    optimized,
+  });
 }
 
 export async function stageLocalArchiveMedia(params: {
@@ -1198,37 +1466,96 @@ export async function stageLocalArchiveMedia(params: {
 
   const workerResults: Array<LocalMediaStageResult | undefined> = new Array(tasks.length);
   const localConcurrency = Math.min(DEFAULT_LOCAL_MEDIA_STAGE_CONCURRENCY, Math.max(1, params.concurrency));
-  await runWithConcurrency(tasks, localConcurrency, async (task) => {
-    const ext = path.extname(task.srcAbs).toLowerCase();
-    const rawBytes = new Uint8Array(await readFile(task.srcAbs));
-    const staged = await stageOptimizedPrintMediaBytes(rawBytes, ext, params.sharpLoader);
-    const stagedRel = printStagedRelativePath(task.safeRel, staged.ext, staged.formatNormalized);
-    const destAbs = path.join(params.outDir, stagedRel);
-    const samePath = path.resolve(task.srcAbs) === path.resolve(destAbs);
-    if (!samePath) {
-      await mkdir(path.dirname(destAbs), { recursive: true });
-      await writeFile(destAbs, staged.bytes);
+  const printSharpLoader = params.sharpLoader ?? loadDefaultSharp;
+  const epubSharpLoader = params.epubImageOptions?.sharpLoader ?? printSharpLoader;
+  const canShareSharpDecode =
+    Boolean(params.epubMediaDir && params.epubMediaIndex) && printSharpLoader === epubSharpLoader;
+
+  const sharpConcurrencyRestore: { fn: SharpModuleFn | null; prev: number } = { fn: null, prev: 0 };
+  const tuneSharpConcurrencyForBatch = (fn: SharpModuleFn): void => {
+    if (localConcurrency > 1 && sharpConcurrencyRestore.fn === null && typeof fn.concurrency === 'function') {
+      const prev = fn.concurrency();
+      if (prev > 1) {
+        fn.concurrency(1);
+        sharpConcurrencyRestore.fn = fn;
+        sharpConcurrencyRestore.prev = prev;
+      }
     }
-    const dimensions = parseStagedImageDimensions(samePath ? rawBytes : staged.bytes);
-    let epubEntry: StagedEpubMediaEntry | null = null;
-    if (params.epubMediaDir && params.epubMediaIndex) {
-      epubEntry = await stageSingleEpubMediaFile({
-        safeRel: task.safeRel,
-        ext,
-        rawBytes,
-        epubMediaDir: params.epubMediaDir,
-        epubImageOptions: params.epubImageOptions ?? {},
-      });
+  };
+
+  try {
+    await runWithConcurrency(tasks, localConcurrency, async (task) => {
+      const ext = path.extname(task.srcAbs).toLowerCase();
+      const rawBytes = new Uint8Array(await readFile(task.srcAbs));
+      let staged: StagedPrintMediaResult;
+      let epubEntry: StagedEpubMediaEntry | null = null;
+
+      if (canShareSharpDecode && params.epubMediaDir) {
+        if (ext === '.svg' && detectRasterFormatFromMagicBytes(rawBytes) === null) {
+          staged = { bytes: rawBytes, downscaled: false, ext, formatNormalized: false };
+          const dest = path.join(params.epubMediaDir, task.safeRel);
+          await mkdir(path.dirname(dest), { recursive: true });
+          await writeFile(dest, rawBytes);
+          epubEntry = {
+            filePath: dest,
+            mediaType: 'image/svg+xml',
+            bytes: rawBytes.byteLength,
+            sha256: sha256HexOfBytes(rawBytes),
+          };
+        } else {
+          const combined = await stageOptimizedPrintAndEpubMediaBytes({
+            rawBytes,
+            ext,
+            epubOptions: params.epubImageOptions,
+            sharpLoader: printSharpLoader,
+            onSharpLoaded: tuneSharpConcurrencyForBatch,
+          });
+          staged = combined.print;
+          epubEntry = await writeStagedEpubMediaResult({
+            safeRel: task.safeRel,
+            epubMediaDir: params.epubMediaDir,
+            optimized: combined.epub,
+          });
+        }
+      } else {
+        staged = await stageOptimizedPrintMediaBytes(rawBytes, ext, async () => {
+          const fn = await printSharpLoader();
+          if (fn) tuneSharpConcurrencyForBatch(fn);
+          return fn;
+        });
+        if (params.epubMediaDir && params.epubMediaIndex) {
+          epubEntry = await stageSingleEpubMediaFile({
+            safeRel: task.safeRel,
+            ext,
+            rawBytes,
+            epubMediaDir: params.epubMediaDir,
+            epubImageOptions: params.epubImageOptions ?? {},
+          });
+        }
+      }
+
+      const stagedRel = printStagedRelativePath(task.safeRel, staged.ext, staged.formatNormalized);
+      const destAbs = path.join(params.outDir, stagedRel);
+      const samePath = path.resolve(task.srcAbs) === path.resolve(destAbs);
+      if (!samePath) {
+        await mkdir(path.dirname(destAbs), { recursive: true });
+        await writeFile(destAbs, staged.bytes);
+      }
+      const dimensions = parseStagedImageDimensions(samePath ? rawBytes : staged.bytes);
+      workerResults[task.orderIndex] = {
+        fileRef: task.fileRef,
+        cleanRef: task.cleanRef,
+        destAbs,
+        dimensions,
+        epubEntry,
+        downscaled: staged.downscaled,
+      };
+    });
+  } finally {
+    if (sharpConcurrencyRestore.fn !== null) {
+      sharpConcurrencyRestore.fn.concurrency(sharpConcurrencyRestore.prev);
     }
-    workerResults[task.orderIndex] = {
-      fileRef: task.fileRef,
-      cleanRef: task.cleanRef,
-      destAbs,
-      dimensions,
-      epubEntry,
-      downscaled: staged.downscaled,
-    };
-  });
+  }
 
   let stagedCount = 0;
   let downscaledCount = 0;
@@ -1345,26 +1672,42 @@ async function stageRemoteArchiveMedia(params: {
       skippedOrFailed += 1;
       return;
     }
-    const optimized = await stageOptimizedPrintMediaBytes(
-      rawBytes,
-      ext,
-      params.epubImageOptions?.sharpLoader
-    );
+    let optimized: StagedPrintMediaResult;
+    let epubEntry: StagedEpubMediaEntry | null = null;
+    if (params.epubMediaDir && params.epubMediaIndex) {
+      if (ext === '.svg' && detectRasterFormatFromMagicBytes(rawBytes) === null) {
+        optimized = { bytes: rawBytes, downscaled: false, ext, formatNormalized: false };
+        const dest = path.join(params.epubMediaDir, safeRel);
+        await mkdir(path.dirname(dest), { recursive: true });
+        await writeFile(dest, rawBytes);
+        epubEntry = {
+          filePath: dest,
+          mediaType: 'image/svg+xml',
+          bytes: rawBytes.byteLength,
+          sha256: sha256HexOfBytes(rawBytes),
+        };
+      } else {
+        const combined = await stageOptimizedPrintAndEpubMediaBytes({
+          rawBytes,
+          ext,
+          epubOptions: params.epubImageOptions,
+          sharpLoader: params.epubImageOptions?.sharpLoader,
+        });
+        optimized = combined.print;
+        epubEntry = await writeStagedEpubMediaResult({
+          safeRel,
+          epubMediaDir: params.epubMediaDir,
+          optimized: combined.epub,
+        });
+      }
+    } else {
+      optimized = await stageOptimizedPrintMediaBytes(rawBytes, ext, params.epubImageOptions?.sharpLoader);
+    }
     const dimensions = parseStagedImageDimensions(optimized.bytes);
     const stagedRel = printStagedRelativePath(safeRel, optimized.ext, optimized.formatNormalized);
     const dest = path.join(params.mediaRootDir, stagedRel);
     await mkdir(path.dirname(dest), { recursive: true });
     await writeFile(dest, optimized.bytes);
-    let epubEntry: StagedEpubMediaEntry | null = null;
-    if (params.epubMediaDir && params.epubMediaIndex) {
-      epubEntry = await stageSingleEpubMediaFile({
-        safeRel,
-        ext,
-        rawBytes,
-        epubMediaDir: params.epubMediaDir,
-        epubImageOptions: params.epubImageOptions ?? {},
-      });
-    }
     workerResults[orderIndex] = {
       fileRef,
       cleanRef,
@@ -2109,9 +2452,9 @@ export async function runBookPublishSubcommand(
       }
       continue;
     }
-    const dims = parseImageBytesDimensions(new Uint8Array(fs.readFileSync(abs)));
+    const dims = await readImageFileDimensionsHeader(abs);
     if (dims) {
-      imageDimensionsByFile[fileRef] = { widthPx: dims.width, heightPx: dims.height };
+      imageDimensionsByFile[fileRef] = dims;
     }
   }
 

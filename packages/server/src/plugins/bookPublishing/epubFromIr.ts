@@ -5,6 +5,7 @@ import {
   type BookIrKinLink,
   type BookIrNarrativeBlock,
   type BookIrStubSegment,
+  computeCrc32,
   EPUB_COVER_HEIGHT_PX,
   EPUB_COVER_WIDTH_PX,
   EPUB_KINDLE_HARD_CAP_BYTES,
@@ -233,73 +234,15 @@ export function sha256HexSync(data: Uint8Array): string {
   return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
 }
 
-const CRC32_SLICING_TABLES: Int32Array = (() => {
-  const tables = new Int32Array(2048);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    tables[n] = c;
-  }
-  for (let slice = 1; slice < 8; slice += 1) {
-    const prevBase = (slice - 1) * 256;
-    const curBase = slice * 256;
-    for (let n = 0; n < 256; n += 1) {
-      const prev = tables[prevBase + n] ?? 0;
-      tables[curBase + n] = (tables[prev & 0xff] ?? 0) ^ (prev >>> 8);
-    }
-  }
-  return tables;
-})();
-
-const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-
 /**
- * Pure-TS Slicing-by-8 IEEE 802.3 CRC-32 (zero `node:` imports; Worker-safe).
+ * Pure-TS Slicing-by-8 IEEE 802.3 CRC-32 (delegates to canonical `@kinloom/core` implementation).
  */
 export function computeEpubCrc32(bytes: Uint8Array): number {
-  const table = CRC32_SLICING_TABLES;
-  let crc = -1;
-  let i = 0;
-  const limit = bytes.byteLength;
-
-  if (IS_LITTLE_ENDIAN && limit >= 16) {
-    const alignLead = (4 - (bytes.byteOffset & 3)) & 3;
-    while (i < alignLead) {
-      crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
-      i += 1;
-    }
-    const wordCount = (limit - i) >>> 2;
-    const words = new Int32Array(bytes.buffer, bytes.byteOffset + i, wordCount);
-    let w = 0;
-    const wEnd = wordCount - 1;
-    while (w < wEnd) {
-      const lo = crc ^ (words[w] ?? 0);
-      const hi = words[w + 1] ?? 0;
-      crc =
-        (table[1792 | (lo & 0xff)] ?? 0) ^
-        (table[1536 | ((lo >>> 8) & 0xff)] ?? 0) ^
-        (table[1280 | ((lo >>> 16) & 0xff)] ?? 0) ^
-        (table[1024 | ((lo >>> 24) & 0xff)] ?? 0) ^
-        (table[768 | (hi & 0xff)] ?? 0) ^
-        (table[512 | ((hi >>> 8) & 0xff)] ?? 0) ^
-        (table[256 | ((hi >>> 16) & 0xff)] ?? 0) ^
-        (table[hi >>> 24] ?? 0);
-      w += 2;
-    }
-    i += w << 2;
-  }
-
-  while (i < limit) {
-    crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
-    i += 1;
-  }
-  return ~crc >>> 0;
+  return computeCrc32(bytes);
 }
 
 function crc32(bytes: Uint8Array): number {
-  return computeEpubCrc32(bytes);
+  return computeCrc32(bytes);
 }
 
 function escapeXml(raw: string | null | undefined): string {

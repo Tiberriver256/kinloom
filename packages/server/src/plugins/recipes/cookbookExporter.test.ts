@@ -1946,4 +1946,66 @@ describe('cookbookExporter', () => {
     });
     expect(mediaGetSpy).toHaveBeenCalledTimes(6);
   });
+
+  it('renders mixed-script Unicode (accents, NFKD, CJK, emoji, tabs/newlines, long unbroken tokens) in pure-TS PDF and EPUB', async () => {
+    const mixedRecipe = redactRecipeForCookbookExport({
+      recipe: makeSyntheticRecipe({
+        id: 'rec_unicode_1',
+        slug: 'mixed-script-broth',
+        title: 'Smørrebrød & 奶奶的家常红烧肉 Soup 🍲\tSpecial',
+        summary: 'Aromatics\nwith café crème & ½ cup mirin — 伝統の味.',
+        story_md:
+          'LongUnbrokenArchivalTokenWithNoSpacesWhatsoever1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\n\n家常红烧肉家常红烧肉家常红烧肉家常红烧肉家常红烧肉家常红烧肉家常红烧肉家常红烧肉',
+        ingredients: [
+          {
+            id: 'ing_u1',
+            quantity: '½',
+            unit: 'cup',
+            item: 'soy & mirin <organic> "aged" \'dark\'',
+            note: '沸騰させない',
+            group: '',
+          },
+        ],
+        steps: [
+          {
+            id: 'stp_u1',
+            instruction: 'Simmer #1 gently at 180°C *without* boiling [covered].',
+            note: 'Check $pH = 6.5',
+          },
+        ],
+      }),
+      livingIds: new Set(),
+      livingPattern: null,
+      ancestorRef: { id: 'per_1', slug: 'zhang-wei', full_name: 'Zhang Wei (张伟)' },
+      includeStories: true,
+    });
+
+    const doc = buildCookbookDocument({
+      title: 'Alder & Zhang Family Kitchen — 家庭食谱',
+      dedication: 'For every table — 世代相传 🍲',
+      familyName: 'Alder & Zhang',
+      groupBy: 'course',
+      includePhotos: false,
+      includeStories: true,
+      generatedAt: '2026-04-10T00:00:00Z',
+      livingPattern: null,
+      recipes: [mixedRecipe],
+    });
+
+    const pdfRes = await renderCookbookPdfBytes(doc);
+    expect(pdfRes.engine).toBe('pure-ts-folio');
+    const pdfAscii = new TextDecoder('latin1').decode(pdfRes.bytes);
+    expect(pdfAscii.startsWith('%PDF-1.4\n')).toBe(true);
+    expect(pdfAscii.trimEnd().endsWith('%%EOF')).toBe(true);
+    expect(pdfAscii).toContain('/F4 ');
+    expect(pdfRes.typstSource).toContain('\\#1');
+    expect(pdfRes.typstSource).toContain('\\$pH \\= 6.5');
+
+    const epubBytes = emitCookbookEpubBytes(doc);
+    expect(epubBytes[0]).toBe(0x50);
+    expect(epubBytes[1]).toBe(0x4b);
+    const epubText = new TextDecoder('utf-8', { fatal: false }).decode(epubBytes);
+    expect(epubText).toContain('&lt;organic&gt; &quot;aged&quot; &#39;dark&#39;');
+    expect(epubText).toContain('Smørrebrød &amp; 奶奶的家常红烧肉');
+  });
 });

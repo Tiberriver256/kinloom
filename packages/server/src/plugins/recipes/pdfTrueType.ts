@@ -29,9 +29,24 @@ export interface ParsedTrueTypeFont {
   readonly tables: ReadonlyMap<string, TableEntry>;
   readonly metrics: TrueTypeMetrics;
   readonly cmap: ReadonlyMap<number, number>;
+  /** Flat BMP (U+0000..U+FFFF) codepoint-to-GID lookup table (0 = unmapped). */
+  readonly bmpGid?: Uint16Array;
   readonly advanceWidths: readonly number[];
   readonly lsbs: readonly number[];
   readonly locaOffsets: readonly number[];
+}
+
+const HEX_BYTE_UPPER: readonly string[] = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).toUpperCase().padStart(2, '0')
+);
+
+/**
+ * Formats a 16-bit unsigned integer as 4 uppercase hex digits without `toString`/`padStart` churn.
+ */
+export function toHex4(value: number): string {
+  const hi = (value >>> 8) & 0xff;
+  const lo = value & 0xff;
+  return `${HEX_BYTE_UPPER[hi] ?? '00'}${HEX_BYTE_UPPER[lo] ?? '00'}`;
 }
 
 export interface SubsetFontResult {
@@ -203,6 +218,13 @@ export function parseTrueTypeFont(
         : readU32(data, loca.offset + gid * 4);
   }
 
+  const bmpGid = new Uint16Array(65536);
+  for (const [cp, gid] of cmap) {
+    if (cp >= 0 && cp <= 0xffff) {
+      bmpGid[cp] = gid;
+    }
+  }
+
   const flags = options?.italic ? 98 : 34; // Serif (2) + Nonsymbolic (32) [+ Italic (64)]
   return {
     data,
@@ -221,6 +243,7 @@ export function parseTrueTypeFont(
       indexToLocFormat,
     },
     cmap,
+    bmpGid,
     advanceWidths,
     lsbs,
     locaOffsets,
@@ -243,20 +266,66 @@ export function isCjkCodePoint(cp: number): boolean {
  * CJK characters default to 1.0 em (1000 PDF units).
  */
 export function measureUnicodeTextWidth(font: ParsedTrueTypeFont, text: string, fontSize: number): number {
-  const scale = fontSize / font.metrics.unitsPerEm;
+  const unitsPerEm = font.metrics.unitsPerEm;
+  const scale = fontSize / unitsPerEm;
+  const halfFontSize = fontSize * 0.5;
+  const halfEm = unitsPerEm * 0.5;
+  const advanceWidths = font.advanceWidths;
+  const bmpGid = font.bmpGid;
+  const len = text.length;
   let widthPt = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    if (cp === undefined) {
-      continue;
+
+  if (bmpGid) {
+    for (let i = 0; i < len; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c < 0xd800 || c > 0xdfff) {
+        const gid = bmpGid[c] ?? 0;
+        if (gid !== 0) {
+          widthPt += (advanceWidths[gid] ?? halfEm) * scale;
+        } else if (c >= 0x3000 && isCjkCodePoint(c)) {
+          widthPt += fontSize;
+        } else {
+          widthPt += halfFontSize;
+        }
+      } else {
+        let cp = c;
+        if (c <= 0xdbff && i + 1 < len) {
+          const next = text.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            cp = ((c - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+            i += 1;
+          }
+        }
+        const gid = font.cmap.get(cp);
+        if (gid !== undefined) {
+          widthPt += (advanceWidths[gid] ?? halfEm) * scale;
+        } else if (isCjkCodePoint(cp)) {
+          widthPt += fontSize;
+        } else {
+          widthPt += halfFontSize;
+        }
+      }
+    }
+    return widthPt;
+  }
+
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    let cp = c;
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        cp = ((c - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+        i += 1;
+      }
     }
     const gid = font.cmap.get(cp);
     if (gid !== undefined) {
-      widthPt += (font.advanceWidths[gid] ?? font.metrics.unitsPerEm * 0.5) * scale;
+      widthPt += (advanceWidths[gid] ?? halfEm) * scale;
     } else if (isCjkCodePoint(cp)) {
       widthPt += fontSize;
     } else {
-      widthPt += fontSize * 0.5;
+      widthPt += halfFontSize;
     }
   }
   return widthPt;
@@ -675,9 +744,7 @@ export function buildToUnicodeCmapStream(gidToUnicode: ReadonlyMap<number, numbe
     const chunk = entries.slice(i, i + 100);
     lines.push(`${chunk.length} beginbfchar`);
     for (const [gid, cp] of chunk) {
-      const srcHex = gid.toString(16).toUpperCase().padStart(4, '0');
-      const dstHex = cp.toString(16).toUpperCase().padStart(4, '0');
-      lines.push(`<${srcHex}> <${dstHex}>`);
+      lines.push(`<${toHex4(gid)}> <${toHex4(cp)}>`);
     }
     lines.push('endbfchar');
   }
@@ -693,7 +760,7 @@ export function buildToUnicodeCmapStream(gidToUnicode: ReadonlyMap<number, numbe
 export function encodePdfUtf16BeHex(text: string): string {
   let hex = 'FEFF';
   for (let i = 0; i < text.length; i += 1) {
-    hex += text.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0');
+    hex += toHex4(text.charCodeAt(i));
   }
   return `<${hex}>`;
 }

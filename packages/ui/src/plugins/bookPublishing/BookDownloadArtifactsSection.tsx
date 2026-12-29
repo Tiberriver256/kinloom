@@ -45,7 +45,10 @@ export const BookCompileProgressPanel: React.FC<{
         aria-valuemax={100}
         aria-label={progress.message}
       >
-        <div className={cx(styles, 'bp-progress-fill')} style={{ width: `${clampedPercent}%` }} />
+        <div
+          className={cx(styles, 'bp-progress-fill')}
+          style={{ transform: `scaleX(${clampedPercent / 100})` }}
+        />
       </div>
       <ol className={cx(styles, 'bp-progress-steps')}>
         {steps.map((step, idx) => {

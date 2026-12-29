@@ -767,6 +767,14 @@ export function createBookBackendControlPlaneRoutes(
             ?.trim()
             .toLowerCase() ?? '';
         if (!mime.startsWith('image/')) {
+          if (
+            stored.body !== null &&
+            typeof stored.body === 'object' &&
+            'cancel' in stored.body &&
+            typeof stored.body.cancel === 'function'
+          ) {
+            await stored.body.cancel().catch(() => undefined);
+          }
           return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Media object was not found.' } }, 404, {
             'x-kinloom-ci-media': '1',
             'cache-control': 'private, no-store',
