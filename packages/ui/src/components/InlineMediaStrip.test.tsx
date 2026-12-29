@@ -376,7 +376,7 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
     expect(staticContainer.querySelector('button')).toBeNull();
   });
 
-  it('opens ArchivalLightbox pre-zoomed on the strip callout or custom bbox and resets cleanly', () => {
+  it('opens ArchivalLightbox pre-zoomed on the strip callout or custom bbox and resets cleanly', async () => {
     const markdown = [
       'Paragraph before.',
       '',
@@ -389,8 +389,9 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
     const stripBtn = container.querySelector<HTMLButtonElement>('[data-testid="inline-media-strip"] button');
     expect(stripBtn).not.toBeNull();
 
-    act(() => {
+    await act(async () => {
       stripBtn?.click();
+      await vi.dynamicImportSettled();
     });
 
     const dialog = container.querySelector<HTMLDialogElement>('dialog');
@@ -457,7 +458,7 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
     expect(bboxContainer.querySelector('[data-testid="lightbox-callout-highlight"]')).toBeNull();
   });
 
-  it('lazy-loads cropped and uncropped strips, prefers thumb_file or resolveMediaUrl, and opens full-resolution media in lightbox', () => {
+  it('lazy-loads cropped and uncropped strips, prefers thumb_file or resolveMediaUrl, and opens full-resolution media in lightbox', async () => {
     const thumbCensusScan: MediaItem = {
       ...CENSUS_SCAN,
       thumb_file: '/media/thumbs/census-1850-thumb.jpg',
@@ -549,8 +550,9 @@ describe('Natural-aspect document thumbnails and inline cropped document strips'
     const stripBtn = lightboxContainer.querySelector<HTMLButtonElement>(
       '[data-testid="inline-media-strip"] button'
     );
-    act(() => {
+    await act(async () => {
       stripBtn?.click();
+      await vi.dynamicImportSettled();
     });
     const lightboxImg = lightboxContainer.querySelector<HTMLImageElement>('dialog img');
     expect(lightboxImg?.getAttribute('src')).toBe('/media/census-1850.jpg');
