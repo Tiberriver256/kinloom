@@ -669,4 +669,64 @@ describe('privateModeShowsBirthDate privacy option', () => {
     expect(pub.people[0]?.birth_edtf).toBe('');
     expect(pub.people[0]?.portrait_url).toBeNull();
   });
+
+  it('matches Unicode /iu ASCII foldings (long s U+017F, Kelvin sign U+212A) without false negatives', () => {
+    const people: RawPerson[] = [
+      {
+        id: 'per_dec_fold',
+        slug: 'clara-mercer',
+        full_name: 'Clara Mercer',
+        given_name: 'Clara',
+        surname: 'Mercer',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'direct_ancestor',
+        birth_edtf: '1840',
+        death_edtf: '1910',
+        portrait_url: null,
+      },
+      {
+        id: 'per_liv_fold',
+        slug: 'sam-kate-alder',
+        full_name: 'Sam Kate Alder',
+        given_name: 'Sam Kate',
+        surname: 'Alder',
+        alt_names: ['Kate Alder'],
+        sex: 'F',
+        is_living: true,
+        lineage_group: 'collateral',
+        birth_edtf: '1998',
+        death_edtf: '',
+        portrait_url: null,
+      },
+    ];
+    const events: ArchiveEvent[] = [
+      {
+        id: 'evt_fold_1',
+        title: 'Parish ledger',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'residence',
+        edtf_date: '1875',
+        place_id: null,
+        summary: 'Historical note.',
+        participants: [{ person_id: 'per_dec_fold', role: 'principal' }],
+        sources: [
+          {
+            source_id: 'src_1',
+            confidence: 'high',
+            citation_detail: 'Transcribed by \u017fam Kate Alder and \u212aate Alder',
+          },
+        ],
+        time_min: 1875,
+        time_max: 1875,
+        display_date: '1875',
+        year: 1875,
+        place_ancestors: [],
+      },
+    ];
+    const filtered = applyPrivacyFilter(people, events, [], 'public', { referenceYear: 2026 });
+    expect(filtered.events[0]?.sources[0]?.citation_detail).toBe('Transcribed by Living and Living');
+  });
 });

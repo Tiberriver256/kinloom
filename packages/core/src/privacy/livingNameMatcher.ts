@@ -221,12 +221,66 @@ function derivedFirstSurname(person: LivingNamePerson): string | null {
   return `${first} ${surname}`;
 }
 
+interface CandidateKeyLeadFilter {
+  readonly mask: number;
+  readonly hasNonAscii: boolean;
+}
+
+function asciiLeadCharBit(c: number): number {
+  const lower = c >= 65 && c <= 90 ? c | 32 : c;
+  if (lower >= 97 && lower <= 122) {
+    return 1 << (lower - 97);
+  }
+  if (lower >= 48 && lower <= 57) {
+    return 1 << 26;
+  }
+  return 1 << 27;
+}
+
+function buildCandidateKeyLeadFilter(keys: Iterable<string>): CandidateKeyLeadFilter {
+  let mask = 0;
+  let hasNonAscii = false;
+  for (const key of keys) {
+    if (key.length === 0) {
+      continue;
+    }
+    const c = key.charCodeAt(0);
+    if (c >= 128) {
+      hasNonAscii = true;
+    } else {
+      mask |= asciiLeadCharBit(c);
+    }
+  }
+  return { mask, hasNonAscii };
+}
+
+function leadCharMatchesFilter(raw: unknown, filter: CandidateKeyLeadFilter): boolean {
+  if (typeof raw !== 'string') {
+    return false;
+  }
+  const len = raw.length;
+  let i = 0;
+  while (i < len && raw.charCodeAt(i) <= 32) {
+    i += 1;
+  }
+  if (i >= len) {
+    return false;
+  }
+  const c = raw.charCodeAt(i);
+  if (c >= 128) {
+    return filter.hasNonAscii;
+  }
+  return (filter.mask & asciiLeadCharBit(c)) !== 0;
+}
+
 function addDeceasedExactNameKeysIfRelevant(
   person: LivingNamePerson,
   candidateDerivedKeys: { readonly has: (key: string) => boolean },
-  deceasedNameKeys: Set<string>
+  deceasedNameKeys: Set<string>,
+  leadFilter: CandidateKeyLeadFilter
 ): void {
-  if (typeof person.full_name === 'string') {
+  const fullNameMatches = leadCharMatchesFilter(person.full_name, leadFilter);
+  if (fullNameMatches && typeof person.full_name === 'string') {
     const cleaned = person.full_name.trim();
     if (cleaned.length >= 6) {
       const lower = cleaned.toLowerCase();
@@ -236,8 +290,9 @@ function addDeceasedExactNameKeysIfRelevant(
     }
   }
   if (Array.isArray(person.alt_names)) {
-    for (const raw of person.alt_names) {
-      if (typeof raw === 'string') {
+    for (let i = 0; i < person.alt_names.length; i += 1) {
+      const raw = person.alt_names[i];
+      if (leadCharMatchesFilter(raw, leadFilter) && typeof raw === 'string') {
         const cleaned = raw.trim();
         if (cleaned.length >= 6) {
           const lower = cleaned.toLowerCase();
@@ -248,11 +303,13 @@ function addDeceasedExactNameKeysIfRelevant(
       }
     }
   }
-  const derived = derivedFirstSurname(person);
-  if (derived) {
-    const lower = derived.toLowerCase();
-    if (candidateDerivedKeys.has(lower)) {
-      deceasedNameKeys.add(lower);
+  if (fullNameMatches || leadCharMatchesFilter(person.given_name, leadFilter)) {
+    const derived = derivedFirstSurname(person);
+    if (derived) {
+      const lower = derived.toLowerCase();
+      if (candidateDerivedKeys.has(lower)) {
+        deceasedNameKeys.add(lower);
+      }
     }
   }
 }
@@ -421,9 +478,13 @@ export function compileLivingNameMatcher(
   }
 
   if (candidateDerivedByKey.size > 0 && deceasedPeople.length > 0) {
+    const leadFilter = buildCandidateKeyLeadFilter(candidateDerivedByKey.keys());
     const deceasedCollisions = new Set<string>();
-    for (const deceased of deceasedPeople) {
-      addDeceasedExactNameKeysIfRelevant(deceased, candidateDerivedByKey, deceasedCollisions);
+    for (let i = 0; i < deceasedPeople.length; i += 1) {
+      const deceased = deceasedPeople[i];
+      if (deceased) {
+        addDeceasedExactNameKeysIfRelevant(deceased, candidateDerivedByKey, deceasedCollisions, leadFilter);
+      }
     }
     for (const collided of deceasedCollisions) {
       candidateDerivedByKey.delete(collided);
@@ -505,9 +566,13 @@ export function compileLivingNameRegex(
     }
   }
   if (candidateDerived.size > 0) {
+    const leadFilter = buildCandidateKeyLeadFilter(candidateDerived.keys());
     const deceasedCollisions = new Set<string>();
-    for (const deceased of deceasedPeople) {
-      addDeceasedExactNameKeysIfRelevant(deceased, candidateDerived, deceasedCollisions);
+    for (let i = 0; i < deceasedPeople.length; i += 1) {
+      const deceased = deceasedPeople[i];
+      if (deceased) {
+        addDeceasedExactNameKeysIfRelevant(deceased, candidateDerived, deceasedCollisions, leadFilter);
+      }
     }
     for (const [lower, label] of candidateDerived.entries()) {
       if (!deceasedCollisions.has(lower)) {

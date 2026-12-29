@@ -50,30 +50,50 @@ export function compileAndAttachMedia(params: {
     const portraitFromMedia = new Map<string, string>();
     const eventPhotoFromMedia = new Map<string, MediaItem>();
 
-    for (const item of media) {
-      if (!ALLOWED_MANUAL_MEDIA_KINDS.has(item.kind) || !item.file || seenMediaIds.has(item.id)) {
+    for (let i = 0; i < media.length; i += 1) {
+      const item = media[i];
+      if (!item || !ALLOWED_MANUAL_MEDIA_KINDS.has(item.kind) || !item.file || seenMediaIds.has(item.id)) {
         continue;
       }
       seenMediaIds.add(item.id);
 
-      const personIds = getMediaPersonIds(item);
-      let blocked = false;
-      for (const pid of personIds) {
-        const person = peopleById.get(pid);
+      const rawPids = item.person_ids;
+      const singlePid =
+        item.person_id &&
+        (!rawPids || rawPids.length === 0 || (rawPids.length === 1 && rawPids[0] === item.person_id))
+          ? item.person_id
+          : !item.person_id && rawPids && rawPids.length === 1 && rawPids[0]
+            ? rawPids[0]
+            : null;
+      const personIds = singlePid === null ? getMediaPersonIds(item) : null;
+
+      if (singlePid !== null) {
+        const person = peopleById.get(singlePid);
         if (!person || (stripLivingPortraits && person.is_living)) {
-          blocked = true;
-          break;
+          continue;
+        }
+      } else if (personIds) {
+        let blocked = false;
+        for (let j = 0; j < personIds.length; j += 1) {
+          const pid = personIds[j];
+          const person = pid ? peopleById.get(pid) : undefined;
+          if (!person || (stripLivingPortraits && person.is_living)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) {
+          continue;
         }
       }
-      if (blocked) {
-        continue;
-      }
+
       if (stripLivingPortraits && item.event_id) {
         const ev = eventsById.get(item.event_id);
         if (ev) {
           let evBlocked = false;
-          for (const pt of ev.participants) {
-            if (livingIds.has(pt.person_id)) {
+          for (let j = 0; j < ev.participants.length; j += 1) {
+            const pt = ev.participants[j];
+            if (pt && livingIds.has(pt.person_id)) {
               evBlocked = true;
               break;
             }
@@ -98,10 +118,21 @@ export function compileAndAttachMedia(params: {
       }
       finalMedia.push(clone);
 
-      for (const pid of personIds) {
-        mediaCounts.set(pid, (mediaCounts.get(pid) ?? 0) + 1);
-        if (clone.kind === 'portrait' && !portraitFromMedia.has(pid)) {
-          portraitFromMedia.set(pid, clone.file);
+      if (singlePid !== null) {
+        mediaCounts.set(singlePid, (mediaCounts.get(singlePid) ?? 0) + 1);
+        if (clone.kind === 'portrait' && !portraitFromMedia.has(singlePid)) {
+          portraitFromMedia.set(singlePid, clone.file);
+        }
+      } else if (personIds) {
+        for (let j = 0; j < personIds.length; j += 1) {
+          const pid = personIds[j];
+          if (!pid) {
+            continue;
+          }
+          mediaCounts.set(pid, (mediaCounts.get(pid) ?? 0) + 1);
+          if (clone.kind === 'portrait' && !portraitFromMedia.has(pid)) {
+            portraitFromMedia.set(pid, clone.file);
+          }
         }
       }
       if (
@@ -113,7 +144,11 @@ export function compileAndAttachMedia(params: {
       }
     }
 
-    for (const person of compiledPeople) {
+    for (let i = 0; i < compiledPeople.length; i += 1) {
+      const person = compiledPeople[i];
+      if (!person) {
+        continue;
+      }
       if (person.is_living && stripLivingPortraits) {
         person.portrait_url = null;
         person.thumb_url = null;
@@ -131,29 +166,57 @@ export function compileAndAttachMedia(params: {
 
     if (eventPhotoFromMedia.size > 0) {
       const hasLivingSet = livingIds.size > 0;
-      for (const ev of sortedEvents) {
-        if (ev.photo_url) {
-          continue;
-        }
-        const mediaPhoto = eventPhotoFromMedia.get(ev.id);
-        if (!mediaPhoto) {
-          continue;
-        }
-        if (hasLivingSet && stripLivingPortraits) {
-          let hasLiving = false;
-          for (const pt of ev.participants) {
-            if (livingIds.has(pt.person_id)) {
-              hasLiving = true;
-              break;
-            }
-          }
-          if (hasLiving) {
+      if (eventsById.size > 0) {
+        for (const [eventId, mediaPhoto] of eventPhotoFromMedia) {
+          const ev = eventsById.get(eventId);
+          if (!ev || ev.photo_url) {
             continue;
           }
+          if (hasLivingSet && stripLivingPortraits) {
+            let hasLiving = false;
+            for (let j = 0; j < ev.participants.length; j += 1) {
+              const pt = ev.participants[j];
+              if (pt && livingIds.has(pt.person_id)) {
+                hasLiving = true;
+                break;
+              }
+            }
+            if (hasLiving) {
+              continue;
+            }
+          }
+          ev.photo_url = mediaPhoto.file;
+          if (mediaPhoto.caption) {
+            ev.photo_placeholder_caption = mediaPhoto.caption;
+          }
         }
-        ev.photo_url = mediaPhoto.file;
-        if (mediaPhoto.caption) {
-          ev.photo_placeholder_caption = mediaPhoto.caption;
+      } else {
+        for (let i = 0; i < sortedEvents.length; i += 1) {
+          const ev = sortedEvents[i];
+          if (!ev || ev.photo_url) {
+            continue;
+          }
+          const mediaPhoto = eventPhotoFromMedia.get(ev.id);
+          if (!mediaPhoto) {
+            continue;
+          }
+          if (hasLivingSet && stripLivingPortraits) {
+            let hasLiving = false;
+            for (let j = 0; j < ev.participants.length; j += 1) {
+              const pt = ev.participants[j];
+              if (pt && livingIds.has(pt.person_id)) {
+                hasLiving = true;
+                break;
+              }
+            }
+            if (hasLiving) {
+              continue;
+            }
+          }
+          ev.photo_url = mediaPhoto.file;
+          if (mediaPhoto.caption) {
+            ev.photo_placeholder_caption = mediaPhoto.caption;
+          }
         }
       }
     }

@@ -1,49 +1,86 @@
 interface WordTokenPrefilter {
-  readonly caseInsensitive: boolean;
   readonly minLen: number;
-  readonly firstCharMask: number;
-  readonly bloomBits: Uint8Array;
-  readonly wordHashes: ReadonlySet<number>;
+  readonly regex: RegExp;
 }
 
 const prefilters = new WeakMap<RegExp, WordTokenPrefilter>();
+const MAX_PREFILTER_FIRST_WORDS = 4096;
+
+interface TrieNode {
+  end: boolean;
+  readonly children: Map<string, TrieNode>;
+}
 
 function isAsciiWordCode(c: number): boolean {
   return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
 }
 
-function asciiWordFirstBit(c: number): number {
-  const lower = c >= 65 && c <= 90 ? c | 32 : c;
-  if (lower >= 97 && lower <= 122) {
-    return 1 << (lower - 97);
+function emitTrieRegexBody(node: TrieNode): string {
+  const parts: string[] = [];
+  for (const [ch, child] of node.children) {
+    parts.push(ch + emitTrieRegexBody(child));
   }
-  if (lower >= 48 && lower <= 57) {
-    return 1 << 26;
+  if (parts.length === 0) {
+    return '';
   }
-  return 1 << 27;
+  if (parts.length === 1) {
+    const only = parts[0] ?? '';
+    return node.end ? `(?:${only})?` : only;
+  }
+  const joined = parts.join('|');
+  return node.end ? `(?:${joined})?` : `(?:${joined})`;
 }
 
-function hashAsciiWordSpan(text: string, start: number, end: number, caseInsensitive: boolean): number {
-  let h = 0x811c9dc5;
-  for (let i = start; i < end; i += 1) {
-    let c = text.charCodeAt(i);
-    if (caseInsensitive && c >= 65 && c <= 90) {
-      c |= 32;
+function buildAsciiWordTrieRegex(words: readonly string[], caseInsensitive: boolean): RegExp {
+  const root: TrieNode = { end: false, children: new Map() };
+  let hasS = false;
+  let hasK = false;
+
+  for (let wIdx = 0; wIdx < words.length; wIdx += 1) {
+    const word = words[wIdx];
+    if (!word) {
+      continue;
     }
-    h ^= c;
-    h = Math.imul(h, 0x01000193);
+    let node = root;
+    for (let i = 0; i < word.length; i += 1) {
+      const ch = word.charAt(i);
+      if (caseInsensitive) {
+        if (ch === 's') {
+          hasS = true;
+        } else if (ch === 'k') {
+          hasK = true;
+        }
+      }
+      let next = node.children.get(ch);
+      if (!next) {
+        next = { end: false, children: new Map() };
+        node.children.set(ch, next);
+      }
+      node = next;
+    }
+    node.end = true;
   }
-  return h >>> 0;
+
+  const body = emitTrieRegexBody(root);
+  if (caseInsensitive) {
+    // Under Unicode /iu simple case folding, U+017F (long s) and U+212A (Kelvin sign) are the only
+    // non-ASCII code points that fold to ASCII letters ('s' and 'k'). Including them keeps the
+    // ASCII word-boundary prefilter 100% zero-false-negative across all 1,114,112 Unicode code points.
+    const foldSuffix = hasS && hasK ? '|[\\u017f\\u212a]' : hasS ? '|\\u017f' : hasK ? '|\\u212a' : '';
+    return new RegExp(`\\b(?:${body})\\b${foldSuffix}`, 'i');
+  }
+  return new RegExp(`\\b(?:${body})\\b`);
 }
 
 /**
- * Attach a zero-false-negative first-word FNV-1a Bloom + hash-set prefilter to a compiled
+ * Attach a zero-false-negative first-word ASCII trie RegExp prefilter to a compiled
  * word-bounded alternation RegExp `/(^|[^\p{L}\p{N}_])(...)(?![\p{L}\p{N}_])/u`.
  *
  * Every registered name must begin with >= 2 ASCII word characters (`[A-Za-z0-9_]`) followed by
- * either end-of-string or an ASCII non-word character (`< 128`). On pure-ASCII input texts, any
- * RegExp match must begin at an exact maximal ASCII word token matching one of those first words.
- * Texts containing any non-ASCII code point (`>= 128`) conservatively return `true`.
+ * either end-of-string or an ASCII non-word character (`< 128`). Because `[^\p{L}\p{N}_]` is a
+ * strict subset of ASCII `\W` (`[^A-Za-z0-9_]`), any Unicode word-bounded match of such a name
+ * must satisfy an ASCII `\b` boundary around its first word (accounting for U+017F/U+212A under
+ * case-insensitive matching).
  */
 export function registerPatternPrefilter(
   pattern: RegExp,
@@ -55,13 +92,15 @@ export function registerPatternPrefilter(
   }
 
   let minLen = Infinity;
-  let firstCharMask = 0;
-  const bloomBits = new Uint8Array(512); // 4096 bits
-  const wordHashes = new Set<number>();
+  const firstWords = new Set<string>();
 
-  for (const s of names) {
+  for (let nIdx = 0; nIdx < names.length; nIdx += 1) {
+    const s = names[nIdx];
+    if (!s || s.length < 2) {
+      return;
+    }
     const c0 = s.charCodeAt(0);
-    if (s.length < 2 || !isAsciiWordCode(c0)) {
+    if (!isAsciiWordCode(c0)) {
       return;
     }
     let wEnd = 1;
@@ -74,23 +113,21 @@ export function registerPatternPrefilter(
     if (s.length < minLen) {
       minLen = s.length;
     }
-    firstCharMask |= asciiWordFirstBit(c0);
-    const h = hashAsciiWordSpan(s, 0, wEnd, caseInsensitive);
-    wordHashes.add(h);
-    const bit1 = h & 4095;
-    const bit2 = (h >>> 12) & 4095;
-    const byte1 = bit1 >>> 3;
-    const byte2 = bit2 >>> 3;
-    bloomBits[byte1] = (bloomBits[byte1] ?? 0) | (1 << (bit1 & 7));
-    bloomBits[byte2] = (bloomBits[byte2] ?? 0) | (1 << (bit2 & 7));
+    const firstWord = s.slice(0, wEnd);
+    firstWords.add(caseInsensitive ? firstWord.toLowerCase() : firstWord);
+    if (firstWords.size > MAX_PREFILTER_FIRST_WORDS) {
+      return;
+    }
   }
 
+  if (firstWords.size === 0) {
+    return;
+  }
+
+  const sortedWords = [...firstWords].sort();
   prefilters.set(pattern, {
-    caseInsensitive,
     minLen,
-    firstCharMask,
-    bloomBits,
-    wordHashes,
+    regex: buildAsciiWordTrieRegex(sortedWords, caseInsensitive),
   });
 }
 
@@ -102,79 +139,8 @@ export function mayMatchPattern(pattern: RegExp, text: string): boolean {
   if (!pf) {
     return true;
   }
-  const len = text.length;
-  if (len < pf.minLen) {
+  if (text.length < pf.minLen) {
     return false;
   }
-
-  const { caseInsensitive, firstCharMask, bloomBits, wordHashes } = pf;
-  let i = 0;
-
-  while (i < len) {
-    const c = text.charCodeAt(i);
-    if (c >= 128) {
-      return true;
-    }
-    if (isAsciiWordCode(c)) {
-      if ((firstCharMask & asciiWordFirstBit(c)) === 0) {
-        let j = i + 1;
-        while (j < len) {
-          const nc = text.charCodeAt(j);
-          if (nc >= 128) {
-            return true;
-          }
-          if (!isAsciiWordCode(nc)) {
-            break;
-          }
-          j += 1;
-        }
-        i = j + 1;
-        continue;
-      }
-
-      let h = 0x811c9dc5;
-      let ch = c;
-      if (caseInsensitive && ch >= 65 && ch <= 90) {
-        ch |= 32;
-      }
-      h ^= ch;
-      h = Math.imul(h, 0x01000193);
-
-      let j = i + 1;
-      let tokLen = 1;
-      while (j < len) {
-        const nc = text.charCodeAt(j);
-        if (nc >= 128) {
-          return true;
-        }
-        if (!isAsciiWordCode(nc)) {
-          break;
-        }
-        let folded = nc;
-        if (caseInsensitive && folded >= 65 && folded <= 90) {
-          folded |= 32;
-        }
-        h ^= folded;
-        h = Math.imul(h, 0x01000193);
-        j += 1;
-        tokLen += 1;
-      }
-
-      if (tokLen >= 2) {
-        const uh = h >>> 0;
-        const bit1 = uh & 4095;
-        if (((bloomBits[bit1 >>> 3] ?? 0) & (1 << (bit1 & 7))) !== 0) {
-          const bit2 = (uh >>> 12) & 4095;
-          if (((bloomBits[bit2 >>> 3] ?? 0) & (1 << (bit2 & 7))) !== 0 && wordHashes.has(uh)) {
-            return true;
-          }
-        }
-      }
-      i = j + 1;
-    } else {
-      i += 1;
-    }
-  }
-
-  return false;
+  return pf.regex.test(text);
 }

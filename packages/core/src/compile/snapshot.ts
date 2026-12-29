@@ -1,5 +1,6 @@
 import type { ArchiveRawSnapshot, NonKinshipEntityType, StoredEntityRow } from '../contracts.js';
 import type {
+  ArchiveEvent,
   EventParticipant,
   EventSourceRef,
   KinshipEdge,
@@ -124,17 +125,109 @@ function clonePronunciationFast(p: Pronunciation): Pronunciation {
 }
 
 function cloneParticipantsFast(pts: readonly EventParticipant[]): EventParticipant[] {
-  if (pts.length === 0) {
+  const len = pts.length;
+  if (len === 0) {
     return [];
   }
-  return pts.map((pt) => ({ person_id: pt.person_id, role: pt.role }));
+  if (len === 1) {
+    const pt0 = pts[0];
+    return pt0 ? [{ person_id: pt0.person_id, role: pt0.role }] : [];
+  }
+  const out = new Array<EventParticipant>(len);
+  for (let i = 0; i < len; i += 1) {
+    const pt = pts[i];
+    if (pt) {
+      out[i] = { person_id: pt.person_id, role: pt.role };
+    }
+  }
+  return out;
+}
+
+function cloneEventSourceRefFast(src: EventSourceRef): EventSourceRef {
+  if (src.claimed_date === undefined && src.scan_url === undefined && src.scan_title === undefined) {
+    if (src.citation_detail !== undefined) {
+      return {
+        source_id: src.source_id,
+        confidence: src.confidence,
+        citation_detail: src.citation_detail,
+      };
+    }
+    return {
+      source_id: src.source_id,
+      confidence: src.confidence,
+    };
+  }
+  const out: EventSourceRef = {
+    source_id: src.source_id,
+    confidence: src.confidence,
+  };
+  if (src.claimed_date !== undefined) {
+    out.claimed_date = src.claimed_date;
+  }
+  if (src.citation_detail !== undefined) {
+    out.citation_detail = src.citation_detail;
+  }
+  if (src.scan_url !== undefined) {
+    out.scan_url = src.scan_url;
+  }
+  if (src.scan_title !== undefined) {
+    out.scan_title = src.scan_title;
+  }
+  return out;
 }
 
 function cloneSourcesFast(srcs: readonly EventSourceRef[]): EventSourceRef[] {
-  if (srcs.length === 0) {
+  const len = srcs.length;
+  if (len === 0) {
     return [];
   }
-  return srcs.map((src) => ({ ...src }));
+  if (len === 1) {
+    const s0 = srcs[0];
+    return s0 ? [cloneEventSourceRefFast(s0)] : [];
+  }
+  const out = new Array<EventSourceRef>(len);
+  for (let i = 0; i < len; i += 1) {
+    const s = srcs[i];
+    if (s) {
+      out[i] = cloneEventSourceRefFast(s);
+    }
+  }
+  return out;
+}
+
+function clonePlaceAncestorsFast(anc: readonly string[] | undefined): string[] {
+  if (!anc || anc.length === 0) {
+    return [];
+  }
+  const len = anc.length;
+  if (len === 4) {
+    const a0 = anc[0];
+    const a1 = anc[1];
+    const a2 = anc[2];
+    const a3 = anc[3];
+    if (a0 !== undefined && a1 !== undefined && a2 !== undefined && a3 !== undefined) {
+      return [a0, a1, a2, a3];
+    }
+  } else if (len === 3) {
+    const a0 = anc[0];
+    const a1 = anc[1];
+    const a2 = anc[2];
+    if (a0 !== undefined && a1 !== undefined && a2 !== undefined) {
+      return [a0, a1, a2];
+    }
+  } else if (len === 2) {
+    const a0 = anc[0];
+    const a1 = anc[1];
+    if (a0 !== undefined && a1 !== undefined) {
+      return [a0, a1];
+    }
+  } else if (len === 1) {
+    const a0 = anc[0];
+    if (a0 !== undefined) {
+      return [a0];
+    }
+  }
+  return anc.slice();
 }
 
 export function clonePerson(p: RawPerson): RawPerson {
@@ -152,10 +245,105 @@ export function clonePerson(p: RawPerson): RawPerson {
 }
 
 export function cloneEvent(e: RawEvent): RawEvent {
+  const participants = cloneParticipantsFast(e.participants);
+  const sources = cloneSourcesFast(e.sources);
+  if (
+    e.category !== undefined &&
+    e.has_primary_source !== undefined &&
+    e.alternate_dates === undefined &&
+    e.alternate_places === undefined &&
+    e.fact_conflicts === undefined &&
+    e.place_precision === undefined &&
+    e.severity_rank === undefined &&
+    e.weather_metrics === undefined &&
+    e.source_url === undefined &&
+    e.photo_url === undefined &&
+    e.photo_placeholder_caption === undefined &&
+    e.extensions === undefined
+  ) {
+    return {
+      id: e.id,
+      title: e.title,
+      scope: e.scope,
+      event_kind: e.event_kind,
+      category: e.category,
+      edtf_date: e.edtf_date,
+      place_id: e.place_id,
+      summary: e.summary,
+      participants,
+      sources,
+      has_primary_source: e.has_primary_source,
+    };
+  }
   const out: RawEvent = {
     ...e,
-    participants: cloneParticipantsFast(e.participants),
-    sources: cloneSourcesFast(e.sources),
+    participants,
+    sources,
+  };
+  if (e.alternate_dates !== undefined) {
+    out.alternate_dates = e.alternate_dates.map((a) => ({ ...a }));
+  }
+  if (e.alternate_places !== undefined) {
+    out.alternate_places = e.alternate_places.map((a) => ({ ...a }));
+  }
+  if (e.fact_conflicts !== undefined) {
+    out.fact_conflicts = e.fact_conflicts.map((a) => ({ ...a }));
+  }
+  if (e.weather_metrics !== undefined) {
+    out.weather_metrics = { ...e.weather_metrics };
+  }
+  if (e.extensions !== undefined) {
+    out.extensions = structuredClone(e.extensions);
+  }
+  return out;
+}
+
+export function cloneArchiveEvent(e: ArchiveEvent): ArchiveEvent {
+  const participants = cloneParticipantsFast(e.participants);
+  const sources = cloneSourcesFast(e.sources);
+  const placeAncestors = clonePlaceAncestorsFast(e.place_ancestors);
+  if (
+    e.category !== undefined &&
+    e.has_primary_source !== undefined &&
+    e.alternate_dates === undefined &&
+    e.alternate_places === undefined &&
+    e.fact_conflicts === undefined &&
+    e.place_precision === undefined &&
+    e.severity_rank === undefined &&
+    e.weather_metrics === undefined &&
+    e.source_url === undefined &&
+    e.photo_url === undefined &&
+    e.photo_placeholder_caption === undefined &&
+    e.extensions === undefined
+  ) {
+    return {
+      id: e.id,
+      title: e.title,
+      scope: e.scope,
+      event_kind: e.event_kind,
+      category: e.category,
+      edtf_date: e.edtf_date,
+      place_id: e.place_id,
+      summary: e.summary,
+      participants,
+      sources,
+      has_primary_source: e.has_primary_source,
+      time_min: e.time_min,
+      time_max: e.time_max,
+      display_date: e.display_date,
+      year: e.year,
+      place_ancestors: placeAncestors,
+    };
+  }
+  const out: ArchiveEvent = {
+    ...e,
+    participants,
+    sources,
+    time_min: e.time_min,
+    time_max: e.time_max,
+    display_date: e.display_date,
+    year: e.year,
+    place_ancestors: placeAncestors,
   };
   if (e.alternate_dates !== undefined) {
     out.alternate_dates = e.alternate_dates.map((a) => ({ ...a }));
@@ -217,7 +405,19 @@ export function cloneMedia(m: MediaItem): MediaItem {
 }
 
 export function cloneKinship(k: KinshipEdge): KinshipEdge {
-  return { ...k };
+  if (k.family_xref !== undefined) {
+    return {
+      from: k.from,
+      to: k.to,
+      relation: k.relation,
+      family_xref: k.family_xref,
+    };
+  }
+  return {
+    from: k.from,
+    to: k.to,
+    relation: k.relation,
+  };
 }
 
 export function cloneNarrative(n: Narrative): Narrative {

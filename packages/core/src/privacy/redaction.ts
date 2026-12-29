@@ -285,13 +285,27 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
   const hasLivingSet = livingIds.size > 0;
   const outEvents: ArchiveEvent[] = [];
 
-  for (const ev of events) {
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev) {
+      continue;
+    }
     let hasLivingParticipant = false;
     if (hasLivingSet) {
-      for (const pt of ev.participants) {
-        if (livingIds.has(pt.person_id)) {
+      const pts = ev.participants;
+      const ptLen = pts.length;
+      if (ptLen === 1) {
+        const pt0 = pts[0];
+        if (pt0 && livingIds.has(pt0.person_id)) {
           hasLivingParticipant = true;
-          break;
+        }
+      } else {
+        for (let j = 0; j < ptLen; j += 1) {
+          const pt = pts[j];
+          if (pt && livingIds.has(pt.person_id)) {
+            hasLivingParticipant = true;
+            break;
+          }
         }
       }
     }

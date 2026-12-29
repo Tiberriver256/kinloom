@@ -8,11 +8,19 @@ import {
   resolvePersonBranch,
 } from './compile/enrichment.js';
 import { compileAndAttachMedia } from './compile/mediaAndStats.js';
-import { cloneEvent, cloneKinship, clonePerson, clonePlace, cloneSource } from './compile/snapshot.js';
+import {
+  cloneArchiveEvent,
+  cloneEvent,
+  cloneKinship,
+  clonePerson,
+  clonePlace,
+  cloneSource,
+} from './compile/snapshot.js';
 import type { CompileArchiveInput, CompileArchiveResult } from './compile/types.js';
 import { edtfYear } from './edtf.js';
 import { markTrustedArchiveBundle } from './fastCompare.js';
 import { applyCitationCleanings } from './gedcom/citations.js';
+import { buildPrivateLivingIdsContext } from './privacy/context.js';
 import {
   applyPrivacyFilter,
   buildCompiledPrivacyContext,
@@ -74,14 +82,110 @@ const preparedBaseCache = new WeakMap<
   WeakMap<readonly Place[], WeakMap<readonly SourceRecord[], PreparedBaseArchive>>
 >();
 
-function clonePreparedArchiveEvent(e: ArchiveEvent): ArchiveEvent {
-  const cloned = cloneEvent(e) as ArchiveEvent;
-  cloned.time_min = e.time_min;
-  cloned.time_max = e.time_max;
-  cloned.display_date = e.display_date;
-  cloned.year = e.year;
-  cloned.place_ancestors = e.place_ancestors && e.place_ancestors.length > 0 ? e.place_ancestors.slice() : [];
-  return cloned;
+function clonePlaceAncestorsMap(src: Readonly<Record<string, readonly string[]>>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const pid in src) {
+    const chain = src[pid];
+    if (chain !== undefined) {
+      out[pid] = chain.slice();
+    }
+  }
+  return out;
+}
+
+function isAllLivingParticipants(
+  pts: readonly { readonly person_id: string }[],
+  livingIds: ReadonlySet<string>
+): boolean {
+  const len = pts.length;
+  if (len === 0) {
+    return false;
+  }
+  if (len === 1) {
+    const pt0 = pts[0];
+    return pt0 !== undefined && livingIds.has(pt0.person_id);
+  }
+  for (let i = 0; i < len; i += 1) {
+    const pt = pts[i];
+    if (pt && !livingIds.has(pt.person_id)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function clonePreparedTimedEvents(
+  events: readonly ArchiveEvent[],
+  dropAllLiving: boolean,
+  livingIds: ReadonlySet<string>
+): ArchiveEvent[] {
+  const len = events.length;
+  if (!dropAllLiving || livingIds.size === 0) {
+    const out = new Array<ArchiveEvent>(len);
+    for (let i = 0; i < len; i += 1) {
+      const ev = events[i];
+      if (ev) {
+        out[i] = cloneArchiveEvent(ev);
+      }
+    }
+    return out;
+  }
+  const out: ArchiveEvent[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const ev = events[i];
+    if (ev && !isAllLivingParticipants(ev.participants, livingIds)) {
+      out.push(cloneArchiveEvent(ev));
+    }
+  }
+  return out;
+}
+
+function resolvePrimaryPlaceId(
+  firstPlace: string | undefined,
+  extraPlaces: readonly string[] | undefined,
+  placeCounts: Map<string, number>
+): string | null {
+  if (!extraPlaces) {
+    return firstPlace ?? null;
+  }
+  const len = extraPlaces.length;
+  if (len === 3) {
+    const a = extraPlaces[0] ?? null;
+    const b = extraPlaces[1] ?? null;
+    const c = extraPlaces[2] ?? null;
+    return b === c && a !== b ? b : a;
+  }
+  if (len === 4) {
+    const a = extraPlaces[0] ?? null;
+    const b = extraPlaces[1] ?? null;
+    const c = extraPlaces[2] ?? null;
+    const d = extraPlaces[3] ?? null;
+    if (a === b || c === a) {
+      return a;
+    }
+    if (c === b || d === b) {
+      return b;
+    }
+    if (d === c) {
+      return c;
+    }
+    return a;
+  }
+  placeCounts.clear();
+  let bestCount = -1;
+  let primaryPlaceId: string | null = null;
+  for (let i = 0; i < len; i += 1) {
+    const pid = extraPlaces[i];
+    if (pid) {
+      const nextCount = (placeCounts.get(pid) ?? 0) + 1;
+      placeCounts.set(pid, nextCount);
+      if (nextCount > bestCount) {
+        bestCount = nextCount;
+        primaryPlaceId = pid;
+      }
+    }
+  }
+  return primaryPlaceId;
 }
 
 function buildPreparedBaseArchiveFresh(
@@ -90,19 +194,32 @@ function buildPreparedBaseArchiveFresh(
   sources: readonly SourceRecord[]
 ): PreparedBaseArchive {
   const placesById = new Map<string, Place>();
-  for (const pl of places) {
-    placesById.set(pl.id, pl);
+  for (let i = 0; i < places.length; i += 1) {
+    const pl = places[i];
+    if (pl) {
+      placesById.set(pl.id, pl);
+    }
   }
   const placeAncestors = buildPlaceAncestors(placesById);
 
   const sourcesById = new Map<string, SourceRecord>();
-  for (const src of sources) {
-    const s = cloneSource(src);
-    sourcesById.set(s.id, s);
+  for (let i = 0; i < sources.length; i += 1) {
+    const src = sources[i];
+    if (src) {
+      const s = cloneSource(src);
+      sourcesById.set(s.id, s);
+    }
   }
   const cleanedSources = [...sourcesById.values()];
 
-  const timedEvents = events.map((ev) => populateTimedEventInPlace(cloneEvent(ev), placeAncestors));
+  const evLen = events.length;
+  const timedEvents = new Array<ArchiveEvent>(evLen);
+  for (let i = 0; i < evLen; i += 1) {
+    const ev = events[i];
+    if (ev) {
+      timedEvents[i] = populateTimedEventInPlace(cloneEvent(ev), placeAncestors);
+    }
+  }
   applyCitationCleanings(timedEvents, cleanedSources);
   timedEvents.sort(compareArchiveEvents);
 
@@ -216,35 +333,75 @@ function compileArchiveInternal(
   let rawPeople: RawPerson[];
 
   if (dualCtx) {
-    rawPeople = dualCtx.preResolvedPeople.map(clonePerson);
+    const srcPeople = dualCtx.preResolvedPeople;
+    const len = srcPeople.length;
+    rawPeople = new Array<RawPerson>(len);
+    for (let i = 0; i < len; i += 1) {
+      const p = srcPeople[i];
+      if (p) {
+        rawPeople[i] = clonePerson(p);
+      }
+    }
   } else {
-    rawPeople = [];
-    localBirthYears = [];
-    localDeathYears = [];
-    for (const person of input.people) {
+    const len = input.people.length;
+    rawPeople = new Array<RawPerson>(len);
+    localBirthYears = new Array<number | null>(len);
+    localDeathYears = new Array<number | null>(len);
+    for (let i = 0; i < len; i += 1) {
+      const person = input.people[i];
+      if (!person) {
+        continue;
+      }
       const clone = clonePerson(person);
       clone.branch = resolvePersonBranch(clone, siteConfig);
       if (resolveEffectiveLiving(clone, privacy, effectiveReferenceYear)) {
         clone.is_living = true;
-        localBirthYears.push(null);
-        localDeathYears.push(null);
+        localBirthYears[i] = null;
+        localDeathYears[i] = null;
       } else {
-        localBirthYears.push(edtfYear(clone.birth_edtf));
-        localDeathYears.push(edtfYear(clone.death_edtf));
+        localBirthYears[i] = edtfYear(clone.birth_edtf);
+        localDeathYears[i] = edtfYear(clone.death_edtf);
       }
-      rawPeople.push(clone);
+      rawPeople[i] = clone;
     }
   }
 
-  const places: Place[] = [];
+  // Build shared living classification and (in public mode) compiled living-name patterns once,
+  // reusing Stage 1 / compileArchiveDual's pre-resolved `is_living` flags before cloning events so
+  // public mode can skip cloning all-living events that applyPrivacyFilter would immediately drop.
+  const privacyContext =
+    mode === 'public'
+      ? buildCompiledPrivacyContext(rawPeople, 'public', {
+          privacy,
+          referenceYear: effectiveReferenceYear,
+          preClassified: true,
+        })
+      : buildPrivateLivingIdsContext(rawPeople, privacy, effectiveReferenceYear);
+  const livingIds = privacyContext.livingIds;
+  const publicUnlinkedTextPattern = privacyContext.unlinkedEventTextPattern;
+  const narrativeLivingPattern = privacyContext.livingPattern;
+  const narrativeUnlinkedLivingPattern = privacyContext.unlinkedEventTextPattern;
+
+  const placesLen = input.places.length;
+  const places = new Array<Place>(placesLen);
   const placesById = new Map<string, Place>();
-  for (const place of input.places) {
-    const pl = clonePlace(place);
-    places.push(pl);
-    placesById.set(pl.id, pl);
+  for (let i = 0; i < placesLen; i += 1) {
+    const place = input.places[i];
+    if (place) {
+      const pl = clonePlace(place);
+      places[i] = pl;
+      placesById.set(pl.id, pl);
+    }
   }
 
-  const kinship: KinshipEdge[] = input.kinship.map(cloneKinship);
+  const kinshipLen = input.kinship.length;
+  const kinship = new Array<KinshipEdge>(kinshipLen);
+  for (let i = 0; i < kinshipLen; i += 1) {
+    const edge = input.kinship[i];
+    if (edge) {
+      kinship[i] = cloneKinship(edge);
+    }
+  }
   const canUsePreparedBase = !hasPreparedBaseBlockers(input);
 
   let timedEvents: ArchiveEvent[];
@@ -259,23 +416,29 @@ function compileArchiveInternal(
       uniqueSources = prepared.cleanedSources;
       timedEvents = prepared.preSortedTimedEvents;
     } else {
-      const clonedAncestors: Record<string, string[]> = {};
-      for (const [pid, chain] of Object.entries(prepared.placeAncestors)) {
-        clonedAncestors[pid] = chain.slice();
+      placeAncestors = clonePlaceAncestorsMap(prepared.placeAncestors);
+      const srcLen = prepared.cleanedSources.length;
+      uniqueSources = new Array<SourceRecord>(srcLen);
+      for (let i = 0; i < srcLen; i += 1) {
+        const s = prepared.cleanedSources[i];
+        if (s) {
+          uniqueSources[i] = cloneSource(s);
+        }
       }
-      placeAncestors = clonedAncestors;
-      uniqueSources = prepared.cleanedSources.map(cloneSource);
-      timedEvents = prepared.preSortedTimedEvents.map(clonePreparedArchiveEvent);
+      timedEvents = clonePreparedTimedEvents(prepared.preSortedTimedEvents, mode === 'public', livingIds);
     }
   } else if (canUsePreparedBase) {
     const prepared = getOrBuildPreparedBaseArchive(input.events, input.places, input.sources);
-    const clonedAncestors: Record<string, string[]> = {};
-    for (const [pid, chain] of Object.entries(prepared.placeAncestors)) {
-      clonedAncestors[pid] = chain.slice();
+    placeAncestors = clonePlaceAncestorsMap(prepared.placeAncestors);
+    const srcLen = prepared.cleanedSources.length;
+    uniqueSources = new Array<SourceRecord>(srcLen);
+    for (let i = 0; i < srcLen; i += 1) {
+      const s = prepared.cleanedSources[i];
+      if (s) {
+        uniqueSources[i] = cloneSource(s);
+      }
     }
-    placeAncestors = clonedAncestors;
-    uniqueSources = prepared.cleanedSources.map(cloneSource);
-    timedEvents = prepared.preSortedTimedEvents.map(clonePreparedArchiveEvent);
+    timedEvents = clonePreparedTimedEvents(prepared.preSortedTimedEvents, mode === 'public', livingIds);
   } else {
     const rawEvents: RawEvent[] = input.events.map(cloneEvent);
     const sourcesById = new Map<string, SourceRecord>();
@@ -306,21 +469,12 @@ function compileArchiveInternal(
     timedEvents.sort(compareArchiveEvents);
   }
 
-  // Build shared living classification and (in public mode) compiled living-name patterns once,
-  // reusing Stage 1 / compileArchiveDual's pre-resolved `is_living` flags.
-  const privacyContext = buildCompiledPrivacyContext(rawPeople, mode, {
-    privacy,
-    referenceYear: effectiveReferenceYear,
-    preClassified: true,
-  });
-  const publicUnlinkedTextPattern = privacyContext.unlinkedEventTextPattern;
-  const narrativeLivingPattern = privacyContext.livingPattern;
-  const narrativeUnlinkedLivingPattern = privacyContext.unlinkedEventTextPattern;
-
   // Stage 3: Apply living-person privacy filter before deriving residence spans so redacted events cannot leak.
+  // applyPrivacyFilter only filters events and never mutates `id`, `time_min`, or `severity_rank`, so
+  // `redactedEvents` strictly preserves `compareArchiveEvents` order without a redundant re-scan.
   const {
     people: redactedRawPeople,
-    events: redactedEvents,
+    events: sortedEvents,
     reviewFlags,
   } = applyPrivacyFilter(rawPeople, timedEvents, [], mode, {
     privacy,
@@ -330,41 +484,29 @@ function compileArchiveInternal(
     privacyContext,
   });
 
-  let sortedEvents = redactedEvents;
-  let prevSortedEv: ArchiveEvent | undefined;
-  for (const curEv of sortedEvents) {
-    if (prevSortedEv && compareArchiveEvents(prevSortedEv, curEv) > 0) {
-      sortedEvents = sortedEvents.toSorted(compareArchiveEvents);
-      break;
-    }
-    prevSortedEv = curEv;
-  }
-
   // Stage 4: Single pass over people & sortedEvents.
   const numPeople = redactedRawPeople.length;
   const compiledPeople = redactedRawPeople as Person[];
   const peopleById = new Map<string, Person>();
   const personIdxById = new Map<string, number>();
-  const livingIds = new Set<string>();
 
-  let pCounter = 0;
-  for (const p of compiledPeople) {
-    peopleById.set(p.id, p);
-    personIdxById.set(p.id, pCounter);
-    if (p.is_living) {
-      livingIds.add(p.id);
+  for (let i = 0; i < numPeople; i += 1) {
+    const p = compiledPeople[i];
+    if (p) {
+      peopleById.set(p.id, p);
+      personIdxById.set(p.id, i);
     }
-    pCounter += 1;
   }
 
   let referencedMediaEventIds: Set<string> | null = null;
-  if (!input.compiledMediaOverlay && stripLivingPortraits && input.media && input.media.length > 0) {
-    for (const item of input.media) {
-      if (item.event_id) {
+  if (!input.compiledMediaOverlay && input.media && input.media.length > 0) {
+    for (let i = 0; i < input.media.length; i += 1) {
+      const evId = input.media[i]?.event_id;
+      if (evId) {
         if (!referencedMediaEventIds) {
           referencedMediaEventIds = new Set<string>();
         }
-        referencedMediaEventIds.add(item.event_id);
+        referencedMediaEventIds.add(evId);
       }
     }
   }
@@ -372,57 +514,85 @@ function compileArchiveInternal(
   const reuseSharedSpans = Boolean(dualCtx?.sharedResidenceSpans);
   const eventsById = new Map<string, ArchiveEvent>();
   const buildFullEventsById = Boolean(input.compiledMediaOverlay);
-  const eventsByPersonIdx = new Array<ArchiveEvent[] | undefined>(numPeople);
+  const eventCounts = new Int32Array(numPeople);
+  const firstPlaceByPerson = new Array<string | undefined>(numPeople);
+  const secondPlaceByPerson = new Array<string | undefined>(numPeople);
+  const extraPlacesByPerson = new Array<string[] | undefined>(numPeople);
   const anchorsByPersonIdx = reuseSharedSpans ? null : new Array<ResidenceAnchor[] | undefined>(numPeople);
   let hasMixedDeceasedLivingAnchor = false;
+  const hasLivingSet = livingIds.size > 0;
 
-  const pushPersonEventAndAnchor = (pIdx: number, ev: ArchiveEvent, isAnchor: boolean): void => {
-    const evList = eventsByPersonIdx[pIdx];
-    if (!evList) {
-      eventsByPersonIdx[pIdx] = [ev];
-    } else {
-      evList.push(ev);
+  for (let eIdx = 0; eIdx < sortedEvents.length; eIdx += 1) {
+    const ev = sortedEvents[eIdx];
+    if (!ev) {
+      continue;
     }
-    const person = compiledPeople[pIdx];
-    if (anchorsByPersonIdx && isAnchor && person && (!person.is_living || includeLivingSpans)) {
-      const anchor = ev as ResidenceAnchor;
-      const aList = anchorsByPersonIdx[pIdx];
-      if (!aList) {
-        anchorsByPersonIdx[pIdx] = [anchor];
-      } else {
-        aList.push(anchor);
-      }
-    }
-  };
-
-  for (const ev of sortedEvents) {
     if (buildFullEventsById || referencedMediaEventIds?.has(ev.id)) {
       eventsById.set(ev.id, ev);
     }
     const pts = ev.participants;
-    const [pt0, pt1] = pts;
+    const ptLen = pts.length;
+    if (ptLen === 0) {
+      continue;
+    }
+    const pt0 = pts[0];
     if (!pt0) {
       continue;
     }
+    const evPlaceId = ev.place_id;
     const isAnchor =
       !reuseSharedSpans &&
       ev.event_kind === 'residence_anchor' &&
       ev.time_min !== null &&
       ev.time_max !== null &&
-      Boolean(ev.place_id);
+      Boolean(evPlaceId);
 
-    if (!pt1) {
+    if (ptLen === 1) {
       const idx0 = personIdxById.get(pt0.person_id);
       if (idx0 !== undefined) {
-        pushPersonEventAndAnchor(idx0, ev, isAnchor);
+        eventCounts[idx0] = (eventCounts[idx0] ?? 0) + 1;
+        if (evPlaceId) {
+          const extra = extraPlacesByPerson[idx0];
+          if (extra) {
+            extra.push(evPlaceId);
+          } else {
+            const fp = firstPlaceByPerson[idx0];
+            if (fp === undefined) {
+              firstPlaceByPerson[idx0] = evPlaceId;
+            } else {
+              const sp = secondPlaceByPerson[idx0];
+              if (sp === undefined) {
+                secondPlaceByPerson[idx0] = evPlaceId;
+              } else {
+                extraPlacesByPerson[idx0] = [fp, sp, evPlaceId];
+              }
+            }
+          }
+        }
+        if (anchorsByPersonIdx && isAnchor) {
+          const person = compiledPeople[idx0];
+          if (person && (!person.is_living || includeLivingSpans)) {
+            const anchor = ev as ResidenceAnchor;
+            const aList = anchorsByPersonIdx[idx0];
+            if (!aList) {
+              anchorsByPersonIdx[idx0] = [anchor];
+            } else {
+              aList.push(anchor);
+            }
+          }
+        }
       }
       continue;
     }
 
-    if (isAnchor && !hasMixedDeceasedLivingAnchor && livingIds.size > 0) {
+    if (isAnchor && !hasMixedDeceasedLivingAnchor && hasLivingSet) {
       let sawDeceased = false;
       let sawLiving = false;
-      for (const pt of pts) {
+      for (let j = 0; j < ptLen; j += 1) {
+        const pt = pts[j];
+        if (!pt) {
+          continue;
+        }
         if (livingIds.has(pt.person_id)) {
           sawLiving = true;
         } else {
@@ -434,24 +604,63 @@ function compileArchiveInternal(
       }
     }
 
-    if (pts.length === 2) {
+    const recordPersonEvent = (pIdx: number): void => {
+      eventCounts[pIdx] = (eventCounts[pIdx] ?? 0) + 1;
+      if (evPlaceId) {
+        const extra = extraPlacesByPerson[pIdx];
+        if (extra) {
+          extra.push(evPlaceId);
+        } else {
+          const fp = firstPlaceByPerson[pIdx];
+          if (fp === undefined) {
+            firstPlaceByPerson[pIdx] = evPlaceId;
+          } else {
+            const sp = secondPlaceByPerson[pIdx];
+            if (sp === undefined) {
+              secondPlaceByPerson[pIdx] = evPlaceId;
+            } else {
+              extraPlacesByPerson[pIdx] = [fp, sp, evPlaceId];
+            }
+          }
+        }
+      }
+      if (anchorsByPersonIdx && isAnchor) {
+        const person = compiledPeople[pIdx];
+        if (person && (!person.is_living || includeLivingSpans)) {
+          const anchor = ev as ResidenceAnchor;
+          const aList = anchorsByPersonIdx[pIdx];
+          if (!aList) {
+            anchorsByPersonIdx[pIdx] = [anchor];
+          } else {
+            aList.push(anchor);
+          }
+        }
+      }
+    };
+
+    const pt1 = pts[1];
+    if (ptLen === 2 && pt1) {
       const id0 = pt0.person_id;
       const id1 = pt1.person_id;
       const idx0 = personIdxById.get(id0);
       if (idx0 !== undefined) {
-        pushPersonEventAndAnchor(idx0, ev, isAnchor);
+        recordPersonEvent(idx0);
       }
       if (id1 !== id0) {
         const idx1 = personIdxById.get(id1);
         if (idx1 !== undefined) {
-          pushPersonEventAndAnchor(idx1, ev, isAnchor);
+          recordPersonEvent(idx1);
         }
       }
       continue;
     }
 
     const seenInEvent = new Set<string>();
-    for (const pt of pts) {
+    for (let j = 0; j < ptLen; j += 1) {
+      const pt = pts[j];
+      if (!pt) {
+        continue;
+      }
       const pid = pt.person_id;
       if (seenInEvent.has(pid)) {
         continue;
@@ -459,22 +668,29 @@ function compileArchiveInternal(
       seenInEvent.add(pid);
       const pIdx = personIdxById.get(pid);
       if (pIdx !== undefined) {
-        pushPersonEventAndAnchor(pIdx, ev, isAnchor);
+        recordPersonEvent(pIdx);
       }
     }
   }
 
   let residenceSpans: ResidenceSpan[];
   if (dualCtx?.sharedResidenceSpans) {
-    residenceSpans = dualCtx.sharedResidenceSpans.map((span) => ({ ...span }));
+    const shared = dualCtx.sharedResidenceSpans;
+    residenceSpans = new Array<ResidenceSpan>(shared.length);
+    for (let i = 0; i < shared.length; i += 1) {
+      const span = shared[i];
+      if (span) {
+        residenceSpans[i] = { ...span };
+      }
+    }
   } else {
     const pairCache = getProximityPairCache(placesById, input.places);
     residenceSpans = [];
     if (anchorsByPersonIdx) {
-      let idx = 0;
-      for (const person of compiledPeople) {
+      for (let idx = 0; idx < numPeople; idx += 1) {
+        const person = compiledPeople[idx];
         const anchors = anchorsByPersonIdx[idx];
-        if (anchors && anchors.length > 0) {
+        if (person && anchors && anchors.length > 0) {
           appendResidenceSpansForPerson(
             person.id,
             anchors,
@@ -484,7 +700,6 @@ function compileArchiveInternal(
             residenceSpans.length
           );
         }
-        idx += 1;
       }
     }
     if (dualCtx?.onComputedPrivateSpans) {
@@ -496,43 +711,22 @@ function compileArchiveInternal(
   const preDeathYears = dualCtx ? dualCtx.preResolvedDeathYears : localDeathYears;
   const placeCounts = new Map<string, number>();
 
-  let pSummaryIdx = 0;
-  for (const p of compiledPeople) {
-    const pEvts = eventsByPersonIdx[pSummaryIdx];
-    let primaryPlaceId: string | null = null;
-    let eventCount = 0;
-    if (pEvts && pEvts.length > 0) {
-      eventCount = pEvts.length;
-      const [ev0, ev1] = pEvts;
-      if (ev0 && !ev1) {
-        primaryPlaceId = ev0.place_id ?? null;
-      } else if (ev0 && ev1 && eventCount === 2) {
-        primaryPlaceId = ev0.place_id || ev1.place_id || null;
-      } else {
-        placeCounts.clear();
-        let bestCount = -1;
-        for (const pev of pEvts) {
-          const pid = pev.place_id;
-          if (pid) {
-            const nextCount = (placeCounts.get(pid) ?? 0) + 1;
-            placeCounts.set(pid, nextCount);
-            if (nextCount > bestCount) {
-              bestCount = nextCount;
-              primaryPlaceId = pid;
-            }
-          }
-        }
-      }
+  for (let pSummaryIdx = 0; pSummaryIdx < numPeople; pSummaryIdx += 1) {
+    const p = compiledPeople[pSummaryIdx];
+    if (!p) {
+      continue;
     }
-
     p.birth_year =
       preBirthYears && !p.is_living ? (preBirthYears[pSummaryIdx] ?? null) : edtfYear(p.birth_edtf);
     p.death_year =
       preDeathYears && !p.is_living ? (preDeathYears[pSummaryIdx] ?? null) : edtfYear(p.death_edtf);
-    p.event_count = eventCount;
+    p.event_count = eventCounts[pSummaryIdx] ?? 0;
     p.media_count = 0;
-    p.primary_place_id = primaryPlaceId;
-    pSummaryIdx += 1;
+    p.primary_place_id = resolvePrimaryPlaceId(
+      firstPlaceByPerson[pSummaryIdx],
+      extraPlacesByPerson[pSummaryIdx],
+      placeCounts
+    );
   }
 
   // Stage 5: Merge, privacy-filter, and attach media, portraits, and event hero photos.

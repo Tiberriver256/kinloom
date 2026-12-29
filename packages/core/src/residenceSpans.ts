@@ -12,6 +12,7 @@ export interface ResidenceAnchor {
 }
 
 const proximityCacheByObj = new WeakMap<object, Map<string, boolean>>();
+const nestedProximityCacheByMap = new WeakMap<Map<string, boolean>, Map<string, Map<string, boolean>>>();
 
 export function getProximityPairCache(
   placesById: ReadonlyMap<string, Place>,
@@ -35,6 +36,45 @@ function isWithin15MilesCached(
   if (p1Id === p2Id) {
     return true;
   }
+
+  // Use a two-level Map side-table when pairCache has no externally injected entries,
+  // avoiding `${p1Id}\0${p2Id}` string concatenation on every proximity check.
+  if (pairCache.size === 0) {
+    let nested = nestedProximityCacheByMap.get(pairCache);
+    if (!nested) {
+      nested = new Map<string, Map<string, boolean>>();
+      nestedProximityCacheByMap.set(pairCache, nested);
+    }
+    const first = p1Id < p2Id ? p1Id : p2Id;
+    const second = p1Id < p2Id ? p2Id : p1Id;
+    let inner = nested.get(first);
+    if (inner) {
+      const cached = inner.get(second);
+      if (cached !== undefined) {
+        return cached;
+      }
+    } else {
+      inner = new Map<string, boolean>();
+      nested.set(first, inner);
+    }
+
+    const p1 = placesById.get(p1Id);
+    const p2 = placesById.get(p2Id);
+    let within = false;
+    if (p1 && p2) {
+      if (haversineMiles(p1.lat, p1.lng, p2.lat, p2.lng) <= 15) {
+        within = true;
+      } else if (p1.parent_id && p1.parent_id === p2.parent_id) {
+        const parent = placesById.get(p1.parent_id);
+        if (parent && parent.place_type === 'county') {
+          within = true;
+        }
+      }
+    }
+    inner.set(second, within);
+    return within;
+  }
+
   const pairKey = p1Id < p2Id ? `${p1Id}\0${p2Id}` : `${p2Id}\0${p1Id}`;
   const cached = pairCache.get(pairKey);
   if (cached !== undefined) {
