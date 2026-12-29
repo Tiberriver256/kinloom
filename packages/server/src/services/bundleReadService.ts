@@ -2,21 +2,26 @@ import {
   type ArchiveRawSnapshot,
   asRevisionId,
   type BundleCache,
-  buildCompiledPrivacyContext,
   type CachedBundleObject,
   type Clock,
+  collectLivingNames,
+  compileLivingNamePattern,
+  compileLivingNameRegex,
   type EntityLookupKey,
   type EntityPayload,
   type EntityReadStore,
   type EntityType,
   type ExtractedSnapshotCollections,
+  edtfYear,
   entityLookupCompositeKey,
   extractCollectionsFromSnapshot,
+  fastLocaleCompare,
   filterMediaForPrivacy,
   isLivingOnlyNarrative,
   type KinloomSiteConfig,
   type MediaItem,
   type Place,
+  type PrivacyConfig,
   parseEntityPayload,
   type RawEvent,
   type RawPerson,
@@ -111,78 +116,554 @@ async function timeServiceSpan<T>(
   }
 }
 
+const MAX_SUBSET_SCAN_CHARS = 16_384;
+
+interface PrivacyPersonSlice {
+  readonly id: string;
+  readonly is_living: boolean;
+  readonly full_name: string;
+  readonly given_name: string;
+  readonly surname: string;
+  readonly alt_names: string[];
+  readonly birth_edtf: string;
+  readonly death_edtf: string;
+}
+
+function coerceEdtfFast(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function extractPersonPrivacySlice(raw: EntityPayload): PrivacyPersonSlice | null {
+  const id = raw['id'];
+  const fullName = raw['full_name'];
+  const givenName = raw['given_name'];
+  const surname = raw['surname'];
+  if (
+    typeof id !== 'string' ||
+    id.length === 0 ||
+    typeof fullName !== 'string' ||
+    typeof givenName !== 'string' ||
+    typeof surname !== 'string'
+  ) {
+    const parsed = safeParseEntityPayload('person', raw);
+    return parsed.success ? parsed.data : null;
+  }
+  const rawIsLiving = raw['is_living'];
+  const isLiving = rawIsLiving === undefined ? false : rawIsLiving;
+  const birthEdtf = coerceEdtfFast(raw['birth_edtf']);
+  const deathEdtf = coerceEdtfFast(raw['death_edtf']);
+  if (typeof isLiving !== 'boolean' || birthEdtf === null || deathEdtf === null) {
+    const parsed = safeParseEntityPayload('person', raw);
+    return parsed.success ? parsed.data : null;
+  }
+  let altNames: string[];
+  const rawAlts = raw['alt_names'];
+  if (rawAlts === undefined) {
+    altNames = [];
+  } else if (Array.isArray(rawAlts)) {
+    for (let i = 0; i < rawAlts.length; i += 1) {
+      if (typeof rawAlts[i] !== 'string') {
+        const parsed = safeParseEntityPayload('person', raw);
+        return parsed.success ? parsed.data : null;
+      }
+    }
+    altNames = rawAlts as string[];
+  } else {
+    const parsed = safeParseEntityPayload('person', raw);
+    return parsed.success ? parsed.data : null;
+  }
+  return {
+    id,
+    is_living: isLiving,
+    full_name: fullName,
+    given_name: givenName,
+    surname,
+    alt_names: altNames,
+    birth_edtf: birthEdtf,
+    death_edtf: deathEdtf,
+  };
+}
+
+function isPureAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) >= 128) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function asciiLeadingBit(c: number): number {
+  const lower = c >= 65 && c <= 90 ? c | 32 : c;
+  if (lower >= 97 && lower <= 122) {
+    return 1 << (lower - 97);
+  }
+  if (lower >= 48 && lower <= 57) {
+    return 1 << 26;
+  }
+  return 1 << 27;
+}
+
+function mayStartWithCandidate(raw: string, firstCharMask: number, hasNonAsciiFirst: boolean): boolean {
+  const len = raw.length;
+  let i = 0;
+  while (i < len && raw.charCodeAt(i) <= 32) {
+    i += 1;
+  }
+  if (i >= len) {
+    return false;
+  }
+  const c = raw.charCodeAt(i);
+  if (c >= 128) {
+    return hasNonAsciiFirst;
+  }
+  return (firstCharMask & asciiLeadingBit(c)) !== 0;
+}
+
+function findDeceasedNameCollisions(
+  candidateLowerSet: ReadonlySet<string>,
+  deceasedPeople: readonly PrivacyPersonSlice[]
+): Set<string> | null {
+  if (candidateLowerSet.size === 0 || deceasedPeople.length === 0) {
+    return null;
+  }
+  let firstCharMask = 0;
+  let hasNonAsciiFirst = false;
+  for (const lower of candidateLowerSet) {
+    if (lower.length === 0) {
+      continue;
+    }
+    const c0 = lower.charCodeAt(0);
+    if (c0 >= 128) {
+      hasNonAsciiFirst = true;
+    } else {
+      firstCharMask |= asciiLeadingBit(c0);
+    }
+  }
+  let collidedLower: Set<string> | null = null;
+  for (let i = 0; i < deceasedPeople.length; i += 1) {
+    const dec = deceasedPeople[i];
+    if (!dec) {
+      continue;
+    }
+    if (mayStartWithCandidate(dec.full_name, firstCharMask, hasNonAsciiFirst)) {
+      const fullLower = dec.full_name.trim().toLowerCase();
+      if (candidateLowerSet.has(fullLower)) {
+        if (!collidedLower) {
+          collidedLower = new Set<string>();
+        }
+        collidedLower.add(fullLower);
+      }
+    }
+    const alts = dec.alt_names;
+    for (let j = 0; j < alts.length; j += 1) {
+      const alt = alts[j];
+      if (alt && mayStartWithCandidate(alt, firstCharMask, hasNonAsciiFirst)) {
+        const altLower = alt.trim().toLowerCase();
+        if (candidateLowerSet.has(altLower)) {
+          if (!collidedLower) {
+            collidedLower = new Set<string>();
+          }
+          collidedLower.add(altLower);
+        }
+      }
+    }
+  }
+  return collidedLower;
+}
+
+function sortLivingNamesLongestFirst(names: Iterable<string>): string[] {
+  return [...names].toSorted((a, b) => b.length - a.length || fastLocaleCompare(a, b));
+}
+
 interface LivingPrivacyContext {
   readonly livingIds: ReadonlySet<string>;
-  readonly livingPattern: RegExp | null;
-  readonly unlinkedTextPattern: RegExp | null;
-  readonly sourceLivingPattern: RegExp | null;
+  getLivingPattern(): RegExp | null;
+  getUnlinkedTextPattern(): RegExp | null;
+  getSourceLivingPattern(): RegExp | null;
+  getLivingPatternForText(combinedText: string): RegExp | null;
+  getUnlinkedTextPatternForText(combinedText: string): RegExp | null;
+  getSourceLivingPatternForText(combinedText: string): RegExp | null;
+  hasUnlinkedLivingNames(): boolean;
 }
 
-function scrubPlaceLivingNames(place: Place, pattern: RegExp | null): Place {
-  const copy = structuredClone(place);
+class PrivateLivingPrivacyContext implements LivingPrivacyContext {
+  readonly livingIds: ReadonlySet<string>;
+
+  constructor(livingIds: ReadonlySet<string>) {
+    this.livingIds = livingIds;
+  }
+
+  getLivingPattern(): RegExp | null {
+    return null;
+  }
+
+  getUnlinkedTextPattern(): RegExp | null {
+    return null;
+  }
+
+  getSourceLivingPattern(): RegExp | null {
+    return null;
+  }
+
+  getLivingPatternForText(_combinedText: string): RegExp | null {
+    return null;
+  }
+
+  getUnlinkedTextPatternForText(_combinedText: string): RegExp | null {
+    return null;
+  }
+
+  getSourceLivingPatternForText(_combinedText: string): RegExp | null {
+    return null;
+  }
+
+  hasUnlinkedLivingNames(): boolean {
+    return false;
+  }
+}
+
+class LazyPublicLivingPrivacyContext implements LivingPrivacyContext {
+  readonly livingIds: ReadonlySet<string>;
+  private readonly effectiveLivingPeople: readonly PrivacyPersonSlice[];
+  private readonly effectiveDeceasedPeople: readonly PrivacyPersonSlice[];
+  private livingNamesCache: readonly string[] | undefined;
+  private livingPatternCache: RegExp | null | undefined;
+  private unlinkedNamesCache: readonly string[] | undefined;
+  private unlinkedTextPatternCache: RegExp | null | undefined;
+  private sourceLivingPatternCache: RegExp | null | undefined;
+
+  constructor(
+    livingIds: ReadonlySet<string>,
+    effectiveLivingPeople: readonly PrivacyPersonSlice[],
+    effectiveDeceasedPeople: readonly PrivacyPersonSlice[]
+  ) {
+    this.livingIds = livingIds;
+    this.effectiveLivingPeople = effectiveLivingPeople;
+    this.effectiveDeceasedPeople = effectiveDeceasedPeople;
+  }
+
+  private getLivingNames(): readonly string[] {
+    if (this.livingNamesCache === undefined) {
+      this.livingNamesCache =
+        this.effectiveLivingPeople.length > 0 ? collectLivingNames(this.effectiveLivingPeople) : [];
+    }
+    return this.livingNamesCache;
+  }
+
+  private getUnlinkedLivingNames(): readonly string[] {
+    if (this.unlinkedNamesCache !== undefined) {
+      return this.unlinkedNamesCache;
+    }
+    const livingNames = this.getLivingNames();
+    if (livingNames.length === 0 || this.effectiveDeceasedPeople.length === 0) {
+      this.unlinkedNamesCache = livingNames;
+      return livingNames;
+    }
+    const livingLowerSet = new Set<string>();
+    for (let i = 0; i < livingNames.length; i += 1) {
+      const name = livingNames[i];
+      if (name) {
+        livingLowerSet.add(name.toLowerCase());
+      }
+    }
+    const collidedLower = findDeceasedNameCollisions(livingLowerSet, this.effectiveDeceasedPeople);
+    this.unlinkedNamesCache = collidedLower
+      ? livingNames.filter((name) => !collidedLower.has(name.toLowerCase()))
+      : livingNames;
+    return this.unlinkedNamesCache;
+  }
+
+  hasUnlinkedLivingNames(): boolean {
+    if (this.effectiveLivingPeople.length === 0) {
+      return false;
+    }
+    if (this.unlinkedTextPatternCache !== undefined) {
+      return this.unlinkedTextPatternCache !== null;
+    }
+    return this.getUnlinkedLivingNames().length > 0;
+  }
+
+  getLivingPattern(): RegExp | null {
+    if (this.livingPatternCache === undefined) {
+      this.livingPatternCache = compileLivingNamePattern(this.getLivingNames());
+    }
+    return this.livingPatternCache;
+  }
+
+  getUnlinkedTextPattern(): RegExp | null {
+    if (this.unlinkedTextPatternCache !== undefined) {
+      return this.unlinkedTextPatternCache;
+    }
+    const unlinkedNames = this.getUnlinkedLivingNames();
+    if (unlinkedNames === this.livingNamesCache) {
+      this.unlinkedTextPatternCache = this.getLivingPattern();
+    } else {
+      this.unlinkedTextPatternCache = compileLivingNamePattern(unlinkedNames);
+    }
+    return this.unlinkedTextPatternCache;
+  }
+
+  getSourceLivingPattern(): RegExp | null {
+    if (this.sourceLivingPatternCache === undefined) {
+      this.sourceLivingPatternCache =
+        this.effectiveLivingPeople.length > 0
+          ? compileLivingNameRegex(this.effectiveLivingPeople, this.effectiveDeceasedPeople)
+          : null;
+    }
+    return this.sourceLivingPatternCache;
+  }
+
+  private collectMatchingLivingNames(combinedText: string): Set<string> | null {
+    let matched: Set<string> | null = null;
+    for (let i = 0; i < this.effectiveLivingPeople.length; i += 1) {
+      const p = this.effectiveLivingPeople[i];
+      if (!p) {
+        continue;
+      }
+      const full = p.full_name.trim();
+      if (full && full.toLowerCase() !== 'living' && combinedText.includes(full)) {
+        if (!matched) {
+          matched = new Set<string>();
+        }
+        matched.add(full);
+      }
+      const alts = p.alt_names;
+      for (let j = 0; j < alts.length; j += 1) {
+        const alt = alts[j];
+        if (!alt) {
+          continue;
+        }
+        const trimmed = alt.trim();
+        if (trimmed && trimmed.toLowerCase() !== 'living' && combinedText.includes(trimmed)) {
+          if (!matched) {
+            matched = new Set<string>();
+          }
+          matched.add(trimmed);
+        }
+      }
+    }
+    return matched;
+  }
+
+  getLivingPatternForText(combinedText: string): RegExp | null {
+    if (!combinedText || this.effectiveLivingPeople.length === 0) {
+      return null;
+    }
+    if (this.livingPatternCache !== undefined) {
+      return this.livingPatternCache;
+    }
+    if (combinedText.length > MAX_SUBSET_SCAN_CHARS) {
+      return this.getLivingPattern();
+    }
+    const matched = this.collectMatchingLivingNames(combinedText);
+    if (!matched) {
+      return null;
+    }
+    return compileLivingNamePattern(sortLivingNamesLongestFirst(matched));
+  }
+
+  getUnlinkedTextPatternForText(combinedText: string): RegExp | null {
+    if (!combinedText || this.effectiveLivingPeople.length === 0) {
+      return null;
+    }
+    if (this.unlinkedTextPatternCache !== undefined) {
+      return this.unlinkedTextPatternCache;
+    }
+    if (combinedText.length > MAX_SUBSET_SCAN_CHARS) {
+      return this.getUnlinkedTextPattern();
+    }
+    const matched = this.collectMatchingLivingNames(combinedText);
+    if (!matched) {
+      return null;
+    }
+    if (this.effectiveDeceasedPeople.length > 0) {
+      const matchedLower = new Set<string>();
+      for (const name of matched) {
+        matchedLower.add(name.toLowerCase());
+      }
+      const collidedLower = findDeceasedNameCollisions(matchedLower, this.effectiveDeceasedPeople);
+      if (collidedLower) {
+        for (const name of matched) {
+          if (collidedLower.has(name.toLowerCase())) {
+            matched.delete(name);
+          }
+        }
+        if (matched.size === 0) {
+          return null;
+        }
+      }
+    }
+    return compileLivingNamePattern(sortLivingNamesLongestFirst(matched));
+  }
+
+  getSourceLivingPatternForText(combinedText: string): RegExp | null {
+    if (!combinedText || this.effectiveLivingPeople.length === 0) {
+      return null;
+    }
+    if (this.sourceLivingPatternCache !== undefined) {
+      return this.sourceLivingPatternCache;
+    }
+    if (combinedText.length > MAX_SUBSET_SCAN_CHARS || !isPureAscii(combinedText)) {
+      return this.getSourceLivingPattern();
+    }
+    const combinedLower = combinedText.toLowerCase();
+    const candidates: PrivacyPersonSlice[] = [];
+    for (let i = 0; i < this.effectiveLivingPeople.length; i += 1) {
+      const p = this.effectiveLivingPeople[i];
+      if (!p) {
+        continue;
+      }
+      let mayMatch = false;
+      const full = p.full_name.trim();
+      if (
+        !isPureAscii(full) ||
+        (full.length >= 6 && full.includes(' ') && combinedLower.includes(full.toLowerCase()))
+      ) {
+        mayMatch = true;
+      }
+      if (!mayMatch) {
+        const surname = p.surname.trim();
+        if (
+          surname.length > 0 &&
+          (!isPureAscii(surname) ||
+            !isPureAscii(p.given_name) ||
+            combinedLower.includes(surname.toLowerCase()))
+        ) {
+          mayMatch = true;
+        }
+      }
+      if (!mayMatch) {
+        const alts = p.alt_names;
+        for (let j = 0; j < alts.length; j += 1) {
+          const alt = alts[j];
+          if (!alt) {
+            continue;
+          }
+          const trimmed = alt.trim();
+          if (
+            !isPureAscii(trimmed) ||
+            (trimmed.length >= 6 && trimmed.includes(' ') && combinedLower.includes(trimmed.toLowerCase()))
+          ) {
+            mayMatch = true;
+            break;
+          }
+        }
+      }
+      if (mayMatch) {
+        candidates.push(p);
+      }
+    }
+    if (candidates.length === 0) {
+      return null;
+    }
+    return compileLivingNameRegex(candidates, this.effectiveDeceasedPeople);
+  }
+}
+
+function scrubPlaceLivingNamesInPlace(place: Place, pattern: RegExp | null): Place {
   if (!pattern) {
-    return copy;
+    return place;
   }
-  if (copy.summary) {
-    copy.summary = scrubLivingNames(copy.summary, pattern);
+  if (place.summary) {
+    place.summary = scrubLivingNames(place.summary, pattern);
   }
-  if (copy.photo_caption) {
-    copy.photo_caption = scrubLivingNames(copy.photo_caption, pattern);
+  if (place.photo_caption) {
+    place.photo_caption = scrubLivingNames(place.photo_caption, pattern);
   }
-  return copy;
+  return place;
 }
 
-function scrubMediaLivingNames(media: MediaItem, pattern: RegExp | null): MediaItem {
+function collectMediaScrubText(media: MediaItem): string {
+  const parts: string[] = [];
+  if (media.caption) {
+    parts.push(media.caption);
+  }
+  if (media.provenance) {
+    parts.push(media.provenance);
+  }
+  if (media.transcription) {
+    parts.push(media.transcription);
+  }
+  if (media.translation) {
+    parts.push(media.translation);
+  }
+  if (media.callouts) {
+    for (const callout of media.callouts) {
+      if (callout.label) {
+        parts.push(callout.label);
+      }
+      if (callout.note) {
+        parts.push(callout.note);
+      }
+    }
+  }
+  return parts.length === 0 ? '' : parts.length === 1 ? (parts[0] ?? '') : parts.join('\n');
+}
+
+function scrubMediaLivingNamesInPlace(media: MediaItem, pattern: RegExp | null): MediaItem {
   if (!pattern) {
     return media;
   }
-  const copy = structuredClone(media);
-  if (copy.caption) {
-    copy.caption = scrubLivingNames(copy.caption, pattern);
+  if (media.caption) {
+    media.caption = scrubLivingNames(media.caption, pattern);
   }
-  if (copy.provenance) {
-    copy.provenance = scrubLivingNames(copy.provenance, pattern);
+  if (media.provenance) {
+    media.provenance = scrubLivingNames(media.provenance, pattern);
   }
-  if (copy.transcription) {
-    copy.transcription = scrubLivingNames(copy.transcription, pattern);
+  if (media.transcription) {
+    media.transcription = scrubLivingNames(media.transcription, pattern);
   }
-  if (copy.translation) {
-    copy.translation = scrubLivingNames(copy.translation, pattern);
+  if (media.translation) {
+    media.translation = scrubLivingNames(media.translation, pattern);
   }
-  if (copy.callouts) {
-    for (const callout of copy.callouts) {
+  if (media.callouts) {
+    for (const callout of media.callouts) {
       callout.label = scrubLivingNames(callout.label, pattern);
       if (callout.note) {
         callout.note = scrubLivingNames(callout.note, pattern);
       }
     }
   }
-  return copy;
+  return media;
 }
 
-function payloadLinksLivingNarrative(payload: EntityPayload | null, livingIds: ReadonlySet<string>): boolean {
-  if (payload === null) {
-    return false;
+function applyLivingEventWriteRedactionInPlace(
+  target: RawEvent,
+  privacyConfig?: Partial<PrivacyConfig>
+): void {
+  const showBirthYear = privacyConfig?.privateModeShowsBirthYear ?? true;
+  const stripPortraits = privacyConfig?.stripLivingPortraits ?? true;
+  const yr = showBirthYear ? edtfYear(target.edtf_date) : null;
+  target.edtf_date = yr !== null ? String(yr) : '';
+  target.place_id = null;
+  target.summary = 'Living relative record (location and exact date omitted).';
+  if (stripPortraits) {
+    target.photo_url = undefined;
+    delete target.photo_placeholder_caption;
   }
-  const parsed = safeParseEntityPayload('narrative', payload);
-  if (!parsed.success) {
-    return true;
+  for (const src of target.sources) {
+    delete src.citation_detail;
+    delete src.claimed_date;
+    delete src.scan_title;
+    if (stripPortraits) {
+      delete src.scan_url;
+    }
   }
-  if (parsed.data.subject_person_id && livingIds.has(parsed.data.subject_person_id)) {
-    return true;
-  }
-  return parsed.data.person_ids.some((pid) => livingIds.has(pid));
 }
 
-function payloadLinksLivingEvent(payload: EntityPayload | null, livingIds: ReadonlySet<string>): boolean {
-  if (payload === null) {
-    return false;
-  }
-  const parsed = safeParseEntityPayload('event', payload);
-  if (!parsed.success) {
-    return true;
-  }
-  return parsed.data.participants.some((pt) => livingIds.has(pt.person_id));
+interface RedactedPayloadResult {
+  readonly payload: EntityPayload | null;
+  readonly isLivingLinked: boolean;
 }
 
 export class BundleReadService {
@@ -206,12 +687,7 @@ export class BundleReadService {
 
   private async loadLivingPrivacyContext(): Promise<LivingPrivacyContext> {
     if (this.mode !== 'public') {
-      return {
-        livingIds: await this.repository.getLivingPersonIds(),
-        livingPattern: null,
-        unlinkedTextPattern: null,
-        sourceLivingPattern: null,
-      };
+      return new PrivateLivingPrivacyContext(await this.repository.getLivingPersonIds());
     }
 
     const [repoLivingIds, loaded] = await Promise.all([
@@ -221,72 +697,130 @@ export class BundleReadService {
         : this.repository.loadActiveSnapshot(),
     ]);
 
-    const people: RawPerson[] = [];
-    for (const row of loaded.entities) {
-      if (row.entity_type !== 'person') {
+    const referenceYear = this.clock.currentYear();
+    const effectiveLivingPeople: PrivacyPersonSlice[] = [];
+    const effectiveDeceasedPeople: PrivacyPersonSlice[] = [];
+    let mergedLivingIds: Set<string> | null = null;
+
+    for (let i = 0; i < loaded.entities.length; i += 1) {
+      const row = loaded.entities[i];
+      if (row?.entity_type !== 'person') {
         continue;
       }
-      const parsed = safeParseEntityPayload('person', row.data);
-      if (parsed.success) {
-        people.push(parsed.data);
+      const person = extractPersonPrivacySlice(row.data);
+      if (!person) {
+        continue;
+      }
+      const isLiving = resolveEffectiveLiving(person, this.siteConfig.privacy, referenceYear);
+      if (isLiving) {
+        effectiveLivingPeople.push(person.is_living ? person : { ...person, is_living: true });
+        if (!repoLivingIds.has(person.id)) {
+          if (!mergedLivingIds) {
+            mergedLivingIds = new Set<string>(repoLivingIds);
+          }
+          mergedLivingIds.add(person.id);
+        }
+      } else {
+        effectiveDeceasedPeople.push(person);
       }
     }
 
-    const compiled = buildCompiledPrivacyContext(people, 'public', {
-      privacy: this.siteConfig.privacy,
-      referenceYear: this.clock.currentYear(),
-    });
-
-    let livingIds: ReadonlySet<string> = repoLivingIds;
-    if (compiled.livingIds.size > 0) {
-      const merged = new Set<string>(repoLivingIds);
-      for (const id of compiled.livingIds) {
-        merged.add(id);
-      }
-      livingIds = merged;
-    }
-
-    return {
-      livingIds,
-      livingPattern: compiled.livingPattern,
-      unlinkedTextPattern: compiled.unlinkedEventTextPattern,
-      sourceLivingPattern: compiled.sourceLivingPattern,
-    };
+    return new LazyPublicLivingPrivacyContext(
+      mergedLivingIds ?? repoLivingIds,
+      effectiveLivingPeople,
+      effectiveDeceasedPeople
+    );
   }
 
-  private redactEventForRead(event: RawEvent, privacyCtx: LivingPrivacyContext): RawEvent {
-    const sanitized = sanitizeRawEventForWrite(event, privacyCtx.livingIds, this.siteConfig.privacy);
-    if (this.mode !== 'public') {
-      return sanitized;
+  private redactEventForReadInPlace(
+    event: RawEvent,
+    privacyCtx: LivingPrivacyContext,
+    singleEntity: boolean
+  ): { readonly event: RawEvent; readonly hasLivingParticipant: boolean } {
+    let hasLivingParticipant = false;
+    for (let i = 0; i < event.participants.length; i += 1) {
+      const pt = event.participants[i];
+      if (pt && privacyCtx.livingIds.has(pt.person_id)) {
+        hasLivingParticipant = true;
+        break;
+      }
     }
 
-    const hasLivingParticipant = sanitized.participants.some((pt) => privacyCtx.livingIds.has(pt.person_id));
-    const textPattern = hasLivingParticipant ? privacyCtx.livingPattern : privacyCtx.unlinkedTextPattern;
+    if (hasLivingParticipant) {
+      applyLivingEventWriteRedactionInPlace(event, this.siteConfig.privacy);
+    }
 
-    if (textPattern) {
-      if (sanitized.title) {
-        sanitized.title = scrubLivingNames(sanitized.title, textPattern);
+    if (this.mode !== 'public') {
+      return { event, hasLivingParticipant };
+    }
+
+    let textPattern: RegExp | null;
+    if (singleEntity) {
+      const textParts: string[] = [];
+      if (event.title) {
+        textParts.push(event.title);
       }
-      if (!hasLivingParticipant && sanitized.summary) {
-        sanitized.summary = scrubLivingNames(sanitized.summary, textPattern);
+      if (!hasLivingParticipant && event.summary) {
+        textParts.push(event.summary);
       }
       if (hasLivingParticipant) {
-        if (sanitized.alternate_dates) {
-          for (const alt of sanitized.alternate_dates) {
+        if (event.alternate_dates) {
+          for (const alt of event.alternate_dates) {
+            if (alt.note) {
+              textParts.push(alt.note);
+            }
+          }
+        }
+        if (event.alternate_places) {
+          for (const alt of event.alternate_places) {
+            if (alt.note) {
+              textParts.push(alt.note);
+            }
+          }
+        }
+        if (event.fact_conflicts) {
+          for (const alt of event.fact_conflicts) {
+            if (alt.note) {
+              textParts.push(alt.note);
+            }
+          }
+        }
+      }
+      const combinedText =
+        textParts.length === 0 ? '' : textParts.length === 1 ? (textParts[0] ?? '') : textParts.join('\n');
+      textPattern = hasLivingParticipant
+        ? privacyCtx.getLivingPatternForText(combinedText)
+        : privacyCtx.getUnlinkedTextPatternForText(combinedText);
+    } else {
+      textPattern = hasLivingParticipant
+        ? privacyCtx.getLivingPattern()
+        : privacyCtx.getUnlinkedTextPattern();
+    }
+
+    if (textPattern) {
+      if (event.title) {
+        event.title = scrubLivingNames(event.title, textPattern);
+      }
+      if (!hasLivingParticipant && event.summary) {
+        event.summary = scrubLivingNames(event.summary, textPattern);
+      }
+      if (hasLivingParticipant) {
+        if (event.alternate_dates) {
+          for (const alt of event.alternate_dates) {
             if (alt.note) {
               alt.note = scrubLivingNames(alt.note, textPattern);
             }
           }
         }
-        if (sanitized.alternate_places) {
-          for (const alt of sanitized.alternate_places) {
+        if (event.alternate_places) {
+          for (const alt of event.alternate_places) {
             if (alt.note) {
               alt.note = scrubLivingNames(alt.note, textPattern);
             }
           }
         }
-        if (sanitized.fact_conflicts) {
-          for (const alt of sanitized.fact_conflicts) {
+        if (event.fact_conflicts) {
+          for (const alt of event.fact_conflicts) {
             if (alt.note) {
               alt.note = scrubLivingNames(alt.note, textPattern);
             }
@@ -295,18 +829,46 @@ export class BundleReadService {
       }
     }
 
-    if (!hasLivingParticipant && privacyCtx.sourceLivingPattern) {
-      for (const src of sanitized.sources) {
-        if (src.citation_detail) {
-          src.citation_detail = scrubLivingNames(src.citation_detail, privacyCtx.sourceLivingPattern);
+    if (!hasLivingParticipant && event.sources.length > 0) {
+      let hasSourceText = false;
+      for (let i = 0; i < event.sources.length; i += 1) {
+        const src = event.sources[i];
+        if (src && (src.citation_detail || src.scan_title)) {
+          hasSourceText = true;
+          break;
         }
-        if (src.scan_title) {
-          src.scan_title = scrubLivingNames(src.scan_title, privacyCtx.sourceLivingPattern);
+      }
+      if (hasSourceText) {
+        let sourceLivingPattern: RegExp | null;
+        if (singleEntity) {
+          const srcParts: string[] = [];
+          for (const src of event.sources) {
+            if (src.citation_detail) {
+              srcParts.push(src.citation_detail);
+            }
+            if (src.scan_title) {
+              srcParts.push(src.scan_title);
+            }
+          }
+          const combinedSrcText = srcParts.length === 1 ? (srcParts[0] ?? '') : srcParts.join('\n');
+          sourceLivingPattern = privacyCtx.getSourceLivingPatternForText(combinedSrcText);
+        } else {
+          sourceLivingPattern = privacyCtx.getSourceLivingPattern();
+        }
+        if (sourceLivingPattern) {
+          for (const src of event.sources) {
+            if (src.citation_detail) {
+              src.citation_detail = scrubLivingNames(src.citation_detail, sourceLivingPattern);
+            }
+            if (src.scan_title) {
+              src.scan_title = scrubLivingNames(src.scan_title, sourceLivingPattern);
+            }
+          }
         }
       }
     }
 
-    return sanitized;
+    return { event, hasLivingParticipant };
   }
 
   async getBundle(params: {
@@ -464,7 +1026,8 @@ export class BundleReadService {
 
     const batches: Record<string, RevisionBatchMeta> = {};
     if (metaMap) {
-      const batchPattern = this.mode === 'public' ? (privacyCtx?.unlinkedTextPattern ?? null) : null;
+      const batchPattern =
+        this.mode === 'public' && metaMap.size > 0 ? (privacyCtx?.getUnlinkedTextPattern() ?? null) : null;
       for (const [batchId, meta] of metaMap.entries()) {
         if (batchPattern) {
           const nextTitle = scrubLivingNames(meta.title, batchPattern);
@@ -534,15 +1097,18 @@ export class BundleReadService {
           : Promise.resolve(new Map<string, Pick<RawEvent, 'id' | 'participants'>>()),
       ]);
 
+      let isLivingLinked = rev.entity_type === 'person' && privacyCtx.livingIds.has(rev.entity_id);
       if (rev.entity_type !== 'kinship_edge') {
-        const redacted = this.redactRevisionPayload(
+        const redactedResult = this.redactRevisionPayloadWithMeta(
           rev.entity_type,
           rev.entity_id,
           rev.after_json,
           privacyCtx,
           mediaEventsById,
-          this.clock.currentYear()
+          this.clock.currentYear(),
+          true
         );
+        const redacted = redactedResult.payload;
         if (
           redacted === null ||
           ((rev.entity_type === 'media' || rev.entity_type === 'narrative') && redacted['redacted'] === true)
@@ -550,15 +1116,15 @@ export class BundleReadService {
           throw new KinloomHttpError(404, 'NOT_FOUND', `Revision ${revisionId} was not found.`);
         }
         data = redacted;
+        if (rev.entity_type === 'event' || rev.entity_type === 'narrative') {
+          isLivingLinked = redactedResult.isLivingLinked;
+        }
       }
 
       if (this.mode === 'public') {
-        const isLivingLinked =
-          (rev.entity_type === 'person' && privacyCtx.livingIds.has(rev.entity_id)) ||
-          (rev.entity_type === 'event' && payloadLinksLivingEvent(rev.after_json, privacyCtx.livingIds)) ||
-          (rev.entity_type === 'narrative' &&
-            payloadLinksLivingNarrative(rev.after_json, privacyCtx.livingIds));
-        const summaryPattern = isLivingLinked ? privacyCtx.livingPattern : privacyCtx.unlinkedTextPattern;
+        const summaryPattern = isLivingLinked
+          ? privacyCtx.getLivingPatternForText(rev.summary)
+          : privacyCtx.getUnlinkedTextPatternForText(rev.summary);
         summary = scrubLivingNames(rev.summary, summaryPattern);
       }
     }
@@ -834,42 +1400,45 @@ export class BundleReadService {
             item.entity_type === 'place' ||
             item.entity_type === 'source'));
 
-      const nextBefore =
+      const beforeRes: RedactedPayloadResult =
         shouldRedactPayload && item.entity_type !== 'kinship_edge'
-          ? this.redactRevisionPayload(
+          ? this.redactRevisionPayloadWithMeta(
               item.entity_type,
               item.entity_id,
               item.before_json,
               privacyCtx,
               mediaEventsById,
-              referenceYear
+              referenceYear,
+              false
             )
-          : item.before_json;
-      const nextAfter =
+          : { payload: item.before_json, isLivingLinked: false };
+      const afterRes: RedactedPayloadResult =
         shouldRedactPayload && item.entity_type !== 'kinship_edge'
-          ? this.redactRevisionPayload(
+          ? this.redactRevisionPayloadWithMeta(
               item.entity_type,
               item.entity_id,
               item.after_json,
               privacyCtx,
               mediaEventsById,
-              referenceYear
+              referenceYear,
+              false
             )
-          : item.after_json;
+          : { payload: item.after_json, isLivingLinked: false };
+
+      const nextBefore = beforeRes.payload;
+      const nextAfter = afterRes.payload;
 
       let nextSummary = item.summary;
       if (this.mode === 'public') {
         const isLivingLinked =
           (item.entity_type === 'person' && privacyCtx.livingIds.has(item.entity_id)) ||
-          (item.entity_type === 'event' &&
-            (payloadLinksLivingEvent(item.before_json, privacyCtx.livingIds) ||
-              payloadLinksLivingEvent(item.after_json, privacyCtx.livingIds))) ||
-          (item.entity_type === 'narrative' &&
-            (payloadLinksLivingNarrative(item.before_json, privacyCtx.livingIds) ||
-              payloadLinksLivingNarrative(item.after_json, privacyCtx.livingIds))) ||
+          ((item.entity_type === 'event' || item.entity_type === 'narrative') &&
+            (beforeRes.isLivingLinked || afterRes.isLivingLinked)) ||
           (item.entity_type === 'media' &&
             (nextBefore?.['redacted'] === true || nextAfter?.['redacted'] === true));
-        const summaryPattern = isLivingLinked ? privacyCtx.livingPattern : privacyCtx.unlinkedTextPattern;
+        const summaryPattern = isLivingLinked
+          ? privacyCtx.getLivingPattern()
+          : privacyCtx.getUnlinkedTextPattern();
         nextSummary = scrubLivingNames(item.summary, summaryPattern);
       }
 
@@ -885,31 +1454,35 @@ export class BundleReadService {
     });
   }
 
-  private redactRevisionPayload(
+  private redactRevisionPayloadWithMeta(
     entityType: Exclude<EntityType, 'kinship_edge'>,
     entityId: string,
     payload: EntityPayload | null,
     privacyCtx: LivingPrivacyContext,
     mediaEventsById: ReadonlyMap<string, Pick<RawEvent, 'id' | 'participants'>>,
-    referenceYear: number
-  ): EntityPayload | null {
+    referenceYear: number,
+    singleEntity: boolean
+  ): RedactedPayloadResult {
     if (payload === null) {
-      return null;
+      return { payload: null, isLivingLinked: false };
     }
 
-    const { livingIds, livingPattern, unlinkedTextPattern, sourceLivingPattern } = privacyCtx;
+    const { livingIds } = privacyCtx;
 
     if (entityType === 'person') {
       const parsed = safeParseEntityPayload('person', payload);
       const isCurrentlyLiving = livingIds.has(entityId) || (parsed.success && livingIds.has(parsed.data.id));
       if (parsed.success) {
-        const candidate =
-          isCurrentlyLiving && !parsed.data.is_living ? { ...parsed.data, is_living: true } : parsed.data;
-        const redacted = redactSingleRawPerson(candidate, this.mode, {
+        if (isCurrentlyLiving) {
+          parsed.data.is_living = true;
+        }
+        const redacted = redactSingleRawPerson(parsed.data, this.mode, {
           privacy: this.siteConfig.privacy,
           referenceYear,
+          clone: false,
+          ...(isCurrentlyLiving ? { isLiving: true } : {}),
         });
-        return toEntityPayload(redacted);
+        return { payload: toEntityPayload(redacted), isLivingLinked: isCurrentlyLiving };
       }
       // Fail closed on malformed legacy person payloads by omitting sensitive fields.
       const safeCopy: EntityPayload = structuredClone(payload);
@@ -924,18 +1497,22 @@ export class BundleReadService {
       safeCopy['portrait_url'] = null;
       safeCopy['thumb_url'] = null;
       delete safeCopy['pronunciation'];
-      return safeCopy;
+      return { payload: safeCopy, isLivingLinked: isCurrentlyLiving };
     }
 
     if (entityType === 'event') {
       const parsed = safeParseEntityPayload('event', payload);
       if (parsed.success) {
-        return toEntityPayload(this.redactEventForRead(parsed.data, privacyCtx));
+        const res = this.redactEventForReadInPlace(parsed.data, privacyCtx, singleEntity);
+        return { payload: toEntityPayload(res.event), isLivingLinked: res.hasLivingParticipant };
       }
       // Fail closed on malformed legacy event payloads by omitting sensitive fields.
       const safeCopy: EntityPayload = structuredClone(payload);
       if (this.mode === 'public' && typeof safeCopy['title'] === 'string') {
-        safeCopy['title'] = scrubLivingNames(safeCopy['title'], livingPattern);
+        const pattern = singleEntity
+          ? privacyCtx.getLivingPatternForText(safeCopy['title'])
+          : privacyCtx.getLivingPattern();
+        safeCopy['title'] = scrubLivingNames(safeCopy['title'], pattern);
       }
       safeCopy['edtf_date'] = '';
       safeCopy['place_id'] = null;
@@ -945,21 +1522,41 @@ export class BundleReadService {
       if (Array.isArray(safeCopy['sources'])) {
         safeCopy['sources'] = [];
       }
-      return safeCopy;
+      return { payload: safeCopy, isLivingLinked: true };
     }
 
     if (entityType === 'media') {
       if (!this.stripLivingPortraits) {
-        return payload;
+        return { payload, isLivingLinked: false };
       }
       const parsed = safeParseEntityPayload('media', payload);
       if (parsed.success) {
         const check = validateMediaForPrivacy(parsed.data, livingIds, mediaEventsById);
         if (check.ok) {
-          if (this.mode === 'public' && unlinkedTextPattern) {
-            return toEntityPayload(scrubMediaLivingNames(parsed.data, unlinkedTextPattern));
+          if (this.mode === 'public') {
+            if (singleEntity) {
+              const combinedText = collectMediaScrubText(parsed.data);
+              const pattern = privacyCtx.getUnlinkedTextPatternForText(combinedText);
+              if (pattern) {
+                return {
+                  payload: toEntityPayload(scrubMediaLivingNamesInPlace(parsed.data, pattern)),
+                  isLivingLinked: false,
+                };
+              }
+              if (privacyCtx.hasUnlinkedLivingNames()) {
+                return { payload: toEntityPayload(parsed.data), isLivingLinked: false };
+              }
+            } else {
+              const unlinkedTextPattern = privacyCtx.getUnlinkedTextPattern();
+              if (unlinkedTextPattern) {
+                return {
+                  payload: toEntityPayload(scrubMediaLivingNamesInPlace(parsed.data, unlinkedTextPattern)),
+                  isLivingLinked: false,
+                };
+              }
+            }
           }
-          return payload;
+          return { payload, isLivingLinked: false };
         }
       }
       // Fail closed for living-linked or malformed media revision payloads.
@@ -970,17 +1567,22 @@ export class BundleReadService {
       if (typeof payload['kind'] === 'string') {
         redactedMedia['kind'] = payload['kind'];
       }
-      return redactedMedia;
+      return { payload: redactedMedia, isLivingLinked: true };
     }
 
     if (this.mode !== 'public') {
-      return payload;
+      return { payload, isLivingLinked: false };
     }
 
     if (entityType === 'narrative') {
       const parsed = safeParseEntityPayload('narrative', payload);
       if (parsed.success) {
-        if (isLivingOnlyNarrative(parsed.data, livingIds)) {
+        const hasLivingSubject = Boolean(
+          parsed.data.subject_person_id && livingIds.has(parsed.data.subject_person_id)
+        );
+        const hasLivingPerson = parsed.data.person_ids.some((pid) => livingIds.has(pid));
+        const isLivingLinked = hasLivingSubject || hasLivingPerson;
+        if (isLivingLinked && !parsed.data.person_ids.some((pid) => !livingIds.has(pid))) {
           const redactedNarrative: EntityPayload = { redacted: true, living_redacted: true };
           if (typeof payload['id'] === 'string') {
             redactedNarrative['id'] = payload['id'];
@@ -988,13 +1590,24 @@ export class BundleReadService {
           if (typeof payload['kind'] === 'string') {
             redactedNarrative['kind'] = payload['kind'];
           }
-          return redactedNarrative;
+          return { payload: redactedNarrative, isLivingLinked: true };
         }
-        const redacted = redactSingleNarrative(parsed.data, livingIds, livingPattern, 'public', {
-          clone: true,
-          unlinkedLivingPattern: unlinkedTextPattern,
+        let pattern: RegExp | null;
+        if (singleEntity) {
+          const combinedText = parsed.data.summary
+            ? `${parsed.data.title}\n${parsed.data.summary}\n${parsed.data.body_md}`
+            : `${parsed.data.title}\n${parsed.data.body_md}`;
+          pattern = isLivingLinked
+            ? privacyCtx.getLivingPatternForText(combinedText)
+            : privacyCtx.getUnlinkedTextPatternForText(combinedText);
+        } else {
+          pattern = isLivingLinked ? privacyCtx.getLivingPattern() : privacyCtx.getUnlinkedTextPattern();
+        }
+        const redacted = redactSingleNarrative(parsed.data, livingIds, pattern, 'public', {
+          clone: false,
+          unlinkedLivingPattern: pattern,
         });
-        return toEntityPayload(redacted);
+        return { payload: toEntityPayload(redacted), isLivingLinked };
       }
       // Fail closed on malformed legacy narrative payloads in public mode.
       const safeCopy: EntityPayload = structuredClone(payload);
@@ -1004,22 +1617,42 @@ export class BundleReadService {
             (pid): pid is string => typeof pid === 'string' && !livingIds.has(pid)
           )
         : [];
-      safeCopy['title'] =
-        typeof safeCopy['title'] === 'string' ? scrubLivingNames(safeCopy['title'], livingPattern) : 'Living';
+      if (typeof safeCopy['title'] === 'string') {
+        const pattern = singleEntity
+          ? privacyCtx.getLivingPatternForText(safeCopy['title'])
+          : privacyCtx.getLivingPattern();
+        safeCopy['title'] = scrubLivingNames(safeCopy['title'], pattern);
+      } else {
+        safeCopy['title'] = 'Living';
+      }
       delete safeCopy['summary'];
       safeCopy['body_md'] = '';
       safeCopy['living_redacted'] = true;
-      return safeCopy;
+      return { payload: safeCopy, isLivingLinked: true };
     }
 
     if (entityType === 'place') {
       const parsed = safeParseEntityPayload('place', payload);
       if (parsed.success) {
-        return toEntityPayload(scrubPlaceLivingNames(parsed.data, unlinkedTextPattern));
+        let pattern: RegExp | null;
+        if (singleEntity) {
+          const combinedText =
+            parsed.data.summary && parsed.data.photo_caption
+              ? `${parsed.data.summary}\n${parsed.data.photo_caption}`
+              : (parsed.data.summary ?? parsed.data.photo_caption ?? '');
+          pattern = privacyCtx.getUnlinkedTextPatternForText(combinedText);
+        } else {
+          pattern =
+            parsed.data.summary || parsed.data.photo_caption ? privacyCtx.getUnlinkedTextPattern() : null;
+        }
+        return {
+          payload: toEntityPayload(scrubPlaceLivingNamesInPlace(parsed.data, pattern)),
+          isLivingLinked: false,
+        };
       }
       // Fail closed on malformed legacy place payloads in public mode.
       const safeCopy: EntityPayload = structuredClone(payload);
-      const placePattern = unlinkedTextPattern ?? livingPattern;
+      const placePattern = privacyCtx.getUnlinkedTextPattern() ?? privacyCtx.getLivingPattern();
       if (typeof safeCopy['summary'] === 'string') {
         safeCopy['summary'] = scrubLivingNames(safeCopy['summary'], placePattern);
       } else if (safeCopy['summary'] !== undefined) {
@@ -1030,18 +1663,34 @@ export class BundleReadService {
       } else if (safeCopy['photo_caption'] !== undefined) {
         delete safeCopy['photo_caption'];
       }
-      return safeCopy;
+      return { payload: safeCopy, isLivingLinked: false };
     }
 
     // entityType === 'source'
     const parsed = safeParseEntityPayload('source', payload);
     if (parsed.success) {
-      const redacted = redactSingleSource(parsed.data, sourceLivingPattern, 'public', { clone: true });
-      return toEntityPayload(redacted);
+      let pattern: RegExp | null;
+      if (singleEntity) {
+        const parts: string[] = [];
+        if (parsed.data.citation) parts.push(parsed.data.citation);
+        if (parsed.data.author) parts.push(parsed.data.author);
+        if (parsed.data.publisher) parts.push(parsed.data.publisher);
+        if (parsed.data.repository) parts.push(parsed.data.repository);
+        const combinedText =
+          parts.length === 0 ? '' : parts.length === 1 ? (parts[0] ?? '') : parts.join('\n');
+        pattern = privacyCtx.getSourceLivingPatternForText(combinedText);
+      } else {
+        pattern =
+          parsed.data.citation || parsed.data.author || parsed.data.publisher || parsed.data.repository
+            ? privacyCtx.getSourceLivingPattern()
+            : null;
+      }
+      const redacted = redactSingleSource(parsed.data, pattern, 'public', { clone: false });
+      return { payload: toEntityPayload(redacted), isLivingLinked: false };
     }
     // Fail closed on malformed legacy source payloads in public mode.
     const safeCopy: EntityPayload = structuredClone(payload);
-    const sourcePattern = sourceLivingPattern ?? livingPattern;
+    const sourcePattern = privacyCtx.getSourceLivingPattern() ?? privacyCtx.getLivingPattern();
     for (const field of ['citation', 'author', 'publisher', 'repository'] as const) {
       if (typeof safeCopy[field] === 'string') {
         safeCopy[field] = scrubLivingNames(safeCopy[field], sourcePattern);
@@ -1049,7 +1698,7 @@ export class BundleReadService {
         delete safeCopy[field];
       }
     }
-    return safeCopy;
+    return { payload: safeCopy, isLivingLinked: false };
   }
 
   private async redactEntityForRead(
@@ -1061,59 +1710,88 @@ export class BundleReadService {
       const redacted = redactSingleRawPerson(parsed, this.mode, {
         privacy: this.siteConfig.privacy,
         referenceYear: this.clock.currentYear(),
+        clone: false,
       });
       return toEntityPayload(redacted);
     }
     if (entityType === 'event') {
       const parsed = parseEntityPayload('event', rawData);
       const privacyCtx = await this.loadLivingPrivacyContext();
-      return toEntityPayload(this.redactEventForRead(parsed, privacyCtx));
+      return toEntityPayload(this.redactEventForReadInPlace(parsed, privacyCtx, true).event);
     }
     if (entityType === 'media') {
       const parsed = parseEntityPayload('media', rawData);
+      const combinedText = this.mode === 'public' ? collectMediaScrubText(parsed) : '';
       let privacyCtx: LivingPrivacyContext | null = null;
       if (this.stripLivingPortraits) {
-        privacyCtx = await this.loadLivingPrivacyContext();
+        const livingIds =
+          this.mode === 'public' && combinedText.length > 0
+            ? (privacyCtx = await this.loadLivingPrivacyContext()).livingIds
+            : await this.repository.getLivingPersonIds();
         const eventsById = parsed.event_id ? await this.loadEventsForMediaIds([parsed.event_id]) : undefined;
-        const check = validateMediaForPrivacy(parsed, privacyCtx.livingIds, eventsById);
+        const check = validateMediaForPrivacy(parsed, livingIds, eventsById);
         if (!check.ok) {
           throw new KinloomHttpError(404, 'NOT_FOUND', `Entity media/${parsed.id} was not found.`);
         }
       }
-      if (this.mode === 'public') {
+      if (this.mode === 'public' && combinedText.length > 0) {
         const ctx = privacyCtx ?? (await this.loadLivingPrivacyContext());
-        return toEntityPayload(scrubMediaLivingNames(parsed, ctx.unlinkedTextPattern));
+        const pattern = ctx.getUnlinkedTextPatternForText(combinedText);
+        return toEntityPayload(scrubMediaLivingNamesInPlace(parsed, pattern));
       }
       return toEntityPayload(parsed);
     }
     if (this.mode !== 'public') {
       return structuredClone(rawData);
     }
-    const privacyCtx = await this.loadLivingPrivacyContext();
     if (entityType === 'narrative') {
       const parsed = parseEntityPayload('narrative', rawData);
+      const privacyCtx = await this.loadLivingPrivacyContext();
       if (isLivingOnlyNarrative(parsed, privacyCtx.livingIds)) {
         throw new KinloomHttpError(404, 'NOT_FOUND', `Entity narrative/${parsed.id} was not found.`);
       }
-      const redacted = redactSingleNarrative(
-        parsed,
-        privacyCtx.livingIds,
-        privacyCtx.livingPattern,
-        'public',
-        {
-          clone: true,
-          unlinkedLivingPattern: privacyCtx.unlinkedTextPattern,
-        }
-      );
+      const isLivingLinked =
+        Boolean(parsed.subject_person_id && privacyCtx.livingIds.has(parsed.subject_person_id)) ||
+        parsed.person_ids.some((pid) => privacyCtx.livingIds.has(pid));
+      const combinedText = parsed.summary
+        ? `${parsed.title}\n${parsed.summary}\n${parsed.body_md}`
+        : `${parsed.title}\n${parsed.body_md}`;
+      const pattern = isLivingLinked
+        ? privacyCtx.getLivingPatternForText(combinedText)
+        : privacyCtx.getUnlinkedTextPatternForText(combinedText);
+      const redacted = redactSingleNarrative(parsed, privacyCtx.livingIds, pattern, 'public', {
+        clone: false,
+        unlinkedLivingPattern: pattern,
+      });
       return toEntityPayload(redacted);
     }
     if (entityType === 'place') {
       const parsed = parseEntityPayload('place', rawData);
-      return toEntityPayload(scrubPlaceLivingNames(parsed, privacyCtx.unlinkedTextPattern));
+      if (!parsed.summary && !parsed.photo_caption) {
+        return toEntityPayload(parsed);
+      }
+      const privacyCtx = await this.loadLivingPrivacyContext();
+      const combinedText =
+        parsed.summary && parsed.photo_caption
+          ? `${parsed.summary}\n${parsed.photo_caption}`
+          : (parsed.summary ?? parsed.photo_caption ?? '');
+      const pattern = privacyCtx.getUnlinkedTextPatternForText(combinedText);
+      return toEntityPayload(scrubPlaceLivingNamesInPlace(parsed, pattern));
     }
     // entityType === 'source'
     const parsed = parseEntityPayload('source', rawData);
-    const redacted = redactSingleSource(parsed, privacyCtx.sourceLivingPattern, 'public', { clone: true });
+    const parts: string[] = [];
+    if (parsed.citation) parts.push(parsed.citation);
+    if (parsed.author) parts.push(parsed.author);
+    if (parsed.publisher) parts.push(parsed.publisher);
+    if (parsed.repository) parts.push(parsed.repository);
+    if (parts.length === 0) {
+      return toEntityPayload(parsed);
+    }
+    const privacyCtx = await this.loadLivingPrivacyContext();
+    const combinedText = parts.length === 1 ? (parts[0] ?? '') : parts.join('\n');
+    const pattern = privacyCtx.getSourceLivingPatternForText(combinedText);
+    const redacted = redactSingleSource(parsed, pattern, 'public', { clone: false });
     return toEntityPayload(redacted);
   }
 
