@@ -1858,6 +1858,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     // Expand QR disclosure for guest pass invite
     await act(async () => {
       qrToggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
     const invitePath = document.body
       .querySelector('svg[role="img"][aria-label="QR code for family invite link"] path')
@@ -1919,6 +1925,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(nativeQrToggle?.disabled).toBe(false);
     await act(async () => {
       nativeQrToggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
     expect(document.body.querySelector('svg[role="img"]')).not.toBeNull();
 

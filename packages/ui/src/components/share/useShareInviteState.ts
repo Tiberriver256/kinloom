@@ -1,8 +1,16 @@
-import { type ArchiveDataSource, isOgPreviewableRoutePath } from '@kinloom/core';
+import type { ArchiveDataSource } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyToClipboard, triggerNativeShare } from '../shareHelpers.js';
 import type { ShareEmailNotice } from './ShareEmailComposer.js';
+import {
+  appendOgPreviewKey,
+  buildPlainUrl,
+  isOgPreviewablePath,
+  stripOgQueryParamFromPath,
+} from './shareUrlHelpers.js';
+
+export { appendOgPreviewKey, buildPlainUrl, isOgPreviewablePath, stripOgQueryParamFromPath };
 
 const SHARE_INVITE_FALLBACK_ERROR = 'We couldn’t prepare a private family link right now. Please try again.';
 const SHARE_INVITE_NETWORK_ERROR =
@@ -32,56 +40,6 @@ function formatPersonalShareInviteError(err: unknown): string {
     return SHARE_INVITE_NETWORK_ERROR;
   }
   return SHARE_INVITE_FALLBACK_ERROR;
-}
-
-function normalizeBasePrefix(baseUrl?: string): string {
-  const trimmed = baseUrl?.trim();
-  if (!trimmed || trimmed === '/') {
-    return '';
-  }
-  const withLeadingSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  let end = withLeadingSlash.length;
-  while (end > 0 && withLeadingSlash.charCodeAt(end - 1) === 47) {
-    end -= 1;
-  }
-  return withLeadingSlash.slice(0, end);
-}
-
-export function stripOgQueryParamFromPath(targetPath?: string): string | undefined {
-  if (!targetPath?.includes('og=')) {
-    return targetPath;
-  }
-  const parsed = new URL(targetPath, 'https://kinloom.local');
-  parsed.searchParams.delete('og');
-  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-}
-
-export function isOgPreviewablePath(targetPath?: string, baseUrl?: string): boolean {
-  return isOgPreviewableRoutePath(targetPath, baseUrl);
-}
-
-export function appendOgPreviewKey(url: string, ogKey: string | null): string {
-  if (!ogKey) {
-    return url;
-  }
-  const isAbsolute = /^https?:\/\//i.test(url);
-  const parsed = new URL(url, 'https://kinloom.local');
-  parsed.searchParams.set('og', ogKey);
-  return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
-}
-
-export function buildPlainUrl(targetPath?: string, baseUrl?: string): string {
-  const basePrefix = normalizeBasePrefix(baseUrl);
-  const cleanTarget = stripOgQueryParamFromPath(targetPath);
-  if (typeof window === 'undefined') {
-    const fallbackPath = cleanTarget?.startsWith('/') ? cleanTarget : '/';
-    return `${basePrefix}${fallbackPath}`;
-  }
-  const origin = window.location.origin;
-  if (cleanTarget?.startsWith('/')) {
-    return `${origin}${basePrefix}${cleanTarget}`;
-  }
-  return `${origin}${window.location.pathname}`;
 }
 
 export interface UseShareInviteStateParams {

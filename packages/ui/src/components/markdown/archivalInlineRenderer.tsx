@@ -1,6 +1,7 @@
 import type { ArchiveEvent, HighlightSpanInput, MediaItem, SourceRecord } from '@kinloom/core';
 import { formatPublicCitation, resolveCitationMedia } from '@kinloom/core';
 import type React from 'react';
+import { memo, useCallback, useSyncExternalStore } from 'react';
 import { isNonMousePointerType } from '../../browser/pointerModality.js';
 import { cx } from '../../lib/cx.js';
 import markdownStyles from '../ArchivalMarkdown.module.css';
@@ -16,6 +17,7 @@ import {
   nextInlineMarkdownToken,
   releaseInlineMarkdownTokenRegex,
 } from './archivalMarkdownParser.js';
+import type { CitationInteractionStore } from './citationInteractionStore.js';
 
 export interface InlineCitationPayload {
   occurrenceKey: string;
@@ -32,10 +34,8 @@ export interface InlineCitationRenderContext {
   events?: readonly ArchiveEvent[] | undefined;
   subjectPersonId?: string | undefined;
   resolveMediaUrl: (media: MediaItem) => string | null;
-  activeKey: string | null;
-  highlightedSourceId?: string | null | undefined;
+  interactionStore: CitationInteractionStore;
   popoverId: string;
-  onHoverSourceId?: ((sourceId: string | null) => void) | undefined;
   onTriggerTouchInteraction: () => void;
   onTriggerPointerDown: (pointerType?: string) => void;
   onTriggerPointerCancel: () => void;
@@ -276,6 +276,132 @@ function renderPlainProseWithEntities(
   return out;
 }
 
+interface InlineFootnoteTriggerProps {
+  readonly occurrenceKey: string;
+  readonly sourceId: string;
+  readonly explicitMediaId: string | null;
+  readonly footnoteNumber: number;
+  readonly source: SourceRecord;
+  readonly citationCtx: InlineCitationRenderContext;
+}
+
+const InlineFootnoteTrigger = memo<InlineFootnoteTriggerProps>(function InlineFootnoteTrigger({
+  occurrenceKey,
+  sourceId,
+  explicitMediaId,
+  footnoteNumber,
+  source,
+  citationCtx,
+}) {
+  const { interactionStore } = citationCtx;
+  const subscribeActive = useCallback(
+    (listener: () => void) => interactionStore.subscribeOccurrenceActive(occurrenceKey, listener),
+    [interactionStore, occurrenceKey]
+  );
+  const getActiveSnapshot = useCallback(
+    () => interactionStore.isOccurrenceActive(occurrenceKey),
+    [interactionStore, occurrenceKey]
+  );
+  const subscribeHighlighted = useCallback(
+    (listener: () => void) => interactionStore.subscribeSourceHighlight(sourceId, listener),
+    [interactionStore, sourceId]
+  );
+  const getHighlightedSnapshot = useCallback(
+    () => interactionStore.isSourceHighlighted(sourceId),
+    [interactionStore, sourceId]
+  );
+
+  const isActive = useSyncExternalStore(subscribeActive, getActiveSnapshot, () => false);
+  const isMarginaliaHighlighted = useSyncExternalStore(
+    subscribeHighlighted,
+    getHighlightedSnapshot,
+    () => false
+  );
+
+  const buildPayload = (): InlineCitationPayload => {
+    const media = resolveCitationMedia(
+      sourceId,
+      explicitMediaId,
+      citationCtx.mediaItems,
+      citationCtx.subjectPersonId,
+      citationCtx.events
+    );
+    const mediaUrl = media ? citationCtx.resolveMediaUrl(media) : null;
+    return {
+      occurrenceKey,
+      footnoteNumber,
+      source,
+      media,
+      mediaUrl,
+    };
+  };
+
+  return (
+    <sup className={cx(markdownStyles, 'archival-footnote-sup')} data-discussion-ignore="true">
+      <button
+        type="button"
+        data-citation-source-id={sourceId}
+        className={cx(
+          markdownStyles,
+          `archival-footnote-ref${isActive ? ' is-active' : ''}${isMarginaliaHighlighted ? ' is-marginalia-highlighted' : ''}`
+        )}
+        aria-label={`Source citation ${footnoteNumber}: ${formatPublicCitation(source.citation)}`}
+        aria-expanded={isActive}
+        aria-controls={isActive ? citationCtx.popoverId : undefined}
+        aria-haspopup="dialog"
+        onPointerEnter={(e) => {
+          if (isNonMousePointerType(e.pointerType)) {
+            citationCtx.onTriggerTouchInteraction();
+          }
+        }}
+        onPointerDown={(e) => {
+          citationCtx.onTriggerPointerDown(e.pointerType);
+        }}
+        onPointerCancel={() => {
+          citationCtx.onTriggerPointerCancel();
+        }}
+        onTouchStart={() => {
+          citationCtx.onTriggerTouchInteraction();
+        }}
+        onMouseEnter={(e) => {
+          if (citationCtx.onTriggerHover(buildPayload(), e.currentTarget)) {
+            interactionStore.setHoveredSourceId(sourceId);
+          }
+        }}
+        onMouseLeave={() => {
+          if (citationCtx.onTriggerLeave(occurrenceKey)) {
+            interactionStore.setHoveredSourceId(null);
+          }
+        }}
+        onFocus={(e) => {
+          if (citationCtx.onTriggerFocus(buildPayload(), e.currentTarget)) {
+            interactionStore.setHoveredSourceId(sourceId);
+          }
+        }}
+        onBlur={(e) => {
+          interactionStore.setHoveredSourceId(null);
+          citationCtx.onTriggerBlur(e);
+        }}
+        onKeyDown={(e) => {
+          if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            interactionStore.setHoveredSourceId(null);
+            citationCtx.onTriggerClick(buildPayload(), e.currentTarget, { focusPopover: true });
+          }
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          interactionStore.setHoveredSourceId(null);
+          citationCtx.onTriggerClick(buildPayload(), e.currentTarget);
+        }}
+      >
+        [{footnoteNumber}]
+      </button>
+    </sup>
+  );
+});
+
 export function renderInlineMarkdownNodes(
   text: string,
   keyPrefix: string,
@@ -324,100 +450,16 @@ export function renderInlineMarkdownNodes(
         const footnoteNumber = citationCtx?.numberBySourceId.get(sourceId);
 
         if (citationCtx && source && footnoteNumber !== undefined) {
-          const media = resolveCitationMedia(
-            sourceId,
-            explicitMediaId,
-            citationCtx.mediaItems,
-            citationCtx.subjectPersonId,
-            citationCtx.events
-          );
-          const mediaUrl = media ? citationCtx.resolveMediaUrl(media) : null;
-          const payload: InlineCitationPayload = {
-            occurrenceKey: key,
-            footnoteNumber,
-            source,
-            media,
-            mediaUrl,
-          };
-          const isActive = citationCtx.activeKey === key;
-          const isMarginaliaHighlighted =
-            citationCtx.highlightedSourceId !== null &&
-            citationCtx.highlightedSourceId !== undefined &&
-            citationCtx.highlightedSourceId === sourceId;
-
           nodes.push(
-            <sup
+            <InlineFootnoteTrigger
               key={key}
-              className={cx(markdownStyles, 'archival-footnote-sup')}
-              data-discussion-ignore="true"
-            >
-              <button
-                type="button"
-                data-citation-source-id={sourceId}
-                className={cx(
-                  markdownStyles,
-                  `archival-footnote-ref${isActive ? ' is-active' : ''}${isMarginaliaHighlighted ? ' is-marginalia-highlighted' : ''}`
-                )}
-                aria-label={`Source citation ${footnoteNumber}: ${formatPublicCitation(source.citation)}`}
-                aria-expanded={isActive}
-                aria-controls={isActive ? citationCtx.popoverId : undefined}
-                aria-haspopup="dialog"
-                onPointerEnter={(e) => {
-                  if (isNonMousePointerType(e.pointerType)) {
-                    citationCtx.onTriggerTouchInteraction();
-                  }
-                }}
-                onPointerDown={(e) => {
-                  citationCtx.onTriggerPointerDown(e.pointerType);
-                }}
-                onPointerCancel={() => {
-                  citationCtx.onTriggerPointerCancel();
-                }}
-                onTouchStart={() => {
-                  citationCtx.onTriggerTouchInteraction();
-                }}
-                onMouseEnter={(e) => {
-                  if (citationCtx.onTriggerHover(payload, e.currentTarget)) {
-                    citationCtx.onHoverSourceId?.(sourceId);
-                  }
-                }}
-                onMouseLeave={() => {
-                  if (citationCtx.onTriggerLeave(key)) {
-                    citationCtx.onHoverSourceId?.(null);
-                  }
-                }}
-                onFocus={(e) => {
-                  if (citationCtx.onTriggerFocus(payload, e.currentTarget)) {
-                    citationCtx.onHoverSourceId?.(sourceId);
-                  }
-                }}
-                onBlur={(e) => {
-                  citationCtx.onHoverSourceId?.(null);
-                  citationCtx.onTriggerBlur(e);
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    (e.key === 'Enter' || e.key === ' ') &&
-                    !e.repeat &&
-                    !e.altKey &&
-                    !e.ctrlKey &&
-                    !e.metaKey
-                  ) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    citationCtx.onHoverSourceId?.(null);
-                    citationCtx.onTriggerClick(payload, e.currentTarget, { focusPopover: true });
-                  }
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  citationCtx.onHoverSourceId?.(null);
-                  citationCtx.onTriggerClick(payload, e.currentTarget);
-                }}
-              >
-                [{footnoteNumber}]
-              </button>
-            </sup>
+              occurrenceKey={key}
+              sourceId={sourceId}
+              explicitMediaId={explicitMediaId}
+              footnoteNumber={footnoteNumber}
+              source={source}
+              citationCtx={citationCtx}
+            />
           );
         }
         // Unresolved citation tokens are omitted so raw syntax never appears to readers.

@@ -258,14 +258,14 @@ describe('ArchivalLightbox share controls and host page URL sync', () => {
     expect(copyCalloutBtn?.textContent).toContain('Copied');
   });
 
-  it('hydrates PersonPage lightbox from ?item=&callout= and strips params on close', () => {
+  it('hydrates PersonPage lightbox from ?item=&callout= and strips params on close', async () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
 
     const dataCtx = createArchiveDataContextValue();
 
-    act(() => {
+    await act(async () => {
       root?.render(
         <MemoryRouter initialEntries={['/person/clara-alder?item=m-letter-2&callout=sig-top']}>
           <ArchiveDataContext.Provider value={dataCtx}>
@@ -285,6 +285,12 @@ describe('ArchivalLightbox share controls and host page URL sync', () => {
           </ArchiveDataContext.Provider>
         </MemoryRouter>
       );
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     const dialog = container.querySelector('dialog');
@@ -352,7 +358,7 @@ describe('ArchivalLightbox share controls and host page URL sync', () => {
     );
   });
 
-  it('opens PersonPage lightbox from UI card click, syncs ?item=, and stays closed when dismissed', () => {
+  it('opens PersonPage lightbox from UI card click, syncs ?item=, and stays closed when dismissed', async () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -383,8 +389,10 @@ describe('ArchivalLightbox share controls and host page URL sync', () => {
 
     const mediaCard = container.querySelector<HTMLButtonElement>('button.person-media-card');
     expect(mediaCard).not.toBeNull();
-    act(() => {
+    await act(async () => {
       mediaCard?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     const dialog = container.querySelector('dialog');

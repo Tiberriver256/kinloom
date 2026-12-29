@@ -485,6 +485,12 @@ describe('SubscribePodcastModal', () => {
 
     await act(async () => {
       qrToggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     const initialPath = modal

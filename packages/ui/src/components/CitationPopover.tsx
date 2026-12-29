@@ -236,6 +236,17 @@ function isAnchorScrolledOut(anchorEl: HTMLElement): boolean {
   return (rect.width > 0 || rect.height > 0) && (rect.bottom < 0 || rect.top > viewportHeight);
 }
 
+const INITIAL_POPOVER_COORDS: PopoverCoordinates = {
+  top: 0,
+  left: 0,
+  placement: 'below',
+  maxWidth: 340,
+};
+
+function areCoordsEqual(a: PopoverCoordinates, b: PopoverCoordinates): boolean {
+  return a.top === b.top && a.left === b.left && a.placement === b.placement && a.maxWidth === b.maxWidth;
+}
+
 function useCitationPopoverPosition(params: {
   anchorEl: HTMLElement;
   popoverRef: React.RefObject<HTMLDivElement | null>;
@@ -243,10 +254,11 @@ function useCitationPopoverPosition(params: {
   layoutKey: string;
 }): { coords: PopoverCoordinates; reposition: () => void } {
   const { anchorEl, popoverRef, onClose, layoutKey } = params;
-  const [coords, setCoords] = useState<PopoverCoordinates>(() => measurePopoverCoords(anchorEl, null));
+  const [coords, setCoords] = useState<PopoverCoordinates>(INITIAL_POPOVER_COORDS);
 
   const reposition = useCallback(() => {
-    setCoords(measurePopoverCoords(anchorEl, popoverRef.current));
+    const next = measurePopoverCoords(anchorEl, popoverRef.current);
+    setCoords((prev) => (areCoordsEqual(prev, next) ? prev : next));
   }, [anchorEl, popoverRef]);
 
   useIsoLayoutEffect(() => {

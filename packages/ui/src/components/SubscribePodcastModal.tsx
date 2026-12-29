@@ -18,7 +18,7 @@ import {
 import { ShareInviteModal } from './ShareInviteModal.js';
 import { StatusAnnouncer, useStatusAnnouncement } from './StatusAnnouncer.js';
 import styles from './SubscribePodcastModal.module.css';
-import { buildPlainUrl } from './share/useShareInviteState.js';
+import { buildPlainUrl } from './share/shareUrlHelpers.js';
 import {
   buildShareCopy,
   canUseNativeShare,

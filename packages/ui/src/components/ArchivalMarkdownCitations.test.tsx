@@ -13,6 +13,7 @@ import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { ArchivalMarkdown, formatNarrativeDateSpan } from './ArchivalMarkdown.js';
 import { computeCitationPopoverPosition } from './CitationPopover.js';
+import * as archivalInlineRenderer from './markdown/archivalInlineRenderer.js';
 import { SourceInspectorDrawer } from './SourceInspectorDrawer.js';
 
 function must<T>(val: T | undefined, label = 'value'): T {
@@ -674,10 +675,67 @@ describe('ArchivalMarkdown inline footnote citations and CitationPopover', () =>
 
     unmount();
   });
+
+  it('decouples inline citation and marginalia hover highlighting from full-document re-parsing', () => {
+    const sourcesById = new Map(TEST_SOURCES.map((s) => [s.id, s]));
+    const renderInlineSpy = vi.spyOn(archivalInlineRenderer, 'renderInlineMarkdownNodes');
+
+    const { container, unmount } = renderIntoDom(
+      <ArchivalMarkdown
+        markdown={[
+          'First paragraph cites the census.[^src_demo_census_1880]',
+          '',
+          'Second paragraph cites the marriage register.[^src_demo_marriage_1872]',
+        ].join('\n')}
+        sourcesById={sourcesById}
+        narrativeSourceIds={['src_demo_census_1880', 'src_demo_marriage_1872']}
+        marginaliaMode="folio"
+      />
+    );
+
+    const mountParseCalls = renderInlineSpy.mock.calls.length;
+    expect(mountParseCalls).toBeGreaterThan(0);
+
+    const firstMarginalia = must(
+      container.querySelector<HTMLElement>('[data-marginalia-source-id="src_demo_census_1880"]') ?? undefined,
+      'first marginalia item'
+    );
+    const firstCitation = must(
+      container.querySelector<HTMLButtonElement>('button[data-citation-source-id="src_demo_census_1880"]') ??
+        undefined,
+      'first citation button'
+    );
+
+    // Hover and leave marginalia item: highlights both elements with 0 inline markdown re-parses
+    act(() => {
+      firstMarginalia.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(firstMarginalia.classList.contains('is-highlighted')).toBe(true);
+    expect(firstCitation.classList.contains('is-marginalia-highlighted')).toBe(true);
+    expect(renderInlineSpy.mock.calls.length).toBe(mountParseCalls);
+
+    act(() => {
+      firstMarginalia.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    });
+    expect(firstMarginalia.classList.contains('is-highlighted')).toBe(false);
+    expect(firstCitation.classList.contains('is-marginalia-highlighted')).toBe(false);
+    expect(renderInlineSpy.mock.calls.length).toBe(mountParseCalls);
+
+    // Hover inline citation to open CitationPopover: activates trigger with 0 inline markdown re-parses
+    act(() => {
+      firstCitation.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(firstCitation.classList.contains('is-active')).toBe(true);
+    expect(document.body.querySelector('.citation-popover')).not.toBeNull();
+    expect(renderInlineSpy.mock.calls.length).toBe(mountParseCalls);
+
+    renderInlineSpy.mockRestore();
+    unmount();
+  });
 });
 
 describe('PersonPage synced footnote Sources (N), lightbox, and SourceInspectorDrawer integration', () => {
-  it('syncs Sources (N) order to inline footnotes, opens lightbox for both person and bundle media, and opens SourceInspectorDrawer', () => {
+  it('syncs Sources (N) order to inline footnotes, opens lightbox for both person and bundle media, and opens SourceInspectorDrawer', async () => {
     const bundle = buildPersonBundle();
     const { container, unmount } = renderIntoDom(
       <MemoryRouter initialEntries={['/person/harriet-aldridge']}>
@@ -722,8 +780,14 @@ describe('PersonPage synced footnote Sources (N), lightbox, and SourceInspectorD
     });
     const mediaThumbBtn = document.body.querySelector<HTMLButtonElement>('.citation-popover-media-btn');
     expect(mediaThumbBtn).not.toBeNull();
-    act(() => {
+    await act(async () => {
       mediaThumbBtn?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
     const lightbox = container.querySelector('dialog[aria-label="Photo and document lightbox"]');
     expect(lightbox).not.toBeNull();

@@ -8,7 +8,7 @@ import { useArchiveUiActions, useArchiveUiState } from '../../context/ArchiveUiC
 import { readerNextPage, readerPrevPage, resolveReaderPageIndex } from '../../lib/sourceReaderNav.js';
 import { buildSourceReaderCanonicalPath } from '../../lib/sourceReaderUrl.js';
 import { resolveAssetUrl } from '../Atoms.js';
-import { buildPlainUrl } from '../share/useShareInviteState.js';
+import { buildPlainUrl } from '../share/shareUrlHelpers.js';
 import { copyToClipboard } from '../shareHelpers.js';
 import { type ReaderViewMode, slugifyFamilyName } from './SourceReaderStage.js';
 import {

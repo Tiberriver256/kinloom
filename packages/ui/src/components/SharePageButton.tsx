@@ -5,7 +5,7 @@ import { useArchiveData, useOptionalArchiveData } from '../context/ArchiveDataCo
 import { cx } from '../lib/cx.js';
 import { type ShareAudioPreview, ShareInviteModal } from './ShareInviteModal.js';
 import styles from './ShareInviteModal.module.css';
-import { buildPlainUrl } from './share/useShareInviteState.js';
+import { buildPlainUrl } from './share/shareUrlHelpers.js';
 import {
   buildShareCopy,
   canUseNativeShare,

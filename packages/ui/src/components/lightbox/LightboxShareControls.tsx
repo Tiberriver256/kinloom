@@ -6,7 +6,7 @@ import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { cx } from '../../lib/cx.js';
 import styles from '../ArchivalLightbox.module.css';
 import { SharePageButton } from '../SharePageButton.js';
-import { appendOgPreviewKey, buildPlainUrl, isOgPreviewablePath } from '../share/useShareInviteState.js';
+import { appendOgPreviewKey, buildPlainUrl, isOgPreviewablePath } from '../share/shareUrlHelpers.js';
 import { copyToClipboard, type ShareContentKind } from '../shareHelpers.js';
 
 export interface LightboxShareButtonProps {

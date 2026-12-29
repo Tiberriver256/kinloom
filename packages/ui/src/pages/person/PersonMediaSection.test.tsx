@@ -148,7 +148,7 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
     expect(formatPersonHeaderLifespan('', '')).toBe('?–?');
   });
 
-  it('supports scroll-margin-top, unified ArchivalLightbox zoom/pan/folio drawer, horizontal swipe navigation, show-all toggle, single-item mode, and non-zoomable PDF/audio guards', () => {
+  it('supports scroll-margin-top, unified ArchivalLightbox zoom/pan/folio drawer, horizontal swipe navigation, show-all toggle, single-item mode, and non-zoomable PDF/audio guards', async () => {
     const nineMedia: readonly MediaItem[] = [
       ...SAMPLE_MEDIA,
       ...Array.from({ length: 6 }, (_, idx) => ({
@@ -183,8 +183,10 @@ describe('PersonProfileHeader lifespan typography, PersonMediaLightbox & Archiva
     const gridCards = container.querySelectorAll<HTMLButtonElement>(
       '#person-media [class*="person-media-card"]'
     );
-    act(() => {
+    await act(async () => {
       gridCards[0]?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
     expect(document.body.style.overflow).toBe('hidden');
     expect(container.textContent).toContain('1 / 9');

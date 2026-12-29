@@ -46,8 +46,9 @@ export interface CitationPopoverController {
   ) => void;
 }
 
-export function useCitationPopover(): CitationPopoverController {
-  const popoverId = useId();
+export function useCitationPopover(popoverIdOverride?: string): CitationPopoverController {
+  const generatedId = useId();
+  const popoverId = popoverIdOverride ?? generatedId;
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const lastTouchAtRef = useRef<number>(0);

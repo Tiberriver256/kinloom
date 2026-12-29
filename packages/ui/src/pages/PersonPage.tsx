@@ -1,18 +1,15 @@
 import type { ArchiveBundle, ArchiveEvent, CoPresenceItem, MediaItem, Person } from '@kinloom/core';
 import { findNearestEventForPerson } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useCallback, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { triggerPersonGedcomDownload } from '../browser/download.js';
+import { Suspense, useCallback, useEffect, useMemo } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { OpenMediaOptions } from '../components/ArchivalMarkdown.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
-import discussionStyles from '../components/discussions/Discussions.module.css';
 import {
-  DiscussionMarginRail,
   DiscussionModeProvider,
-  TextSelectionPopover,
   useOptionalDiscussionMode,
-} from '../components/discussions/index.js';
+} from '../components/discussions/DiscussionModeContext.js';
+import discussionStyles from '../components/discussions/Discussions.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
@@ -21,6 +18,7 @@ import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
+import { trackedImport } from '../lib/trackedImport.js';
 import { isRedactedLivingPlaceholder } from '../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
@@ -54,6 +52,14 @@ import { usePersonTimelineSync } from './person/usePersonTimelineSync.js';
 const ArchivalWallPrintModal = lazyImport(async () => {
   const m = await import('../components/ArchivalWallPrintModal.js');
   return { default: m.ArchivalWallPrintModal };
+});
+const LazyDiscussionMarginRail = lazyImport(async () => {
+  const m = await import('../components/discussions/DiscussionMarginRail.js');
+  return { default: m.DiscussionMarginRail };
+});
+const LazyTextSelectionPopover = lazyImport(async () => {
+  const m = await import('../components/discussions/TextSelectionPopover.js');
+  return { default: m.TextSelectionPopover };
 });
 
 function buildPivotPersonUrl(
@@ -135,8 +141,10 @@ const PersonDiscussionWorkspace: React.FC<{
   return (
     <div className={cx(discussionStyles, 'discussion-split-layout-active')}>
       <div className={cx(discussionStyles, 'discussion-main-column')}>{children}</div>
-      <DiscussionMarginRail />
-      <TextSelectionPopover />
+      <Suspense fallback={null}>
+        <LazyDiscussionMarginRail />
+        <LazyTextSelectionPopover />
+      </Suspense>
     </div>
   );
 };
@@ -158,7 +166,14 @@ function resolveNextMediaRegionLightboxState(
 
 export const PersonPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (location.search.includes('item=') || location.search.includes('discussion=')) {
+      void trackedImport(() => import('./person/PersonMediaLightboxContent.js'));
+    }
+  }, [location.search]);
   const {
     siteConfig,
     baseUrl,
@@ -241,7 +256,9 @@ export const PersonPage: React.FC = () => {
     if (!bundle || !person) {
       return;
     }
-    triggerPersonGedcomDownload({ person, bundle, placesById, sourcesById, siteConfig });
+    void trackedImport(() => import('../browser/download.js')).then(({ triggerPersonGedcomDownload }) => {
+      triggerPersonGedcomDownload({ person, bundle, placesById, sourcesById, siteConfig });
+    });
   }, [bundle, person, placesById, sourcesById, siteConfig]);
 
   const handleInspectSource = useCallback(

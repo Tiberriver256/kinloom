@@ -1,7 +1,7 @@
 import type { ArchiveEvent, MediaItem, Person, Place, Pronunciation, SourceRecord } from '@kinloom/core';
 import { extractNarrativeCitations, resolveCitationMedia } from '@kinloom/core';
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import { type FolioMarginaliaCitation, partitionMarkdownBlockMarginalia } from '../lib/marginaliaModel.js';
@@ -12,6 +12,7 @@ import { useOptionalAnnotatedField } from './discussions/DiscussionModeContext.j
 import { FolioMarginaliaRail } from './FolioMarginalia.js';
 import {
   defaultResolveMediaUrl,
+  type InlineCitationPayload,
   type InlineCitationRenderContext,
   type InlineHighlightRenderContext,
   renderInlineMarkdownNodes,
@@ -22,8 +23,12 @@ import {
   type MarkdownBlock,
   parseMarkdownBlocks,
 } from './markdown/archivalMarkdownParser.js';
+import {
+  type CitationInteractionStore,
+  createCitationInteractionStore,
+} from './markdown/citationInteractionStore.js';
 import { InlineMediaStripFigure, type OpenMediaOptions } from './markdown/InlineMediaStripFigure.js';
-import { useCitationPopover } from './markdown/useCitationPopover.js';
+import { type CitationPopoverController, useCitationPopover } from './markdown/useCitationPopover.js';
 import { hasPronunciationContent } from './PronunciationBadge.js';
 
 export {
@@ -66,6 +71,107 @@ interface MediaStripRenderContext {
 
 const EMPTY_READABLE_IDS: ReadonlySet<string> = new Set();
 const EMPTY_SOURCE_IDS: readonly string[] = [];
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+type CitationPopoverTriggerHandlers = Pick<
+  CitationPopoverController,
+  | 'handleTriggerTouchInteraction'
+  | 'handleTriggerPointerDown'
+  | 'handleTriggerPointerCancel'
+  | 'handleTriggerHover'
+  | 'handleTriggerLeave'
+  | 'handleTriggerFocus'
+  | 'handleTriggerBlur'
+  | 'handleTriggerClick'
+>;
+
+interface CitationPopoverHostProps {
+  readonly popoverId: string;
+  readonly interactionStore: CitationInteractionStore;
+  readonly handlersRef: React.RefObject<CitationPopoverTriggerHandlers | null>;
+  readonly onInspectSource?: ((sourceId: string) => void) | undefined;
+  readonly onOpenMedia?: ((media: MediaItem, options?: OpenMediaOptions) => void) | undefined;
+}
+
+const CitationPopoverHost = memo<CitationPopoverHostProps>(function CitationPopoverHost({
+  popoverId,
+  interactionStore,
+  handlersRef,
+  onInspectSource,
+  onOpenMedia,
+}) {
+  const controller = useCitationPopover(popoverId);
+  const {
+    popoverRef,
+    activePopover,
+    clearCloseTimer,
+    closePopover,
+    scheduleClose,
+    handlePopoverBlur,
+    handleTriggerTouchInteraction,
+    handleTriggerPointerDown,
+    handleTriggerPointerCancel,
+    handleTriggerHover,
+    handleTriggerLeave,
+    handleTriggerFocus,
+    handleTriggerBlur,
+    handleTriggerClick,
+  } = controller;
+
+  useIsomorphicLayoutEffect(() => {
+    handlersRef.current = {
+      handleTriggerTouchInteraction,
+      handleTriggerPointerDown,
+      handleTriggerPointerCancel,
+      handleTriggerHover,
+      handleTriggerLeave,
+      handleTriggerFocus,
+      handleTriggerBlur,
+      handleTriggerClick,
+    };
+  }, [
+    handlersRef,
+    handleTriggerTouchInteraction,
+    handleTriggerPointerDown,
+    handleTriggerPointerCancel,
+    handleTriggerHover,
+    handleTriggerLeave,
+    handleTriggerFocus,
+    handleTriggerBlur,
+    handleTriggerClick,
+  ]);
+
+  useIsomorphicLayoutEffect(() => {
+    interactionStore.setActiveOccurrence(
+      activePopover?.occurrenceKey ?? null,
+      activePopover?.source.id ?? null
+    );
+  }, [interactionStore, activePopover?.occurrenceKey, activePopover?.source.id]);
+
+  if (!activePopover) {
+    return null;
+  }
+
+  return (
+    <CitationPopover
+      id={popoverId}
+      footnoteNumber={activePopover.footnoteNumber}
+      source={activePopover.source}
+      media={activePopover.media}
+      mediaUrl={activePopover.mediaUrl}
+      anchorEl={activePopover.anchorEl}
+      popoverRef={popoverRef}
+      onMouseEnter={clearCloseTimer}
+      onMouseLeave={() => {
+        scheduleClose(activePopover.occurrenceKey);
+      }}
+      onBlur={handlePopoverBlur}
+      onClose={closePopover}
+      onInspectSource={onInspectSource}
+      onOpenMedia={onOpenMedia}
+    />
+  );
+});
 
 function buildMediaByIdMap(
   mediaItems: readonly MediaItem[] | undefined
@@ -176,7 +282,7 @@ function renderMarkdownBlock(
   }
 }
 
-export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
+export const ArchivalMarkdown = memo<ArchivalMarkdownProps>(function ArchivalMarkdown({
   markdown,
   className,
   sourcesById,
@@ -196,14 +302,16 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
   onReadSource,
   onOpenMedia,
   resolveMediaUrl,
-}) => {
+}) {
   const archiveData = useOptionalArchiveData();
   const annotatedField = useOptionalAnnotatedField();
   const effectivePronunciations = pronunciationsProp ?? archiveData?.pronunciations;
   const effectiveReadableSourceIds =
     readableSourceIdsProp ?? archiveData?.readableSourceIds ?? EMPTY_READABLE_IDS;
   const effectiveMediaItems = mediaItems ?? archiveData?.bundle?.media;
-  const [hoveredSourceId, setHoveredSourceId] = useState<string | null>(null);
+  const popoverId = useId();
+  const [interactionStore] = useState<CitationInteractionStore>(createCitationInteractionStore);
+  const popoverHandlersRef = useRef<CitationPopoverTriggerHandlers | null>(null);
   const blocks = useMemo(() => parseMarkdownBlocks(markdown), [markdown]);
   const hasMediaStrips = useMemo(() => blocks.some((block) => block.kind === 'media_strip'), [blocks]);
   const mediaById = useMemo(
@@ -233,25 +341,36 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     [markdown, sourcesById]
   );
 
-  const {
-    popoverId,
-    popoverRef,
-    activePopover,
-    clearCloseTimer,
-    closePopover,
-    scheduleClose,
-    handleTriggerTouchInteraction,
-    handleTriggerPointerDown,
-    handleTriggerPointerCancel,
-    handleTriggerHover,
-    handleTriggerLeave,
-    handleTriggerFocus,
-    handleTriggerBlur,
-    handlePopoverBlur,
-    handleTriggerClick,
-  } = useCitationPopover();
-
-  const highlightedSourceId = hoveredSourceId ?? activePopover?.source.id ?? null;
+  const stablePopoverDispatch = useMemo(
+    () => ({
+      onTriggerTouchInteraction: (): void => {
+        popoverHandlersRef.current?.handleTriggerTouchInteraction();
+      },
+      onTriggerPointerDown: (pointerType?: string): void => {
+        popoverHandlersRef.current?.handleTriggerPointerDown(pointerType);
+      },
+      onTriggerPointerCancel: (): void => {
+        popoverHandlersRef.current?.handleTriggerPointerCancel();
+      },
+      onTriggerHover: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement): boolean =>
+        popoverHandlersRef.current?.handleTriggerHover(payload, anchorEl) ?? false,
+      onTriggerLeave: (occurrenceKey: string): boolean =>
+        popoverHandlersRef.current?.handleTriggerLeave(occurrenceKey) ?? false,
+      onTriggerFocus: (payload: InlineCitationPayload, anchorEl: HTMLButtonElement): boolean =>
+        popoverHandlersRef.current?.handleTriggerFocus(payload, anchorEl) ?? false,
+      onTriggerBlur: (event: React.FocusEvent<HTMLButtonElement>): void => {
+        popoverHandlersRef.current?.handleTriggerBlur(event);
+      },
+      onTriggerClick: (
+        payload: InlineCitationPayload,
+        anchorEl: HTMLButtonElement,
+        options?: { readonly focusPopover?: boolean }
+      ): void => {
+        popoverHandlersRef.current?.handleTriggerClick(payload, anchorEl, options);
+      },
+    }),
+    []
+  );
 
   const citationCtx: InlineCitationRenderContext | undefined = useMemo(() => {
     if (!sourcesById || !extractedCitations) {
@@ -264,18 +383,9 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
       events,
       subjectPersonId,
       resolveMediaUrl: resolveMediaUrl ?? defaultResolveMediaUrl,
-      activeKey: activePopover?.occurrenceKey ?? null,
-      highlightedSourceId,
+      interactionStore,
       popoverId,
-      onHoverSourceId: setHoveredSourceId,
-      onTriggerTouchInteraction: handleTriggerTouchInteraction,
-      onTriggerPointerDown: handleTriggerPointerDown,
-      onTriggerPointerCancel: handleTriggerPointerCancel,
-      onTriggerHover: handleTriggerHover,
-      onTriggerLeave: handleTriggerLeave,
-      onTriggerFocus: handleTriggerFocus,
-      onTriggerBlur: handleTriggerBlur,
-      onTriggerClick: handleTriggerClick,
+      ...stablePopoverDispatch,
     };
   }, [
     sourcesById,
@@ -284,17 +394,9 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     events,
     subjectPersonId,
     resolveMediaUrl,
-    activePopover?.occurrenceKey,
-    highlightedSourceId,
+    interactionStore,
     popoverId,
-    handleTriggerTouchInteraction,
-    handleTriggerPointerDown,
-    handleTriggerPointerCancel,
-    handleTriggerHover,
-    handleTriggerLeave,
-    handleTriggerFocus,
-    handleTriggerBlur,
-    handleTriggerClick,
+    stablePopoverDispatch,
   ]);
 
   const entityCtx: InlineEntityRenderContext | undefined = useMemo(
@@ -351,113 +453,128 @@ export const ArchivalMarkdown: React.FC<ArchivalMarkdownProps> = ({
     resolveMediaUrl,
   ]);
 
+  const handleOpenMarginaliaScan = useMemo(
+    () =>
+      onOpenMedia
+        ? (item: FolioMarginaliaCitation): void => {
+            const media = resolveCitationMedia(item.sourceId, null, mediaItems, subjectPersonId, events);
+            if (media) {
+              onOpenMedia(media);
+            } else if (onInspectSource) {
+              onInspectSource(item.sourceId);
+            }
+          }
+        : undefined,
+    [onOpenMedia, mediaItems, subjectPersonId, events, onInspectSource]
+  );
+
+  const handleInspectMarginaliaCitation = useMemo(
+    () =>
+      onInspectSource
+        ? (item: FolioMarginaliaCitation): void => {
+            onInspectSource(item.sourceId);
+          }
+        : undefined,
+    [onInspectSource]
+  );
+
+  const mediaStripCtx: MediaStripRenderContext = useMemo(
+    () => ({
+      mediaById,
+      mediaItems,
+      peopleById,
+      baseUrl,
+      resolveMediaUrl,
+      onOpenMedia,
+    }),
+    [mediaById, mediaItems, peopleById, baseUrl, resolveMediaUrl, onOpenMedia]
+  );
+
+  const renderedBlocks = useMemo(() => {
+    const highlightCtx: InlineHighlightRenderContext | undefined =
+      annotatedField && annotatedField.spans.length > 0
+        ? {
+            spans: annotatedField.spans,
+            cursor: { offset: 0 },
+            activeThreadId: annotatedField.activeThreadId,
+            onSelectThread: annotatedField.onSelectThread,
+            onHoverThread: annotatedField.onHoverThread,
+          }
+        : undefined;
+
+    let seenProseBlocks = 0;
+
+    return keyedBlocks.map(({ block, key: blockKey }, idx) => {
+      if (block.kind !== 'media_strip') {
+        if (highlightCtx && seenProseBlocks > 0) {
+          highlightCtx.cursor.offset += 1;
+        }
+        seenProseBlocks += 1;
+      }
+      const content = renderMarkdownBlock(
+        block,
+        blockKey,
+        citationCtx,
+        entityCtx,
+        highlightCtx,
+        mediaStripCtx
+      );
+      if (!partitionedMarginalia) {
+        return <div key={blockKey}>{content}</div>;
+      }
+      const isLastBlock = idx === keyedBlocks.length - 1;
+      const rowCitations: readonly FolioMarginaliaCitation[] = isLastBlock
+        ? [...(partitionedMarginalia.byBlockIndex[idx] ?? []), ...partitionedMarginalia.trailingCitations]
+        : (partitionedMarginalia.byBlockIndex[idx] ?? []);
+
+      return (
+        <div key={blockKey} className={cx(marginaliaStyles, 'folio-marginalia-row')}>
+          <div className={cx(marginaliaStyles, 'folio-marginalia-main')}>{content}</div>
+          {rowCitations.length > 0 ? (
+            <FolioMarginaliaRail
+              items={rowCitations}
+              ariaLabel={`Citations for paragraph ${idx + 1}`}
+              interactionStore={interactionStore}
+              onInspectCitation={handleInspectMarginaliaCitation}
+              onReadSource={onReadSource}
+              onOpenScan={handleOpenMarginaliaScan}
+            />
+          ) : (
+            <div className={cx(marginaliaStyles, 'folio-marginalia-rail-empty')} aria-hidden="true" />
+          )}
+        </div>
+      );
+    });
+  }, [
+    annotatedField,
+    keyedBlocks,
+    citationCtx,
+    entityCtx,
+    mediaStripCtx,
+    partitionedMarginalia,
+    interactionStore,
+    handleInspectMarginaliaCitation,
+    onReadSource,
+    handleOpenMarginaliaScan,
+  ]);
+
   if (blocks.length === 0) {
     return null;
   }
 
-  const handleOpenMarginaliaScan = onOpenMedia
-    ? (item: FolioMarginaliaCitation): void => {
-        const media = resolveCitationMedia(item.sourceId, null, mediaItems, subjectPersonId, events);
-        if (media) {
-          onOpenMedia(media);
-        } else if (onInspectSource) {
-          onInspectSource(item.sourceId);
-        }
-      }
-    : undefined;
-
-  const highlightCtx: InlineHighlightRenderContext | undefined =
-    annotatedField && annotatedField.spans.length > 0
-      ? {
-          spans: annotatedField.spans,
-          cursor: { offset: 0 },
-          activeThreadId: annotatedField.activeThreadId,
-          onSelectThread: annotatedField.onSelectThread,
-          onHoverThread: annotatedField.onHoverThread,
-        }
-      : undefined;
-
-  const mediaStripCtx: MediaStripRenderContext = {
-    mediaById,
-    mediaItems,
-    peopleById,
-    baseUrl,
-    resolveMediaUrl,
-    onOpenMedia,
-  };
-
-  let seenProseBlocks = 0;
-
   return (
     <div className={cx(markdownStyles, className ? `archival-markdown ${className}` : 'archival-markdown')}>
-      {keyedBlocks.map(({ block, key: blockKey }, idx) => {
-        if (block.kind !== 'media_strip') {
-          if (highlightCtx && seenProseBlocks > 0) {
-            highlightCtx.cursor.offset += 1;
-          }
-          seenProseBlocks += 1;
-        }
-        const content = renderMarkdownBlock(
-          block,
-          blockKey,
-          citationCtx,
-          entityCtx,
-          highlightCtx,
-          mediaStripCtx
-        );
-        if (!partitionedMarginalia) {
-          return <div key={blockKey}>{content}</div>;
-        }
-        const isLastBlock = idx === keyedBlocks.length - 1;
-        const rowCitations: readonly FolioMarginaliaCitation[] = isLastBlock
-          ? [...(partitionedMarginalia.byBlockIndex[idx] ?? []), ...partitionedMarginalia.trailingCitations]
-          : (partitionedMarginalia.byBlockIndex[idx] ?? []);
+      {renderedBlocks}
 
-        return (
-          <div key={blockKey} className={cx(marginaliaStyles, 'folio-marginalia-row')}>
-            <div className={cx(marginaliaStyles, 'folio-marginalia-main')}>{content}</div>
-            {rowCitations.length > 0 ? (
-              <FolioMarginaliaRail
-                items={rowCitations}
-                ariaLabel={`Citations for paragraph ${idx + 1}`}
-                highlightedSourceId={highlightedSourceId}
-                onHoverSourceId={setHoveredSourceId}
-                onInspectCitation={
-                  onInspectSource
-                    ? (item) => {
-                        onInspectSource(item.sourceId);
-                      }
-                    : undefined
-                }
-                onReadSource={onReadSource}
-                onOpenScan={handleOpenMarginaliaScan}
-              />
-            ) : (
-              <div className={cx(marginaliaStyles, 'folio-marginalia-rail-empty')} aria-hidden="true" />
-            )}
-          </div>
-        );
-      })}
-
-      {activePopover && (
-        <CitationPopover
-          id={popoverId}
-          footnoteNumber={activePopover.footnoteNumber}
-          source={activePopover.source}
-          media={activePopover.media}
-          mediaUrl={activePopover.mediaUrl}
-          anchorEl={activePopover.anchorEl}
-          popoverRef={popoverRef}
-          onMouseEnter={clearCloseTimer}
-          onMouseLeave={() => {
-            scheduleClose(activePopover.occurrenceKey);
-          }}
-          onBlur={handlePopoverBlur}
-          onClose={closePopover}
+      {citationCtx && (
+        <CitationPopoverHost
+          popoverId={popoverId}
+          interactionStore={interactionStore}
+          handlersRef={popoverHandlersRef}
           onInspectSource={onInspectSource}
           onOpenMedia={onOpenMedia}
         />
       )}
     </div>
   );
-};
+});

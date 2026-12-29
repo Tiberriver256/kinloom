@@ -37,6 +37,12 @@ describe('QrCodeDisclosure', () => {
 
     await act(async () => {
       toggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     expect(toggle?.textContent).toContain('Hide QR Code');
@@ -71,6 +77,12 @@ describe('QrCodeDisclosure', () => {
     // Collapse back
     await act(async () => {
       toggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
     expect(toggle?.getAttribute('aria-expanded')).toBe('false');
     expect(toggle?.textContent).toContain('Show QR Code');
@@ -99,6 +111,12 @@ describe('QrCodeDisclosure', () => {
     const toggle = container.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
     await act(async () => {
       toggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     expect(container.querySelector('[data-testid="qr-privacy-note"]')).toBeNull();
@@ -162,6 +180,12 @@ describe('QrCodeDisclosure', () => {
     const toggle = container.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
     await act(async () => {
       toggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     const fallback = container.querySelector('[data-testid="qr-fallback-notice"]');
@@ -213,6 +237,12 @@ describe('QrCodeDisclosure', () => {
     const toggle = container.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
     await act(async () => {
       toggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     // Download SVG
@@ -266,6 +296,12 @@ describe('QrCodeDisclosure', () => {
     const toggle = container.querySelector<HTMLButtonElement>('[data-testid="qr-code-toggle"]');
     await act(async () => {
       toggle?.click();
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     expect(container.querySelector('[data-testid="qr-fallback-notice"]')?.textContent).toBe(
