@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { scheduleObjectUrlRevocation } from '../../lib/objectUrlRevocation.js';
+import { scheduleObjectUrlRevocation } from '../../browser/objectUrlRevocation.js';
 import { canNativeSharePngFiles, triggerNativeShare, triggerObjectUrlDownload } from '../shareHelpers.js';
 
 export type ShareCardPreviewStatus = 'idle' | 'loading' | 'ready' | 'error';
