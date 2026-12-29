@@ -3,7 +3,7 @@ import type React from 'react';
 import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { useDialogFocusTrap } from './useDialogFocusTrap.js';
+import { getFocusableElements, useDialogFocusTrap } from './useDialogFocusTrap.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -157,6 +157,29 @@ describe('useDialogFocusTrap', () => {
         root.unmount();
       });
       container.remove();
+    }
+  });
+
+  it('skips hidden elements via inline style and hidden attributes without calling getComputedStyle on them, and focuses explicit initialFocusRef directly', () => {
+    const dialog = document.createElement('div');
+    const hiddenByInlineStyle = document.createElement('button');
+    hiddenByInlineStyle.style.display = 'none';
+    const hiddenByAttr = document.createElement('button');
+    hiddenByAttr.hidden = true;
+    const visibleBtn = document.createElement('button');
+
+    dialog.append(hiddenByInlineStyle, hiddenByAttr, visibleBtn);
+    document.body.append(dialog);
+
+    const computedStyleSpy = vi.spyOn(window, 'getComputedStyle');
+    try {
+      const focusables = getFocusableElements(dialog);
+      expect(focusables).toEqual([visibleBtn]);
+      expect(computedStyleSpy).toHaveBeenCalledTimes(1);
+      expect(computedStyleSpy).toHaveBeenCalledWith(visibleBtn);
+    } finally {
+      computedStyleSpy.mockRestore();
+      dialog.remove();
     }
   });
 });

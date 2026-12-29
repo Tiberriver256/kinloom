@@ -8,6 +8,7 @@ import {
   buildSourceReaderCanonicalPath,
   parseSourceReaderUrlParams,
 } from '../../lib/sourceReaderUrl.js';
+import { renderHighlightedText } from './SourceReaderStage.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const TEST_SITE_CONFIG = parseKinloomConfigYaml(`site:
@@ -397,5 +398,56 @@ describe('SourceReaderDrawer URL deep links and toolbar share actions', () => {
     await flushUi();
     expect(container.querySelector('dialog[open]')).toBeNull();
     expect(container.querySelector('main h1')?.textContent).toContain('Alex Garcia');
+  });
+
+  it('highlights case-insensitively with regex metacharacters in renderHighlightedText and preserves typed queries in SourceReaderDrawer', async () => {
+    const noMatch = renderHighlightedText('Plain archival note', 'missing', 'transcript-mark');
+    expect(noMatch).toBe('Plain archival note');
+
+    const containerEl = document.createElement('div');
+    document.body.appendChild(containerEl);
+    const r = createRoot(containerEl);
+    try {
+      act(() => {
+        r.render(
+          <pre>
+            {renderHighlightedText('Filed at St. Louis (1850) and ST. LOUIS.', 'st. louis', 'hl-mark')}
+          </pre>
+        );
+      });
+      const marks = [...containerEl.querySelectorAll('mark.hl-mark')].map((m) => m.textContent);
+      expect(marks).toEqual(['St. Louis', 'ST. LOUIS']);
+    } finally {
+      act(() => r.unmount());
+      containerEl.remove();
+    }
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <KinloomApp
+          siteConfig={TEST_SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          initialReadings={TEST_READINGS}
+          initialEntries={['/evidence/src_census_1850?page=2']}
+        />
+      );
+    });
+    const dialog = await waitForSelector<HTMLDialogElement>(container, 'dialog[open]');
+    const searchInput = dialog?.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(searchInput).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    for (const partial of ['S', 'Sp', 'Spr', 'Spri', 'Springfield']) {
+      await act(async () => {
+        nativeSetter?.call(searchInput, partial);
+        searchInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    expect(searchInput?.value).toBe('Springfield');
+    const highlighted = [...(dialog?.querySelectorAll('mark') ?? [])].map((m) => m.textContent);
+    expect(highlighted).toContain('Springfield');
   });
 });

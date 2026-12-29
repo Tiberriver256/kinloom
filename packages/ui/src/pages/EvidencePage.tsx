@@ -164,11 +164,7 @@ export const EvidencePage: React.FC = () => {
               sourceQuery={state.sourceQuery}
               sourceUsageCounts={state.sourceUsageCounts}
               readableSourceIds={readableSourceIds}
-              onSourceQueryChange={(value) => {
-                state.setSourceQuery(value);
-                state.setSourceLimit(EVIDENCE_BATCH_SIZE);
-                state.updateEvidenceSearchParams({ source: value });
-              }}
+              onSourceQueryChange={state.handleSourceQueryChange}
               onLoadMoreSources={() => {
                 state.setSourceLimit((n) => n + EVIDENCE_BATCH_SIZE);
               }}
@@ -185,18 +181,11 @@ export const EvidencePage: React.FC = () => {
               uncitedQuery={state.uncitedQuery}
               uncitedHeadingRef={state.uncitedHeadingRef}
               peopleById={peopleById}
-              onUncitedQueryChange={(value) => {
-                state.setUncitedQuery(value);
-                state.updateEvidenceSearchParams({ uncited: value });
-              }}
+              onUncitedQueryChange={state.handleUncitedQueryChange}
               onToggleShowAllUnverified={() => {
                 state.setShowAllUnverified((v) => !v);
               }}
-              onOpenSourceRegistry={() => {
-                state.setUncitedQuery('');
-                state.setTab('citations');
-                state.updateEvidenceSearchParams({ tab: 'citations', uncited: '' });
-              }}
+              onOpenSourceRegistry={state.handleOpenSourceRegistry}
             />
           )}
 
@@ -212,21 +201,9 @@ export const EvidencePage: React.FC = () => {
               mediaChecklist={state.mediaChecklist}
               missingChecklistItems={state.missingChecklistItems}
               baseUrl={baseUrl}
-              onMediaQueryChange={(value) => {
-                state.setMediaQuery(value);
-                state.setMediaLimit(36);
-                state.updateEvidenceSearchParams({ media: value });
-              }}
-              onMediaKindFilterChange={(kind) => {
-                state.setMediaKindFilter(kind);
-                state.setMediaLimit(36);
-                state.updateEvidenceSearchParams({ kind });
-              }}
-              onClearMediaFilters={() => {
-                state.setMediaKindFilter('all');
-                state.setMediaQuery('');
-                state.updateEvidenceSearchParams({ kind: 'all', media: '' });
-              }}
+              onMediaQueryChange={state.handleMediaQueryChange}
+              onMediaKindFilterChange={state.handleMediaKindFilterChange}
+              onClearMediaFilters={state.handleClearMediaFilters}
               onLoadMoreMedia={() => {
                 state.setMediaLimit((n) => n + 36);
               }}

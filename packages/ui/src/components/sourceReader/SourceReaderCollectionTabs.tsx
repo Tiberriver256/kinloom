@@ -24,18 +24,46 @@ export const SourceReaderCollectionTabs: React.FC<SourceReaderCollectionTabsProp
   const collectionTabsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isOpen || !activeDocId) {
-      return;
+    if (!isOpen || !activeDocId || orderedDocs.length <= 1) {
+      return undefined;
     }
-    const activeTab = collectionTabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+    const scrollActiveTab = (): void => {
+      const tabsEl = collectionTabsRef.current;
+      if (!tabsEl) {
+        return;
+      }
+      if (tabsEl.clientWidth > 0 && tabsEl.scrollWidth <= tabsEl.clientWidth + 1) {
+        return;
+      }
+      const activeTab = tabsEl.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!activeTab || typeof activeTab.scrollIntoView !== 'function') {
+        return;
+      }
+      const containerRect = tabsEl.getBoundingClientRect();
+      const tabRect = activeTab.getBoundingClientRect();
+      if (
+        containerRect.width > 0 &&
+        tabRect.width > 0 &&
+        tabRect.left >= containerRect.left &&
+        tabRect.right <= containerRect.right
+      ) {
+        return;
+      }
       activeTab.scrollIntoView({
         behavior: scrollBehaviorForMotion(),
         block: 'nearest',
         inline: 'nearest',
       });
+    };
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      scrollActiveTab();
+      return undefined;
     }
-  }, [activeDocId, isOpen]);
+    const rafId = window.requestAnimationFrame(scrollActiveTab);
+    return (): void => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [activeDocId, isOpen, orderedDocs.length]);
 
   if (orderedDocs.length === 0) {
     return null;

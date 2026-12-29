@@ -1,7 +1,7 @@
 import type { ReadingDocument, ReadingPage, ReadingsBundle, SourceReaderRequest } from '@kinloom/core';
 import { buildAllSourcesText, buildFullSourceText, buildSourceTextFilename } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { triggerTextDownload } from '../../browser/download.js';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useArchiveUiActions, useArchiveUiState } from '../../context/ArchiveUiContext.js';
@@ -182,6 +182,79 @@ function useReaderCopyLinkFeedback(): {
   return { copyLinkFeedback, copyPageLink };
 }
 
+interface ReaderViewState {
+  readonly syncKey: string | null;
+  readonly activeDocId: string;
+  readonly pageIdx: number;
+  readonly searchTerm: string;
+  readonly mobileSearchOpen: boolean;
+  readonly scanZoomOpen: boolean;
+}
+
+function computeIncomingReaderKey(
+  sourceReader: SourceReaderRequest | null,
+  hasReadings: boolean
+): string | null {
+  if (!sourceReader) {
+    return null;
+  }
+  return `${sourceReader.sourceId}|${sourceReader.page ?? ''}|${sourceReader.eventId ?? ''}|${sourceReader.highlightQuery?.trim() ?? ''}|${hasReadings ? '1' : '0'}`;
+}
+
+function resolveReaderStateFromRequest(
+  sourceReader: SourceReaderRequest | null,
+  readings: ReadingsBundle | null,
+  featuredDocumentId: string | null | undefined,
+  orderedDocs: readonly ReadingDocument[],
+  syncKey: string | null
+): ReaderViewState {
+  if (!sourceReader) {
+    return {
+      syncKey: null,
+      activeDocId: '',
+      pageIdx: 0,
+      searchTerm: '',
+      mobileSearchOpen: false,
+      scanZoomOpen: false,
+    };
+  }
+  const requestedDocId = sourceReader.sourceId || featuredDocumentId || orderedDocs[0]?.source_id || '';
+  const initialQuery = sourceReader.highlightQuery || '';
+  const mobileSearchOpen = initialQuery.trim().length > 0;
+  if (!readings) {
+    return {
+      syncKey,
+      activeDocId: requestedDocId,
+      pageIdx: 0,
+      searchTerm: initialQuery,
+      mobileSearchOpen,
+      scanZoomOpen: false,
+    };
+  }
+  const doc = readings.documents[requestedDocId] || orderedDocs[0];
+  if (!doc) {
+    return {
+      syncKey,
+      activeDocId: requestedDocId,
+      pageIdx: 0,
+      searchTerm: initialQuery,
+      mobileSearchOpen,
+      scanZoomOpen: false,
+    };
+  }
+  const mappedPage =
+    sourceReader.page ??
+    (sourceReader.eventId ? readings.event_page_map[sourceReader.eventId]?.[doc.source_id] : undefined);
+  return {
+    syncKey,
+    activeDocId: doc.source_id,
+    pageIdx: resolveReaderPageIndex(doc.pages, mappedPage),
+    searchTerm: initialQuery,
+    mobileSearchOpen,
+    scanZoomOpen: false,
+  };
+}
+
 export function useSourceReaderState(): UseSourceReaderStateResult {
   const {
     bundle,
@@ -196,54 +269,71 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
   const { sourceReader } = useArchiveUiState();
   const { updateSourceReader, closeSourceReader } = useArchiveUiActions();
 
-  const [activeDocId, setActiveDocId] = useState<string>(() => sourceReader?.sourceId ?? '');
-  const [pageIdx, setPageIdx] = useState<number>(0);
-  const [searchTerm, setSearchTerm] = useState<string>(() => sourceReader?.highlightQuery ?? '');
-  const [mobileSearchOpen, setMobileSearchOpen] = useState<boolean>(
-    () => (sourceReader?.highlightQuery?.trim().length ?? 0) > 0
-  );
-  const [viewMode, setViewMode] = useState<ReaderViewMode>('text');
-  const [scanZoomOpen, setScanZoomOpen] = useState<boolean>(false);
-  const { copyFeedback, copyFullText } = useReaderCopyFeedback();
-  const { copyLinkFeedback, copyPageLink } = useReaderCopyLinkFeedback();
-  const lastSyncedKeyRef = useRef<string | null>(null);
-
   const orderedDocs = useMemo(
     () => orderReadingDocs(readings, featuredDocumentId),
     [readings, featuredDocumentId]
   );
 
-  useEffect(() => {
-    if (!sourceReader) {
-      lastSyncedKeyRef.current = null;
-      return;
-    }
-    const incomingKey = `${sourceReader.sourceId}|${sourceReader.page ?? ''}|${sourceReader.eventId ?? ''}|${sourceReader.highlightQuery?.trim() ?? ''}`;
-    if (lastSyncedKeyRef.current === incomingKey && readings) {
-      return;
-    }
+  const incomingKey = computeIncomingReaderKey(sourceReader, Boolean(readings));
+  const [readerState, setReaderState] = useState<ReaderViewState>(() =>
+    resolveReaderStateFromRequest(sourceReader, readings, featuredDocumentId, orderedDocs, incomingKey)
+  );
+  const [viewMode, setViewMode] = useState<ReaderViewMode>('text');
+  const { copyFeedback, copyFullText } = useReaderCopyFeedback();
+  const { copyLinkFeedback, copyPageLink } = useReaderCopyLinkFeedback();
+  const pushedKeysRef = useRef<Set<string>>(new Set());
 
-    const requestedDocId = sourceReader.sourceId || featuredDocumentId || orderedDocs[0]?.source_id || '';
-    setActiveDocId(requestedDocId);
-    const initialQuery = sourceReader.highlightQuery || '';
-    setSearchTerm(initialQuery);
-    setMobileSearchOpen(initialQuery.trim().length > 0);
-    setScanZoomOpen(false);
-
-    if (!readings) {
-      return;
+  // Reconcile external SourceReaderRequest changes (or async readings arrival) during render
+  // without a multi-setter useEffect cascade.
+  let effectiveState = readerState;
+  if (incomingKey !== readerState.syncKey) {
+    if (incomingKey === null) {
+      pushedKeysRef.current.clear();
+      effectiveState = resolveReaderStateFromRequest(null, readings, featuredDocumentId, orderedDocs, null);
+    } else if (pushedKeysRef.current.has(incomingKey)) {
+      pushedKeysRef.current.delete(incomingKey);
+      effectiveState = { ...readerState, syncKey: incomingKey };
+    } else {
+      effectiveState = resolveReaderStateFromRequest(
+        sourceReader,
+        readings,
+        featuredDocumentId,
+        orderedDocs,
+        incomingKey
+      );
     }
-    const doc = readings.documents[requestedDocId] || orderedDocs[0];
-    if (!doc) {
-      return;
-    }
-    setActiveDocId(doc.source_id);
+    setReaderState(effectiveState);
+  }
 
-    const mappedPage =
-      sourceReader.page ??
-      (sourceReader.eventId ? readings.event_page_map[sourceReader.eventId]?.[doc.source_id] : undefined);
-    setPageIdx(resolveReaderPageIndex(doc.pages, mappedPage));
-  }, [sourceReader, readings, featuredDocumentId, orderedDocs]);
+  const { activeDocId, pageIdx, searchTerm, mobileSearchOpen, scanZoomOpen } = effectiveState;
+
+  const setPageIdx: React.Dispatch<React.SetStateAction<number>> = useCallback((action) => {
+    setReaderState((prev) => {
+      const next = typeof action === 'function' ? action(prev.pageIdx) : action;
+      return next === prev.pageIdx ? prev : { ...prev, pageIdx: next };
+    });
+  }, []);
+
+  const setSearchTerm: React.Dispatch<React.SetStateAction<string>> = useCallback((action) => {
+    setReaderState((prev) => {
+      const next = typeof action === 'function' ? action(prev.searchTerm) : action;
+      return next === prev.searchTerm ? prev : { ...prev, searchTerm: next };
+    });
+  }, []);
+
+  const setMobileSearchOpen: React.Dispatch<React.SetStateAction<boolean>> = useCallback((action) => {
+    setReaderState((prev) => {
+      const next = typeof action === 'function' ? action(prev.mobileSearchOpen) : action;
+      return next === prev.mobileSearchOpen ? prev : { ...prev, mobileSearchOpen: next };
+    });
+  }, []);
+
+  const setScanZoomOpen: React.Dispatch<React.SetStateAction<boolean>> = useCallback((action) => {
+    setReaderState((prev) => {
+      const next = typeof action === 'function' ? action(prev.scanZoomOpen) : action;
+      return next === prev.scanZoomOpen ? prev : { ...prev, scanZoomOpen: next };
+    });
+  }, []);
 
   useReaderKeyboardNav({
     enabled: Boolean(sourceReader) && !scanZoomOpen,
@@ -290,28 +380,39 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
 
   useEffect(() => {
     if (!sourceReader || !currentDoc || !currentPage || !activeDocId) {
-      return;
+      return undefined;
     }
     // Wait until activeDocId has resolved to an existing reading document before syncing back.
     if (currentDoc.source_id !== activeDocId) {
-      return;
+      return undefined;
     }
     const nextHighlight = trimmedQuery || undefined;
-    const nextKey = `${currentDoc.source_id}|${currentPage.page}||${nextHighlight ?? ''}`;
-    if (
-      sourceReader.sourceId === currentDoc.source_id &&
-      sourceReader.page === currentPage.page &&
-      (sourceReader.highlightQuery?.trim() ?? '') === (nextHighlight ?? '')
-    ) {
-      lastSyncedKeyRef.current = nextKey;
-      return;
+    const docOrPageChanged =
+      sourceReader.sourceId !== currentDoc.source_id || sourceReader.page !== currentPage.page;
+    const highlightChanged = (sourceReader.highlightQuery?.trim() ?? '') !== (nextHighlight ?? '');
+    if (!docOrPageChanged && !highlightChanged) {
+      return undefined;
     }
-    lastSyncedKeyRef.current = nextKey;
-    updateSourceReader({
-      sourceId: currentDoc.source_id,
-      page: currentPage.page,
-      highlightQuery: nextHighlight,
-    });
+    const pushUpdate = (): void => {
+      const nextRequest: SourceReaderRequest = {
+        sourceId: currentDoc.source_id,
+        page: currentPage.page,
+        ...(nextHighlight !== undefined ? { highlightQuery: nextHighlight } : {}),
+      };
+      const pushedKey = computeIncomingReaderKey(nextRequest, true);
+      if (pushedKey !== null) {
+        pushedKeysRef.current.add(pushedKey);
+      }
+      updateSourceReader(nextRequest);
+    };
+    if (docOrPageChanged || typeof window === 'undefined') {
+      pushUpdate();
+      return undefined;
+    }
+    const timer = window.setTimeout(pushUpdate, 160);
+    return (): void => {
+      window.clearTimeout(timer);
+    };
   }, [sourceReader, activeDocId, currentDoc, currentPage, trimmedQuery, updateSourceReader]);
 
   const citedByLinks = useMemo(
@@ -319,11 +420,14 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
     [readings, bundle, peopleById, currentDoc, currentPage]
   );
 
-  const handleSelectDoc = (docId: string): void => {
-    setActiveDocId(docId);
-    setPageIdx(0);
-    setSearchTerm('');
-  };
+  const handleSelectDoc = useCallback((docId: string): void => {
+    setReaderState((prev) => ({
+      ...prev,
+      activeDocId: docId,
+      pageIdx: 0,
+      searchTerm: '',
+    }));
+  }, []);
 
   const handleCopyPageLink = async (): Promise<void> => {
     if (!currentDoc) {

@@ -1,10 +1,11 @@
 import type React from 'react';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useInRouterContext, useLocation } from 'react-router-dom';
 import { useArchiveData, useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
-import { type ShareAudioPreview, ShareInviteModal } from './ShareInviteModal.js';
-import styles from './ShareInviteModal.module.css';
+import { lazyImport } from './lazyImport.js';
+import type { ShareAudioPreview } from './ShareInviteModal.js';
+import styles from './SharePageButton.module.css';
 import { buildPlainUrl } from './share/shareUrlHelpers.js';
 import {
   buildShareCopy,
@@ -13,6 +14,11 @@ import {
   type ShareContentKind,
   triggerNativeShare,
 } from './shareHelpers.js';
+
+const LazyShareInviteModal = lazyImport(async () => {
+  const m = await import('./ShareInviteModal.js');
+  return { default: m.ShareInviteModal };
+});
 
 export interface SharePageButtonProps {
   readonly shareKind?: ShareContentKind | undefined;
@@ -109,20 +115,24 @@ const SharePageButtonInner: React.FC<SharePageButtonProps> = ({
         </svg>
         <span>{label}</span>
       </button>
-      <ShareInviteModal
-        open={modalOpen}
-        onClose={() => {
-          setModalOpen(false);
-          setLockedTargetPath(null);
-        }}
-        mode="page"
-        shareKind={shareKind}
-        targetPath={lockedTargetPath ?? targetPath}
-        pageTitle={pageTitle}
-        isLiving={isLiving}
-        portalToBody={portalToBody}
-        audioPreview={audioPreview}
-      />
+      {modalOpen && (
+        <Suspense fallback={null}>
+          <LazyShareInviteModal
+            open={modalOpen}
+            onClose={() => {
+              setModalOpen(false);
+              setLockedTargetPath(null);
+            }}
+            mode="page"
+            shareKind={shareKind}
+            targetPath={lockedTargetPath ?? targetPath}
+            pageTitle={pageTitle}
+            isLiving={isLiving}
+            portalToBody={portalToBody}
+            audioPreview={audioPreview}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

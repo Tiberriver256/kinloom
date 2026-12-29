@@ -1,14 +1,20 @@
 import type { BranchConfig, Person } from '@kinloom/core';
 import type React from 'react';
+import { Suspense } from 'react';
 import type { TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
+import { lazyImport } from '../lazyImport.js';
 import { Select } from '../Select.js';
 import { SharePageButton } from '../SharePageButton.js';
-import { TreeAnchorPicker } from './TreeAnchorPicker.js';
 import { TreePersonSearch } from './TreePersonSearch.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
+
+const LazyTreeAnchorPicker = lazyImport(async () => {
+  const m = await import('./TreeAnchorPicker.js');
+  return { default: m.TreeAnchorPicker };
+});
 
 export function countActiveToolbarFilters(params: {
   readonly branchFilter: string;
@@ -226,18 +232,20 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
     )}
 
     {showFocalPicker && onSelectAnchor && onAnchorQueryChange && onResetAnchor && (
-      <TreeAnchorPicker
-        activeAnchor={activeAnchor}
-        query={anchorQuery}
-        onQueryChange={onAnchorQueryChange}
-        candidates={anchorCandidates}
-        onSelectAnchor={(person) => {
-          onSelectAnchor(person);
-          onCloseMobileFilters();
-        }}
-        onResetAnchor={onResetAnchor}
-        onOpenChange={onAnchorPopoverOpenChange}
-      />
+      <Suspense fallback={null}>
+        <LazyTreeAnchorPicker
+          activeAnchor={activeAnchor}
+          query={anchorQuery}
+          onQueryChange={onAnchorQueryChange}
+          candidates={anchorCandidates}
+          onSelectAnchor={(person) => {
+            onSelectAnchor(person);
+            onCloseMobileFilters();
+          }}
+          onResetAnchor={onResetAnchor}
+          onOpenChange={onAnchorPopoverOpenChange}
+        />
+      </Suspense>
     )}
 
     <SharePageButton

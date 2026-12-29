@@ -836,7 +836,9 @@ describe('TreePage canvas gestures, SourceReaderDrawer actions, and ArchivalMark
         personNode?.focus();
         personNode?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       });
-      await flushUi();
+      await vi.waitFor(() => {
+        expect(container.querySelector('aside[aria-label="Lineage focus for Henry Alder"]')).not.toBeNull();
+      });
 
       const drawer = container.querySelector<HTMLElement>(
         'aside[aria-label="Lineage focus for Henry Alder"]'

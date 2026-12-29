@@ -1,5 +1,6 @@
 import type { ReadingDocument, ReadingPage } from '@kinloom/core';
 import type React from 'react';
+import { useMemo } from 'react';
 import { cx, joinClasses } from '../../lib/cx.js';
 import controlStyles from '../../styles/Controls.module.css';
 import overlayStyles from '../../styles/Overlays.module.css';
@@ -25,18 +26,38 @@ export function slugifyFamilyName(name: string): string {
   return slug || 'archive';
 }
 
+const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
+const TRANSCRIPT_MARK_CLASS = cx(readerStyles, 'transcript-mark');
+
+let lastHighlightQuery = '';
+let lastHighlightRegex: RegExp | null = null;
+
+function getHighlightRegex(trimmedQuery: string): RegExp {
+  if (trimmedQuery === lastHighlightQuery && lastHighlightRegex !== null) {
+    lastHighlightRegex.lastIndex = 0;
+    return lastHighlightRegex;
+  }
+  const escaped = trimmedQuery.replaceAll(REGEX_META_RE, String.raw`\$&`);
+  lastHighlightQuery = trimmedQuery;
+  lastHighlightRegex = new RegExp(`(${escaped})`, 'gi');
+  return lastHighlightRegex;
+}
+
 export function renderHighlightedText(text: string, query: string, markClassName: string): React.ReactNode {
   const q = query.trim();
   if (!q) {
     return text;
   }
-  const escaped = q.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-  const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+  const regex = getHighlightRegex(q);
+  const parts = text.split(regex);
+  if (parts.length <= 1) {
+    return text;
+  }
   let offset = 0;
-  return parts.map((part) => {
+  return parts.map((part, idx) => {
     const start = offset;
     offset += part.length;
-    return part.toLowerCase() === q.toLowerCase() ? (
+    return idx % 2 === 1 ? (
       <mark key={start} className={markClassName}>
         {part}
       </mark>
@@ -54,75 +75,84 @@ export const SourceReaderStage: React.FC<{
   readonly scanSrc: string;
   readonly searchTerm: string;
   readonly onOpenScanZoom: () => void;
-}> = ({ effectiveMode, currentDoc, currentPage, safeIdx, scanSrc, searchTerm, onOpenScanZoom }) => (
-  <div className={cx(readerStyles, `source-reader-stage mode-${effectiveMode}`)}>
-    {(effectiveMode === 'scan' || effectiveMode === 'split') && scanSrc && (
-      <figure className={cx(readerStyles, 'scan-viewer-sheet')}>
-        <div className={cx(readerStyles, 'transcript-meta')}>
-          <span>Original Scan · {currentPage.label}</span>
-          <button type="button" className={cx(controlStyles, 'source-read-inline')} onClick={onOpenScanZoom}>
-            Zoom Full Page ↗
-          </button>
-        </div>
-        <ArchivalImage
-          src={scanSrc}
-          alt=""
-          frameStyle={{ width: '100%' }}
-          className={cx(readerStyles, 'scan-page-img')}
-          loading="lazy"
-          fallbackCaption={`Original scan unavailable (${currentPage.label})`}
-        />
-      </figure>
-    )}
+}> = ({ effectiveMode, currentDoc, currentPage, safeIdx, scanSrc, searchTerm, onOpenScanZoom }) => {
+  const highlightedTranscript = useMemo(
+    () => renderHighlightedText(currentPage.text, searchTerm, TRANSCRIPT_MARK_CLASS),
+    [currentPage.text, searchTerm]
+  );
 
-    {(effectiveMode === 'text' || effectiveMode === 'split') && (
-      <div className={cx(readerStyles, 'transcript-sheet')}>
-        <div className={cx(readerStyles, 'transcript-meta')}>
-          <span>{currentPage.label}</span>
-          <span>
-            Page {safeIdx + 1} of {currentDoc.pages.length}
-          </span>
+  return (
+    <div className={cx(readerStyles, `source-reader-stage mode-${effectiveMode}`)}>
+      {(effectiveMode === 'scan' || effectiveMode === 'split') && scanSrc && (
+        <figure className={cx(readerStyles, 'scan-viewer-sheet')}>
+          <div className={cx(readerStyles, 'transcript-meta')}>
+            <span>Original Scan · {currentPage.label}</span>
+            <button
+              type="button"
+              className={cx(controlStyles, 'source-read-inline')}
+              onClick={onOpenScanZoom}
+            >
+              Zoom Full Page ↗
+            </button>
+          </div>
+          <ArchivalImage
+            src={scanSrc}
+            alt=""
+            frameStyle={{ width: '100%' }}
+            className={cx(readerStyles, 'scan-page-img')}
+            loading="lazy"
+            fallbackCaption={`Original scan unavailable (${currentPage.label})`}
+          />
+        </figure>
+      )}
+
+      {(effectiveMode === 'text' || effectiveMode === 'split') && (
+        <div className={cx(readerStyles, 'transcript-sheet')}>
+          <div className={cx(readerStyles, 'transcript-meta')}>
+            <span>{currentPage.label}</span>
+            <span>
+              Page {safeIdx + 1} of {currentDoc.pages.length}
+            </span>
+          </div>
+          <details className={cx(readerStyles, 'transcript-apparatus')}>
+            <summary className={cx(readerStyles, 'transcript-apparatus-summary')}>
+              Transcription legend &amp; editorial apparatus
+            </summary>
+            <dl className={cx(readerStyles, 'transcript-apparatus-list')}>
+              <dt>Editorial layer</dt>
+              <dd>
+                Semi-diplomatic transcript (retains original spelling and capitalization, normalizes long s to
+                short s, and expands contractions in italics or brackets—distinct from a line-by-line
+                diplomatic audit or a modernized reading text).
+              </dd>
+              <dt>Document forms</dt>
+              <dd>
+                A <strong>transcript</strong> reproduces the full document verbatim; an{' '}
+                <strong>extract</strong> quotes a verbatim passage; an <strong>abstract</strong> condenses
+                essential facts; a <strong>calendar</strong> inventories holdings without full text.
+              </dd>
+              <dt>Bracket apparatus</dt>
+              <dd>
+                <code>[roman]</code> conjectural reading (<code>?</code> if doubtful) ·{' '}
+                <code>
+                  [<em>italic</em>]
+                </code>{' '}
+                editorial comment · <code>‹deleted›</code> struck-through cancellation · <code>[. . .]</code>{' '}
+                unrecoverable loss · <code>[ ]</code> missing numerals.
+              </dd>
+              <dt>Manuscript codes</dt>
+              <dd>
+                Autograph Letter Signed (ALS), Letter Signed (LS), Autograph Letter (AL), Autograph Note (AN);
+                witnesses: Recipient’s Copy (RC), Draft (Dft), File Copy (FC), Letterbook (Lb).
+              </dd>
+            </dl>
+          </details>
+          <pre className={cx(readerStyles, 'transcript-body')}>{highlightedTranscript}</pre>
         </div>
-        <details className={cx(readerStyles, 'transcript-apparatus')}>
-          <summary className={cx(readerStyles, 'transcript-apparatus-summary')}>
-            Transcription legend &amp; editorial apparatus
-          </summary>
-          <dl className={cx(readerStyles, 'transcript-apparatus-list')}>
-            <dt>Editorial layer</dt>
-            <dd>
-              Semi-diplomatic transcript (retains original spelling and capitalization, normalizes long s to
-              short s, and expands contractions in italics or brackets—distinct from a line-by-line diplomatic
-              audit or a modernized reading text).
-            </dd>
-            <dt>Document forms</dt>
-            <dd>
-              A <strong>transcript</strong> reproduces the full document verbatim; an <strong>extract</strong>{' '}
-              quotes a verbatim passage; an <strong>abstract</strong> condenses essential facts; a{' '}
-              <strong>calendar</strong> inventories holdings without full text.
-            </dd>
-            <dt>Bracket apparatus</dt>
-            <dd>
-              <code>[roman]</code> conjectural reading (<code>?</code> if doubtful) ·{' '}
-              <code>
-                [<em>italic</em>]
-              </code>{' '}
-              editorial comment · <code>‹deleted›</code> struck-through cancellation · <code>[. . .]</code>{' '}
-              unrecoverable loss · <code>[ ]</code> missing numerals.
-            </dd>
-            <dt>Manuscript codes</dt>
-            <dd>
-              Autograph Letter Signed (ALS), Letter Signed (LS), Autograph Letter (AL), Autograph Note (AN);
-              witnesses: Recipient’s Copy (RC), Draft (Dft), File Copy (FC), Letterbook (Lb).
-            </dd>
-          </dl>
-        </details>
-        <pre className={cx(readerStyles, 'transcript-body')}>
-          {renderHighlightedText(currentPage.text, searchTerm, cx(readerStyles, 'transcript-mark'))}
-        </pre>
-      </div>
-    )}
-  </div>
-);
+      )}
+    </div>
+  );
+};
 
 export const SourceReaderScanZoomDialog: React.FC<{
   readonly dialogRef: React.RefObject<HTMLDialogElement | null>;

@@ -39,22 +39,19 @@ export function useRecentChangesFeed({
   reloadArchive,
 }: UseRecentChangesFeedOptions) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [authorFilter, setAuthorFilter] = useState<AuthorFilter>(() =>
-    parseAuthorFilterParam(searchParams.get('author'))
+  const { authorFilter, onlyUnreviewed, changeKindFilter, hideMaintenance, fromParam, toParam } = useMemo(
+    () => ({
+      authorFilter: parseAuthorFilterParam(searchParams.get('author')),
+      onlyUnreviewed: parseUnreviewedParam(searchParams.get('unreviewed')),
+      changeKindFilter: parseChangeKindFilterParam(
+        searchParams.get('change_kind') ?? searchParams.get('kind')
+      ),
+      hideMaintenance: parseHideMaintenanceParam(searchParams.get('hide_chore')),
+      fromParam: parseDateRangeParam(searchParams.get('from')),
+      toParam: parseDateRangeParam(searchParams.get('to')),
+    }),
+    [searchParams]
   );
-  const [onlyUnreviewed, setOnlyUnreviewed] = useState<boolean>(() =>
-    parseUnreviewedParam(searchParams.get('unreviewed'))
-  );
-  const [changeKindFilter, setChangeKindFilter] = useState<ChangeKindFilter>(() =>
-    parseChangeKindFilterParam(searchParams.get('change_kind') ?? searchParams.get('kind'))
-  );
-  const [hideMaintenance, setHideMaintenance] = useState<boolean>(() =>
-    parseHideMaintenanceParam(searchParams.get('hide_chore'))
-  );
-  const [fromParam, setFromParam] = useState<string | null>(() =>
-    parseDateRangeParam(searchParams.get('from'))
-  );
-  const [toParam, setToParam] = useState<string | null>(() => parseDateRangeParam(searchParams.get('to')));
   const [revisions, setRevisions] = useState<readonly RevisionRecord[]>(initialRevisions ?? []);
   const [batchesById, setBatchesById] = useState<Readonly<Record<string, RevisionBatchMeta>>>(
     () => initialBatches ?? {}
@@ -72,27 +69,8 @@ export function useRecentChangesFeed({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingRevertConfirm | null>(null);
 
-  useEffect(() => {
-    const urlAuthor = parseAuthorFilterParam(searchParams.get('author'));
-    const urlUnreviewed = parseUnreviewedParam(searchParams.get('unreviewed'));
-    const urlChangeKind = parseChangeKindFilterParam(
-      searchParams.get('change_kind') ?? searchParams.get('kind')
-    );
-    const urlHideMaintenance = parseHideMaintenanceParam(searchParams.get('hide_chore'));
-    const urlFrom = parseDateRangeParam(searchParams.get('from'));
-    const urlTo = parseDateRangeParam(searchParams.get('to'));
-    setAuthorFilter((prev) => (prev === urlAuthor ? prev : urlAuthor));
-    setOnlyUnreviewed((prev) => (prev === urlUnreviewed ? prev : urlUnreviewed));
-    setChangeKindFilter((prev) => (prev === urlChangeKind ? prev : urlChangeKind));
-    setHideMaintenance((prev) => (prev === urlHideMaintenance ? prev : urlHideMaintenance));
-    setFromParam((prev) => (prev === urlFrom ? prev : urlFrom));
-    setToParam((prev) => (prev === urlTo ? prev : urlTo));
-  }, [searchParams]);
-
   const applyFilters = useCallback(
     (nextAuthor: AuthorFilter, nextUnreviewed: boolean): void => {
-      setAuthorFilter(nextAuthor);
-      setOnlyUnreviewed(nextUnreviewed);
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -116,10 +94,6 @@ export function useRecentChangesFeed({
 
   const applyChangeKindFilter = useCallback(
     (nextKind: ChangeKindFilter): void => {
-      setChangeKindFilter(nextKind);
-      if (nextKind === 'chore') {
-        setHideMaintenance(false);
-      }
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -142,10 +116,6 @@ export function useRecentChangesFeed({
 
   const toggleHideMaintenance = useCallback((): void => {
     const nextHide = !hideMaintenance;
-    setHideMaintenance(nextHide);
-    if (nextHide && changeKindFilter === 'chore') {
-      setChangeKindFilter('all');
-    }
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -162,15 +132,9 @@ export function useRecentChangesFeed({
       },
       { replace: true }
     );
-  }, [hideMaintenance, changeKindFilter, setSearchParams]);
+  }, [hideMaintenance, setSearchParams]);
 
   const resetAllFilters = useCallback((): void => {
-    setAuthorFilter('all');
-    setOnlyUnreviewed(false);
-    setChangeKindFilter('all');
-    setHideMaintenance(false);
-    setFromParam(null);
-    setToParam(null);
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);

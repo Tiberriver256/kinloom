@@ -10,6 +10,18 @@ import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import evidenceStyles from '../EvidencePage.module.css';
 
+type LibrarianCitation = ReturnType<typeof buildLibrarianCitation>;
+const librarianCitationCache = new WeakMap<SourceRecord, LibrarianCitation>();
+
+function getCachedLibrarianCitation(source: SourceRecord): LibrarianCitation {
+  let cached = librarianCitationCache.get(source);
+  if (!cached) {
+    cached = buildLibrarianCitation(source);
+    librarianCitationCache.set(source, cached);
+  }
+  return cached;
+}
+
 const GPS_SOURCE_TIER_LABELS: Readonly<Record<EvidenceTier, string>> = {
   primary: 'Original Source',
   published: 'Authored / Published Source',
@@ -126,7 +138,7 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
             {visibleSources.map((s) => {
               const count = sourceUsageCounts.get(s.id) || 0;
               const readable = readableSourceIds.has(s.id);
-              const cit = buildLibrarianCitation(s);
+              const cit = getCachedLibrarianCitation(s);
               return (
                 <div key={s.id} className={cx(evidenceStyles, 'evidence-source-row')}>
                   <div>

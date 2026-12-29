@@ -5,7 +5,6 @@ import { useLocation, useNavigationType, useSearchParams } from 'react-router-do
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { lazyImport } from '../components/lazyImport.js';
-import { TreeFocusDrawer } from '../components/tree/TreeFocusDrawer.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
@@ -29,6 +28,11 @@ const ArchivalWallPrintModal = lazyImport(async () => {
 const CreateEntityModal = lazyImport(async () => {
   const m = await import('../components/wiki/CreateEntityModal.js');
   return { default: m.CreateEntityModal };
+});
+
+const LazyTreeFocusDrawer = lazyImport(async () => {
+  const m = await import('../components/tree/TreeFocusDrawer.js');
+  return { default: m.TreeFocusDrawer };
 });
 
 function isPersonLivingOrRedacted(person: Person | null): boolean {
@@ -275,21 +279,23 @@ function TreeMainContent({
       />
 
       {state.selectedPerson && (
-        <TreeFocusDrawer
-          person={state.selectedPerson}
-          model={state.model}
-          spotlight={state.spotlight}
-          placesById={placesById}
-          thumbUrl={resolvePersonPortraitUrl(state.selectedPerson, state.personThumbMap)}
-          baseUrl={baseUrl}
-          surface={state.surface}
-          focusRequestSeq={actions.drawerFocusRequestSeq}
-          onSelectPerson={actions.handleFocusAndCenterPerson}
-          onClearFocus={actions.handleClearFocus}
-          activeAnchorPersonId={isFanSurface ? (state.fanFocalPerson?.id ?? null) : null}
-          onSetAnchorPerson={isFanSurface ? actions.handleSelectAnchorPerson : undefined}
-          onResetAnchor={isFanSurface ? actions.handleResetAnchor : undefined}
-        />
+        <Suspense fallback={null}>
+          <LazyTreeFocusDrawer
+            person={state.selectedPerson}
+            model={state.model}
+            spotlight={state.spotlight}
+            placesById={placesById}
+            thumbUrl={resolvePersonPortraitUrl(state.selectedPerson, state.personThumbMap)}
+            baseUrl={baseUrl}
+            surface={state.surface}
+            focusRequestSeq={actions.drawerFocusRequestSeq}
+            onSelectPerson={actions.handleFocusAndCenterPerson}
+            onClearFocus={actions.handleClearFocus}
+            activeAnchorPersonId={isFanSurface ? (state.fanFocalPerson?.id ?? null) : null}
+            onSetAnchorPerson={isFanSurface ? actions.handleSelectAnchorPerson : undefined}
+            onResetAnchor={isFanSurface ? actions.handleResetAnchor : undefined}
+          />
+        </Suspense>
       )}
 
       <output className={'visually-hidden'} aria-live="polite">

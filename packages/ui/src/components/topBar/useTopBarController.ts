@@ -98,8 +98,28 @@ export function useTopBarChromeEffects(params: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: center active mobile nav item on route change
   useEffect(() => {
     const scrollActiveNavLink = (): void => {
-      const activeLink = navLinksRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
-      activeLink?.scrollIntoView?.({
+      const navEl = navLinksRef.current;
+      if (!navEl || navEl.dataset['overflowing'] === 'false') {
+        return;
+      }
+      const activeLink = navEl.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!activeLink || typeof activeLink.scrollIntoView !== 'function') {
+        return;
+      }
+      if (navEl.clientWidth > 0 && navEl.scrollWidth <= navEl.clientWidth + 1) {
+        return;
+      }
+      const navRect = navEl.getBoundingClientRect();
+      const linkRect = activeLink.getBoundingClientRect();
+      if (
+        navRect.width > 0 &&
+        linkRect.width > 0 &&
+        linkRect.left >= navRect.left &&
+        linkRect.right <= navRect.right
+      ) {
+        return;
+      }
+      activeLink.scrollIntoView({
         behavior: scrollBehaviorForMotion(),
         block: 'nearest',
         inline: 'center',

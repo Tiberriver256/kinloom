@@ -47,24 +47,29 @@ export function useSurveyMapDimensions(
       return undefined;
     }
     const el = wrapRef.current;
-    const update = (): void => {
-      const rectWidth = el ? el.getBoundingClientRect().width : 0;
-      if (rectWidth > 0) {
-        setIsNarrow(rectWidth <= 480);
-        setMeasuredWidth(rectWidth);
+    const applyWidth = (width: number): void => {
+      if (width > 0) {
+        setIsNarrow(width <= 480);
+        setMeasuredWidth(width);
       } else if (window.innerWidth > 0) {
         setIsNarrow(window.innerWidth <= 480);
         setMeasuredWidth(estimateInitialSurveyWidth(false));
       }
     };
-    update();
     if (typeof ResizeObserver === 'undefined' || !el) {
+      const update = (): void => {
+        applyWidth(el ? el.getBoundingClientRect().width : 0);
+      };
+      update();
       window.addEventListener('resize', update);
       return (): void => {
         window.removeEventListener('resize', update);
       };
     }
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver((entries) => {
+      const observedWidth = entries[0]?.contentRect?.width ?? 0;
+      applyWidth(observedWidth);
+    });
     observer.observe(el);
     return (): void => {
       observer.disconnect();

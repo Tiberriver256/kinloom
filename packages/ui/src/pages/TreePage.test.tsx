@@ -360,6 +360,9 @@ describe('TreePage', () => {
     act(() => {
       arthurNode?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.tree-popover.tree-focus-drawer')).not.toBeNull();
+    });
     const drawer = container.querySelector('.tree-popover.tree-focus-drawer');
     expect(drawer).not.toBeNull();
     expect(drawer?.textContent).toContain('Arthur Hale');

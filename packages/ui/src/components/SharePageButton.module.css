@@ -1,0 +1,17 @@
+/* Trigger button styles for SharePageButton (split from ShareInviteModal.module.css so pages do not load modal styles until opened) */
+
+.share-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  touch-action: manipulation;
+}
+
+.share-trigger-btn:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.share-trigger-icon {
+  flex-shrink: 0;
+}

@@ -56,9 +56,14 @@ const LocalSurveyMapComponent: React.FC<LocalSurveyMapProps> = ({
 
   const nearbyStripRef = useRef<HTMLElement | null>(null);
   const nearbyStripKey = `${center.id}:${scopeMode}:${nearbyLinks.length}`;
+  const prevNearbyStripKeyRef = useRef<string>(nearbyStripKey);
   useHorizontalScrollFade(nearbyStripRef, nearbyStripKey);
 
   useEffect(() => {
+    if (prevNearbyStripKeyRef.current === nearbyStripKey) {
+      return;
+    }
+    prevNearbyStripKeyRef.current = nearbyStripKey;
     if (nearbyStripRef.current && nearbyStripKey) {
       nearbyStripRef.current.scrollLeft = 0;
     }

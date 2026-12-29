@@ -8,7 +8,7 @@ import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GlobalSearchModal } from '../components/GlobalSearchModal.js';
 import { LocalSurveyMap } from '../components/LocalSurveyMap.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
@@ -1531,5 +1531,47 @@ describe('PlacePage inline utility Share, docked scope bar, compact pronunciatio
           lead.compareDocumentPosition(utilityActions) & Node.DOCUMENT_POSITION_FOLLOWING
       )
     ).toBe(true);
+  });
+
+  it('measures LocalSurveyMap width from ResizeObserver contentRect without synchronous mount getBoundingClientRect', () => {
+    const origResizeObserver = globalThis.ResizeObserver;
+    let observerCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver implements ResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    try {
+      const center = makePlace({
+        id: 'pl_center',
+        slug: 'springfield-il',
+        name: 'Springfield',
+        lat: 39.78,
+        lng: -89.65,
+      });
+      const el = mountEl(
+        <MemoryRouter>
+          <LocalSurveyMap center={center} allPlaces={[center]} />
+        </MemoryRouter>
+      );
+      expect(rectSpy).not.toHaveBeenCalled();
+      const wrap = el.querySelector<HTMLDivElement>('[class*="local-survey-wrap"]');
+      expect(wrap).not.toBeNull();
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 340 } } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver
+        );
+      });
+      expect(el.querySelector('svg.local-survey-svg')?.getAttribute('viewBox')).toBe('0 0 360 190');
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.ResizeObserver = origResizeObserver;
+    }
   });
 });

@@ -354,14 +354,20 @@ export const KinshipExamplesBar: React.FC<KinshipExamplesBarProps> = ({
   onSelectPreset,
 }) => {
   const examplesRailRef = useRef<HTMLDivElement | null>(null);
+  const resetKey = `${visiblePresetsKey}|${effectiveFromId}|${effectiveToId}`;
+  const prevResetKeyRef = useRef<string>(resetKey);
 
   useHorizontalScrollFade(examplesRailRef, visiblePresetsKey);
 
   useEffect(() => {
+    if (prevResetKeyRef.current === resetKey) {
+      return;
+    }
+    prevResetKeyRef.current = resetKey;
     if (examplesRailRef.current && (visiblePresetsKey || effectiveFromId || effectiveToId)) {
       examplesRailRef.current.scrollLeft = 0;
     }
-  }, [visiblePresetsKey, effectiveFromId, effectiveToId]);
+  }, [resetKey, visiblePresetsKey, effectiveFromId, effectiveToId]);
 
   if (visiblePresets.length === 0) {
     return null;

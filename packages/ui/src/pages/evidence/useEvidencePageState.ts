@@ -29,6 +29,16 @@ import {
   parseMediaKindFilterParam,
 } from './evidenceViewModel.js';
 
+const EVIDENCE_QUERY_URL_COMMIT_MS = 160;
+
+type EvidenceQueryField = 'source' | 'uncited' | 'media';
+
+interface EvidenceQueryDraft {
+  readonly field: EvidenceQueryField;
+  readonly baseUrlValue: string;
+  readonly value: string;
+}
+
 interface EvidenceParamUpdates {
   readonly tab?: EvidenceTab;
   readonly source?: string;
@@ -51,18 +61,17 @@ export function useEvidencePageState(
 ) {
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [tab, setTab] = useState<EvidenceTab>(() =>
-    parseInitialEvidenceTab(searchParams.get('tab'), searchParams.get('filter'))
-  );
-  const [uncitedQuery, setUncitedQuery] = useState(() => searchParams.get('uncited') || '');
-  const [sourceQuery, setSourceQuery] = useState(() => searchParams.get('source') || '');
+  const tab = parseInitialEvidenceTab(searchParams.get('tab'), searchParams.get('filter'));
+  const urlSourceQuery = searchParams.get('source') || '';
+  const urlUncitedQuery = searchParams.get('uncited') || '';
+  const mediaKindFilter = parseMediaKindFilterParam(searchParams.get('kind'));
+  const urlMediaQuery = searchParams.get('media') || '';
+
+  const [queryDraft, setQueryDraft] = useState<EvidenceQueryDraft | null>(null);
+  const queryCommitTimerRef = useRef<number | null>(null);
   const [discrepancyLimit, setDiscrepancyLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [sourceLimit, setSourceLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [showAllUnverified, setShowAllUnverified] = useState(false);
-  const [mediaKindFilter, setMediaKindFilter] = useState<MediaKindFilter>(() =>
-    parseMediaKindFilterParam(searchParams.get('kind'))
-  );
-  const [mediaQuery, setMediaQuery] = useState(() => searchParams.get('media') || '');
   const [mediaLimit, setMediaLimit] = useState(36);
   const [lightboxItem, setLightboxItemState] = useState<MediaItem | null>(null);
   const [lightboxInitialCallout, setLightboxInitialCallout] = useState<LightboxInitialCallout | undefined>(
@@ -73,50 +82,205 @@ export function useEvidencePageState(
   const uncitedHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const evidenceTabsRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    const urlTab = parseInitialEvidenceTab(searchParams.get('tab'), searchParams.get('filter'));
-    const urlSource = searchParams.get('source') || '';
-    const urlUncited = searchParams.get('uncited') || '';
-    const urlKind = parseMediaKindFilterParam(searchParams.get('kind'));
-    const urlMedia = searchParams.get('media') || '';
-    setTab((prev) => (prev === urlTab ? prev : urlTab));
-    setSourceQuery((prev) => (prev === urlSource ? prev : urlSource));
-    setUncitedQuery((prev) => (prev === urlUncited ? prev : urlUncited));
-    setMediaKindFilter((prev) => (prev === urlKind ? prev : urlKind));
-    setMediaQuery((prev) => (prev === urlMedia ? prev : urlMedia));
-  }, [searchParams]);
+  const sourceQuery =
+    queryDraft?.field === 'source' && queryDraft.baseUrlValue === urlSourceQuery
+      ? queryDraft.value
+      : urlSourceQuery;
+  const uncitedQuery =
+    queryDraft?.field === 'uncited' && queryDraft.baseUrlValue === urlUncitedQuery
+      ? queryDraft.value
+      : urlUncitedQuery;
+  const mediaQuery =
+    queryDraft?.field === 'media' && queryDraft.baseUrlValue === urlMediaQuery
+      ? queryDraft.value
+      : urlMediaQuery;
 
-  const updateEvidenceSearchParams = (updates: EvidenceParamUpdates): void => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('tab', updates.tab ?? tab);
-    nextParams.delete('filter');
-    setOrDeleteParam(nextParams, 'source', updates.source !== undefined ? updates.source : sourceQuery);
-    setOrDeleteParam(nextParams, 'uncited', updates.uncited !== undefined ? updates.uncited : uncitedQuery);
-    const nextKind = updates.kind !== undefined ? updates.kind : mediaKindFilter;
-    setOrDeleteParam(nextParams, 'kind', nextKind !== 'all' ? nextKind : '');
-    setOrDeleteParam(nextParams, 'media', updates.media !== undefined ? updates.media : mediaQuery);
-    setSearchParams(nextParams, { replace: true });
+  const clearPendingQueryCommit = useCallback(() => {
+    if (queryCommitTimerRef.current !== null) {
+      window.clearTimeout(queryCommitTimerRef.current);
+      queryCommitTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPendingQueryCommit, [clearPendingQueryCommit]);
+
+  const latestUrlStateRef = useRef({
+    searchParams,
+    tab,
+    urlSourceQuery,
+    urlUncitedQuery,
+    mediaKindFilter,
+    urlMediaQuery,
+    sourceQuery,
+    uncitedQuery,
+    mediaQuery,
+  });
+  latestUrlStateRef.current = {
+    searchParams,
+    tab,
+    urlSourceQuery,
+    urlUncitedQuery,
+    mediaKindFilter,
+    urlMediaQuery,
+    sourceQuery,
+    uncitedQuery,
+    mediaQuery,
   };
 
-  const selectTab = (nextTab: EvidenceTab): void => {
-    setTab(nextTab);
-    updateEvidenceSearchParams({ tab: nextTab });
-  };
+  const updateEvidenceSearchParams = useCallback(
+    (updates: EvidenceParamUpdates): void => {
+      clearPendingQueryCommit();
+      setQueryDraft(null);
+      const current = latestUrlStateRef.current;
+      const nextParams = new URLSearchParams(current.searchParams);
+      nextParams.set('tab', updates.tab ?? current.tab);
+      nextParams.delete('filter');
+      setOrDeleteParam(
+        nextParams,
+        'source',
+        updates.source !== undefined ? updates.source : current.sourceQuery
+      );
+      setOrDeleteParam(
+        nextParams,
+        'uncited',
+        updates.uncited !== undefined ? updates.uncited : current.uncitedQuery
+      );
+      const nextKind = updates.kind !== undefined ? updates.kind : current.mediaKindFilter;
+      setOrDeleteParam(nextParams, 'kind', nextKind !== 'all' ? nextKind : '');
+      setOrDeleteParam(nextParams, 'media', updates.media !== undefined ? updates.media : current.mediaQuery);
+      setSearchParams(nextParams, { replace: true });
+    },
+    [clearPendingQueryCommit, setSearchParams]
+  );
+
+  const scheduleQueryDraftChange = useCallback(
+    (field: EvidenceQueryField, nextValue: string): void => {
+      const current = latestUrlStateRef.current;
+      const baseUrlValue =
+        field === 'source'
+          ? current.urlSourceQuery
+          : field === 'uncited'
+            ? current.urlUncitedQuery
+            : current.urlMediaQuery;
+      setQueryDraft({ field, baseUrlValue, value: nextValue });
+      clearPendingQueryCommit();
+      if (typeof window === 'undefined') {
+        return;
+      }
+      queryCommitTimerRef.current = window.setTimeout(() => {
+        queryCommitTimerRef.current = null;
+        const latest = latestUrlStateRef.current;
+        const currentUrlValue =
+          field === 'source'
+            ? latest.urlSourceQuery
+            : field === 'uncited'
+              ? latest.urlUncitedQuery
+              : latest.urlMediaQuery;
+        if (nextValue === currentUrlValue) {
+          setQueryDraft(null);
+          return;
+        }
+        const nextParams = new URLSearchParams(latest.searchParams);
+        nextParams.set('tab', latest.tab);
+        nextParams.delete('filter');
+        setOrDeleteParam(nextParams, 'source', field === 'source' ? nextValue : latest.sourceQuery);
+        setOrDeleteParam(nextParams, 'uncited', field === 'uncited' ? nextValue : latest.uncitedQuery);
+        setOrDeleteParam(nextParams, 'kind', latest.mediaKindFilter !== 'all' ? latest.mediaKindFilter : '');
+        setOrDeleteParam(nextParams, 'media', field === 'media' ? nextValue : latest.mediaQuery);
+        setSearchParams(nextParams, { replace: true });
+      }, EVIDENCE_QUERY_URL_COMMIT_MS);
+    },
+    [clearPendingQueryCommit, setSearchParams]
+  );
+
+  const selectTab = useCallback(
+    (nextTab: EvidenceTab): void => {
+      updateEvidenceSearchParams({ tab: nextTab });
+    },
+    [updateEvidenceSearchParams]
+  );
+
+  const handleSourceQueryChange = useCallback(
+    (value: string): void => {
+      setSourceLimit(EVIDENCE_BATCH_SIZE);
+      scheduleQueryDraftChange('source', value);
+    },
+    [scheduleQueryDraftChange]
+  );
+
+  const handleUncitedQueryChange = useCallback(
+    (value: string): void => {
+      scheduleQueryDraftChange('uncited', value);
+    },
+    [scheduleQueryDraftChange]
+  );
+
+  const handleMediaQueryChange = useCallback(
+    (value: string): void => {
+      setMediaLimit(36);
+      scheduleQueryDraftChange('media', value);
+    },
+    [scheduleQueryDraftChange]
+  );
+
+  const handleMediaKindFilterChange = useCallback(
+    (kind: MediaKindFilter): void => {
+      setMediaLimit(36);
+      updateEvidenceSearchParams({ kind });
+    },
+    [updateEvidenceSearchParams]
+  );
+
+  const handleClearMediaFilters = useCallback((): void => {
+    updateEvidenceSearchParams({ kind: 'all', media: '' });
+  }, [updateEvidenceSearchParams]);
+
+  const handleOpenSourceRegistry = useCallback((): void => {
+    updateEvidenceSearchParams({ tab: 'citations', uncited: '' });
+  }, [updateEvidenceSearchParams]);
 
   useHorizontalScrollFade(evidenceTabsRef, bundle ? 'evidence-tabs' : '');
 
   useEffect(() => {
     if (!tab) {
-      return;
+      return undefined;
     }
-    const activeTab = evidenceTabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+    const scrollActiveTab = (): void => {
+      const tabsEl = evidenceTabsRef.current;
+      if (!tabsEl || tabsEl.dataset['overflowing'] === 'false') {
+        return;
+      }
+      if (tabsEl.clientWidth > 0 && tabsEl.scrollWidth <= tabsEl.clientWidth + 1) {
+        return;
+      }
+      const activeTab = tabsEl.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!activeTab || typeof activeTab.scrollIntoView !== 'function') {
+        return;
+      }
+      const containerRect = tabsEl.getBoundingClientRect();
+      const tabRect = activeTab.getBoundingClientRect();
+      if (
+        containerRect.width > 0 &&
+        tabRect.width > 0 &&
+        tabRect.left >= containerRect.left &&
+        tabRect.right <= containerRect.right
+      ) {
+        return;
+      }
       activeTab.scrollIntoView({
         behavior: scrollBehaviorForMotion(),
         block: 'nearest',
         inline: 'center',
       });
+    };
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      scrollActiveTab();
+      return undefined;
     }
+    const rafId = window.requestAnimationFrame(scrollActiveTab);
+    return (): void => {
+      window.cancelAnimationFrame(rafId);
+    };
   }, [tab]);
 
   useEffect(() => {
@@ -216,12 +380,11 @@ export function useEvidencePageState(
 
   return {
     tab,
-    setTab,
     selectTab,
     uncitedQuery,
-    setUncitedQuery,
+    handleUncitedQueryChange,
     sourceQuery,
-    setSourceQuery,
+    handleSourceQueryChange,
     discrepancyLimit,
     setDiscrepancyLimit,
     sourceLimit,
@@ -229,9 +392,11 @@ export function useEvidencePageState(
     showAllUnverified,
     setShowAllUnverified,
     mediaKindFilter,
-    setMediaKindFilter,
+    handleMediaKindFilterChange,
     mediaQuery,
-    setMediaQuery,
+    handleMediaQueryChange,
+    handleClearMediaFilters,
+    handleOpenSourceRegistry,
     mediaLimit,
     setMediaLimit,
     lightboxItem,

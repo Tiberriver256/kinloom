@@ -16,11 +16,18 @@ const FOCUSABLE_SELECTOR = [
 
 const activeDialogStack: HTMLElement[] = [];
 
-function isElementVisible(el: HTMLElement): boolean {
+function hasHiddenDomState(el: HTMLElement): boolean {
   if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
-    return false;
+    return true;
   }
-  if (el.closest('[hidden], [inert], [aria-hidden="true"]')) {
+  if (el.style.display === 'none' || el.style.visibility === 'hidden') {
+    return true;
+  }
+  return Boolean(el.closest('[hidden], [inert], [aria-hidden="true"]'));
+}
+
+function isElementVisible(el: HTMLElement): boolean {
+  if (hasHiddenDomState(el)) {
     return false;
   }
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
@@ -32,17 +39,31 @@ function isElementVisible(el: HTMLElement): boolean {
   return true;
 }
 
+function isFocusableCandidate(el: HTMLElement): boolean {
+  if (el.classList.contains('lightbox-backdrop-close')) {
+    return false;
+  }
+  if (el.tabIndex < 0) {
+    return false;
+  }
+  return isElementVisible(el);
+}
+
+function findFirstFocusableElement(container: HTMLElement): HTMLElement | null {
+  const candidates = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+  for (const el of candidates) {
+    if (isFocusableCandidate(el)) {
+      return el;
+    }
+  }
+  return null;
+}
+
 export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const candidates = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
   const result: HTMLElement[] = [];
   for (const el of candidates) {
-    if (el.classList.contains('lightbox-backdrop-close')) {
-      continue;
-    }
-    if (el.tabIndex < 0) {
-      continue;
-    }
-    if (!isElementVisible(el)) {
+    if (!isFocusableCandidate(el)) {
       continue;
     }
     result.push(el);
@@ -79,7 +100,7 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
     shouldRestoreFocusRef.current = shouldRestoreFocus;
   }, [onClose, shouldRestoreFocus]);
 
-  useIsomorphicLayoutEffect(() => {
+  useEffect(() => {
     if (!open || typeof document === 'undefined' || typeof window === 'undefined') {
       return undefined;
     }
@@ -94,13 +115,15 @@ export function useDialogFocusTrap<T extends HTMLElement = HTMLDialogElement>({
 
     const focusInitial = (): void => {
       const explicitTarget = initialFocusRef?.current;
-      if (explicitTarget && container.contains(explicitTarget) && isElementVisible(explicitTarget)) {
+      if (explicitTarget && container.contains(explicitTarget) && !hasHiddenDomState(explicitTarget)) {
         explicitTarget.focus({ preventScroll: true });
-        return;
+        if (document.activeElement === explicitTarget) {
+          return;
+        }
       }
-      const focusables = getFocusableElements(container);
-      if (focusables.length > 0) {
-        focusables[0]?.focus({ preventScroll: true });
+      const firstFocusable = findFirstFocusableElement(container);
+      if (firstFocusable) {
+        firstFocusable.focus({ preventScroll: true });
       } else {
         if (!container.hasAttribute('tabindex')) {
           container.setAttribute('tabindex', '-1');

@@ -1,21 +1,5 @@
 /* Paper and Ink bottom-sheet (<640px) and centered modal (>=640px) for Native Share and Invite Family */
 
-.share-trigger-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  touch-action: manipulation;
-}
-
-.share-trigger-btn:focus-visible {
-  outline: var(--border-width-emphasis) solid var(--action-focus);
-  outline-offset: 2px;
-}
-
-.share-trigger-icon {
-  flex-shrink: 0;
-}
-
 .share-backdrop {
   position: fixed;
   inset: 0;

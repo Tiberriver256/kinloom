@@ -26,8 +26,10 @@ export function useHorizontalScrollFade(
       let wasOverflowing: boolean | null = null;
       const syncOverflow = (): void => {
         const isOverflowing = scroller.scrollWidth > scroller.clientWidth + 1;
-        scroller.dataset['overflowing'] = isOverflowing ? 'true' : 'false';
-        if ((!isOverflowing || wasOverflowing === false) && scroller.scrollLeft !== 0) {
+        if (isOverflowing !== wasOverflowing) {
+          scroller.dataset['overflowing'] = isOverflowing ? 'true' : 'false';
+        }
+        if (wasOverflowing !== null && (!isOverflowing || !wasOverflowing) && scroller.scrollLeft !== 0) {
           scroller.scrollLeft = 0;
         }
         wasOverflowing = isOverflowing;

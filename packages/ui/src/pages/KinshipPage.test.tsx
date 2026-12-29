@@ -849,7 +849,7 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     expect(fullPathPresentation.treePathUrl).toContain('/tree?mode=full');
   });
 
-  it('syncs the default featured pair into ?from=...&to=... using replace: true and renders an in-context Share Discovery button with relationship-aware title', () => {
+  it('syncs the default featured pair into ?from=...&to=... using replace: true and renders an in-context Share Discovery button with relationship-aware title', async () => {
     const { siteConfig, bundle } = buildFilterableKinshipFixture();
 
     const container = mountElement(
@@ -877,6 +877,9 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     // Clicking Share Discovery opens ShareInviteModal with the synced ?from=...&to=... link
     act(() => {
       shareBtn?.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
     });
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
