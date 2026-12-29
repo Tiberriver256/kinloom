@@ -65,6 +65,8 @@ function useTreeToolbarSearch(params: {
   readonly searchContext?: TreeToolbarSearchContext | undefined;
   readonly branchFilter: string;
   readonly isFanSurface: boolean;
+  readonly isSearchActive: boolean;
+  readonly isAnchorActive: boolean;
 }) {
   const {
     searchQueryProp,
@@ -76,6 +78,8 @@ function useTreeToolbarSearch(params: {
     searchContext,
     branchFilter,
     isFanSurface,
+    isSearchActive,
+    isAnchorActive,
   } = params;
 
   const [localSearchQuery, setLocalSearchQuery] = useState<string>('');
@@ -106,7 +110,12 @@ function useTreeToolbarSearch(params: {
   );
 
   const computedSearchCandidates = useMemo(() => {
-    if (searchCandidatesProp !== undefined || isFanSurface || !searchContext) {
+    if (
+      searchCandidatesProp !== undefined ||
+      isFanSurface ||
+      !searchContext ||
+      (!isSearchActive && effectiveSearchQuery.length === 0)
+    ) {
       return EMPTY_SEARCH_CANDIDATES;
     }
     return searchTreePeople({
@@ -119,10 +128,15 @@ function useTreeToolbarSearch(params: {
       branchLabelsById: searchContext.branchLabelsById,
       limit: 10,
     });
-  }, [searchCandidatesProp, isFanSurface, searchContext, effectiveSearchQuery, branchFilter]);
+  }, [searchCandidatesProp, isFanSurface, searchContext, isSearchActive, effectiveSearchQuery, branchFilter]);
 
   const computedAnchorCandidates = useMemo(() => {
-    if (anchorCandidatesProp !== undefined || !isFanSurface || !searchContext) {
+    if (
+      anchorCandidatesProp !== undefined ||
+      !isFanSurface ||
+      !searchContext ||
+      (!isAnchorActive && effectiveAnchorQuery.length === 0)
+    ) {
       return EMPTY_SEARCH_CANDIDATES;
     }
     return searchTreePeople({
@@ -136,7 +150,7 @@ function useTreeToolbarSearch(params: {
       limit: 12,
       rankingMode: 'anchor',
     });
-  }, [anchorCandidatesProp, isFanSurface, searchContext, effectiveAnchorQuery]);
+  }, [anchorCandidatesProp, isFanSurface, searchContext, isAnchorActive, effectiveAnchorQuery]);
 
   return {
     effectiveSearchQuery,
@@ -211,6 +225,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
     searchContext,
     branchFilter,
     isFanSurface,
+    isSearchActive: desktopSearchOpen || mobileSearchOpen,
+    isAnchorActive: anchorPopoverOpen,
   });
 
   // Focal person picker is dedicated to the secondary Fan chart view so Tree view stays uncluttered

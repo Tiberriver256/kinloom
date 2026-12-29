@@ -214,6 +214,17 @@ export function computeMarriageOrderByUnionId(
   return marriageOrderByUnionId;
 }
 
+function matchesPairUnit(u: TreeUnion, m0: string, m1: string): boolean {
+  const pids = u.partnerIds;
+  for (let p = 0; p < pids.length; p += 1) {
+    const pid = pids[p];
+    if (pid !== m0 && pid !== m1) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function sortGenerationMembers(
   members: readonly Person[],
   spouseMap: ReadonlyMap<string, readonly string[]>,
@@ -264,10 +275,23 @@ export function buildGenerationGroups(params: {
   }
 
   // Only emit generation bands that contain at least one visible rank person.
-  const allGenNums = [...rankByGen.keys()].toSorted((a, b) => a - b);
+  const allGenNums: number[] = [];
+  let isAlreadySorted = true;
+  let prevGen = Number.NEGATIVE_INFINITY;
+  for (const gKey of rankByGen.keys()) {
+    allGenNums.push(gKey);
+    if (gKey < prevGen) {
+      isAlreadySorted = false;
+    }
+    prevGen = gKey;
+  }
+  if (!isAlreadySorted) {
+    allGenNums.sort((a, b) => a - b);
+  }
 
   const unionsByGen = new Map<number, TreeUnion[]>();
-  for (const u of unions) {
+  for (let i = 0; i < unions.length; i += 1) {
+    const u = unions[i] as TreeUnion;
     const list = unionsByGen.get(u.gen);
     if (list) {
       list.push(u);
@@ -279,22 +303,25 @@ export function buildGenerationGroups(params: {
   const unitsById = new Map<string, TreeFamilyUnit>();
   const generations: TreeGenerationGroup[] = [];
 
-  for (const g of allGenNums) {
-    const rawMembers = rankByGen.get(g) ?? [];
+  for (let gIdx = 0; gIdx < allGenNums.length; gIdx += 1) {
+    const g = allGenNums[gIdx] as number;
+    const rawMembers = rankByGen.get(g);
+    if (!rawMembers || rawMembers.length === 0) {
+      continue;
+    }
     const genMembers = preSortedRankByGen
       ? rawMembers
       : sortGenerationMembers(rawMembers, spouseMap, directPersonIds);
-    if (genMembers.length === 0) {
-      continue;
-    }
 
     const genMemberIds = new Set<string>();
-    const personIds: string[] = [];
+    const genMemberCount = genMembers.length;
+    const personIds = new Array<string>(genMemberCount);
     let minYear = Number.POSITIVE_INFINITY;
     let maxYear = Number.NEGATIVE_INFINITY;
-    for (const m of genMembers) {
+    for (let mi = 0; mi < genMemberCount; mi += 1) {
+      const m = genMembers[mi] as Person;
       genMemberIds.add(m.id);
-      personIds.push(m.id);
+      personIds[mi] = m.id;
       if (m.birth_year !== null) {
         if (m.birth_year < minYear) minYear = m.birth_year;
         if (m.birth_year > maxYear) maxYear = m.birth_year;
@@ -460,47 +487,42 @@ export function buildGenerationGroups(params: {
         const m1 = orderedMemberIds[1] as string;
         let firstMatch: TreeUnion | null = null;
         let matched: TreeUnion[] | null = null;
-        const checkCandidate = (u: TreeUnion): void => {
-          const pids = u.partnerIds;
-          for (let p = 0; p < pids.length; p += 1) {
-            const pid = pids[p];
-            if (pid !== m0 && pid !== m1) {
-              return;
-            }
-          }
-          if (firstMatch === null) {
-            firstMatch = u;
-          } else {
-            if (matched === null) {
-              matched = [firstMatch];
-            }
-            matched.push(u);
-          }
-        };
         for (let mi = 0; mi < 2; mi += 1) {
           const memberId = mi === 0 ? m0 : m1;
           const multiPrimary = primaryExtraByPartner?.get(memberId);
           if (multiPrimary) {
             for (let c = 0; c < multiPrimary.length; c += 1) {
-              checkCandidate(multiPrimary[c] as TreeUnion);
+              const u = multiPrimary[c] as TreeUnion;
+              if (matchesPairUnit(u, m0, m1)) {
+                if (firstMatch === null) {
+                  firstMatch = u;
+                } else {
+                  if (matched === null) matched = [firstMatch];
+                  matched.push(u);
+                }
+              }
             }
           } else {
             const only = primaryFirstByPartner.get(memberId);
-            if (only) {
-              checkCandidate(only);
+            if (only && matchesPairUnit(only, m0, m1)) {
+              if (firstMatch === null) {
+                firstMatch = only;
+              } else {
+                if (matched === null) matched = [firstMatch];
+                matched.push(only);
+              }
             }
           }
         }
         if (firstMatch === null) {
           unitUnionIds = [];
         } else if (matched === null) {
-          unitUnionIds = [(firstMatch as TreeUnion).id];
+          unitUnionIds = [firstMatch.id];
         } else {
-          const list = matched as TreeUnion[];
-          list.sort((u1, u2) => u1.marriageOrder - u2.marriageOrder);
-          unitUnionIds = new Array<string>(list.length);
-          for (let k = 0; k < list.length; k += 1) {
-            unitUnionIds[k] = (list[k] as TreeUnion).id;
+          matched.sort((u1, u2) => u1.marriageOrder - u2.marriageOrder);
+          unitUnionIds = new Array<string>(matched.length);
+          for (let k = 0; k < matched.length; k += 1) {
+            unitUnionIds[k] = (matched[k] as TreeUnion).id;
           }
         }
       } else {

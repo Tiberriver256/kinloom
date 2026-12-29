@@ -32,6 +32,65 @@ export function countBusOrderCrossings(upper: BusConstraintInput, lower: BusCons
   return crossings;
 }
 
+interface BusRoutingScratch {
+  cap: number;
+  edgeHead: Int32Array;
+  inDegree: Int32Array;
+  inWeight: Int32Array;
+  outWeight: Int32Array;
+  spans: Float64Array;
+  minXs: Float64Array;
+  maxXs: Float64Array;
+  placed: Uint8Array;
+  orderedIndices: Int32Array;
+  tieRank: Int32Array;
+  heap: Int32Array;
+  edgeCap: number;
+  edgeNext: Int32Array;
+  edgeTo: Int32Array;
+  edgeWeight: Int32Array;
+}
+
+const BUS_POOL_MAX_NODES = 1024;
+let pooledBusScratch: BusRoutingScratch | null = null;
+
+function acquireBusScratch(n: number): BusRoutingScratch {
+  const minEdgeCap = Math.max(16, n * 4);
+  if (pooledBusScratch && pooledBusScratch.cap >= n) {
+    if (pooledBusScratch.edgeCap < minEdgeCap) {
+      pooledBusScratch.edgeCap = minEdgeCap;
+      pooledBusScratch.edgeNext = new Int32Array(minEdgeCap);
+      pooledBusScratch.edgeTo = new Int32Array(minEdgeCap);
+      pooledBusScratch.edgeWeight = new Int32Array(minEdgeCap);
+    }
+    return pooledBusScratch;
+  }
+  const cap = n <= BUS_POOL_MAX_NODES ? Math.max(32, n) : n;
+  const edgeCap = Math.max(16, cap * 4);
+  const scratch: BusRoutingScratch = {
+    cap,
+    edgeHead: new Int32Array(cap),
+    inDegree: new Int32Array(cap),
+    inWeight: new Int32Array(cap),
+    outWeight: new Int32Array(cap),
+    spans: new Float64Array(cap),
+    minXs: new Float64Array(cap),
+    maxXs: new Float64Array(cap),
+    placed: new Uint8Array(cap),
+    orderedIndices: new Int32Array(cap),
+    tieRank: new Int32Array(cap),
+    heap: new Int32Array(cap),
+    edgeCap,
+    edgeNext: new Int32Array(edgeCap),
+    edgeTo: new Int32Array(edgeCap),
+    edgeWeight: new Int32Array(edgeCap),
+  };
+  if (cap <= BUS_POOL_MAX_NODES) {
+    pooledBusScratch = scratch;
+  }
+  return scratch;
+}
+
 /**
  * Port of ELK OrthogonalRoutingGenerator's vertical constraint graph for sibling buses.
  * Models crossing preferences as directed edges (A -> B when placing A above B yields fewer
@@ -49,12 +108,60 @@ export function assignBusTracksWithConstraintGraph(
     const only = buses[0];
     return only ? [{ id: only.id, trackIndex: 0 }] : [];
   }
+  if (n === 2) {
+    const b0 = buses[0] as BusConstraintInput;
+    const b1 = buses[1] as BusConstraintInput;
+    const c01 = countBusOrderCrossings(b0, b1);
+    const c10 = countBusOrderCrossings(b1, b0);
+    let b0First: boolean;
+    if (c01 !== c10) {
+      b0First = c01 < c10;
+    } else {
+      const span0 = b0.railMaxX - b0.railMinX;
+      const span1 = b1.railMaxX - b1.railMinX;
+      if (span0 !== span1) {
+        b0First = span0 > span1;
+      } else if (b0.hubX !== b1.hubX) {
+        b0First = b0.hubX < b1.hubX;
+      } else {
+        b0First = b0.id <= b1.id;
+      }
+    }
+    return b0First
+      ? [
+          { id: b0.id, trackIndex: 0 },
+          { id: b1.id, trackIndex: 1 },
+        ]
+      : [
+          { id: b1.id, trackIndex: 0 },
+          { id: b0.id, trackIndex: 1 },
+        ];
+  }
 
-  const edgeHead = new Int32Array(n).fill(-1);
-  let edgeCap = Math.max(16, n * 4);
-  let edgeNext = new Int32Array(edgeCap);
-  let edgeTo = new Int32Array(edgeCap);
-  let edgeWeight = new Int32Array(edgeCap);
+  const scratch = acquireBusScratch(n);
+  const {
+    edgeHead,
+    inDegree,
+    inWeight,
+    outWeight,
+    spans,
+    minXs,
+    maxXs,
+    placed,
+    orderedIndices,
+    tieRank,
+    heap,
+  } = scratch;
+  edgeHead.fill(-1, 0, n);
+  inDegree.fill(0, 0, n);
+  inWeight.fill(0, 0, n);
+  outWeight.fill(0, 0, n);
+  placed.fill(0, 0, n);
+
+  let edgeCap = scratch.edgeCap;
+  let edgeNext = scratch.edgeNext;
+  let edgeTo = scratch.edgeTo;
+  let edgeWeight = scratch.edgeWeight;
   let edgeCount = 0;
   const addOutEdge = (from: number, to: number, weight: number): void => {
     if (edgeCount === edgeCap) {
@@ -69,6 +176,12 @@ export function assignBusTracksWithConstraintGraph(
       nextW.set(edgeWeight);
       edgeWeight = nextW;
       edgeCap = nextCap;
+      if (scratch.cap <= BUS_POOL_MAX_NODES && nextCap <= BUS_POOL_MAX_NODES * 16) {
+        scratch.edgeCap = nextCap;
+        scratch.edgeNext = edgeNext;
+        scratch.edgeTo = edgeTo;
+        scratch.edgeWeight = edgeWeight;
+      }
     }
     edgeTo[edgeCount] = to;
     edgeWeight[edgeCount] = weight;
@@ -76,12 +189,6 @@ export function assignBusTracksWithConstraintGraph(
     edgeHead[from] = edgeCount;
     edgeCount += 1;
   };
-  const inDegree = new Int32Array(n);
-  const inWeight = new Int32Array(n);
-  const outWeight = new Int32Array(n);
-  const spans = new Float64Array(n);
-  const minXs = new Float64Array(n);
-  const maxXs = new Float64Array(n);
 
   for (let i = 0; i < n; i += 1) {
     const bus = buses[i] as BusConstraintInput;
@@ -135,9 +242,6 @@ export function assignBusTracksWithConstraintGraph(
     }
   }
 
-  const placed = new Uint8Array(n);
-  const orderedIndices = new Int32Array(n);
-
   const compareTieBreak = (a: number, b: number): number => {
     const spanA = spans[a] as number;
     const spanB = spans[b] as number;
@@ -159,13 +263,11 @@ export function assignBusTracksWithConstraintGraph(
     sortedByTieBreak[i] = i;
   }
   sortedByTieBreak.sort(compareTieBreak);
-  const tieRank = new Int32Array(n);
   for (let rank = 0; rank < n; rank += 1) {
     tieRank[sortedByTieBreak[rank] as number] = rank;
   }
 
   // Binary min-heap keyed by tieRank for O((B + E) log B) Kahn topological selection.
-  const heap = new Int32Array(n);
   let heapSize = 0;
   const heapPush = (node: number): void => {
     let idx = heapSize;

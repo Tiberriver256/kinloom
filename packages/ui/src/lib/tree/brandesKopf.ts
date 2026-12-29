@@ -16,6 +16,16 @@ export function minItemSeparation(left: LayerItem, right: LayerItem): number {
   return ARCHIVAL_UNIT_GAP;
 }
 
+function minItemSeparationFlags(leftIsDummy: number, rightIsDummy: number): number {
+  if (leftIsDummy === 1 && rightIsDummy === 1) {
+    return DUMMY_TO_DUMMY_GAP;
+  }
+  if (leftIsDummy === 1 || rightIsDummy === 1) {
+    return DUMMY_TO_UNIT_GAP;
+  }
+  return ARCHIVAL_UNIT_GAP;
+}
+
 interface CsrBKAdj {
   readonly start: Int32Array;
   readonly nbr: Int32Array;
@@ -26,8 +36,10 @@ interface CsrBKAdj {
 }
 
 interface PreparedPassGraph {
-  readonly layers: readonly (readonly number[])[];
+  readonly layers: readonly Int32Array[];
   readonly items: readonly LayerItem[];
+  readonly itemWidth: Float64Array;
+  readonly itemIsDummy: Uint8Array;
   readonly posInLayer: Int32Array;
   readonly layerLenOfItem: Int32Array;
   readonly upperAdj: CsrBKAdj;
@@ -36,6 +48,7 @@ interface PreparedPassGraph {
 }
 
 interface BKScratch {
+  readonly cap: number;
   readonly root: Int32Array;
   readonly align: Int32Array;
   readonly delta: Float64Array;
@@ -55,30 +68,153 @@ interface BKScratch {
   readonly classHead: Int32Array;
   readonly classTail: Int32Array;
   readonly classNext: Int32Array;
+  readonly rawUL: Float64Array;
+  readonly rawUR: Float64Array;
+  readonly rawDL: Float64Array;
+  readonly rawDR: Float64Array;
+  readonly finalX: Float64Array;
+  readonly pavaBlockVal: Float64Array;
+  readonly pavaBlockW: Float64Array;
+  readonly pavaBlockCount: Int32Array;
+  readonly pavaPrefixes: Float64Array;
+  readonly relaxUpStart: Int32Array;
+  readonly relaxDownStart: Int32Array;
+  readonly relaxUpWeight: Float64Array;
+  readonly relaxDownWeight: Float64Array;
+  readonly relaxAnchorTerm: Float64Array;
+  readonly relaxTotalWeight: Float64Array;
+  readonly filterFlags: Uint8Array;
+  readonly itemWidth: Float64Array;
+  readonly itemIsDummy: Uint8Array;
+  readonly posInLayer: Int32Array;
+  readonly layerLenOfItem: Int32Array;
+  readonly upStart: Int32Array;
+  readonly downStart: Int32Array;
+  readonly upCursor: Int32Array;
+  readonly downCursor: Int32Array;
+}
+
+interface BKEdgeScratch {
+  readonly cap: number;
+  readonly tmpSrc: Int32Array;
+  readonly tmpTgt: Int32Array;
+  readonly tmpSrcPort: Float64Array;
+  readonly tmpTgtPort: Float64Array;
+  readonly tmpInner: Uint8Array;
+  readonly tmpEdgeIdx: Int32Array;
+  readonly upNbr: Int32Array;
+  readonly upSelfPortX: Float64Array;
+  readonly upNbrPortX: Float64Array;
+  readonly upInner: Uint8Array;
+  readonly upEdgeIdx: Int32Array;
+  readonly downNbr: Int32Array;
+  readonly downSelfPortX: Float64Array;
+  readonly downNbrPortX: Float64Array;
+  readonly downInner: Uint8Array;
+  readonly downEdgeIdx: Int32Array;
+  readonly conflictedEdges: Uint8Array;
+  readonly relaxUpNbrIdx: Int32Array;
+  readonly relaxUpPortDelta: Float64Array;
+  readonly relaxDownNbrIdx: Int32Array;
+  readonly relaxDownPortDelta: Float64Array;
+}
+
+const BK_POOL_MAX_ITEMS = 4096;
+const BK_POOL_MAX_EDGES = 8192;
+let pooledBKScratch: BKScratch | null = null;
+let pooledBKEdgeScratch: BKEdgeScratch | null = null;
+
+function acquireBKEdgeScratch(edgeCount: number): BKEdgeScratch {
+  const needed = Math.max(1, edgeCount);
+  if (pooledBKEdgeScratch && pooledBKEdgeScratch.cap >= needed) {
+    return pooledBKEdgeScratch;
+  }
+  const cap = needed <= BK_POOL_MAX_EDGES ? Math.max(256, needed) : needed;
+  const es: BKEdgeScratch = {
+    cap,
+    tmpSrc: new Int32Array(cap),
+    tmpTgt: new Int32Array(cap),
+    tmpSrcPort: new Float64Array(cap),
+    tmpTgtPort: new Float64Array(cap),
+    tmpInner: new Uint8Array(cap),
+    tmpEdgeIdx: new Int32Array(cap),
+    upNbr: new Int32Array(cap),
+    upSelfPortX: new Float64Array(cap),
+    upNbrPortX: new Float64Array(cap),
+    upInner: new Uint8Array(cap),
+    upEdgeIdx: new Int32Array(cap),
+    downNbr: new Int32Array(cap),
+    downSelfPortX: new Float64Array(cap),
+    downNbrPortX: new Float64Array(cap),
+    downInner: new Uint8Array(cap),
+    downEdgeIdx: new Int32Array(cap),
+    conflictedEdges: new Uint8Array(cap),
+    relaxUpNbrIdx: new Int32Array(cap),
+    relaxUpPortDelta: new Float64Array(cap),
+    relaxDownNbrIdx: new Int32Array(cap),
+    relaxDownPortDelta: new Float64Array(cap),
+  };
+  if (cap <= BK_POOL_MAX_EDGES) {
+    pooledBKEdgeScratch = es;
+  }
+  return es;
 }
 
 function createBKScratch(total: number): BKScratch {
-  return {
-    root: new Int32Array(total),
-    align: new Int32Array(total),
-    delta: new Float64Array(total),
-    rootToBlockIdx: new Int32Array(total),
-    blockMinDelta: new Float64Array(total),
-    inDegree: new Int32Array(total),
-    topo: new Int32Array(total),
-    queue: new Int32Array(total),
-    bx: new Float64Array(total),
-    sink: new Int32Array(total),
-    edgeHead: new Int32Array(total),
-    edgeTail: new Int32Array(total),
-    edgeNext: new Int32Array(total),
-    edgeTo: new Int32Array(total),
-    edgeWeight: new Float64Array(total),
-    classOrder: new Int32Array(total),
-    classHead: new Int32Array(total),
-    classTail: new Int32Array(total),
-    classNext: new Int32Array(total),
+  if (pooledBKScratch && pooledBKScratch.cap >= total) {
+    return pooledBKScratch;
+  }
+  const cap = total <= BK_POOL_MAX_ITEMS ? Math.max(128, total) : total;
+  const scratch: BKScratch = {
+    cap,
+    root: new Int32Array(cap),
+    align: new Int32Array(cap),
+    delta: new Float64Array(cap),
+    rootToBlockIdx: new Int32Array(cap),
+    blockMinDelta: new Float64Array(cap),
+    inDegree: new Int32Array(cap),
+    topo: new Int32Array(cap),
+    queue: new Int32Array(cap),
+    bx: new Float64Array(cap),
+    sink: new Int32Array(cap),
+    edgeHead: new Int32Array(cap),
+    edgeTail: new Int32Array(cap),
+    edgeNext: new Int32Array(cap),
+    edgeTo: new Int32Array(cap),
+    edgeWeight: new Float64Array(cap),
+    classOrder: new Int32Array(cap),
+    classHead: new Int32Array(cap),
+    classTail: new Int32Array(cap),
+    classNext: new Int32Array(cap),
+    rawUL: new Float64Array(cap),
+    rawUR: new Float64Array(cap),
+    rawDL: new Float64Array(cap),
+    rawDR: new Float64Array(cap),
+    finalX: new Float64Array(cap),
+    pavaBlockVal: new Float64Array(cap),
+    pavaBlockW: new Float64Array(cap),
+    pavaBlockCount: new Int32Array(cap),
+    pavaPrefixes: new Float64Array(cap),
+    relaxUpStart: new Int32Array(cap + 1),
+    relaxDownStart: new Int32Array(cap + 1),
+    relaxUpWeight: new Float64Array(cap),
+    relaxDownWeight: new Float64Array(cap),
+    relaxAnchorTerm: new Float64Array(cap),
+    relaxTotalWeight: new Float64Array(cap),
+    filterFlags: new Uint8Array(cap),
+    itemWidth: new Float64Array(cap),
+    itemIsDummy: new Uint8Array(cap),
+    posInLayer: new Int32Array(cap),
+    layerLenOfItem: new Int32Array(cap),
+    upStart: new Int32Array(cap + 1),
+    downStart: new Int32Array(cap + 1),
+    upCursor: new Int32Array(cap),
+    downCursor: new Int32Array(cap),
   };
+  if (cap <= BK_POOL_MAX_ITEMS) {
+    pooledBKScratch = scratch;
+  }
+  return scratch;
 }
 
 function sortCsrBKAdj(adj: CsrBKAdj, posInLayer: Int32Array, total: number): void {
@@ -116,27 +252,29 @@ function sortCsrBKAdj(adj: CsrBKAdj, posInLayer: Int32Array, total: number): voi
   }
 }
 
-function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
+function buildPreparedPassGraph(
+  graph: LayeredGraph,
+  total: number,
+  scratch: BKScratch,
+  edgeScratch: BKEdgeScratch
+): PreparedPassGraph {
   const numLayers = graph.layers.length;
-  let total = 0;
-  for (let l = 0; l < numLayers; l += 1) {
-    total += (graph.layers[l] as readonly LayerItem[]).length;
-  }
-
   const items: LayerItem[] = new Array(total);
   const idToIdx = new Map<string, number>();
-  const layers: number[][] = new Array(numLayers);
-  const posInLayer = new Int32Array(total);
-  const layerLenOfItem = new Int32Array(total);
+  const layers: Int32Array[] = new Array(numLayers);
+  const { itemWidth, itemIsDummy, posInLayer, layerLenOfItem, upStart, downStart, upCursor, downCursor } =
+    scratch;
 
   let cursor = 0;
   for (let l = 0; l < numLayers; l += 1) {
     const srcLayer = graph.layers[l] as readonly LayerItem[];
     const len = srcLayer.length;
-    const row: number[] = new Array(len);
+    const row = new Int32Array(len);
     for (let r = 0; r < len; r += 1) {
       const item = srcLayer[r] as LayerItem;
       items[cursor] = item;
+      itemWidth[cursor] = item.width;
+      itemIsDummy[cursor] = item.kind === 'dummy' ? 1 : 0;
       idToIdx.set(item.id, cursor);
       row[r] = cursor;
       posInLayer[cursor] = r;
@@ -148,14 +286,28 @@ function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
 
   const edges = graph.edges;
   const edgeCount = edges.length;
-  const tmpSrc = new Int32Array(edgeCount);
-  const tmpTgt = new Int32Array(edgeCount);
-  const tmpSrcPort = new Float64Array(edgeCount);
-  const tmpTgtPort = new Float64Array(edgeCount);
-  const tmpInner = new Uint8Array(edgeCount);
-  const tmpEdgeIdx = new Int32Array(edgeCount);
-  const upStart = new Int32Array(total + 1);
-  const downStart = new Int32Array(total + 1);
+  const {
+    tmpSrc,
+    tmpTgt,
+    tmpSrcPort,
+    tmpTgtPort,
+    tmpInner,
+    tmpEdgeIdx,
+    upNbr,
+    upSelfPortX,
+    upNbrPortX,
+    upInner,
+    upEdgeIdx,
+    downNbr,
+    downSelfPortX,
+    downNbrPortX,
+    downInner,
+    downEdgeIdx,
+    conflictedEdges,
+  } = edgeScratch;
+  upStart.fill(0, 0, total + 1);
+  downStart.fill(0, 0, total + 1);
+  conflictedEdges.fill(0, 0, edgeCount);
 
   let validEdgeCount = 0;
   for (let e = 0; e < edgeCount; e += 1) {
@@ -165,10 +317,12 @@ function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
     if (srcIdx === undefined || tgtIdx === undefined) {
       continue;
     }
-    const srcItem = items[srcIdx] as LayerItem;
-    const tgtItem = items[tgtIdx] as LayerItem;
-    const srcPortX = Number.isFinite(edge.sourcePortOffsetX) ? edge.sourcePortOffsetX : srcItem.width / 2;
-    const tgtPortX = Number.isFinite(edge.targetPortOffsetX) ? edge.targetPortOffsetX : tgtItem.width / 2;
+    const srcPortX = Number.isFinite(edge.sourcePortOffsetX)
+      ? edge.sourcePortOffsetX
+      : (itemWidth[srcIdx] as number) / 2;
+    const tgtPortX = Number.isFinite(edge.targetPortOffsetX)
+      ? edge.targetPortOffsetX
+      : (itemWidth[tgtIdx] as number) / 2;
 
     tmpSrc[validEdgeCount] = srcIdx;
     tmpTgt[validEdgeCount] = tgtIdx;
@@ -182,24 +336,13 @@ function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
   }
 
   for (let i = 0; i < total; i += 1) {
-    downStart[i + 1] = (downStart[i + 1] as number) + (downStart[i] as number);
-    upStart[i + 1] = (upStart[i + 1] as number) + (upStart[i] as number);
+    const ds = downStart[i] as number;
+    const us = upStart[i] as number;
+    downCursor[i] = ds;
+    upCursor[i] = us;
+    downStart[i + 1] = (downStart[i + 1] as number) + ds;
+    upStart[i + 1] = (upStart[i + 1] as number) + us;
   }
-
-  const upNbr = new Int32Array(validEdgeCount);
-  const upSelfPortX = new Float64Array(validEdgeCount);
-  const upNbrPortX = new Float64Array(validEdgeCount);
-  const upInner = new Uint8Array(validEdgeCount);
-  const upEdgeIdx = new Int32Array(validEdgeCount);
-
-  const downNbr = new Int32Array(validEdgeCount);
-  const downSelfPortX = new Float64Array(validEdgeCount);
-  const downNbrPortX = new Float64Array(validEdgeCount);
-  const downInner = new Uint8Array(validEdgeCount);
-  const downEdgeIdx = new Int32Array(validEdgeCount);
-
-  const upCursor = new Int32Array(upStart.subarray(0, total));
-  const downCursor = new Int32Array(downStart.subarray(0, total));
 
   for (let k = 0; k < validEdgeCount; k += 1) {
     const srcIdx = tmpSrc[k] as number;
@@ -249,7 +392,6 @@ function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
   }
 
   // Brandes-Kopf Algorithm 1: mark Type-1 conflicts (non-inner edge crossing an inner dummy segment).
-  const conflictedEdges = new Uint8Array(edgeCount);
   for (let l = 1; l < numLayers - 1; l += 1) {
     const lowerRow = layers[l + 1];
     const upperLen = layers[l]?.length ?? 0;
@@ -294,6 +436,8 @@ function buildPreparedPassGraph(graph: LayeredGraph): PreparedPassGraph {
   return {
     layers,
     items,
+    itemWidth,
+    itemIsDummy,
     posInLayer,
     layerLenOfItem,
     upperAdj,
@@ -337,7 +481,17 @@ function runVerticalAlignmentAndCompaction(
   scratch: BKScratch,
   outCoords: Float64Array
 ): void {
-  const { layers, items, posInLayer, layerLenOfItem, upperAdj, lowerAdj, conflictedEdges } = prepared;
+  const {
+    layers,
+    items,
+    itemWidth,
+    itemIsDummy,
+    posInLayer,
+    layerLenOfItem,
+    upperAdj,
+    lowerAdj,
+    conflictedEdges,
+  } = prepared;
   const total = items.length;
   const numLayers = layers.length;
 
@@ -421,7 +575,7 @@ function runVerticalAlignmentAndCompaction(
           const nPortX = nbrPortArr[refIdx] as number;
           const sPortX = nbrSelfPortArr[refIdx] as number;
           const portDelta = mirrorHorizontal
-            ? (items[u] as LayerItem).width - nPortX - ((items[v] as LayerItem).width - sPortX)
+            ? (itemWidth[u] as number) - nPortX - ((itemWidth[v] as number) - sPortX)
             : nPortX - sPortX;
           delta[v] = (delta[u] as number) + portDelta;
           lastAlignedPos = uPos;
@@ -475,11 +629,8 @@ function runVerticalAlignmentAndCompaction(
         if (pb === cb || pb < 0 || cb < 0) {
           continue;
         }
-        const predItem = items[pred];
-        const curItem = items[cur];
-        if (!predItem || !curItem) continue;
-        const sep = minItemSeparation(predItem, curItem);
-        const weight = (delta[pred] as number) + predItem.width + sep - (delta[cur] as number);
+        const sep = minItemSeparationFlags(itemIsDummy[pred] as number, itemIsDummy[cur] as number);
+        const weight = (delta[pred] as number) + (itemWidth[pred] as number) + sep - (delta[cur] as number);
         edgeTo[edgeCount] = cb;
         edgeWeight[edgeCount] = weight;
         edgeNext[edgeCount] = -1;
@@ -501,11 +652,8 @@ function runVerticalAlignmentAndCompaction(
         if (pb === cb || pb < 0 || cb < 0) {
           continue;
         }
-        const predItem = items[pred];
-        const curItem = items[cur];
-        if (!predItem || !curItem) continue;
-        const sep = minItemSeparation(predItem, curItem);
-        const weight = (delta[pred] as number) + predItem.width + sep - (delta[cur] as number);
+        const sep = minItemSeparationFlags(itemIsDummy[pred] as number, itemIsDummy[cur] as number);
+        const weight = (delta[pred] as number) + (itemWidth[pred] as number) + sep - (delta[cur] as number);
         edgeTo[edgeCount] = cb;
         edgeWeight[edgeCount] = weight;
         edgeNext[edgeCount] = -1;
@@ -611,7 +759,7 @@ function runVerticalAlignmentAndCompaction(
     for (let i = 0; i < total; i += 1) {
       const bIdx = rootToBlockIdx[root[i] as number] as number;
       const raw = (bx[bIdx] as number) + (delta[i] as number);
-      outCoords[i] = -raw - (items[i]?.width ?? 0);
+      outCoords[i] = -raw - (itemWidth[i] as number);
     }
   } else {
     for (let i = 0; i < total; i += 1) {
@@ -638,13 +786,52 @@ export interface PavaConvergenceStats {
   readonly sweepMaxDeltas: number[];
 }
 
+export interface IndexedBrandesKopfResult {
+  readonly flatX: Float64Array;
+  readonly dummyXById: ReadonlyMap<string, number>;
+}
+
 /**
  * Brandes-Kopf 4-pass directional horizontal coordinate assignment (`BKNodePlacer`) in O(V + E).
  * Honors full UnitFootprint widths, virtual dummy-channel widths, and marriage port offsets
  * while strictly guaranteeing zero horizontal overlap in every generation band.
  */
 export function assignBrandesKopfX(graph: LayeredGraph, leftPad: number): ReadonlyMap<string, number> {
-  return assignBrandesKopfXCore(graph, leftPad, undefined);
+  const result = new Map<string, number>();
+  const computed = assignBrandesKopfXInternal(graph, leftPad, undefined);
+  if (!computed) {
+    return result;
+  }
+  const { items, finalX, normalizeShift } = computed;
+  for (let i = 0; i < items.length; i += 1) {
+    result.set((items[i] as LayerItem).id, Math.round((finalX[i] as number) + normalizeShift));
+  }
+  return result;
+}
+
+const EMPTY_FLAT_X = new Float64Array(0);
+
+/**
+ * Zero-Map-overhead variant for `computeArchivalDiagramLayout`: normalizes coordinates in-place
+ * inside the pooled `finalX` buffer in flat layer-order and only populates a Map for multi-gen
+ * dummy nodes. Callers must consume `flatX` synchronously before the next BK call.
+ */
+export function assignBrandesKopfXIndexed(graph: LayeredGraph, leftPad: number): IndexedBrandesKopfResult {
+  const dummyXById = new Map<string, number>();
+  const computed = assignBrandesKopfXInternal(graph, leftPad, undefined);
+  if (!computed) {
+    return { flatX: EMPTY_FLAT_X, dummyXById };
+  }
+  const { items, itemIsDummy, finalX, normalizeShift } = computed;
+  const total = items.length;
+  for (let i = 0; i < total; i += 1) {
+    const x = Math.round((finalX[i] as number) + normalizeShift);
+    finalX[i] = x;
+    if (itemIsDummy[i] === 1) {
+      dummyXById.set((items[i] as LayerItem).id, x);
+    }
+  }
+  return { flatX: finalX, dummyXById };
 }
 
 /**
@@ -664,31 +851,42 @@ export function assignBrandesKopfXWithStats(
     finalMaxDelta: 0,
     sweepMaxDeltas: [],
   };
-  const coords = assignBrandesKopfXCore(graph, leftPad, pavaStats);
-  return { coords, pavaStats };
+  const result = new Map<string, number>();
+  const computed = assignBrandesKopfXInternal(graph, leftPad, pavaStats);
+  if (computed) {
+    const { items, finalX, normalizeShift } = computed;
+    for (let i = 0; i < items.length; i += 1) {
+      result.set((items[i] as LayerItem).id, Math.round((finalX[i] as number) + normalizeShift));
+    }
+  }
+  return { coords: result, pavaStats };
 }
 
-function assignBrandesKopfXCore(
+function assignBrandesKopfXInternal(
   graph: LayeredGraph,
   leftPad: number,
   pavaStats: PavaConvergenceStats | undefined
-): ReadonlyMap<string, number> {
-  const result = new Map<string, number>();
+): {
+  readonly items: readonly LayerItem[];
+  readonly itemIsDummy: Uint8Array;
+  readonly finalX: Float64Array;
+  readonly normalizeShift: number;
+} | null {
   const numLayers = graph.layers.length;
   let totalItems = 0;
-  for (const layer of graph.layers) {
-    totalItems += layer.length;
+  for (let l = 0; l < numLayers; l += 1) {
+    totalItems += (graph.layers[l] as readonly LayerItem[]).length;
   }
   if (totalItems === 0) {
-    return result;
+    return null;
   }
 
-  const prepared = buildPreparedPassGraph(graph);
   const scratch = createBKScratch(totalItems);
-  const rawUL = new Float64Array(totalItems);
-  const rawUR = new Float64Array(totalItems);
-  const rawDL = new Float64Array(totalItems);
-  const rawDR = new Float64Array(totalItems);
+  const edgeScratch = acquireBKEdgeScratch(graph.edges.length);
+  const prepared = buildPreparedPassGraph(graph, totalItems, scratch, edgeScratch);
+  const { rawUL, rawUR, rawDL, rawDR, finalX, pavaBlockVal, pavaBlockW, pavaBlockCount, pavaPrefixes } =
+    scratch;
+  const { itemWidth, itemIsDummy } = prepared;
 
   runVerticalAlignmentAndCompaction(prepared, 'up', false, scratch, rawUL);
   runVerticalAlignmentAndCompaction(prepared, 'down', false, scratch, rawDL);
@@ -697,32 +895,26 @@ function assignBrandesKopfXCore(
 
   const leftItems = prepared.items;
 
-  const passes: readonly { readonly coords: Float64Array; readonly alignSide: 'left' | 'right' }[] = [
-    { coords: rawUL, alignSide: 'left' },
-    { coords: rawUR, alignSide: 'right' },
-    { coords: rawDL, alignSide: 'left' },
-    { coords: rawDR, alignSide: 'right' },
-  ];
-
   // Brandes-Kopf Algorithm 4: align all 4 passes to the narrowest layout, then take balanced median.
   let minSpanWidth = Number.POSITIVE_INFINITY;
   let refMin = 0;
   let refMax = 0;
-  const passMin = new Float64Array(4);
-  const passMax = new Float64Array(4);
+  const passCoords: readonly Float64Array[] = [rawUL, rawUR, rawDL, rawDR];
+  const passMin0 = [0, 0, 0, 0];
+  const passMax0 = [0, 0, 0, 0];
 
   for (let p = 0; p < 4; p += 1) {
-    const coords = (passes[p] as { readonly coords: Float64Array }).coords;
+    const coords = passCoords[p] as Float64Array;
     let lo = Number.POSITIVE_INFINITY;
     let hi = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < totalItems; i += 1) {
       const x0 = coords[i] as number;
-      const x1 = x0 + (leftItems[i] as LayerItem).width;
+      const x1 = x0 + (itemWidth[i] as number);
       if (x0 < lo) lo = x0;
       if (x1 > hi) hi = x1;
     }
-    passMin[p] = lo;
-    passMax[p] = hi;
+    passMin0[p] = lo;
+    passMax0[p] = hi;
     const span = hi - lo;
     if (span < minSpanWidth) {
       minSpanWidth = span;
@@ -731,24 +923,15 @@ function assignBrandesKopfXCore(
     }
   }
 
-  const shifts = new Float64Array(4);
-  for (let p = 0; p < 4; p += 1) {
-    shifts[p] =
-      (passes[p] as { readonly alignSide: 'left' | 'right' }).alignSide === 'left'
-        ? refMin - (passMin[p] as number)
-        : refMax - (passMax[p] as number);
-  }
-
-  const finalX = new Float64Array(totalItems);
-  const s0 = shifts[0] ?? 0;
-  const s1 = shifts[1] ?? 0;
-  const s2 = shifts[2] ?? 0;
-  const s3 = shifts[3] ?? 0;
+  const s0 = refMin - (passMin0[0] as number);
+  const s1 = refMax - (passMax0[1] as number);
+  const s2 = refMin - (passMin0[2] as number);
+  const s3 = refMax - (passMax0[3] as number);
   for (let i = 0; i < totalItems; i += 1) {
-    let b0 = (rawUL[i] ?? 0) + s0;
-    let b1 = (rawUR[i] ?? 0) + s1;
-    let b2 = (rawDL[i] ?? 0) + s2;
-    let b3 = (rawDR[i] ?? 0) + s3;
+    let b0 = (rawUL[i] as number) + s0;
+    let b1 = (rawUR[i] as number) + s1;
+    let b2 = (rawDL[i] as number) + s2;
+    let b3 = (rawDR[i] as number) + s3;
     // 4-element sorting network (branchless, zero allocations).
     if (b0 > b1) {
       const t = b0;
@@ -779,25 +962,20 @@ function assignBrandesKopfXCore(
   }
 
   // Enforce non-overlap after BK median.
-  for (const row of prepared.layers) {
+  for (let l = 0; l < numLayers; l += 1) {
+    const row = prepared.layers[l] as Int32Array;
     for (let r = 1; r < row.length; r += 1) {
       const prev = row[r - 1] as number;
       const cur = row[r] as number;
-      const prevItem = leftItems[prev] as LayerItem;
-      const curItem = leftItems[cur] as LayerItem;
-      const minAllowed = (finalX[prev] as number) + prevItem.width + minItemSeparation(prevItem, curItem);
+      const minAllowed =
+        (finalX[prev] as number) +
+        (itemWidth[prev] as number) +
+        minItemSeparationFlags(itemIsDummy[prev] as number, itemIsDummy[cur] as number);
       if ((finalX[cur] as number) < minAllowed) {
         finalX[cur] = minAllowed;
       }
     }
   }
-
-  // Exact O(k) Pool Adjacent Violators (PAVA) isotonic regression on a single layer:
-  // minimizes sum_r w[r] * (x[r] - desired[r])^2 subject to x[r] - x[r-1] >= prev.width + sep.
-  const maxRowLen = prepared.layers.reduce((m, row) => Math.max(m, row.length), 1);
-  const pavaBlockVal = new Float64Array(maxRowLen);
-  const pavaBlockW = new Float64Array(maxRowLen);
-  const pavaBlockCount = new Int32Array(maxRowLen);
 
   const { upperAdj, lowerAdj, conflictedEdges } = prepared;
   const {
@@ -820,6 +998,11 @@ function assignBrandesKopfXCore(
   const spanMidpointTargetCsr = (adj: CsrBKAdj, nodeIdx: number): number => {
     const s = adj.start[nodeIdx] as number;
     const e = adj.start[nodeIdx + 1] as number;
+    if (e - s === 1) {
+      return (
+        (finalX[adj.nbr[s] as number] as number) + (adj.nbrPortX[s] as number) - (adj.selfPortX[s] as number)
+      );
+    }
     let lo = Number.POSITIVE_INFINITY;
     let hi = Number.NEGATIVE_INFINITY;
     for (let k = s; k < e; k += 1) {
@@ -832,21 +1015,20 @@ function assignBrandesKopfXCore(
   };
 
   // Precompute sweep-invariant cumulative separation prefixes once per layer in a flat buffer.
-  const pavaPrefixes = new Float64Array(totalItems);
   const layerPrefixOffset = new Int32Array(numLayers);
   let prefixCursor = 0;
   for (let l = 0; l < numLayers; l += 1) {
     layerPrefixOffset[l] = prefixCursor;
-    const row = prepared.layers[l] as readonly number[];
+    const row = prepared.layers[l] as Int32Array;
     if (row.length > 0) {
       pavaPrefixes[prefixCursor] = 0;
       for (let r = 1; r < row.length; r += 1) {
-        const prevItem = leftItems[row[r - 1] as number] as LayerItem;
-        const curItem = leftItems[row[r] as number] as LayerItem;
+        const prev = row[r - 1] as number;
+        const cur = row[r] as number;
         pavaPrefixes[prefixCursor + r] =
           (pavaPrefixes[prefixCursor + r - 1] as number) +
-          prevItem.width +
-          minItemSeparation(prevItem, curItem);
+          (itemWidth[prev] as number) +
+          minItemSeparationFlags(itemIsDummy[prev] as number, itemIsDummy[cur] as number);
       }
       prefixCursor += row.length;
     }
@@ -854,13 +1036,16 @@ function assignBrandesKopfXCore(
 
   // Precompute sweep-invariant per-item active neighbor subsets in flat CSR typed arrays,
   // symmetric weights, and BK-median anchor terms once to eliminate object dereferences in PAVA sweeps.
-  const relaxUpStart = new Int32Array(totalItems + 1);
-  const relaxDownStart = new Int32Array(totalItems + 1);
-  const relaxUpWeight = new Float64Array(totalItems);
-  const relaxDownWeight = new Float64Array(totalItems);
-  const relaxAnchorTerm = new Float64Array(totalItems);
-  const relaxTotalWeight = new Float64Array(totalItems);
-  const filterFlags = new Uint8Array(totalItems); // 0 = all, 1 = non-conflicted only
+  const {
+    relaxUpStart,
+    relaxDownStart,
+    relaxUpWeight,
+    relaxDownWeight,
+    relaxAnchorTerm,
+    relaxTotalWeight,
+    filterFlags,
+  } = scratch;
+  filterFlags.fill(0, 0, totalItems);
   let totalUpActive = 0;
   let totalDownActive = 0;
   let hasDummies = false;
@@ -868,7 +1053,6 @@ function assignBrandesKopfXCore(
   for (let idx = 0; idx < totalItems; idx += 1) {
     relaxUpStart[idx] = totalUpActive;
     relaxDownStart[idx] = totalDownActive;
-    const item = leftItems[idx] as LayerItem;
     const uStart = upStartArr[idx] as number;
     const uEnd = upStartArr[idx + 1] as number;
     const uLen = uEnd - uStart;
@@ -876,7 +1060,7 @@ function assignBrandesKopfXCore(
     const dEnd = downStartArr[idx + 1] as number;
     const dLen = dEnd - dStart;
 
-    if (item.kind === 'dummy') {
+    if (itemIsDummy[idx] === 1) {
       hasDummies = true;
       let wUp = 0;
       if (uLen > 0) {
@@ -947,12 +1131,7 @@ function assignBrandesKopfXCore(
   relaxUpStart[totalItems] = totalUpActive;
   relaxDownStart[totalItems] = totalDownActive;
 
-  const relaxUpNbrIdx = new Int32Array(totalUpActive);
-  const relaxUpNbrPortX = new Float64Array(totalUpActive);
-  const relaxUpSelfPortX = new Float64Array(totalUpActive);
-  const relaxDownNbrIdx = new Int32Array(totalDownActive);
-  const relaxDownNbrPortX = new Float64Array(totalDownActive);
-  const relaxDownSelfPortX = new Float64Array(totalDownActive);
+  const { relaxUpNbrIdx, relaxUpPortDelta, relaxDownNbrIdx, relaxDownPortDelta } = edgeScratch;
 
   let upWrite = 0;
   let downWrite = 0;
@@ -964,8 +1143,7 @@ function assignBrandesKopfXCore(
       for (let u = uStart; u < uEnd; u += 1) {
         if (onlyUnconflicted && conflictedEdges[upEdgeIdxArr[u] as number] !== 0) continue;
         relaxUpNbrIdx[upWrite] = upNbrArr[u] as number;
-        relaxUpNbrPortX[upWrite] = upNbrPortArr[u] as number;
-        relaxUpSelfPortX[upWrite] = upSelfPortArr[u] as number;
+        relaxUpPortDelta[upWrite] = (upNbrPortArr[u] as number) - (upSelfPortArr[u] as number);
         upWrite += 1;
       }
     }
@@ -975,15 +1153,14 @@ function assignBrandesKopfXCore(
       for (let d = dStart; d < dEnd; d += 1) {
         if (onlyUnconflicted && conflictedEdges[downEdgeIdxArr[d] as number] !== 0) continue;
         relaxDownNbrIdx[downWrite] = downNbrArr[d] as number;
-        relaxDownNbrPortX[downWrite] = downNbrPortArr[d] as number;
-        relaxDownSelfPortX[downWrite] = downSelfPortArr[d] as number;
+        relaxDownPortDelta[downWrite] = (downNbrPortArr[d] as number) - (downSelfPortArr[d] as number);
         downWrite += 1;
       }
     }
   }
 
   const relaxLayerPava = (layerIdx: number, omega: number): number => {
-    const row = prepared.layers[layerIdx] as readonly number[];
+    const row = prepared.layers[layerIdx] as Int32Array;
     const k = row.length;
     if (k === 0) return 0;
     const prefixBase = layerPrefixOffset[layerIdx] as number;
@@ -1002,33 +1179,37 @@ function assignBrandesKopfXCore(
         if (wUp > 0) {
           const uStart = relaxUpStart[idx] as number;
           const uEnd = relaxUpStart[idx + 1] as number;
-          let lo = Number.POSITIVE_INFINITY;
-          let hi = Number.NEGATIVE_INFINITY;
-          for (let p = uStart; p < uEnd; p += 1) {
-            const t =
-              (finalX[relaxUpNbrIdx[p] as number] as number) +
-              (relaxUpNbrPortX[p] as number) -
-              (relaxUpSelfPortX[p] as number);
-            if (t < lo) lo = t;
-            if (t > hi) hi = t;
+          if (uEnd - uStart === 1) {
+            upTarget =
+              (finalX[relaxUpNbrIdx[uStart] as number] as number) + (relaxUpPortDelta[uStart] as number);
+          } else {
+            let lo = Number.POSITIVE_INFINITY;
+            let hi = Number.NEGATIVE_INFINITY;
+            for (let p = uStart; p < uEnd; p += 1) {
+              const t = (finalX[relaxUpNbrIdx[p] as number] as number) + (relaxUpPortDelta[p] as number);
+              if (t < lo) lo = t;
+              if (t > hi) hi = t;
+            }
+            upTarget = (lo + hi) / 2;
           }
-          upTarget = (lo + hi) / 2;
         }
         let downTarget = 0;
         if (wDown > 0) {
           const dStart = relaxDownStart[idx] as number;
           const dEnd = relaxDownStart[idx + 1] as number;
-          let lo = Number.POSITIVE_INFINITY;
-          let hi = Number.NEGATIVE_INFINITY;
-          for (let p = dStart; p < dEnd; p += 1) {
-            const t =
-              (finalX[relaxDownNbrIdx[p] as number] as number) +
-              (relaxDownNbrPortX[p] as number) -
-              (relaxDownSelfPortX[p] as number);
-            if (t < lo) lo = t;
-            if (t > hi) hi = t;
+          if (dEnd - dStart === 1) {
+            downTarget =
+              (finalX[relaxDownNbrIdx[dStart] as number] as number) + (relaxDownPortDelta[dStart] as number);
+          } else {
+            let lo = Number.POSITIVE_INFINITY;
+            let hi = Number.NEGATIVE_INFINITY;
+            for (let p = dStart; p < dEnd; p += 1) {
+              const t = (finalX[relaxDownNbrIdx[p] as number] as number) + (relaxDownPortDelta[p] as number);
+              if (t < lo) lo = t;
+              if (t > hi) hi = t;
+            }
+            downTarget = (lo + hi) / 2;
           }
-          downTarget = (lo + hi) / 2;
         }
         desired = (upTarget * wUp + downTarget * wDown + (relaxAnchorTerm[idx] as number)) / weight;
         if (omega !== 1) {
@@ -1132,7 +1313,7 @@ function assignBrandesKopfXCore(
     let maxRight = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < totalItems; i += 1) {
       const x = finalX[i] as number;
-      const right = x + (leftItems[i] as LayerItem).width;
+      const right = x + (itemWidth[i] as number);
       if (x < minX) minX = x;
       if (right > maxRight) maxRight = right;
     }
@@ -1140,28 +1321,28 @@ function assignBrandesKopfXCore(
   };
 
   const clampInRow = (
-    row: readonly number[],
+    row: Int32Array,
     r: number,
-    item: LayerItem,
+    idx: number,
     desiredX: number,
     globalMin: number,
     globalMaxRight: number
   ): number => {
+    const w = itemWidth[idx] as number;
+    const isDum = itemIsDummy[idx] as number;
     const minBound =
       r > 0
         ? (finalX[row[r - 1] as number] as number) +
-          (leftItems[row[r - 1] as number] as LayerItem).width +
-          minItemSeparation(leftItems[row[r - 1] as number] as LayerItem, item)
+          (itemWidth[row[r - 1] as number] as number) +
+          minItemSeparationFlags(itemIsDummy[row[r - 1] as number] as number, isDum)
         : globalMin;
     const maxBound =
       r < row.length - 1
         ? (finalX[row[r + 1] as number] as number) -
-          minItemSeparation(item, leftItems[row[r + 1] as number] as LayerItem) -
-          item.width
-        : globalMaxRight - item.width;
-    return minBound <= maxBound
-      ? Math.max(minBound, Math.min(maxBound, desiredX))
-      : (finalX[row[r] as number] as number);
+          minItemSeparationFlags(isDum, itemIsDummy[row[r + 1] as number] as number) -
+          w
+        : globalMaxRight - w;
+    return minBound <= maxBound ? Math.max(minBound, Math.min(maxBound, desiredX)) : (finalX[idx] as number);
   };
 
   const visitedDummy = hasDummies ? new Uint8Array(totalItems) : undefined;
@@ -1171,18 +1352,17 @@ function assignBrandesKopfXCore(
 
     // Leaf centering under parents (top-down).
     for (let l = 1; l < numLayers; l += 1) {
-      const row = prepared.layers[l] as readonly number[];
+      const row = prepared.layers[l] as Int32Array;
       for (let r = 0; r < row.length; r += 1) {
         const idx = row[r] as number;
-        const item = leftItems[idx] as LayerItem;
-        if (item.kind === 'dummy' || (downStartArr[idx + 1] as number) > (downStartArr[idx] as number)) {
+        if (itemIsDummy[idx] === 1 || (downStartArr[idx + 1] as number) > (downStartArr[idx] as number)) {
           continue;
         }
         if ((upStartArr[idx + 1] as number) === (upStartArr[idx] as number)) continue;
         const nextX = clampInRow(
           row,
           r,
-          item,
+          idx,
           spanMidpointTargetCsr(upperAdj, idx),
           bounds.minX,
           bounds.maxRight
@@ -1199,15 +1379,13 @@ function assignBrandesKopfXCore(
         visitedDummy.fill(0);
       }
       for (let l = 1; l < numLayers - 1; l += 1) {
-        const row = prepared.layers[l] as readonly number[];
+        const row = prepared.layers[l] as Int32Array;
         for (let r = 0; r < row.length; r += 1) {
           const startIdx = row[r] as number;
-          if (visitedDummy[startIdx] === 1) continue;
-          const startItem = leftItems[startIdx] as LayerItem;
-          if (startItem.kind !== 'dummy') continue;
+          if (visitedDummy[startIdx] === 1 || itemIsDummy[startIdx] === 0) continue;
           let hasUpperDummy = false;
           for (let u = upStartArr[startIdx] as number; u < (upStartArr[startIdx + 1] as number); u += 1) {
-            if ((leftItems[upNbrArr[u] as number] as LayerItem).kind === 'dummy') {
+            if (itemIsDummy[upNbrArr[u] as number] === 1) {
               hasUpperDummy = true;
               break;
             }
@@ -1227,7 +1405,7 @@ function assignBrandesKopfXCore(
             let nextDummyIdx: number | undefined;
             for (let d = downStartArr[curIdx] as number; d < (downStartArr[curIdx + 1] as number); d += 1) {
               const cand = downNbrArr[d] as number;
-              if ((leftItems[cand] as LayerItem).kind === 'dummy') {
+              if (itemIsDummy[cand] === 1) {
                 nextDummyIdx = cand;
                 break;
               }
@@ -1248,22 +1426,24 @@ function assignBrandesKopfXCore(
             : spanMidpointTargetCsr(upperAdj, firstEntry.idx);
 
           let chainMin = bounds.minX;
-          let chainMax = bounds.maxRight - startItem.width;
+          let chainMax = bounds.maxRight - (itemWidth[startIdx] as number);
           for (const entry of chain) {
-            const cRow = prepared.layers[entry.layerIdx] as readonly number[];
-            const cItem = leftItems[entry.idx] as LayerItem;
+            const cRow = prepared.layers[entry.layerIdx] as Int32Array;
+            const cIdx = entry.idx;
+            const cWidth = itemWidth[cIdx] as number;
+            const cDummy = itemIsDummy[cIdx] as number;
             const minB =
               entry.rowPos > 0
                 ? (finalX[cRow[entry.rowPos - 1] as number] as number) +
-                  (leftItems[cRow[entry.rowPos - 1] as number] as LayerItem).width +
-                  minItemSeparation(leftItems[cRow[entry.rowPos - 1] as number] as LayerItem, cItem)
+                  (itemWidth[cRow[entry.rowPos - 1] as number] as number) +
+                  minItemSeparationFlags(itemIsDummy[cRow[entry.rowPos - 1] as number] as number, cDummy)
                 : bounds.minX;
             const maxB =
               entry.rowPos < cRow.length - 1
                 ? (finalX[cRow[entry.rowPos + 1] as number] as number) -
-                  minItemSeparation(cItem, leftItems[cRow[entry.rowPos + 1] as number] as LayerItem) -
-                  cItem.width
-                : bounds.maxRight - cItem.width;
+                  minItemSeparationFlags(cDummy, itemIsDummy[cRow[entry.rowPos + 1] as number] as number) -
+                  cWidth
+                : bounds.maxRight - cWidth;
             if (minB > chainMin) chainMin = minB;
             if (maxB < chainMax) chainMax = maxB;
           }
@@ -1279,17 +1459,17 @@ function assignBrandesKopfXCore(
             // Open right-side neighbors just enough to keep multi-rank inner dummy shafts strictly vertical.
             const targetX = chainMin;
             for (const entry of chain) {
-              const cRow = prepared.layers[entry.layerIdx] as readonly number[];
+              const cRow = prepared.layers[entry.layerIdx] as Int32Array;
               const chainDelta = Math.abs(targetX - (finalX[entry.idx] as number));
               if (chainDelta > roundMaxDelta) roundMaxDelta = chainDelta;
               finalX[entry.idx] = targetX;
               for (let k = entry.rowPos + 1; k < cRow.length; k += 1) {
                 const prevK = cRow[k - 1] as number;
                 const curK = cRow[k] as number;
-                const prevItem = leftItems[prevK] as LayerItem;
-                const curItem = leftItems[curK] as LayerItem;
                 const minAllowed =
-                  (finalX[prevK] as number) + prevItem.width + minItemSeparation(prevItem, curItem);
+                  (finalX[prevK] as number) +
+                  (itemWidth[prevK] as number) +
+                  minItemSeparationFlags(itemIsDummy[prevK] as number, itemIsDummy[curK] as number);
                 const curX = finalX[curK] as number;
                 if (curX < minAllowed) {
                   const shiftDelta = minAllowed - curX;
@@ -1307,16 +1487,15 @@ function assignBrandesKopfXCore(
 
     // Parent span-midpoint centering (bottom-up).
     for (let l = numLayers - 2; l >= 0; l -= 1) {
-      const row = prepared.layers[l] as readonly number[];
+      const row = prepared.layers[l] as Int32Array;
       for (let r = 0; r < row.length; r += 1) {
         const idx = row[r] as number;
-        const item = leftItems[idx] as LayerItem;
-        if (item.kind === 'dummy') continue;
+        if (itemIsDummy[idx] === 1) continue;
         if ((downStartArr[idx + 1] as number) === (downStartArr[idx] as number)) continue;
         const nextX = clampInRow(
           row,
           r,
-          item,
+          idx,
           spanMidpointTargetCsr(lowerAdj, idx),
           bounds.minX,
           bounds.maxRight
@@ -1334,15 +1513,17 @@ function assignBrandesKopfXCore(
 
   // Final integer rounding + strict non-overlap enforcement on every layer.
   let globalMinX = Number.POSITIVE_INFINITY;
-  for (const row of prepared.layers) {
+  for (let l = 0; l < numLayers; l += 1) {
+    const row = prepared.layers[l] as Int32Array;
     for (let r = 0; r < row.length; r += 1) {
       const cur = row[r] as number;
-      const curItem = leftItems[cur] as LayerItem;
       finalX[cur] = Math.round(finalX[cur] as number);
       if (r > 0) {
         const prev = row[r - 1] as number;
-        const prevItem = leftItems[prev] as LayerItem;
-        const minAllowed = (finalX[prev] as number) + prevItem.width + minItemSeparation(prevItem, curItem);
+        const minAllowed =
+          (finalX[prev] as number) +
+          (itemWidth[prev] as number) +
+          minItemSeparationFlags(itemIsDummy[prev] as number, itemIsDummy[cur] as number);
         if ((finalX[cur] as number) < minAllowed) {
           finalX[cur] = Math.ceil(minAllowed);
         }
@@ -1356,8 +1537,5 @@ function assignBrandesKopfXCore(
 
   const safeLeftPad = Number.isFinite(leftPad) ? leftPad : 0;
   const normalizeShift = Math.round(safeLeftPad - globalMinX);
-  for (let i = 0; i < totalItems; i += 1) {
-    result.set((leftItems[i] as LayerItem).id, Math.round((finalX[i] as number) + normalizeShift));
-  }
-  return result;
+  return { items: leftItems, itemIsDummy, finalX, normalizeShift };
 }

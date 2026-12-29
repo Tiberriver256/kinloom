@@ -47,54 +47,94 @@ export function computeLineageSpotlight(params: {
   }
 
   const ancestorIds = new Set<string>();
-  const walkUp = (id: string): void => {
-    for (const pid of model.parentMap.get(id) ?? []) {
+  const upStack: string[] = [selectedPersonId];
+  while (upStack.length > 0) {
+    const id = upStack.pop() as string;
+    const parents = model.parentMap.get(id);
+    if (!parents) continue;
+    for (let i = 0; i < parents.length; i += 1) {
+      const pid = parents[i] as string;
       if (!ancestorIds.has(pid)) {
         ancestorIds.add(pid);
-        walkUp(pid);
+        upStack.push(pid);
       }
     }
-  };
-  walkUp(selectedPersonId);
+  }
 
   const descendantIds = new Set<string>();
-  const walkDown = (id: string): void => {
-    for (const cid of model.childMap.get(id) ?? []) {
+  const downStack: string[] = [selectedPersonId];
+  while (downStack.length > 0) {
+    const id = downStack.pop() as string;
+    const children = model.childMap.get(id);
+    if (!children) continue;
+    for (let i = 0; i < children.length; i += 1) {
+      const cid = children[i] as string;
       if (!descendantIds.has(cid)) {
         descendantIds.add(cid);
-        walkDown(cid);
+        downStack.push(cid);
       }
     }
-  };
-  walkDown(selectedPersonId);
+  }
 
-  const immediateParentIds = new Set<string>(model.parentMap.get(selectedPersonId) ?? []);
-  const immediateSpouseIds = new Set<string>(model.spouseMap.get(selectedPersonId) ?? []);
-  const immediateChildIds = new Set<string>(model.childMap.get(selectedPersonId) ?? []);
+  const rawParents = model.parentMap.get(selectedPersonId);
+  const rawSpouses = model.spouseMap.get(selectedPersonId);
+  const rawChildren = model.childMap.get(selectedPersonId);
+  const immediateParentIds = new Set<string>(rawParents);
+  const immediateSpouseIds = new Set<string>(rawSpouses);
+  const immediateChildIds = new Set<string>(rawChildren);
 
-  const highlightedPersonIds = new Set<string>([
-    selectedPersonId,
-    ...ancestorIds,
-    ...descendantIds,
-    ...immediateSpouseIds,
-    ...immediateChildIds,
-  ]);
-
-  // Include co-parents of immediate children so the nuclear family stays intact.
-  for (const cid of immediateChildIds) {
-    for (const pid of model.parentMap.get(cid) ?? []) {
-      highlightedPersonIds.add(pid);
+  const highlightedPersonIds = new Set<string>();
+  highlightedPersonIds.add(selectedPersonId);
+  for (const id of ancestorIds) highlightedPersonIds.add(id);
+  for (const id of descendantIds) highlightedPersonIds.add(id);
+  if (rawSpouses) {
+    for (let i = 0; i < rawSpouses.length; i += 1) {
+      highlightedPersonIds.add(rawSpouses[i] as string);
+    }
+  }
+  if (rawChildren) {
+    // Include co-parents of immediate children so the nuclear family stays intact.
+    for (let i = 0; i < rawChildren.length; i += 1) {
+      const cid = rawChildren[i] as string;
+      highlightedPersonIds.add(cid);
+      const coParents = model.parentMap.get(cid);
+      if (coParents) {
+        for (let j = 0; j < coParents.length; j += 1) {
+          highlightedPersonIds.add(coParents[j] as string);
+        }
+      }
     }
   }
 
   const highlightedUnionIds = new Set<string>();
-  for (const union of model.unions) {
-    const partnerSelected = union.partnerIds.includes(selectedPersonId);
-    const connectsHighlightedParentToChild =
-      union.partnerIds.some((pid) => highlightedPersonIds.has(pid)) &&
-      union.allChildIds.some((cid) => highlightedPersonIds.has(cid));
-    if (partnerSelected || connectsHighlightedParentToChild) {
+  const unions = model.unions;
+  for (let uIdx = 0; uIdx < unions.length; uIdx += 1) {
+    const union = unions[uIdx] as TreeUnion;
+    const partnerIds = union.partnerIds;
+    let partnerSelected = false;
+    let anyPartnerHighlighted = false;
+    for (let p = 0; p < partnerIds.length; p += 1) {
+      const pid = partnerIds[p] as string;
+      if (pid === selectedPersonId) {
+        partnerSelected = true;
+        break;
+      }
+      if (!anyPartnerHighlighted && highlightedPersonIds.has(pid)) {
+        anyPartnerHighlighted = true;
+      }
+    }
+    if (partnerSelected) {
       highlightedUnionIds.add(union.id);
+      continue;
+    }
+    if (anyPartnerHighlighted) {
+      const childIds = union.allChildIds;
+      for (let c = 0; c < childIds.length; c += 1) {
+        if (highlightedPersonIds.has(childIds[c] as string)) {
+          highlightedUnionIds.add(union.id);
+          break;
+        }
+      }
     }
   }
 
@@ -187,25 +227,40 @@ function getModelSurfaceIndex(model: ArchivalTreeModel): ModelSurfaceIndex {
   if (!cached) {
     const visibleIds = new Set<string>();
     const collapsedUnionByPersonId = new Map<string, TreeUnion>();
-    for (const g of model.generations) {
-      for (const pid of g.personIds) {
-        if (!model.earlyLossIds.has(pid)) {
+    const earlyLossIds = model.earlyLossIds;
+    const hasEarlyLoss = earlyLossIds.size > 0;
+    const generations = model.generations;
+    for (let gIdx = 0; gIdx < generations.length; gIdx += 1) {
+      const pids = (generations[gIdx] as ArchivalTreeModel['generations'][number]).personIds;
+      for (let i = 0; i < pids.length; i += 1) {
+        const pid = pids[i] as string;
+        if (!hasEarlyLoss || !earlyLossIds.has(pid)) {
           visibleIds.add(pid);
         }
       }
     }
-    for (const u of model.unions) {
-      for (const pid of u.hangingChildIds) {
-        if (!model.earlyLossIds.has(pid)) {
+    const unions = model.unions;
+    for (let uIdx = 0; uIdx < unions.length; uIdx += 1) {
+      const u = unions[uIdx] as TreeUnion;
+      const hanging = u.hangingChildIds;
+      for (let i = 0; i < hanging.length; i += 1) {
+        const pid = hanging[i] as string;
+        if (!hasEarlyLoss || !earlyLossIds.has(pid)) {
           visibleIds.add(pid);
         }
       }
-      for (const pid of u.earlyLossChildIds) {
-        if (model.earlyLossIds.has(pid)) {
-          visibleIds.add(pid);
+      if (hasEarlyLoss) {
+        const early = u.earlyLossChildIds;
+        for (let i = 0; i < early.length; i += 1) {
+          const pid = early[i] as string;
+          if (earlyLossIds.has(pid)) {
+            visibleIds.add(pid);
+          }
         }
       }
-      for (const pid of u.collapsedSiblingIds) {
+      const collapsed = u.collapsedSiblingIds;
+      for (let i = 0; i < collapsed.length; i += 1) {
+        const pid = collapsed[i] as string;
         if (!collapsedUnionByPersonId.has(pid)) {
           collapsedUnionByPersonId.set(pid, u);
         }
@@ -344,13 +399,24 @@ interface CachedPersonSearchEntry {
   readonly foldedSurname: string;
   readonly foldedAlts: readonly string[];
   readonly haystack: string;
+  readonly asciiMask: number;
   readonly lifespanLabel: string;
 }
 
 const personSearchIndexCache = new WeakMap<Person, CachedPersonSearchEntry>();
+const peopleArraySearchIndexCache = new WeakMap<readonly Person[], readonly CachedPersonSearchEntry[]>();
 
-function hasSubstring(text: string, needle: string): boolean {
-  return text.includes(needle);
+function computeAsciiCharMask(text: string): number {
+  let mask = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 97 && code <= 122) {
+      mask |= 1 << (code - 97);
+    } else if (code >= 48 && code <= 57) {
+      mask |= 1 << (26 + ((code - 48) % 6));
+    }
+  }
+  return mask;
 }
 
 function getPersonSearchEntry(person: Person): CachedPersonSearchEntry {
@@ -366,7 +432,8 @@ function getPersonSearchEntry(person: Person): CachedPersonSearchEntry {
     if (foldedFull) {
       parts.push(foldedFull);
     }
-    for (const alt of foldedAlts) {
+    for (let i = 0; i < foldedAlts.length; i += 1) {
+      const alt = foldedAlts[i] as string;
       if (alt) {
         parts.push(alt);
       }
@@ -377,6 +444,7 @@ function getPersonSearchEntry(person: Person): CachedPersonSearchEntry {
     if (person.death_year !== null) {
       parts.push(String(person.death_year));
     }
+    const haystack = parts.join(' ');
     cached = {
       eligiblePublic,
       eligiblePrivate,
@@ -384,10 +452,25 @@ function getPersonSearchEntry(person: Person): CachedPersonSearchEntry {
       foldedGiven,
       foldedSurname,
       foldedAlts,
-      haystack: parts.join(' '),
+      haystack,
+      asciiMask: computeAsciiCharMask(haystack),
       lifespanLabel: formatCardLifespan(person),
     };
     personSearchIndexCache.set(person, cached);
+  }
+  return cached;
+}
+
+function getPeopleSearchEntries(people: readonly Person[]): readonly CachedPersonSearchEntry[] {
+  let cached = peopleArraySearchIndexCache.get(people);
+  if (!cached || cached.length !== people.length) {
+    const len = people.length;
+    const arr = new Array<CachedPersonSearchEntry>(len);
+    for (let i = 0; i < len; i += 1) {
+      arr[i] = getPersonSearchEntry(people[i] as Person);
+    }
+    cached = arr;
+    peopleArraySearchIndexCache.set(people, cached);
   }
   return cached;
 }
@@ -489,9 +572,11 @@ export function searchTreePeople(params: {
   const queryTokens = normalizedQuery.length > 0 ? normalizedQuery.split(/\s+/).filter(Boolean) : [];
   const tokenCount = queryTokens.length;
   const singleToken = tokenCount === 1 ? queryTokens[0] : undefined;
+  const queryMask = tokenCount > 0 ? computeAsciiCharMask(normalizedQuery) : 0;
   const surfaceIndex = getModelSurfaceIndex(model);
   const isPrivateMode = buildMode === 'private';
   const hasBranchFilter = branchFilter !== 'all';
+  const entries = getPeopleSearchEntries(people);
 
   const topHeap: RankedSearchEntry[] = [];
 
@@ -500,11 +585,12 @@ export function searchTreePeople(params: {
     if (!person) {
       continue;
     }
-    const entry = getPersonSearchEntry(person);
+    const entry = entries[order] as CachedPersonSearchEntry;
     if (!(isPrivateMode ? entry.eligiblePrivate : entry.eligiblePublic)) {
       continue;
     }
 
+    const worstEntry = topHeap.length >= limit ? topHeap[0] : undefined;
     let score = 0;
     if (tokenCount === 0) {
       if (rankingMode === 'anchor') {
@@ -533,15 +619,22 @@ export function searchTreePeople(params: {
         }
         score += Math.min(25, person.event_count);
       }
+      if (worstEntry !== undefined && score + 16 < worstEntry.score) {
+        continue;
+      }
     } else {
+      if (queryMask !== 0 && (entry.asciiMask & queryMask) !== queryMask) {
+        continue;
+      }
+      const haystack = entry.haystack;
       if (singleToken !== undefined) {
-        if (!hasSubstring(entry.haystack, singleToken)) {
+        if (haystack.indexOf(singleToken) === -1) {
           continue;
         }
       } else {
         let allMatched = true;
-        for (const token of queryTokens) {
-          if (!hasSubstring(entry.haystack, token)) {
+        for (let t = 0; t < tokenCount; t += 1) {
+          if (haystack.indexOf(queryTokens[t] as string) === -1) {
             allMatched = false;
             break;
           }
@@ -550,26 +643,32 @@ export function searchTreePeople(params: {
           continue;
         }
       }
-      if (entry.foldedFull === normalizedQuery) {
-        score += 200;
-      } else if (entry.foldedFull.startsWith(normalizedQuery)) {
-        score += 150;
+      const fullIdx = entry.foldedFull.indexOf(normalizedQuery);
+      if (fullIdx === 0) {
+        score += entry.foldedFull.length === normalizedQuery.length ? 200 : 150;
       } else if (
         entry.foldedGiven.startsWith(normalizedQuery) ||
         entry.foldedSurname.startsWith(normalizedQuery)
       ) {
         score += 125;
-      } else if (entry.foldedFull.includes(normalizedQuery)) {
+      } else if (fullIdx > 0) {
         score += 100;
       } else {
+        if (worstEntry !== undefined && 80 + 26 < worstEntry.score) {
+          continue;
+        }
         let matchedAlt = false;
-        for (const alt of entry.foldedAlts) {
-          if (alt.includes(normalizedQuery)) {
+        const alts = entry.foldedAlts;
+        for (let a = 0; a < alts.length; a += 1) {
+          if ((alts[a] as string).indexOf(normalizedQuery) !== -1) {
             matchedAlt = true;
             break;
           }
         }
         score += matchedAlt ? 80 : 60;
+      }
+      if (worstEntry !== undefined && score + 26 < worstEntry.score) {
+        continue;
       }
       if (model.directPersonIds.has(person.id)) {
         score += 10;
@@ -578,25 +677,26 @@ export function searchTreePeople(params: {
 
     const personBranch = person.branch || defaultBranchId;
     const isOutsideCurrentBranch = hasBranchFilter && personBranch !== branchFilter;
+    if (!isOutsideCurrentBranch) {
+      score += 12;
+    }
+    if (worstEntry !== undefined && score + 4 < worstEntry.score) {
+      continue;
+    }
     const isOutsideCurrentMode =
       !isOutsideCurrentBranch &&
       !surfaceIndex.visibleIds.has(person.id) &&
       model.peopleById.has(person.id) &&
       !surfaceIndex.collapsedUnionByPersonId.has(person.id);
 
-    if (!isOutsideCurrentBranch) {
-      score += 12;
-    }
     if (!isOutsideCurrentMode) {
       score += 4;
     }
 
-    if (topHeap.length >= limit) {
-      const worst = topHeap[0];
+    if (worstEntry !== undefined) {
       if (
-        worst !== undefined &&
-        (score < worst.score ||
-          (score === worst.score && sortPeopleChronologically(person, worst.person) >= 0))
+        score < worstEntry.score ||
+        (score === worstEntry.score && sortPeopleChronologically(person, worstEntry.person) >= 0)
       ) {
         continue;
       }

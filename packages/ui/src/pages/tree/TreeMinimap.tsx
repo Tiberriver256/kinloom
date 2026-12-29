@@ -126,6 +126,9 @@ export const TreeMinimap = memo(function TreeMinimap({
   );
 
   const staticSvgLayer = useMemo(() => {
+    if (!expanded) {
+      return null;
+    }
     const highlightedIds = spotlight?.highlightedPersonIds ?? null;
     return (
       <>
@@ -168,7 +171,7 @@ export const TreeMinimap = memo(function TreeMinimap({
         })}
       </>
     );
-  }, [anchorPersonId, layout, selectedPersonId, spotlight]);
+  }, [anchorPersonId, expanded, layout, selectedPersonId, spotlight]);
 
   const initialViewportRect = expanded ? computeMinimapViewportRect(getViewportSnapshot(), bounds) : null;
 

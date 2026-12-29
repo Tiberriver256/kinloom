@@ -215,7 +215,7 @@ describe('Tree search state isolation and single-pass input rendering', () => {
     vi.restoreAllMocks();
   });
 
-  it('triggers zero sibling re-renders and zero layout/branch reconciliations while typing in TreePersonSearch', () => {
+  it('triggers zero sibling re-renders and zero layout/branch reconciliations while typing in TreePersonSearch', async () => {
     const bundle = buildTestBundle();
     const derivedModelSpy = vi.spyOn(useTreeDerivedModelMod, 'useTreeDerivedModel');
     const shellRenderSpy = vi.spyOn(vocabularyMod, 'formatTreeLabelWithSuffix');
@@ -248,8 +248,9 @@ describe('Tree search state isolation and single-pass input rendering', () => {
     // Open TreeFocusDrawer so it is mounted while typing in search
     const firstCard = container.querySelector<SVGGElement>('.tree-node-card');
     expect(firstCard).not.toBeNull();
-    act(() => {
+    await act(async () => {
       firstCard?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(container.querySelector('.tree-focus-drawer')).not.toBeNull();
 

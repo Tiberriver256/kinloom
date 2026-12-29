@@ -34,11 +34,51 @@ export function formatLineageGroupLabel(group: string): string {
     .join(' ');
 }
 
-const WIDE_UPPER_RE = /^[MW]$/;
-const NARROW_UPPER_RE = /^[IJ]$/;
-const WIDE_LOWER_RE = /^[mw]$/;
-const NARROW_LOWER_RE = /^[ijltfr]$/;
-const PUNCT_SPACE_RE = /^[\s.,'’\-:;!]$/;
+function glyphAdvanceEm(code: number): number {
+  if (code === 0x2026) {
+    // '…'
+    return 0.96;
+  }
+  if (code >= 65 && code <= 90) {
+    // 'A'..'Z'
+    if (code === 77 || code === 87) return 1.06; // M, W
+    if (code === 73 || code === 74) return 0.48; // I, J
+    return 0.82;
+  }
+  if (code >= 97 && code <= 122) {
+    // 'a'..'z'
+    if (code === 109 || code === 119) return 0.9; // m, w
+    if (code === 105 || code === 106 || code === 108 || code === 116 || code === 102 || code === 114) {
+      return 0.42; // i, j, l, t, f, r
+    }
+    return 0.64;
+  }
+  if (code >= 48 && code <= 57) {
+    // '0'..'9'
+    return 0.68;
+  }
+  if (
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 46 || // .
+    code === 44 || // ,
+    code === 39 || // '
+    code === 0x2019 || // ’
+    code === 45 || // -
+    code === 58 || // :
+    code === 59 || // ;
+    code === 33 // !
+  ) {
+    return 0.36;
+  }
+  return 0.64;
+}
+
+function isTrimEndSpaceCode(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 160;
+}
 
 /**
  * Estimate bold serif advance width in pixels for SVG tree labels.
@@ -46,26 +86,18 @@ const PUNCT_SPACE_RE = /^[\s.,'’\-:;!]$/;
  */
 export function estimateTreeLabelWidthPx(text: string, fontSizePx = 11.5): number {
   let emSum = 0;
-  for (const ch of text) {
-    if (ch === '…') {
-      emSum += 0.96;
-    } else if (WIDE_UPPER_RE.test(ch)) {
-      emSum += 1.06;
-    } else if (NARROW_UPPER_RE.test(ch)) {
-      emSum += 0.48;
-    } else if (ch >= 'A' && ch <= 'Z') {
-      emSum += 0.82;
-    } else if (WIDE_LOWER_RE.test(ch)) {
-      emSum += 0.9;
-    } else if (NARROW_LOWER_RE.test(ch)) {
-      emSum += 0.42;
-    } else if (PUNCT_SPACE_RE.test(ch)) {
-      emSum += 0.36;
-    } else if (ch >= '0' && ch <= '9') {
-      emSum += 0.68;
-    } else {
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+      }
       emSum += 0.64;
+      continue;
     }
+    emSum += glyphAdvanceEm(code);
   }
   return emSum * fontSizePx * 1.06;
 }
@@ -95,15 +127,50 @@ export function fitTreeCardNameToWidth(fullName: string, maxWidthPx: number, fon
     }
   }
 
-  const chars = [...candidate];
-  while (chars.length > 1) {
-    chars.pop();
-    const attempt = `${chars.join('').trimEnd()}…`;
-    if (estimateTreeLabelWidthPx(attempt, fontSizePx) <= maxWidthPx) {
-      return attempt;
+  // Build code-point prefix advances once so truncation is O(N) instead of O(N^2).
+  const len = candidate.length;
+  const cpStarts: number[] = [];
+  const cpEnds: number[] = [];
+  const prefixEm: number[] = [0];
+  let emAcc = 0;
+  for (let i = 0; i < len; i += 1) {
+    const start = i;
+    const code = candidate.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = candidate.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+      }
+      emAcc += 0.64;
+    } else {
+      emAcc += glyphAdvanceEm(code);
+    }
+    cpStarts.push(start);
+    cpEnds.push(i + 1);
+    prefixEm.push(emAcc);
+  }
+
+  const scale = fontSizePx * 1.06;
+  const ellipsisEm = 0.96;
+  for (let cpCount = cpEnds.length - 1; cpCount >= 1; cpCount -= 1) {
+    let trimmedCpCount = cpCount;
+    while (trimmedCpCount > 0) {
+      const s = cpStarts[trimmedCpCount - 1] as number;
+      const e = cpEnds[trimmedCpCount - 1] as number;
+      if (e - s === 1 && isTrimEndSpaceCode(candidate.charCodeAt(s))) {
+        trimmedCpCount -= 1;
+      } else {
+        break;
+      }
+    }
+    const widthPx = ((prefixEm[trimmedCpCount] as number) + ellipsisEm) * scale;
+    if (widthPx <= maxWidthPx) {
+      const endOffset = trimmedCpCount > 0 ? (cpEnds[trimmedCpCount - 1] as number) : 0;
+      return `${candidate.slice(0, endOffset)}…`;
     }
   }
-  return `${chars.join('')}…`;
+  const firstEnd = cpEnds[0] ?? 0;
+  return `${candidate.slice(0, firstEnd)}…`;
 }
 
 /** Format a full name for fixed-width tree cards without clipping distinguishing suffixes. */

@@ -1,4 +1,4 @@
-import { resolveUnitUnionPorts, type UnionPortSlot } from './layeredPorts.js';
+import { resolveSingleUnitUnionPort, resolveUnitUnionPorts, type UnionPortSlot } from './layeredPorts.js';
 import {
   ARCHIVAL_NODE_W,
   ARCHIVAL_SPOUSE_GAP,
@@ -60,6 +60,7 @@ export interface LayeredGraph {
   readonly edges: readonly LayeredEdge[];
   readonly dummyChainsByEdgeKey: ReadonlyMap<string, readonly DummyChainEntry[]>;
   readonly portsByUnitId: ReadonlyMap<string, ReadonlyMap<string, UnionPortSlot>>;
+  readonly portByUnionId?: ReadonlyMap<string, UnionPortSlot> | undefined;
 }
 
 export function makeLayeredEdgeKey(unionId: string, childId: string): string {
@@ -75,21 +76,19 @@ interface PersonUnitLocation {
 
 const EMPTY_PORT_MAP: ReadonlyMap<string, UnionPortSlot> = new Map();
 
-/**
- * Builds the layered graph of family units and inserts virtual channel dummy nodes into every
- * intermediate generation band whenever a parent-child edge spans more than one generation.
- */
-export function buildLayeredGraphWithDummyChannels(
+function buildLayeredGraphCore(
   model: ArchivalTreeModel,
   computeFootprint: (
     model: ArchivalTreeModel,
     unit: TreeFamilyUnit,
     ports: ReadonlyMap<string, UnionPortSlot>
-  ) => UnitFootprintSize
+  ) => UnitFootprintSize,
+  includePerUnitPortMaps: boolean
 ): LayeredGraph {
   const numLayers = model.generations.length;
   const layers: LayerItem[][] = new Array(numLayers);
   const portsByUnitId = new Map<string, ReadonlyMap<string, UnionPortSlot>>();
+  const portByUnionId = new Map<string, UnionPortSlot>();
   const unitByUnionId = new Map<string, LayerUnitItem>();
   const personLocation = new Map<string, PersonUnitLocation>();
   const cardStride = ARCHIVAL_NODE_W + ARCHIVAL_SPOUSE_GAP;
@@ -101,21 +100,57 @@ export function buildLayeredGraphWithDummyChannels(
     const layer: LayerItem[] = new Array(unitCount);
     for (let uIdx = 0; uIdx < unitCount; uIdx += 1) {
       const unit = units[uIdx] as TreeFamilyUnit;
-      const portSlots = resolveUnitUnionPorts(model, unit);
-      let portMap: ReadonlyMap<string, UnionPortSlot>;
-      if (portSlots.length === 0) {
-        portMap = EMPTY_PORT_MAP;
-      } else {
-        const mutableMap = new Map<string, UnionPortSlot>();
-        for (let p = 0; p < portSlots.length; p += 1) {
-          const slot = portSlots[p] as UnionPortSlot;
-          mutableMap.set(slot.unionId, slot);
+      const uUnionIds = unit.unionIds;
+      let footprintPorts: ReadonlyMap<string, UnionPortSlot>;
+      if (uUnionIds.length === 0) {
+        footprintPorts = EMPTY_PORT_MAP;
+        if (includePerUnitPortMaps) {
+          portsByUnitId.set(unit.id, EMPTY_PORT_MAP);
         }
-        portMap = mutableMap;
+      } else if (uUnionIds.length === 1) {
+        const single = resolveSingleUnitUnionPort(model, unit);
+        if (single) {
+          portByUnionId.set(single.unionId, single);
+          if (includePerUnitPortMaps) {
+            const m = new Map<string, UnionPortSlot>();
+            m.set(single.unionId, single);
+            portsByUnitId.set(unit.id, m);
+            footprintPorts = m;
+          } else {
+            footprintPorts = portByUnionId;
+          }
+        } else {
+          footprintPorts = EMPTY_PORT_MAP;
+          if (includePerUnitPortMaps) {
+            portsByUnitId.set(unit.id, EMPTY_PORT_MAP);
+          }
+        }
+      } else {
+        const portSlots = resolveUnitUnionPorts(model, unit);
+        if (portSlots.length === 0) {
+          footprintPorts = EMPTY_PORT_MAP;
+          if (includePerUnitPortMaps) {
+            portsByUnitId.set(unit.id, EMPTY_PORT_MAP);
+          }
+        } else if (includePerUnitPortMaps) {
+          const mutableMap = new Map<string, UnionPortSlot>();
+          for (let p = 0; p < portSlots.length; p += 1) {
+            const slot = portSlots[p] as UnionPortSlot;
+            mutableMap.set(slot.unionId, slot);
+            portByUnionId.set(slot.unionId, slot);
+          }
+          portsByUnitId.set(unit.id, mutableMap);
+          footprintPorts = mutableMap;
+        } else {
+          for (let p = 0; p < portSlots.length; p += 1) {
+            const slot = portSlots[p] as UnionPortSlot;
+            portByUnionId.set(slot.unionId, slot);
+          }
+          footprintPorts = portByUnionId;
+        }
       }
-      portsByUnitId.set(unit.id, portMap);
 
-      const footprint = computeFootprint(model, unit, portMap);
+      const footprint = computeFootprint(model, unit, footprintPorts);
       const item: LayerUnitItem = {
         kind: 'unit',
         id: unit.id,
@@ -126,7 +161,6 @@ export function buildLayeredGraphWithDummyChannels(
       };
       layer[uIdx] = item;
 
-      const uUnionIds = unit.unionIds;
       for (let k = 0; k < uUnionIds.length; k += 1) {
         unitByUnionId.set(uUnionIds[k] as string, item);
       }
@@ -164,7 +198,7 @@ export function buildLayeredGraphWithDummyChannels(
     if (!sourceUnit) {
       continue;
     }
-    const portSlot = portsByUnitId.get(sourceUnit.id)?.get(union.id);
+    const portSlot = portByUnionId.get(union.id);
     if (!portSlot) {
       continue;
     }
@@ -261,7 +295,38 @@ export function buildLayeredGraphWithDummyChannels(
     edges,
     dummyChainsByEdgeKey,
     portsByUnitId,
+    portByUnionId,
   };
+}
+
+/**
+ * Builds the layered graph of family units and inserts virtual channel dummy nodes into every
+ * intermediate generation band whenever a parent-child edge spans more than one generation.
+ */
+export function buildLayeredGraphWithDummyChannels(
+  model: ArchivalTreeModel,
+  computeFootprint: (
+    model: ArchivalTreeModel,
+    unit: TreeFamilyUnit,
+    ports: ReadonlyMap<string, UnionPortSlot>
+  ) => UnitFootprintSize
+): LayeredGraph {
+  return buildLayeredGraphCore(model, computeFootprint, true);
+}
+
+/**
+ * Internal layout-pipeline entry point that populates only the flat `portByUnionId` map,
+ * skipping per-unit nested Map allocations when callers only resolve ports by union ID.
+ */
+export function buildLayeredGraphForLayout(
+  model: ArchivalTreeModel,
+  computeFootprint: (
+    model: ArchivalTreeModel,
+    unit: TreeFamilyUnit,
+    ports: ReadonlyMap<string, UnionPortSlot>
+  ) => UnitFootprintSize
+): LayeredGraph {
+  return buildLayeredGraphCore(model, computeFootprint, false);
 }
 
 interface CsrPortAdj {
@@ -295,22 +360,92 @@ function sortCsrSlicesBySelfPort(adj: CsrPortAdj, nodeCount: number): void {
   }
 }
 
+interface CsrBuildScratch {
+  nodeCap: number;
+  edgeCap: number;
+  tmpSrc: Int32Array;
+  tmpTgt: Int32Array;
+  tmpSrcPort: Float64Array;
+  tmpTgtPort: Float64Array;
+  downStart: Int32Array;
+  upStart: Int32Array;
+  downCursor: Int32Array;
+  upCursor: Int32Array;
+  downNbr: Int32Array;
+  downNbrPort: Float64Array;
+  downSelfPort: Float64Array;
+  upNbr: Int32Array;
+  upNbrPort: Float64Array;
+  upSelfPort: Float64Array;
+}
+
+let pooledCsrScratch: CsrBuildScratch | null = null;
+
+function acquireCsrScratch(nodeCount: number, rawEdgeCount: number): CsrBuildScratch {
+  if (pooledCsrScratch && pooledCsrScratch.nodeCap >= nodeCount && pooledCsrScratch.edgeCap >= rawEdgeCount) {
+    return pooledCsrScratch;
+  }
+  const nodeCap = nodeCount <= OPT_POOL_MAX_ITEMS ? Math.max(128, nodeCount) : nodeCount;
+  const edgeCap = rawEdgeCount <= OPT_POOL_MAX_EDGES ? Math.max(256, rawEdgeCount) : rawEdgeCount;
+  const s: CsrBuildScratch = {
+    nodeCap,
+    edgeCap,
+    tmpSrc: new Int32Array(edgeCap),
+    tmpTgt: new Int32Array(edgeCap),
+    tmpSrcPort: new Float64Array(edgeCap),
+    tmpTgtPort: new Float64Array(edgeCap),
+    downStart: new Int32Array(nodeCap + 1),
+    upStart: new Int32Array(nodeCap + 1),
+    downCursor: new Int32Array(nodeCap),
+    upCursor: new Int32Array(nodeCap),
+    downNbr: new Int32Array(edgeCap),
+    downNbrPort: new Float64Array(edgeCap),
+    downSelfPort: new Float64Array(edgeCap),
+    upNbr: new Int32Array(edgeCap),
+    upNbrPort: new Float64Array(edgeCap),
+    upSelfPort: new Float64Array(edgeCap),
+  };
+  if (nodeCap <= OPT_POOL_MAX_ITEMS && edgeCap <= OPT_POOL_MAX_EDGES) {
+    pooledCsrScratch = s;
+  }
+  return s;
+}
+
 function buildCsrPortAdjacency(
   edges: readonly LayeredEdge[],
   idToIdx: ReadonlyMap<string, number>,
   nodeCount: number,
   sortBySelfPort: boolean,
   layerFilter?: { readonly numLayers: number; readonly isAffectedLayer: Uint8Array }
-): { readonly upAdj: CsrPortAdj; readonly downAdj: CsrPortAdj; readonly validEdgeCount: number } {
+): {
+  readonly upAdj: CsrPortAdj;
+  readonly downAdj: CsrPortAdj;
+  readonly validEdgeCount: number;
+  readonly allPortsBounded: boolean;
+} {
   const rawLen = edges.length;
-  const tmpSrc = new Int32Array(rawLen);
-  const tmpTgt = new Int32Array(rawLen);
-  const tmpSrcPort = new Float64Array(rawLen);
-  const tmpTgtPort = new Float64Array(rawLen);
-  const downStart = new Int32Array(nodeCount + 1);
-  const upStart = new Int32Array(nodeCount + 1);
+  const s = acquireCsrScratch(nodeCount, rawLen);
+  const {
+    tmpSrc,
+    tmpTgt,
+    tmpSrcPort,
+    tmpTgtPort,
+    downStart,
+    upStart,
+    downCursor,
+    upCursor,
+    downNbr,
+    downNbrPort,
+    downSelfPort,
+    upNbr,
+    upNbrPort,
+    upSelfPort,
+  } = s;
+  downStart.fill(0, 0, nodeCount + 1);
+  upStart.fill(0, 0, nodeCount + 1);
 
   let validEdgeCount = 0;
+  let allPortsBounded = true;
   for (let e = 0; e < rawLen; e += 1) {
     const edge = edges[e] as LayeredEdge;
     if (
@@ -329,28 +464,28 @@ function buildCsrPortAdjacency(
     if (srcIdx === undefined || tgtIdx === undefined) {
       continue;
     }
+    const sp = edge.sourcePortNorm;
+    const tp = edge.targetPortNorm;
+    if (sp <= -0.49 || sp >= 0.49 || tp <= -0.49 || tp >= 0.49) {
+      allPortsBounded = false;
+    }
     tmpSrc[validEdgeCount] = srcIdx;
     tmpTgt[validEdgeCount] = tgtIdx;
-    tmpSrcPort[validEdgeCount] = edge.sourcePortNorm;
-    tmpTgtPort[validEdgeCount] = edge.targetPortNorm;
+    tmpSrcPort[validEdgeCount] = sp;
+    tmpTgtPort[validEdgeCount] = tp;
     downStart[srcIdx + 1] = (downStart[srcIdx + 1] as number) + 1;
     upStart[tgtIdx + 1] = (upStart[tgtIdx + 1] as number) + 1;
     validEdgeCount += 1;
   }
 
   for (let i = 0; i < nodeCount; i += 1) {
-    downStart[i + 1] = (downStart[i + 1] as number) + (downStart[i] as number);
-    upStart[i + 1] = (upStart[i + 1] as number) + (upStart[i] as number);
+    const ds = downStart[i] as number;
+    const us = upStart[i] as number;
+    downCursor[i] = ds;
+    upCursor[i] = us;
+    downStart[i + 1] = (downStart[i + 1] as number) + ds;
+    upStart[i + 1] = (upStart[i + 1] as number) + us;
   }
-
-  const downNbr = new Int32Array(validEdgeCount);
-  const downNbrPort = new Float64Array(validEdgeCount);
-  const downSelfPort = new Float64Array(validEdgeCount);
-  const upNbr = new Int32Array(validEdgeCount);
-  const upNbrPort = new Float64Array(validEdgeCount);
-  const upSelfPort = new Float64Array(validEdgeCount);
-  const downCursor = new Int32Array(downStart.subarray(0, nodeCount));
-  const upCursor = new Int32Array(upStart.subarray(0, nodeCount));
 
   for (let e = 0; e < validEdgeCount; e += 1) {
     const srcIdx = tmpSrc[e] as number;
@@ -389,7 +524,7 @@ function buildCsrPortAdjacency(
     sortCsrSlicesBySelfPort(upAdj, nodeCount);
   }
 
-  return { upAdj, downAdj, validEdgeCount };
+  return { upAdj, downAdj, validEdgeCount, allPortsBounded };
 }
 
 const CROSSING_EPS = 1e-6;
@@ -554,7 +689,7 @@ function countBandCrossingsFallback(
 }
 
 function countBandCrossings(
-  row: readonly number[] | undefined,
+  row: Int32Array | undefined,
   nextLayerLen: number,
   downAdj: CsrPortAdj,
   posInLayer: Int32Array,
@@ -638,6 +773,24 @@ function countBandCrossings(
 
   if (!allPortsBounded) {
     return countBandCrossingsFallback(edgeCoords, groupEnds, groupCount, edgeCount, stats);
+  }
+
+  if (!stats && edgeCount <= 18) {
+    let total = 0;
+    let gStart = 0;
+    for (let g = 0; g < groupCount - 1; g += 1) {
+      const gEnd = groupEnds[g] as number;
+      for (let a = gStart; a < gEnd; a += 1) {
+        const aCoord = edgeCoords[a] as number;
+        for (let b = gEnd; b < edgeCount; b += 1) {
+          if (aCoord > (edgeCoords[b] as number) + CROSSING_EPS) {
+            total += 1;
+          }
+        }
+      }
+      gStart = gEnd;
+    }
+    return total;
   }
 
   const bitLen = maxSlot - minSlot + 1;
@@ -752,7 +905,8 @@ const SIFT_BOUNDED_WINDOW_THRESHOLD = SIFT_FULL_MATRIX_EAGER_THRESHOLD;
 interface LayerSweepContext {
   readonly numLayers: number;
   readonly bandCount: number;
-  readonly rowIndicesByLayer: (number[] | undefined)[];
+  readonly allPortsBounded: boolean;
+  readonly rowIndicesByLayer: (Int32Array | undefined)[];
   readonly posInLayer: Int32Array;
   readonly upAdj: CsrPortAdj;
   readonly downAdj: CsrPortAdj;
@@ -843,11 +997,7 @@ function hasBandCrossingsInContext(ctx: LayerSweepContext, b: number): boolean {
   return false;
 }
 
-function prepareLayerNeighborsInContext(
-  ctx: LayerSweepContext,
-  row: readonly number[],
-  curLen: number
-): void {
+function prepareLayerNeighborsInContext(ctx: LayerSweepContext, row: Int32Array, curLen: number): void {
   const { localIdxOfNode, upOffsets, downOffsets, upAdj, downAdj, upVals, downVals, posInLayer } = ctx;
   const { start: upStart, nbr: upNbr, nbrPort: upNbrPort } = upAdj;
   const { start: downStart, nbr: downNbr, nbrPort: downNbrPort } = downAdj;
@@ -891,27 +1041,45 @@ function prepareLayerNeighborsInContext(
 
 function pairDeltaByLocalIdxInContext(ctx: LayerSweepContext, la: number, lb: number): number {
   const { upVals, upOffsets, downVals, downOffsets } = ctx;
-  return (
-    pairCrossingDeltaSorted(
-      upVals,
-      upOffsets[la] as number,
-      upOffsets[la + 1] as number,
-      upOffsets[lb] as number,
-      upOffsets[lb + 1] as number
-    ) +
-    pairCrossingDeltaSorted(
-      downVals,
-      downOffsets[la] as number,
-      downOffsets[la + 1] as number,
-      downOffsets[lb] as number,
-      downOffsets[lb + 1] as number
-    )
-  );
+  let delta = 0;
+  const uaS = upOffsets[la] as number;
+  const uaE = upOffsets[la + 1] as number;
+  if (uaE > uaS) {
+    const ubS = upOffsets[lb] as number;
+    const ubE = upOffsets[lb + 1] as number;
+    if (ubE > ubS) {
+      if (uaE - uaS === 1 && ubE - ubS === 1) {
+        const a0 = upVals[uaS] as number;
+        const b0 = upVals[ubS] as number;
+        if (b0 > a0 + CROSSING_EPS) delta += 1;
+        else if (a0 > b0 + CROSSING_EPS) delta -= 1;
+      } else {
+        delta += pairCrossingDeltaSorted(upVals, uaS, uaE, ubS, ubE);
+      }
+    }
+  }
+  const daS = downOffsets[la] as number;
+  const daE = downOffsets[la + 1] as number;
+  if (daE > daS) {
+    const dbS = downOffsets[lb] as number;
+    const dbE = downOffsets[lb + 1] as number;
+    if (dbE > dbS) {
+      if (daE - daS === 1 && dbE - dbS === 1) {
+        const a0 = downVals[daS] as number;
+        const b0 = downVals[dbS] as number;
+        if (b0 > a0 + CROSSING_EPS) delta += 1;
+        else if (a0 > b0 + CROSSING_EPS) delta -= 1;
+      } else {
+        delta += pairCrossingDeltaSorted(downVals, daS, daE, dbS, dbE);
+      }
+    }
+  }
+  return delta;
 }
 
 function markNodesWithBandCrossingsInContext(
   ctx: LayerSweepContext,
-  row: readonly number[],
+  row: Int32Array,
   curLen: number,
   adj: CsrPortAdj
 ): void {
@@ -1423,6 +1591,104 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
   return changed;
 }
 
+interface OptScratchPool {
+  itemCap: number;
+  edgeCap: number;
+  slotCap: number;
+  posInLayer: Int32Array;
+  bary: Float64Array;
+  localIdxOfNode: Int32Array;
+  exclusiveMaskBuf: Uint8Array;
+  seedVisited: Uint8Array;
+  seedItemLayer: Int32Array;
+  edgeSlots: Int32Array;
+  edgeCoords: Float64Array;
+  edgeNext: Int32Array;
+  groupEnds: Int32Array;
+  upVals: Float64Array;
+  downVals: Float64Array;
+  bit: Int32Array;
+  slotCount: Int32Array;
+  slotHead: Int32Array;
+  slotMinCoord: Float64Array;
+  slotMaxCoord: Float64Array;
+  nodeMinBuf: Float64Array;
+  nodeMaxBuf: Float64Array;
+  hasIncidentCrossingBuf: Uint8Array;
+  upOffsets: Int32Array;
+  downOffsets: Int32Array;
+  dirtyBuf: Uint8Array;
+  siftSnapshotBuf: Int32Array;
+  crossAtPosBuf: Int32Array;
+  sortScratch: Int32Array;
+  savedRowBuf: Int32Array;
+  savedNextBuf: Int32Array;
+  bestRowBuf: Int32Array;
+  bestNextBuf: Int32Array;
+  candFlagsBuf: Uint8Array;
+  deltaMatrixBuf: Int32Array;
+}
+
+const OPT_POOL_MAX_ITEMS = 4096;
+const OPT_POOL_MAX_EDGES = 8192;
+let pooledOptScratch: OptScratchPool | null = null;
+
+function acquireOptScratch(totalItems: number, edgeBufCap: number, slotBufCap: number): OptScratchPool {
+  const crossCap = Math.max(64, slotBufCap);
+  if (
+    pooledOptScratch &&
+    pooledOptScratch.itemCap >= totalItems &&
+    pooledOptScratch.edgeCap >= edgeBufCap &&
+    pooledOptScratch.slotCap >= crossCap
+  ) {
+    return pooledOptScratch;
+  }
+  const itemCap = totalItems <= OPT_POOL_MAX_ITEMS ? Math.max(128, totalItems) : totalItems;
+  const edgeCap = edgeBufCap <= OPT_POOL_MAX_EDGES ? Math.max(256, edgeBufCap) : edgeBufCap;
+  const slotCap = crossCap <= OPT_POOL_MAX_ITEMS ? Math.max(64, crossCap) : crossCap;
+  const pool: OptScratchPool = {
+    itemCap,
+    edgeCap,
+    slotCap,
+    posInLayer: new Int32Array(itemCap),
+    bary: new Float64Array(itemCap),
+    localIdxOfNode: new Int32Array(itemCap),
+    exclusiveMaskBuf: new Uint8Array(itemCap),
+    seedVisited: new Uint8Array(itemCap),
+    seedItemLayer: new Int32Array(itemCap),
+    edgeSlots: new Int32Array(edgeCap),
+    edgeCoords: new Float64Array(edgeCap),
+    edgeNext: new Int32Array(edgeCap),
+    groupEnds: new Int32Array(edgeCap),
+    upVals: new Float64Array(edgeCap),
+    downVals: new Float64Array(edgeCap),
+    bit: new Int32Array(slotCap + 1),
+    slotCount: new Int32Array(slotCap),
+    slotHead: new Int32Array(slotCap),
+    slotMinCoord: new Float64Array(slotCap),
+    slotMaxCoord: new Float64Array(slotCap),
+    nodeMinBuf: new Float64Array(slotCap),
+    nodeMaxBuf: new Float64Array(slotCap),
+    hasIncidentCrossingBuf: new Uint8Array(slotCap),
+    upOffsets: new Int32Array(slotCap + 1),
+    downOffsets: new Int32Array(slotCap + 1),
+    dirtyBuf: new Uint8Array(slotCap),
+    siftSnapshotBuf: new Int32Array(slotCap),
+    crossAtPosBuf: new Int32Array(slotCap),
+    sortScratch: new Int32Array(slotCap),
+    savedRowBuf: new Int32Array(slotCap),
+    savedNextBuf: new Int32Array(slotCap),
+    bestRowBuf: new Int32Array(slotCap),
+    bestNextBuf: new Int32Array(slotCap),
+    candFlagsBuf: new Uint8Array(slotCap),
+    deltaMatrixBuf: new Int32Array(24 * 24),
+  };
+  if (itemCap <= OPT_POOL_MAX_ITEMS && edgeCap <= OPT_POOL_MAX_EDGES) {
+    pooledOptScratch = pool;
+  }
+  return pool;
+}
+
 function optimizeLayeredCrossingsInternal(
   graph: LayeredGraph,
   stats?: LayeredCrossingInstrumentation
@@ -1430,10 +1696,11 @@ function optimizeLayeredCrossingsInternal(
   const numLayers = graph.layers.length;
   let totalItems = 0;
   let maxLayerLen = 0;
-  for (const layer of graph.layers) {
-    totalItems += layer.length;
-    if (layer.length > maxLayerLen) {
-      maxLayerLen = layer.length;
+  for (let l = 0; l < numLayers; l += 1) {
+    const len = (graph.layers[l] as readonly LayerItem[]).length;
+    totalItems += len;
+    if (len > maxLayerLen) {
+      maxLayerLen = len;
     }
   }
   if (totalItems <= 1 || graph.edges.length === 0) {
@@ -1442,15 +1709,16 @@ function optimizeLayeredCrossingsInternal(
 
   const allItems: LayerItem[] = new Array(totalItems);
   const idToIdx = new Map<string, number>();
-  const rowIndicesByLayer: number[][] = new Array(numLayers);
-  const posInLayer = new Int32Array(totalItems);
-  const bary = new Float64Array(totalItems);
+  const rowIndicesByLayer: Int32Array[] = new Array(numLayers);
+  const pool = acquireOptScratch(totalItems, Math.max(1, graph.edges.length), Math.max(1, maxLayerLen));
+  const posInLayer = pool.posInLayer;
+  const bary = pool.bary;
 
   let cursor = 0;
   for (let l = 0; l < numLayers; l += 1) {
     const layer = graph.layers[l] as readonly LayerItem[];
     const len = layer.length;
-    const row: number[] = new Array(len);
+    const row = new Int32Array(len);
     for (let r = 0; r < len; r += 1) {
       const item = layer[r] as LayerItem;
       allItems[cursor] = item;
@@ -1462,48 +1730,45 @@ function optimizeLayeredCrossingsInternal(
     rowIndicesByLayer[l] = row;
   }
 
-  const { upAdj, downAdj, validEdgeCount } = buildCsrPortAdjacency(graph.edges, idToIdx, totalItems, true);
+  const { upAdj, downAdj, allPortsBounded } = buildCsrPortAdjacency(graph.edges, idToIdx, totalItems, true);
 
-  const edgeBufCap = Math.max(1, validEdgeCount);
-  const slotBufCap = Math.max(1, maxLayerLen);
   const fenwickScratch: FenwickScratch = {
-    edgeSlots: new Int32Array(edgeBufCap),
-    edgeCoords: new Float64Array(edgeBufCap),
-    edgeNext: new Int32Array(edgeBufCap),
-    groupEnds: new Int32Array(edgeBufCap),
-    bit: new Int32Array(slotBufCap + 1),
-    slotCount: new Int32Array(slotBufCap),
-    slotHead: new Int32Array(slotBufCap),
-    slotMinCoord: new Float64Array(slotBufCap),
-    slotMaxCoord: new Float64Array(slotBufCap),
+    edgeSlots: pool.edgeSlots,
+    edgeCoords: pool.edgeCoords,
+    edgeNext: pool.edgeNext,
+    groupEnds: pool.groupEnds,
+    bit: pool.bit,
+    slotCount: pool.slotCount,
+    slotHead: pool.slotHead,
+    slotMinCoord: pool.slotMinCoord,
+    slotMaxCoord: pool.slotMaxCoord,
   };
 
   const bandCount = Math.max(0, numLayers - 1);
   const bandCrossings = new Int32Array(bandCount);
   const bandDirty = new Uint8Array(bandCount);
   bandDirty.fill(1);
-  const nodeMinBuf = new Float64Array(slotBufCap);
-  const nodeMaxBuf = new Float64Array(slotBufCap);
-  const hasIncidentCrossingBuf = new Uint8Array(slotBufCap);
+  const hasIncidentCrossingBuf = pool.hasIncidentCrossingBuf;
 
   const sweepCtx: LayerSweepContext = {
     numLayers,
     bandCount,
+    allPortsBounded,
     rowIndicesByLayer,
     posInLayer,
     upAdj,
     downAdj,
-    upVals: new Float64Array(edgeBufCap),
-    downVals: new Float64Array(edgeBufCap),
-    upOffsets: new Int32Array(maxLayerLen + 1),
-    downOffsets: new Int32Array(maxLayerLen + 1),
-    localIdxOfNode: new Int32Array(totalItems),
-    dirtyBuf: new Uint8Array(slotBufCap),
-    siftSnapshotBuf: new Int32Array(slotBufCap),
-    crossAtPosBuf: new Int32Array(Math.max(64, maxLayerLen)),
-    deltaMatrixBuf: new Int32Array(0),
-    nodeMinBuf,
-    nodeMaxBuf,
+    upVals: pool.upVals,
+    downVals: pool.downVals,
+    upOffsets: pool.upOffsets,
+    downOffsets: pool.downOffsets,
+    localIdxOfNode: pool.localIdxOfNode,
+    dirtyBuf: pool.dirtyBuf,
+    siftSnapshotBuf: pool.siftSnapshotBuf,
+    crossAtPosBuf: pool.crossAtPosBuf,
+    deltaMatrixBuf: pool.deltaMatrixBuf,
+    nodeMinBuf: pool.nodeMinBuf,
+    nodeMaxBuf: pool.nodeMaxBuf,
     hasIncidentCrossingBuf,
     bandCrossings,
     bandDirty,
@@ -1538,8 +1803,8 @@ function optimizeLayeredCrossingsInternal(
     return sum;
   };
 
-  const sortScratch = new Int32Array(slotBufCap);
-  const sortRowByBarycenter = (row: number[], len: number): void => {
+  const sortScratch = pool.sortScratch;
+  const sortRowByBarycenter = (row: Int32Array, len: number): void => {
     if (len <= 16) {
       for (let i = 1; i < len; i += 1) {
         const key = row[i] as number;
@@ -1743,14 +2008,15 @@ function optimizeLayeredCrossingsInternal(
   };
 
   // Reusable scratch buffers for bounded joint parent + exclusive-leaf sifting.
-  const savedRowBuf = new Int32Array(slotBufCap);
-  const savedNextBuf = new Int32Array(slotBufCap);
-  const bestRowBuf = new Int32Array(slotBufCap);
-  const bestNextBuf = new Int32Array(slotBufCap);
-  const candFlagsBuf = new Uint8Array(slotBufCap);
-  const exclusiveMaskBuf = new Uint8Array(totalItems);
+  const savedRowBuf = pool.savedRowBuf;
+  const savedNextBuf = pool.savedNextBuf;
+  const bestRowBuf = pool.bestRowBuf;
+  const bestNextBuf = pool.bestNextBuf;
+  const candFlagsBuf = pool.candFlagsBuf;
+  const exclusiveMaskBuf = pool.exclusiveMaskBuf;
+  exclusiveMaskBuf.fill(0, 0, totalItems);
 
-  const markNodesWithBandCrossings = (row: readonly number[], curLen: number, adj: CsrPortAdj): void => {
+  const markNodesWithBandCrossings = (row: Int32Array, curLen: number, adj: CsrPortAdj): void => {
     markNodesWithBandCrossingsInContext(sweepCtx, row, curLen, adj);
   };
 
@@ -2122,7 +2388,13 @@ function optimizeLayeredCrossingsInternal(
           if (refineLayerBarycenter(l, upAdj, rowIndicesByLayer[l - 1]?.length ?? 0)) {
             layerChanged = true;
           }
-          if (greedySwitchLayer(l)) {
+          const needsGreedy =
+            !allPortsBounded ||
+            layerChanged ||
+            bandDirty[l - 1] === 1 ||
+            (bandCrossings[l - 1] as number) > 0 ||
+            (l < bandCount && (bandDirty[l] === 1 || (bandCrossings[l] as number) > 0));
+          if (needsGreedy && greedySwitchLayer(l)) {
             layerChanged = true;
           }
           if (layerChanged) {
@@ -2143,7 +2415,13 @@ function optimizeLayeredCrossingsInternal(
           if (refineLayerBarycenter(l, downAdj, rowIndicesByLayer[l + 1]?.length ?? 0)) {
             layerChanged = true;
           }
-          if (greedySwitchLayer(l)) {
+          const needsGreedy =
+            !allPortsBounded ||
+            layerChanged ||
+            (l > 0 && (bandDirty[l - 1] === 1 || (bandCrossings[l - 1] as number) > 0)) ||
+            bandDirty[l] === 1 ||
+            (bandCrossings[l] as number) > 0;
+          if (needsGreedy && greedySwitchLayer(l)) {
             layerChanged = true;
           }
           if (layerChanged) {
@@ -2172,10 +2450,10 @@ function optimizeLayeredCrossingsInternal(
     };
   };
 
-  const seedVisited = new Uint8Array(totalItems);
-  const seedItemLayer = new Int32Array(totalItems);
+  const seedVisited = pool.seedVisited;
+  const seedItemLayer = pool.seedItemLayer;
   for (let l = 0; l < numLayers; l += 1) {
-    const row = rowIndicesByLayer[l] as number[];
+    const row = rowIndicesByLayer[l] as Int32Array;
     for (let r = 0; r < row.length; r += 1) {
       seedItemLayer[row[r] as number] = l;
     }
@@ -2183,11 +2461,11 @@ function optimizeLayeredCrossingsInternal(
   const seedLayerCursor = new Int32Array(numLayers);
 
   const buildSubtreeSeed = (direction: 'top-down' | 'bottom-up', reverseOrder: boolean): Int32Array[] => {
-    seedVisited.fill(0);
+    seedVisited.fill(0, 0, totalItems);
     seedLayerCursor.fill(0);
     const seededRows: Int32Array[] = new Array(numLayers);
     for (let l = 0; l < numLayers; l += 1) {
-      seededRows[l] = new Int32Array((rowIndicesByLayer[l] as number[]).length);
+      seededRows[l] = new Int32Array((rowIndicesByLayer[l] as Int32Array).length);
     }
     const primaryAdj = direction === 'top-down' ? downAdj : upAdj;
     const secondaryAdj = direction === 'top-down' ? upAdj : downAdj;
@@ -2231,7 +2509,7 @@ function optimizeLayeredCrossingsInternal(
       }
     };
 
-    const visitRow = (row: readonly number[] | undefined): void => {
+    const visitRow = (row: Int32Array | undefined): void => {
       if (!row) return;
       if (reverseOrder) {
         for (let r = row.length - 1; r >= 0; r -= 1) {
@@ -2379,6 +2657,7 @@ function optimizeLayeredCrossingsInternal(
     edges: graph.edges,
     dummyChainsByEdgeKey: graph.dummyChainsByEdgeKey,
     portsByUnitId: graph.portsByUnitId,
+    portByUnionId: graph.portByUnionId,
   };
 }
 
@@ -2440,7 +2719,7 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
 
   const localItems: LayerItem[] = new Array(indexedItemCount);
   const idToIdx = new Map<string, number>();
-  const rowIndicesByLayer: (number[] | undefined)[] = new Array(numLayers);
+  const rowIndicesByLayer: (Int32Array | undefined)[] = new Array(numLayers);
   const posInLayer = new Int32Array(indexedItemCount);
 
   let cursor = 0;
@@ -2449,7 +2728,7 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
       continue;
     }
     const layer = graph.layers[l] as readonly LayerItem[];
-    const row: number[] = new Array(layer.length);
+    const row = new Int32Array(layer.length);
     for (let r = 0; r < layer.length; r += 1) {
       const item = layer[r] as LayerItem;
       localItems[cursor] = item;
@@ -2462,7 +2741,7 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
   }
 
   const runSift = totalItems <= 120;
-  const { upAdj, downAdj, validEdgeCount } = buildCsrPortAdjacency(
+  const { upAdj, downAdj, validEdgeCount, allPortsBounded } = buildCsrPortAdjacency(
     graph.edges,
     idToIdx,
     indexedItemCount,
@@ -2485,6 +2764,7 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
   const sweepCtx: LayerSweepContext = {
     numLayers,
     bandCount,
+    allPortsBounded,
     rowIndicesByLayer,
     posInLayer,
     upAdj,
@@ -2548,6 +2828,7 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
     edges: graph.edges,
     dummyChainsByEdgeKey: graph.dummyChainsByEdgeKey,
     portsByUnitId: graph.portsByUnitId,
+    portByUnionId: graph.portByUnionId,
   };
 }
 
@@ -2602,7 +2883,11 @@ export function applyOrientedCouplesAndPolish(
     return orderedGraph;
   }
 
-  const nextPortsByUnitId = new Map(orderedGraph.portsByUnitId);
+  const hasPerUnitPortMaps = orderedGraph.portsByUnitId.size > 0;
+  const nextPortsByUnitId = hasPerUnitPortMaps
+    ? new Map(orderedGraph.portsByUnitId)
+    : orderedGraph.portsByUnitId;
+  const nextPortByUnionId = orderedGraph.portByUnionId ? new Map(orderedGraph.portByUnionId) : undefined;
   const flippedFootprints = new Map<string, UnitFootprintSize>();
   const flippedSourcePort = new Map<string, { readonly offsetX: number; readonly norm: number }>();
   const affectedLayers = new Set<number>();
@@ -2619,15 +2904,72 @@ export function applyOrientedCouplesAndPolish(
         return item;
       }
       layerChanged = true;
-      const portSlots = resolveUnitUnionPorts(orientedModel, updatedUnit);
-      const portMap = new Map<string, UnionPortSlot>();
-      for (const slot of portSlots) {
-        portMap.set(slot.unionId, slot);
+      let footprintPorts: ReadonlyMap<string, UnionPortSlot>;
+      let singleSlot: UnionPortSlot | undefined;
+      if (updatedUnit.unionIds.length === 1) {
+        const s = resolveSingleUnitUnionPort(orientedModel, updatedUnit);
+        if (s) {
+          singleSlot = s;
+          nextPortByUnionId?.set(s.unionId, s);
+          if (hasPerUnitPortMaps || !nextPortByUnionId) {
+            const m = new Map<string, UnionPortSlot>();
+            m.set(s.unionId, s);
+            if (hasPerUnitPortMaps) {
+              (nextPortsByUnitId as Map<string, ReadonlyMap<string, UnionPortSlot>>).set(updatedUnit.id, m);
+            }
+            footprintPorts = m;
+          } else {
+            footprintPorts = nextPortByUnionId;
+          }
+        } else {
+          footprintPorts = EMPTY_PORT_MAP;
+          if (hasPerUnitPortMaps) {
+            (nextPortsByUnitId as Map<string, ReadonlyMap<string, UnionPortSlot>>).set(
+              updatedUnit.id,
+              EMPTY_PORT_MAP
+            );
+          }
+        }
+      } else {
+        const portSlots = resolveUnitUnionPorts(orientedModel, updatedUnit);
+        if (portSlots.length === 0) {
+          footprintPorts = EMPTY_PORT_MAP;
+          if (hasPerUnitPortMaps) {
+            (nextPortsByUnitId as Map<string, ReadonlyMap<string, UnionPortSlot>>).set(
+              updatedUnit.id,
+              EMPTY_PORT_MAP
+            );
+          }
+        } else if (hasPerUnitPortMaps || !nextPortByUnionId) {
+          const mutableMap = new Map<string, UnionPortSlot>();
+          for (let p = 0; p < portSlots.length; p += 1) {
+            const slot = portSlots[p] as UnionPortSlot;
+            mutableMap.set(slot.unionId, slot);
+            nextPortByUnionId?.set(slot.unionId, slot);
+          }
+          if (hasPerUnitPortMaps) {
+            (nextPortsByUnitId as Map<string, ReadonlyMap<string, UnionPortSlot>>).set(
+              updatedUnit.id,
+              mutableMap
+            );
+          }
+          footprintPorts = mutableMap;
+          if (portSlots.length === 1) {
+            singleSlot = portSlots[0];
+          }
+        } else {
+          for (let p = 0; p < portSlots.length; p += 1) {
+            const slot = portSlots[p] as UnionPortSlot;
+            nextPortByUnionId.set(slot.unionId, slot);
+          }
+          footprintPorts = nextPortByUnionId;
+          if (portSlots.length === 1) {
+            singleSlot = portSlots[0];
+          }
+        }
       }
-      nextPortsByUnitId.set(updatedUnit.id, portMap);
-      const footprint = computeFootprint(orientedModel, updatedUnit, portMap);
+      const footprint = computeFootprint(orientedModel, updatedUnit, footprintPorts);
       flippedFootprints.set(updatedUnit.id, footprint);
-      const singleSlot = portSlots.length === 1 ? portSlots[0] : undefined;
       if (singleSlot) {
         flippedSourcePort.set(updatedUnit.id, {
           offsetX: footprint.memberOffsetX + singleSlot.relativeX,
@@ -2692,8 +3034,41 @@ export function applyOrientedCouplesAndPolish(
     edges: nextEdges,
     dummyChainsByEdgeKey: orderedGraph.dummyChainsByEdgeKey,
     portsByUnitId: nextPortsByUnitId,
+    portByUnionId: nextPortByUnionId,
   };
   return polishAffectedLayers(updatedGraph, affectedLayers);
+}
+
+interface OrientScratch {
+  cap: number;
+  posArr: Int32Array;
+  lenArr: Int32Array;
+  leftSum: Float64Array;
+  leftCount: Int32Array;
+  rightSum: Float64Array;
+  rightCount: Int32Array;
+}
+
+let pooledOrientScratch: OrientScratch | null = null;
+
+function acquireOrientScratch(total: number): OrientScratch {
+  if (pooledOrientScratch && pooledOrientScratch.cap >= total) {
+    return pooledOrientScratch;
+  }
+  const cap = total <= OPT_POOL_MAX_ITEMS ? Math.max(128, total) : total;
+  const s: OrientScratch = {
+    cap,
+    posArr: new Int32Array(cap),
+    lenArr: new Int32Array(cap),
+    leftSum: new Float64Array(cap),
+    leftCount: new Int32Array(cap),
+    rightSum: new Float64Array(cap),
+    rightCount: new Int32Array(cap),
+  };
+  if (cap <= OPT_POOL_MAX_ITEMS) {
+    pooledOrientScratch = s;
+  }
+  return s;
 }
 
 /**
@@ -2714,8 +3089,12 @@ export function orientCouplesTowardParents(
     totalItems += (orderedGraph.layers[l] as readonly LayerItem[]).length;
   }
   const idToIdx = new Map<string, number>();
-  const posArr = new Int32Array(totalItems);
-  const lenArr = new Int32Array(totalItems);
+  const oScratch = acquireOrientScratch(totalItems);
+  const { posArr, lenArr, leftSum, leftCount, rightSum, rightCount } = oScratch;
+  leftSum.fill(0, 0, totalItems);
+  leftCount.fill(0, 0, totalItems);
+  rightSum.fill(0, 0, totalItems);
+  rightCount.fill(0, 0, totalItems);
   let cursor = 0;
   for (let l = 0; l < orderedGraph.layers.length; l += 1) {
     const layer = orderedGraph.layers[l] as readonly LayerItem[];
@@ -2727,11 +3106,6 @@ export function orientCouplesTowardParents(
       cursor += 1;
     }
   }
-
-  const leftSum = new Float64Array(totalItems);
-  const leftCount = new Int32Array(totalItems);
-  const rightSum = new Float64Array(totalItems);
-  const rightCount = new Int32Array(totalItems);
 
   const edges = orderedGraph.edges;
   for (let e = 0; e < edges.length; e += 1) {

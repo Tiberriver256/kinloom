@@ -1,4 +1,4 @@
-import { assignBrandesKopfX } from './brandesKopf.js';
+import { assignBrandesKopfXIndexed } from './brandesKopf.js';
 import {
   assignBusTracksWithConstraintGraph,
   BUS_LANE_SPACING,
@@ -6,7 +6,7 @@ import {
 } from './busConstraintRouting.js';
 import {
   applyOrientedCouplesAndPolish,
-  buildLayeredGraphWithDummyChannels,
+  buildLayeredGraphForLayout,
   DUMMY_CHANNEL_WIDTH,
   type DummyChainEntry,
   makeLayeredEdgeKey,
@@ -117,8 +117,35 @@ export interface ObstacleSpatialIndex {
   readonly all: readonly ObstacleRect[];
   readonly stripes: ObstacleRect[][];
   readonly stripePrefixMaxRight: Float64Array[];
+  readonly stripeMinTop: Float64Array;
+  readonly stripeMaxBottom: Float64Array;
   readonly seenStamp: Int32Array;
   stamp: number;
+}
+
+const EMPTY_FLOAT64 = new Float64Array(0);
+
+function sortObstacleBucketByLeft(bucket: ObstacleRect[]): void {
+  const len = bucket.length;
+  if (len <= 16) {
+    for (let i = 1; i < len; i += 1) {
+      const key = bucket[i] as ObstacleRect;
+      const keyLeft = key.left;
+      const keyIdx = key.idx;
+      let j = i - 1;
+      while (j >= 0) {
+        const cur = bucket[j] as ObstacleRect;
+        if (cur.left < keyLeft || (cur.left === keyLeft && cur.idx <= keyIdx)) {
+          break;
+        }
+        bucket[j + 1] = cur;
+        j -= 1;
+      }
+      bucket[j + 1] = key;
+    }
+    return;
+  }
+  bucket.sort((a, b) => a.left - b.left || a.idx - b.idx);
 }
 
 export function buildObstacleSpatialIndex(
@@ -130,32 +157,51 @@ export function buildObstacleSpatialIndex(
   for (let i = 0; i < numStripes; i += 1) {
     stripes[i] = [];
   }
-  for (const obs of all) {
+  for (let i = 0; i < all.length; i += 1) {
+    const obs = all[i] as ObstacleRect;
     const s0 = Math.max(0, (obs.top - OBSTACLE_PAD_Y) >> Y_STRIPE_SHIFT);
     const s1 = Math.min(numStripes - 1, Math.max(0, (obs.bottom + OBSTACLE_PAD_Y) >> Y_STRIPE_SHIFT));
     for (let s = s0; s <= s1; s += 1) {
-      stripes[s]?.push(obs);
+      (stripes[s] as ObstacleRect[]).push(obs);
     }
   }
   const stripePrefixMaxRight: Float64Array[] = new Array(numStripes);
+  const stripeMinTop = new Float64Array(numStripes);
+  const stripeMaxBottom = new Float64Array(numStripes);
   for (let s = 0; s < numStripes; s += 1) {
     const bucket = stripes[s] as ObstacleRect[];
-    if (bucket.length > 1) {
-      bucket.sort((a, b) => a.left - b.left || a.idx - b.idx);
+    const bLen = bucket.length;
+    if (bLen === 0) {
+      stripePrefixMaxRight[s] = EMPTY_FLOAT64;
+      stripeMinTop[s] = Number.POSITIVE_INFINITY;
+      stripeMaxBottom[s] = Number.NEGATIVE_INFINITY;
+      continue;
     }
-    const maxR = new Float64Array(bucket.length);
+    if (bLen > 1) {
+      sortObstacleBucketByLeft(bucket);
+    }
+    const maxR = new Float64Array(bLen);
     let running = Number.NEGATIVE_INFINITY;
-    for (let i = 0; i < bucket.length; i += 1) {
-      const r = (bucket[i] as ObstacleRect).right + OBSTACLE_PAD_X;
+    let minTop = Number.POSITIVE_INFINITY;
+    let maxBottom = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < bLen; i += 1) {
+      const obs = bucket[i] as ObstacleRect;
+      const r = obs.right + OBSTACLE_PAD_X;
       if (r > running) running = r;
       maxR[i] = running;
+      if (obs.top < minTop) minTop = obs.top;
+      if (obs.bottom > maxBottom) maxBottom = obs.bottom;
     }
     stripePrefixMaxRight[s] = maxR;
+    stripeMinTop[s] = minTop;
+    stripeMaxBottom[s] = maxBottom;
   }
   return {
     all,
     stripes,
     stripePrefixMaxRight,
+    stripeMinTop,
+    stripeMaxBottom,
     seenStamp: new Int32Array(all.length),
     stamp: 0,
   };
@@ -173,11 +219,19 @@ export function hasAnyVerticalBlocker(
   const maxY = Math.max(y1, y2);
   const stripes = index.stripes;
   const prefixMaxRights = index.stripePrefixMaxRight;
+  const stripeMinTop = index.stripeMinTop;
+  const stripeMaxBottom = index.stripeMaxBottom;
   const lastStripe = stripes.length - 1;
   const s0 = Math.max(0, Math.min(lastStripe, minY >> Y_STRIPE_SHIFT));
   const s1 = Math.max(0, Math.min(lastStripe, maxY >> Y_STRIPE_SHIFT));
 
   for (let s = s0; s <= s1; s += 1) {
+    if (
+      maxY <= (stripeMinTop[s] as number) + OBSTACLE_PAD_Y ||
+      minY >= (stripeMaxBottom[s] as number) - OBSTACLE_PAD_Y
+    ) {
+      continue;
+    }
     const bucket = stripes[s];
     if (!bucket || bucket.length === 0) continue;
     const maxR = prefixMaxRights[s] as Float64Array;
@@ -229,6 +283,12 @@ export function hasAnyHorizontalBlocker(
   const stripes = index.stripes;
   const lastStripe = stripes.length - 1;
   const s = Math.max(0, Math.min(lastStripe, y >> Y_STRIPE_SHIFT));
+  if (
+    y < (index.stripeMinTop[s] as number) - OBSTACLE_PAD_Y ||
+    y > (index.stripeMaxBottom[s] as number) + OBSTACLE_PAD_Y
+  ) {
+    return false;
+  }
   const bucket = stripes[s];
   if (!bucket || bucket.length === 0) {
     return false;
@@ -310,6 +370,8 @@ export function findVerticalBlockerBounds(
   const maxY = Math.max(y1, y2);
   const stripes = index.stripes;
   const prefixMaxRights = index.stripePrefixMaxRight;
+  const stripeMinTop = index.stripeMinTop;
+  const stripeMaxBottom = index.stripeMaxBottom;
   const lastStripe = stripes.length - 1;
   const s0 = Math.max(0, Math.min(lastStripe, minY >> Y_STRIPE_SHIFT));
   const s1 = Math.max(0, Math.min(lastStripe, maxY >> Y_STRIPE_SHIFT));
@@ -321,6 +383,12 @@ export function findVerticalBlockerBounds(
   let right = Number.NEGATIVE_INFINITY;
 
   for (let s = s0; s <= s1; s += 1) {
+    if (
+      maxY <= (stripeMinTop[s] as number) + OBSTACLE_PAD_Y ||
+      minY >= (stripeMaxBottom[s] as number) - OBSTACLE_PAD_Y
+    ) {
+      continue;
+    }
     const bucket = stripes[s];
     if (!bucket || bucket.length === 0) continue;
     const maxR = prefixMaxRights[s] as Float64Array;
@@ -569,33 +637,19 @@ function collapsePoints(raw: readonly DiagramPoint[]): DiagramPoint[] {
   return out;
 }
 
-function routeStemAroundObstacles(params: {
-  readonly hubX: number;
-  readonly hubY: number;
-  readonly busY: number;
-  readonly rowBottomOfParentsY: number;
-  readonly preferredSideX: number;
-  readonly spatialIndex: ObstacleSpatialIndex;
-  readonly corridorSpanCache: Map<number, CorridorSpanIndex>;
-  readonly skipParent1: string | null;
-  readonly skipParent2: string | null;
-  readonly maxContentX: number;
-  readonly usedCorridorCounts: Map<number, number>;
-}): DiagramPoint[] {
-  const {
-    hubX,
-    hubY,
-    busY,
-    rowBottomOfParentsY,
-    preferredSideX,
-    spatialIndex,
-    corridorSpanCache,
-    skipParent1,
-    skipParent2,
-    maxContentX,
-    usedCorridorCounts,
-  } = params;
-
+function routeStemAroundObstacles(
+  hubX: number,
+  hubY: number,
+  busY: number,
+  rowBottomOfParentsY: number,
+  preferredSideX: number,
+  spatialIndex: ObstacleSpatialIndex,
+  corridorSpanCache: Map<number, CorridorSpanIndex>,
+  skipParent1: string | null,
+  skipParent2: string | null,
+  maxContentX: number,
+  usedCorridorCounts: Map<number, number>
+): DiagramPoint[] {
   const blockerBounds = findVerticalBlockerBounds(spatialIndex, hubX, hubY, busY, skipParent1, skipParent2);
   if (!blockerBounds) {
     const rx = Math.round(hubX);
@@ -622,10 +676,12 @@ function routeStemAroundObstacles(params: {
     Math.round(blockerBounds.left - 10),
     Math.round(blockerBounds.right + 18),
     Math.round(blockerBounds.left - 18),
-  ].toSorted((a, b) => Math.abs(a - preferredSideX) - Math.abs(b - preferredSideX));
+  ];
+  primaryCandidates.sort((a, b) => Math.abs(a - preferredSideX) - Math.abs(b - preferredSideX));
 
   let chosenX: number | null = null;
-  for (const candX of primaryCandidates) {
+  for (let i = 0; i < primaryCandidates.length; i += 1) {
+    const candX = primaryCandidates[i] as number;
     if (candX < MIN_SAFE_CORRIDOR_X) {
       continue;
     }
@@ -663,19 +719,19 @@ function routeStemAroundObstacles(params: {
   ]);
 }
 
-function routeMultiGenDropThroughCorridors(params: {
-  readonly busY: number;
-  readonly childCenterX: number;
-  readonly toY: number;
-  readonly childId: string;
-  readonly dummyChain: readonly DummyChainEntry[];
-  readonly itemXById: ReadonlyMap<string, number>;
-  readonly genBands: readonly DiagramGenBand[];
-  readonly spatialIndex: ObstacleSpatialIndex;
-}): DiagramPoint[] | null {
-  const { busY, childCenterX, toY, childId, dummyChain, itemXById, genBands, spatialIndex } = params;
+function routeMultiGenDropThroughCorridors(
+  busY: number,
+  childCenterX: number,
+  toY: number,
+  childId: string,
+  dummyChain: readonly DummyChainEntry[],
+  itemXById: ReadonlyMap<string, number>,
+  genBands: readonly DiagramGenBand[],
+  spatialIndex: ObstacleSpatialIndex
+): DiagramPoint[] | null {
   const corridorXs: number[] = [];
-  for (const entry of dummyChain) {
+  for (let i = 0; i < dummyChain.length; i += 1) {
+    const entry = dummyChain[i] as DummyChainEntry;
     const dummyLeft = itemXById.get(entry.dummyId);
     if (dummyLeft === undefined) {
       return null;
@@ -719,8 +775,8 @@ function routeMultiGenDropThroughCorridors(params: {
     Math.round(Math.max(busY, toY - 4)),
   ];
 
-  for (const entryY of entryCandidates) {
-    const candidate = buildPathWithEntryY(entryY);
+  for (let i = 0; i < entryCandidates.length; i += 1) {
+    const candidate = buildPathWithEntryY(entryCandidates[i] as number);
     if (!hasAnyPolylineBlocker(spatialIndex, candidate, childId, null)) {
       return candidate;
     }
@@ -728,29 +784,17 @@ function routeMultiGenDropThroughCorridors(params: {
   return null;
 }
 
-function routeChildDropAroundObstacles(params: {
-  readonly dropX: number;
-  readonly targetX: number;
-  readonly busY: number;
-  readonly toY: number;
-  readonly childId: string;
-  readonly spatialIndex: ObstacleSpatialIndex;
-  readonly corridorSpanCache: Map<number, CorridorSpanIndex>;
-  readonly maxContentX: number;
-  readonly usedCorridorCounts: Map<number, number>;
-}): DiagramPoint[] {
-  const {
-    dropX,
-    targetX,
-    busY,
-    toY,
-    childId,
-    spatialIndex,
-    corridorSpanCache,
-    maxContentX,
-    usedCorridorCounts,
-  } = params;
-
+function routeChildDropAroundObstacles(
+  dropX: number,
+  targetX: number,
+  busY: number,
+  toY: number,
+  childId: string,
+  spatialIndex: ObstacleSpatialIndex,
+  corridorSpanCache: Map<number, CorridorSpanIndex>,
+  maxContentX: number,
+  usedCorridorCounts: Map<number, number>
+): DiagramPoint[] {
   if (dropX === targetX && !hasAnyVerticalBlocker(spatialIndex, dropX, busY, toY, childId, null)) {
     const rx = Math.round(dropX);
     const ry1 = Math.round(busY);
@@ -779,7 +823,8 @@ function routeChildDropAroundObstacles(params: {
     corridorSpanCache
   );
 
-  for (const returnY of returnYCandidates) {
+  for (let i = 0; i < returnYCandidates.length; i += 1) {
+    const returnY = returnYCandidates[i] as number;
     const chosenX = findBestClearCorridor(
       corridorSpan.corridors,
       targetX,
@@ -1001,46 +1046,63 @@ function buildOrthogonalBuses(params: {
   const usedCorridorCounts = new Map<number, number>();
   const corridorSpanCache = new Map<number, CorridorSpanIndex>();
 
-  for (const gen of orderedGens) {
+  for (let gOrderIdx = 0; gOrderIdx < orderedGens.length; gOrderIdx += 1) {
+    const gen = orderedGens[gOrderIdx] as number;
     const drafts = draftsByGen.get(gen);
     if (!drafts || drafts.length === 0) {
       continue;
     }
 
     const draftCount = drafts.length;
-    const draftById = new Map<string, BusDraft>();
-    const constraintInputs: BusConstraintInput[] = new Array(draftCount);
-    for (let dIdx = 0; dIdx < draftCount; dIdx += 1) {
-      const d = drafts[dIdx] as BusDraft;
-      draftById.set(d.union.id, d);
-      const dropLen = d.rawDrops.length;
-      const dropXs: number[] = new Array(dropLen);
-      for (let k = 0; k < dropLen; k += 1) {
-        dropXs[k] = (d.rawDrops[k] as RawBusDrop).railAttachX;
-      }
-      constraintInputs[dIdx] = {
-        id: d.union.id,
-        hubX: d.hub.x,
-        dropXs,
-        railMinX: d.railMinX,
-        railMaxX: d.railMaxX,
-      };
-    }
-
-    const trackAssignments = assignBusTracksWithConstraintGraph(constraintInputs);
     const genBandIdx = genBandIdxByGen.get(gen) ?? -1;
     const genBand = genBandIdx >= 0 ? genBands[genBandIdx] : undefined;
     const nextBand = genBandIdx >= 0 ? genBands[genBandIdx + 1] : undefined;
 
-    for (const assignment of trackAssignments) {
-      const draft = draftById.get(assignment.id);
-      if (!draft) {
-        continue;
+    let orderedDrafts: readonly BusDraft[];
+    let orderedTrackIndices: readonly number[] | null = null;
+    if (draftCount === 1) {
+      orderedDrafts = drafts;
+    } else {
+      const draftById = new Map<string, BusDraft>();
+      const constraintInputs: BusConstraintInput[] = new Array(draftCount);
+      for (let dIdx = 0; dIdx < draftCount; dIdx += 1) {
+        const d = drafts[dIdx] as BusDraft;
+        draftById.set(d.union.id, d);
+        const dropLen = d.rawDrops.length;
+        const dropXs: number[] = new Array(dropLen);
+        for (let k = 0; k < dropLen; k += 1) {
+          dropXs[k] = (d.rawDrops[k] as RawBusDrop).railAttachX;
+        }
+        constraintInputs[dIdx] = {
+          id: d.union.id,
+          hubX: d.hub.x,
+          dropXs,
+          railMinX: d.railMinX,
+          railMaxX: d.railMaxX,
+        };
       }
+      const trackAssignments = assignBusTracksWithConstraintGraph(constraintInputs);
+      const nextDrafts: BusDraft[] = [];
+      const nextTracks: number[] = [];
+      for (let aIdx = 0; aIdx < trackAssignments.length; aIdx += 1) {
+        const assignment = trackAssignments[aIdx] as (typeof trackAssignments)[number];
+        const draft = draftById.get(assignment.id);
+        if (draft) {
+          nextDrafts.push(draft);
+          nextTracks.push(assignment.trackIndex);
+        }
+      }
+      orderedDrafts = nextDrafts;
+      orderedTrackIndices = nextTracks;
+    }
+
+    for (let oIdx = 0; oIdx < orderedDrafts.length; oIdx += 1) {
+      const draft = orderedDrafts[oIdx] as BusDraft;
+      const trackIndex = orderedTrackIndices ? (orderedTrackIndices[oIdx] as number) : 0;
       const { union, hub, rawDrops, minChildTopY, meanChildX, railMinX, railMaxX, anyDirectDrop } = draft;
 
       const channelStartY = genBand ? genBand.y + genBand.height + CHANNEL_TOP_MARGIN : hub.y + 32;
-      const rawBusY = channelStartY + assignment.trackIndex * BUS_LANE_SPACING;
+      const rawBusY = channelStartY + trackIndex * BUS_LANE_SPACING;
       const channelCapY = nextBand
         ? Math.min(minChildTopY - CHANNEL_BOTTOM_MARGIN, nextBand.y - CHANNEL_BOTTOM_MARGIN)
         : minChildTopY - CHANNEL_BOTTOM_MARGIN;
@@ -1048,57 +1110,59 @@ function buildOrthogonalBuses(params: {
 
       const rowBottomOfParentsY = genBand ? genBand.y + ARCHIVAL_NODE_H : hub.y + ARCHIVAL_NODE_H / 2;
 
-      const stemPoints = routeStemAroundObstacles({
-        hubX: hub.x,
-        hubY: hub.y + 8,
+      const stemPoints = routeStemAroundObstacles(
+        hub.x,
+        hub.y + 8,
         busY,
         rowBottomOfParentsY,
-        preferredSideX: meanChildX,
+        meanChildX,
         spatialIndex,
         corridorSpanCache,
-        skipParent1: union.primaryPartnerId,
-        skipParent2: union.secondaryPartnerId,
+        union.primaryPartnerId,
+        union.secondaryPartnerId,
         maxContentX,
-        usedCorridorCounts,
-      });
+        usedCorridorCounts
+      );
 
-      const childDrops: DiagramOrthogonalDrop[] = [];
-      const childIds: string[] = [];
-      for (const drop of rawDrops) {
-        childIds.push(drop.childId);
+      const dropCount = rawDrops.length;
+      const childDrops: DiagramOrthogonalDrop[] = new Array(dropCount);
+      const childIds: string[] = new Array(dropCount);
+      for (let dIdx = 0; dIdx < dropCount; dIdx += 1) {
+        const drop = rawDrops[dIdx] as RawBusDrop;
+        childIds[dIdx] = drop.childId;
         let points: DiagramPoint[] | null = null;
         if (drop.dummyChain && drop.dummyChain.length > 0) {
-          points = routeMultiGenDropThroughCorridors({
+          points = routeMultiGenDropThroughCorridors(
             busY,
-            childCenterX: drop.childCenterX,
-            toY: drop.toY,
-            childId: drop.childId,
-            dummyChain: drop.dummyChain,
+            drop.childCenterX,
+            drop.toY,
+            drop.childId,
+            drop.dummyChain,
             itemXById,
             genBands,
-            spatialIndex,
-          });
+            spatialIndex
+          );
         }
         if (!points) {
-          points = routeChildDropAroundObstacles({
-            dropX: drop.railAttachX,
-            targetX: drop.childCenterX,
+          points = routeChildDropAroundObstacles(
+            drop.railAttachX,
+            drop.childCenterX,
             busY,
-            toY: drop.toY,
-            childId: drop.childId,
+            drop.toY,
+            drop.childId,
             spatialIndex,
             corridorSpanCache,
             maxContentX,
-            usedCorridorCounts,
-          });
+            usedCorridorCounts
+          );
         }
-        childDrops.push({
+        childDrops[dIdx] = {
           childId: drop.childId,
           x: drop.railAttachX,
           toY: drop.toY,
           isDirect: drop.isDirect,
           points,
-        });
+        };
       }
 
       buses.push({
@@ -1120,40 +1184,47 @@ function buildOrthogonalBuses(params: {
   return buses;
 }
 
-function computeDiagramBounds(params: {
-  readonly leftPad: number;
-  readonly maxRightX: number;
-  readonly cursorY: number;
-  readonly nodes: readonly DiagramPlacedNode[];
-  readonly earlyLossStrips: readonly DiagramEarlyLossStrip[];
-  readonly siblingToggles: readonly DiagramSiblingToggle[];
-  readonly buses: readonly DiagramOrthogonalBus[];
-}): DiagramBounds {
+function computeDiagramBounds(
+  leftPad: number,
+  maxRightX: number,
+  cursorY: number,
+  nodes: readonly DiagramPlacedNode[],
+  earlyLossStrips: readonly DiagramEarlyLossStrip[],
+  siblingToggles: readonly DiagramSiblingToggle[],
+  buses: readonly DiagramOrthogonalBus[]
+): DiagramBounds {
   let minX = 0;
-  let maxX = params.maxRightX + params.leftPad;
-  let maxY = params.cursorY + 32;
+  let maxX = maxRightX + leftPad;
+  let maxY = cursorY + 32;
 
-  for (const n of params.nodes) {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i] as DiagramPlacedNode;
     if (n.x + n.width + 64 > maxX) maxX = n.x + n.width + 64;
     if (n.y + n.height + 64 > maxY) maxY = n.y + n.height + 64;
     if (n.x - 40 < minX) minX = n.x - 40;
   }
-  for (const s of params.earlyLossStrips) {
+  for (let i = 0; i < earlyLossStrips.length; i += 1) {
+    const s = earlyLossStrips[i] as DiagramEarlyLossStrip;
     if (s.x + s.width + 48 > maxX) maxX = s.x + s.width + 48;
     if (s.y + s.height + 48 > maxY) maxY = s.y + s.height + 48;
   }
-  for (const t of params.siblingToggles) {
+  for (let i = 0; i < siblingToggles.length; i += 1) {
+    const t = siblingToggles[i] as DiagramSiblingToggle;
     if (t.x + t.width + 48 > maxX) maxX = t.x + t.width + 48;
     if (t.y + t.height + 48 > maxY) maxY = t.y + t.height + 48;
   }
-  for (const b of params.buses) {
-    for (const pt of b.stemPoints) {
-      const px = pt.x + 32;
+  for (let i = 0; i < buses.length; i += 1) {
+    const b = buses[i] as DiagramOrthogonalBus;
+    const stems = b.stemPoints;
+    for (let s = 0; s < stems.length; s += 1) {
+      const px = (stems[s] as DiagramPoint).x + 32;
       if (px > maxX) maxX = px;
     }
-    for (const drop of b.childDrops) {
-      for (const pt of drop.points) {
-        const px = pt.x + 32;
+    const drops = b.childDrops;
+    for (let d = 0; d < drops.length; d += 1) {
+      const pts = (drops[d] as DiagramOrthogonalDrop).points;
+      for (let p = 0; p < pts.length; p += 1) {
+        const px = (pts[p] as DiagramPoint).x + 32;
         if (px > maxX) maxX = px;
       }
     }
@@ -1165,6 +1236,31 @@ function computeDiagramBounds(params: {
     minY: 0,
     maxY: Math.max(420, Math.round(maxY)),
   };
+}
+
+interface PlacedAttachmentRect {
+  readonly left: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+function resolveAttachmentTopY(
+  unitPlacedRects: readonly PlacedAttachmentRect[] | null,
+  left: number,
+  right: number,
+  baseTopY: number
+): number {
+  let y = baseTopY;
+  if (!unitPlacedRects) {
+    return y;
+  }
+  for (let i = 0; i < unitPlacedRects.length; i += 1) {
+    const prior = unitPlacedRects[i] as PlacedAttachmentRect;
+    if (left < prior.right + 14 && right > prior.left - 14 && prior.bottom + 14 > y) {
+      y = prior.bottom + 14;
+    }
+  }
+  return y;
 }
 
 export const EMPTY_DIAGRAM_LAYOUT: ArchivalDiagramLayout = Object.freeze({
@@ -1189,7 +1285,7 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
   const topPad = 48;
 
   // 1-3: Fixed marriage ports + multi-gen dummy channels + crossing minimization + couple orientation + Brandes-Kopf + PAVA X placement.
-  const rawGraph = buildLayeredGraphWithDummyChannels(model, computeUnitFootprint);
+  const rawGraph = buildLayeredGraphForLayout(model, computeUnitFootprint);
   let layeredGraph = minimizeLayeredCrossings(rawGraph);
   const oriented = orientCouplesTowardParents(model, layeredGraph);
   if (oriented.flippedCount > 0) {
@@ -1200,7 +1296,8 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
       computeUnitFootprint
     );
   }
-  const itemXById = assignBrandesKopfX(layeredGraph, leftPad);
+  const { flatX, dummyXById } = assignBrandesKopfXIndexed(layeredGraph, leftPad);
+  const portByUnionId = layeredGraph.portByUnionId;
 
   const activeBusCountByGen = new Map<number, number>();
   for (const union of model.unions) {
@@ -1221,6 +1318,7 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
 
   let cursorY = topPad;
   let maxRightX = leftPad;
+  let itemCursor = 0;
 
   for (let gIdx = 0; gIdx < numGens; gIdx += 1) {
     const g = model.generations[gIdx] as ArchivalTreeModel['generations'][number];
@@ -1230,7 +1328,8 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
 
     for (let li = 0; li < layerItems.length; li += 1) {
       const layerItem = layerItems[li] as (typeof layerItems)[number];
-      const itemLeftX = itemXById.get(layerItem.id) ?? leftPad;
+      const itemLeftX = flatX[itemCursor] ?? leftPad;
+      itemCursor += 1;
       if (itemLeftX + layerItem.width > maxRightX) {
         maxRightX = itemLeftX + layerItem.width;
       }
@@ -1240,7 +1339,7 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
 
       const unit = layerItem.unit;
       const memberStartX = itemLeftX + layerItem.memberOffsetX;
-      const unitPorts = layeredGraph.portsByUnitId.get(unit.id);
+      const unitPorts = portByUnionId ?? layeredGraph.portsByUnitId.get(unit.id);
 
       const memberIds = unit.orderedMemberIds;
       for (let idx = 0; idx < memberIds.length; idx += 1) {
@@ -1264,20 +1363,11 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
         byId.set(pid, placed);
       }
 
-      const unitPlacedRects: { left: number; right: number; bottom: number }[] = [];
-      const resolveAttachmentTopY = (left: number, right: number, baseTopY: number): number => {
-        let y = baseTopY;
-        for (const prior of unitPlacedRects) {
-          if (left < prior.right + 14 && right > prior.left - 14 && prior.bottom + 14 > y) {
-            y = prior.bottom + 14;
-          }
-        }
-        return y;
-      };
-
+      let unitPlacedRects: PlacedAttachmentRect[] | null = null;
       let priorHangingBottomY: number | null = null;
-      for (const unionId of unit.unionIds) {
-        const union = model.unionsById.get(unionId);
+      const unitUnionIds = unit.unionIds;
+      for (let uIdx = 0; uIdx < unitUnionIds.length; uIdx += 1) {
+        const union = model.unionsById.get(unitUnionIds[uIdx] as string);
         if (!union) {
           continue;
         }
@@ -1325,16 +1415,23 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
           rowBottomY = hub.y + 10;
         }
 
+        const hasEarlyLoss = union.earlyLossChildIds.length > 0;
+        const totalCollateral = union.collapsedSiblingIds.length + union.hangingChildIds.length;
+        const hasHanging = union.hangingChildIds.length > 0;
+        if (!hasEarlyLoss && totalCollateral === 0 && !hasHanging) {
+          continue;
+        }
+
         const hasBusStem = union.visibleChildIds.length > 0;
         const lateralSide = resolveLateralAttachmentSide(unit, union.marriageOrder);
         const baseAttachmentY = rowTopY + ARCHIVAL_NODE_H + 16;
         let centeredAttachmentY = baseAttachmentY;
-        if (priorHangingBottomY !== null && union.hangingChildIds.length > 0) {
+        if (priorHangingBottomY !== null && hasHanging) {
           centeredAttachmentY = Math.max(centeredAttachmentY, priorHangingBottomY + 18);
         }
         let centeredStemFromY = hub.y + 8;
 
-        if (union.earlyLossChildIds.length > 0) {
+        if (hasEarlyLoss) {
           const metrics = computeEarlyLossStripMetrics(union.earlyLossChildIds.length);
           const { chipsPerRow, chipWidth, stripWidth: stripW, stripHeight: stripH } = metrics;
           const stripX = hasBusStem
@@ -1342,10 +1439,13 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
               ? Math.round(hub.x + LATERAL_STEM_GAP)
               : Math.round(hub.x - LATERAL_STEM_GAP - stripW)
             : Math.round(hub.x - stripW / 2);
-          const stripY = Math.round(resolveAttachmentTopY(stripX, stripX + stripW, baseAttachmentY));
+          const stripY = Math.round(
+            resolveAttachmentTopY(unitPlacedRects, stripX, stripX + stripW, baseAttachmentY)
+          );
 
           const chips: DiagramEarlyLossChip[] = [];
-          for (const [cIdx, cid] of union.earlyLossChildIds.entries()) {
+          for (let cIdx = 0; cIdx < union.earlyLossChildIds.length; cIdx += 1) {
+            const cid = union.earlyLossChildIds[cIdx] as string;
             const child = model.peopleById.get(cid);
             if (!child) {
               continue;
@@ -1373,6 +1473,7 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
             stemFromY: hub.y + 8,
             chips,
           });
+          if (!unitPlacedRects) unitPlacedRects = [];
           unitPlacedRects.push({ left: stripX, right: stripX + stripW, bottom: stripY + stripH });
           if (!hasBusStem) {
             centeredStemFromY = stripY + stripH;
@@ -1381,7 +1482,6 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
           if (stripY + stripH > rowBottomY) rowBottomY = stripY + stripH;
         }
 
-        const totalCollateral = union.collapsedSiblingIds.length + union.hangingChildIds.length;
         if (totalCollateral > 0) {
           const toggleLabels = formatUnionOtherChildrenLabel({
             hiddenCount: union.collapsedSiblingIds.length,
@@ -1392,9 +1492,9 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
           });
           const pillW = Math.max(168, Math.round(toggleLabels.compactLabel.length * 7.2 + 28));
           const pillH = 28;
-          const placeToggleLaterally = hasBusStem && union.hangingChildIds.length === 0;
+          const placeToggleLaterally = hasBusStem && !hasHanging;
           const toggleSide =
-            unit.unionIds.length === 1 && union.earlyLossChildIds.length > 0
+            unitUnionIds.length === 1 && hasEarlyLoss
               ? lateralSide === 'right'
                 ? 'left'
                 : 'right'
@@ -1405,7 +1505,7 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
               : Math.round(hub.x - LATERAL_STEM_GAP - pillW)
             : Math.round(hub.x - pillW / 2);
           const pillBaseY = placeToggleLaterally ? baseAttachmentY : centeredAttachmentY;
-          const pillY = Math.round(resolveAttachmentTopY(pillX, pillX + pillW, pillBaseY));
+          const pillY = Math.round(resolveAttachmentTopY(unitPlacedRects, pillX, pillX + pillW, pillBaseY));
           siblingToggles.push({
             unionId: union.id,
             parentIds: union.partnerIds,
@@ -1422,6 +1522,7 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
             isExpanded: union.isExpanded,
             isDirect: union.isDirect,
           });
+          if (!unitPlacedRects) unitPlacedRects = [];
           unitPlacedRects.push({ left: pillX, right: pillX + pillW, bottom: pillY + pillH });
           if (!placeToggleLaterally) {
             centeredStemFromY = pillY + pillH;
@@ -1430,12 +1531,17 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
           if (pillY + pillH > rowBottomY) rowBottomY = pillY + pillH;
         }
 
-        if (union.hangingChildIds.length > 0) {
+        if (hasHanging) {
           const cols = union.hangingChildIds.length === 1 ? 1 : 2;
           const spineX = hub.x;
           const gridW = cols * ARCHIVAL_NODE_W + (cols === 2 ? ARCHIVAL_HANGING_COL_GAP : 0);
           const gridTopY = Math.round(
-            resolveAttachmentTopY(spineX - gridW / 2, spineX + gridW / 2, centeredAttachmentY)
+            resolveAttachmentTopY(
+              unitPlacedRects,
+              spineX - gridW / 2,
+              spineX + gridW / 2,
+              centeredAttachmentY
+            )
           );
           const ticks: {
             childId: string;
@@ -1446,7 +1552,8 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
           let maxGridY = gridTopY;
           let maxTickY = gridTopY;
 
-          for (const [hIdx, cid] of union.hangingChildIds.entries()) {
+          for (let hIdx = 0; hIdx < union.hangingChildIds.length; hIdx += 1) {
+            const cid = union.hangingChildIds[hIdx] as string;
             const child = model.peopleById.get(cid);
             if (!child) {
               continue;
@@ -1497,6 +1604,7 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
             bottomY: ticks.length > 0 ? maxTickY : gridTopY,
             ticks,
           });
+          if (!unitPlacedRects) unitPlacedRects = [];
           unitPlacedRects.push({
             left: spineX - gridW / 2,
             right: spineX + gridW / 2,
@@ -1594,17 +1702,17 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
     spatialIndex,
     maxContentX,
     dummyChainsByEdgeKey: layeredGraph.dummyChainsByEdgeKey,
-    itemXById,
+    itemXById: dummyXById,
   });
-  const bounds = computeDiagramBounds({
+  const bounds = computeDiagramBounds(
     leftPad,
     maxRightX,
     cursorY,
     nodes,
     earlyLossStrips,
     siblingToggles,
-    buses,
-  });
+    buses
+  );
 
   return {
     nodes,
