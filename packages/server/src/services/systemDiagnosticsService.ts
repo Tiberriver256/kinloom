@@ -230,7 +230,9 @@ export class SystemDiagnosticsService {
   }
 
   private async resolvePronunciationGeneratorAdapter(ports: KinloomServerPorts): Promise<string> {
-    const { config } = await loadPersistedPronunciationConfig(ports.pluginSettingsStore);
+    const { config } = await loadPersistedPronunciationConfig(ports.pluginSettingsStore, undefined, {
+      clock: ports.clock,
+    });
     const configuredSecrets: Record<string, boolean> = {};
     if (ports.pluginSettingsStore) {
       try {

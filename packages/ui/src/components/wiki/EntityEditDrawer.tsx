@@ -2,11 +2,12 @@ import type { EditorCitationMode, EntityPayload, EntityType } from '@kinloom/cor
 import { CHANGE_KIND_LABELS } from '@kinloom/core/changesets';
 import { useMachine } from '@xstate/react';
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { useManagedTimeout } from '../../hooks/useTransientFlag.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { patchEntityDraftField } from '../../machines/entityEditor/reducers.js';
 import { entityEditorMachine } from '../../machines/entityEditorMachine.js';
 import { useKinloomPlugins } from '../../plugins/PluginContext.js';
 import overlayStyles from '../../styles/Overlays.module.css';
@@ -111,28 +112,50 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
 
   const availableSources = bundle?.sources ?? [];
   const selectedSourceId = ctx.sourceIds[0] ?? null;
-  const selectedSourceLabel = selectedSourceId
-    ? availableSources.find((s) => s.id === selectedSourceId)?.citation
-    : undefined;
+  const selectedSourceLabel = useMemo(
+    () => (selectedSourceId ? availableSources.find((s) => s.id === selectedSourceId)?.citation : undefined),
+    [availableSources, selectedSourceId]
+  );
 
-  const derived = deriveEditDrawerState({
-    entityType,
-    baseSnapshot: ctx.baseSnapshot,
-    draft: ctx.draft,
-    summary: ctx.summary,
-    citationMode: ctx.citationMode,
-    sourceIds: ctx.sourceIds,
-    sourceLabel: selectedSourceLabel,
-    entityTitle: title,
-    hasPrimarySource,
-    validationErrors: ctx.validationErrors,
-    summaryTouched,
-    submitted,
-    syncingRevision,
-    isSaving,
-    dirty: ctx.dirty,
-    noOpNotice,
-  });
+  const derived = useMemo(
+    () =>
+      deriveEditDrawerState({
+        entityType,
+        baseSnapshot: ctx.baseSnapshot,
+        draft: ctx.draft,
+        summary: ctx.summary,
+        citationMode: ctx.citationMode,
+        sourceIds: ctx.sourceIds,
+        sourceLabel: selectedSourceLabel,
+        entityTitle: title,
+        hasPrimarySource,
+        validationErrors: ctx.validationErrors,
+        summaryTouched,
+        submitted,
+        syncingRevision,
+        isSaving,
+        dirty: ctx.dirty,
+        noOpNotice,
+      }),
+    [
+      entityType,
+      ctx.baseSnapshot,
+      ctx.draft,
+      ctx.summary,
+      ctx.citationMode,
+      ctx.sourceIds,
+      selectedSourceLabel,
+      title,
+      hasPrimarySource,
+      ctx.validationErrors,
+      summaryTouched,
+      submitted,
+      syncingRevision,
+      isSaving,
+      ctx.dirty,
+      noOpNotice,
+    ]
+  );
 
   const {
     activeContinuation,
@@ -194,7 +217,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
 
   const updateField = (key: string, value: unknown): void => {
     setNoOpNotice(null);
-    send({ type: 'EDIT_FIELD', draft: { ...ctx.draft, [key]: value } });
+    send({ type: 'EDIT_FIELD', draft: patchEntityDraftField(ctx.draft, key, value) });
   };
   const replaceDraft = (nextDraft: EntityPayload): void => {
     setNoOpNotice(null);

@@ -21,6 +21,7 @@ import {
 import { KinloomHttpError } from '../errors.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../http/pluginLifecycle.js';
 import { sanitizeDiagnosticDetail } from '../http/redaction.js';
+import { invalidatePronunciationSettingsCache, PRONUNCIATION_PLUGIN_ID } from './pronunciationRuntime.js';
 
 export interface PluginSettingsServiceDeps {
   readonly siteConfig: KinloomSiteConfig;
@@ -213,6 +214,9 @@ export class PluginSettingsService {
       updatedBy: params.updatedBy,
       updatedAt: nowIso,
     });
+    if (entry.plugin.id === PRONUNCIATION_PLUGIN_ID) {
+      invalidatePronunciationSettingsCache(this.deps.store);
+    }
 
     const nextSecrets = this.buildSecretStateMap(entry, saved.secretMetadata);
     const configuredSecrets = this.toConfiguredMap(nextSecrets);

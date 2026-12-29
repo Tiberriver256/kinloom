@@ -1,7 +1,7 @@
 import type { EntityDiffSummary, EntityPayload, FieldDiff, Person, SourceRecord } from '@kinloom/core';
 import { computeEntityDiff } from '@kinloom/core';
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import { formatFieldLabel, formatRevisionDiffValue } from '../../lib/revisionFieldFormat.js';
 import wikiPanelStyles from './WikiPanels.module.css';
@@ -16,6 +16,18 @@ export interface RevisionDiffViewProps {
   peopleById?: ReadonlyMap<string, Person> | undefined;
   sourcesById?: ReadonlyMap<string, SourceRecord> | undefined;
 }
+
+interface FormattedDiffRow {
+  readonly path: string;
+  readonly kind: FieldDiff['kind'];
+  readonly glyph: string;
+  readonly glyphLabel: string;
+  readonly fieldLabel: string;
+  readonly beforeText: string;
+  readonly afterText: string;
+}
+
+const EMPTY_FORMATTED_ROWS: readonly FormattedDiffRow[] = [];
 
 function symbolForKind(kind: FieldDiff['kind']): { glyph: string; label: string } {
   if (kind === 'added') {
@@ -34,6 +46,9 @@ function formatEntityAwareDiffValue(
   peopleById?: ReadonlyMap<string, Person>,
   sourcesById?: ReadonlyMap<string, SourceRecord>
 ): string {
+  if (value === undefined) {
+    return '—';
+  }
   if (mode === 'readable' && typeof value === 'string' && value.length > 0) {
     if (
       path === 'from' ||
@@ -62,7 +77,7 @@ function formatEntityAwareDiffValue(
  * Side-by-side visual field diff table using WCAG AAA/AA `--diff-add-*` and `--diff-del-*` tokens
  * with non-color prefix glyphs (`+`, `−`, `~`), human-readable field labels, and a Raw JSON toggle.
  */
-export const RevisionDiffView: React.FC<RevisionDiffViewProps> = ({
+const RevisionDiffViewComponent: React.FC<RevisionDiffViewProps> = ({
   before = null,
   after = null,
   diff: providedDiff,
@@ -78,7 +93,31 @@ export const RevisionDiffView: React.FC<RevisionDiffViewProps> = ({
     [providedDiff, before, after]
   );
 
-  if (!summary.hasChanges || summary.fields.length === 0) {
+  const formattedRows = useMemo<readonly FormattedDiffRow[]>(() => {
+    if (!summary.hasChanges || summary.fields.length === 0) {
+      return EMPTY_FORMATTED_ROWS;
+    }
+    return summary.fields.map((field) => {
+      const sym = symbolForKind(field.kind);
+      return {
+        path: field.path,
+        kind: field.kind,
+        glyph: sym.glyph,
+        glyphLabel: sym.label,
+        fieldLabel: mode === 'raw' ? field.path : formatFieldLabel(field.path),
+        beforeText:
+          field.kind === 'added'
+            ? '—'
+            : formatEntityAwareDiffValue(field.path, field.before, mode, peopleById, sourcesById),
+        afterText:
+          field.kind === 'removed'
+            ? '—'
+            : formatEntityAwareDiffValue(field.path, field.after, mode, peopleById, sourcesById),
+      };
+    });
+  }, [summary, mode, peopleById, sourcesById]);
+
+  if (!summary.hasChanges || formattedRows.length === 0) {
     return (
       <div className={cx(wikiPanelStyles, 'wiki-diff-empty')}>
         No field differences between {beforeLabel.toLowerCase()} and {afterLabel.toLowerCase()}.
@@ -128,72 +167,57 @@ export const RevisionDiffView: React.FC<RevisionDiffViewProps> = ({
             </tr>
           </thead>
           <tbody>
-            {summary.fields.map((field) => {
-              const sym = symbolForKind(field.kind);
-              const beforeText = formatEntityAwareDiffValue(
-                field.path,
-                field.before,
-                mode,
-                peopleById,
-                sourcesById
-              );
-              const afterText = formatEntityAwareDiffValue(
-                field.path,
-                field.after,
-                mode,
-                peopleById,
-                sourcesById
-              );
-              return (
-                <tr key={field.path} className={`wiki-diff-row kind-${field.kind}`}>
-                  <th scope="row" className={cx(wikiPanelStyles, 'wiki-diff-field-cell')}>
-                    <span
-                      className={cx(wikiPanelStyles, 'wiki-diff-glyph')}
-                      role="img"
-                      aria-label={sym.label}
-                    >
-                      {sym.glyph}
+            {formattedRows.map((row) => (
+              <tr key={row.path} className={`wiki-diff-row kind-${row.kind}`}>
+                <th scope="row" className={cx(wikiPanelStyles, 'wiki-diff-field-cell')}>
+                  <span
+                    className={cx(wikiPanelStyles, 'wiki-diff-glyph')}
+                    role="img"
+                    aria-label={row.glyphLabel}
+                  >
+                    {row.glyph}
+                  </span>
+                  {mode === 'raw' ? (
+                    <code className={cx(wikiPanelStyles, 'wiki-diff-raw-key')}>{row.fieldLabel}</code>
+                  ) : (
+                    <span>{row.fieldLabel}</span>
+                  )}
+                </th>
+                <td
+                  data-label={beforeLabel}
+                  className={cx(
+                    wikiPanelStyles,
+                    row.kind === 'added' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-del'
+                  )}
+                >
+                  {row.kind !== 'added' && (
+                    <span className={'wiki-diff-prefix'} aria-hidden="true">
+                      −{' '}
                     </span>
-                    {mode === 'raw' ? (
-                      <code className={cx(wikiPanelStyles, 'wiki-diff-raw-key')}>{field.path}</code>
-                    ) : (
-                      <span>{formatFieldLabel(field.path)}</span>
-                    )}
-                  </th>
-                  <td
-                    data-label={beforeLabel}
-                    className={cx(
-                      wikiPanelStyles,
-                      field.kind === 'added' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-del'
-                    )}
-                  >
-                    {field.kind !== 'added' && (
-                      <span className={'wiki-diff-prefix'} aria-hidden="true">
-                        −{' '}
-                      </span>
-                    )}
-                    <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{beforeText}</span>
-                  </td>
-                  <td
-                    data-label={afterLabel}
-                    className={cx(
-                      wikiPanelStyles,
-                      field.kind === 'removed' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-add'
-                    )}
-                  >
-                    {field.kind !== 'removed' && (
-                      <span className={'wiki-diff-prefix'} aria-hidden="true">
-                        +{' '}
-                      </span>
-                    )}
-                    <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{afterText}</span>
-                  </td>
-                </tr>
-              );
-            })}
+                  )}
+                  <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{row.beforeText}</span>
+                </td>
+                <td
+                  data-label={afterLabel}
+                  className={cx(
+                    wikiPanelStyles,
+                    row.kind === 'removed' ? 'wiki-diff-cell-empty' : 'wiki-diff-cell-add'
+                  )}
+                >
+                  {row.kind !== 'removed' && (
+                    <span className={'wiki-diff-prefix'} aria-hidden="true">
+                      +{' '}
+                    </span>
+                  )}
+                  <span className={cx(wikiPanelStyles, 'wiki-diff-value')}>{row.afterText}</span>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
     </div>
   );
 };
+
+export const RevisionDiffView: React.FC<RevisionDiffViewProps> = memo(RevisionDiffViewComponent);

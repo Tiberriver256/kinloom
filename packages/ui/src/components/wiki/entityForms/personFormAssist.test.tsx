@@ -13,6 +13,7 @@ import {
   buildPersonCreateSummarySuggestions,
   checkVitalDateChronology,
   computeSyncedFullName,
+  evaluateVitalDates,
   formatPersonPreviewLifespan,
   hasInvalidVitalDate,
   parseNaturalHistoricalDate,
@@ -686,6 +687,30 @@ describe('Person authoring & editing — canonical no-op, validation summary, op
     expect(parseNaturalHistoricalDate('1845-06?').status).toBe('valid');
     expect(checkVitalDateChronology('1845', '1845-06-14', false)).toBeNull();
     expect(checkVitalDateChronology('1845-06', '1845-05', false)).toContain('earlier than birth date');
+  });
+
+  it('matches Gregorian leap-year calendar rules exactly and evaluates vital dates in a single pass', () => {
+    // Leap years divisible by 4 (1848, 2024) and by 400 (1600, 2000) accept Feb 29; century non-leaps (1700, 1800, 1900) reject Feb 29.
+    for (const year of [1600, 1700, 1800, 1848, 1900, 2000, 2024, 2025]) {
+      const expectedFebMax = new Date(Date.UTC(year, 2, 0)).getUTCDate();
+      expect(parseNaturalHistoricalDate(`${year}-02-${expectedFebMax}`).status).toBe('valid');
+      expect(parseNaturalHistoricalDate(`${year}-02-${expectedFebMax + 1}`).status).toBe('invalid');
+    }
+    expect(evaluateVitalDates('June 14, 1845', 'about 1918', false)).toEqual({
+      chronologyError: null,
+      hasInvalidDate: false,
+    });
+    const reversed = evaluateVitalDates('1900', '1850', false);
+    expect(reversed.hasInvalidDate).toBe(false);
+    expect(reversed.chronologyError).toContain('earlier than birth date');
+    expect(evaluateVitalDates('not-a-date', '1918', false)).toEqual({
+      chronologyError: null,
+      hasInvalidDate: true,
+    });
+    expect(evaluateVitalDates('1900', 'bad-death', true)).toEqual({
+      chronologyError: null,
+      hasInvalidDate: false,
+    });
   });
 
   it('detects canonical no-op date edits, surfaces client-side validation errors, and saves Sex/Branch with auto-defaulted summary', async () => {

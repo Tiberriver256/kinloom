@@ -423,6 +423,7 @@ export async function maybeGenerateEntityPronunciationAudio(
     pluginSettingsStore: deps.pluginSettingsStore,
     injectedGenerator: deps.pronunciationGenerator,
     envDefaults: deps.pronunciationEnv,
+    clock: deps.clock,
   });
   if (runtime.kind !== 'ready' || !runtime.config.autoGenerateOnSave) {
     return params.sanitized;

@@ -14,11 +14,13 @@ import {
   readSaveEntityOutput,
 } from './entityEditor/actors.js';
 import {
+  areEntityPayloadsEqual,
   buildEntityTargetPatch,
   buildOpenEditPatch,
   buildPendingLeavePatch,
   buildRebasePatch,
   buildResetDraftPatch,
+  cloneEntityPayload,
   collectValidationErrors,
   createInitialEntityEditorContext,
   isMachineSummaryValid,
@@ -81,6 +83,17 @@ export const entityEditorMachine = setup({
       Boolean(context.dataSource?.deleteEntity) && isEditSummaryValid(context.deleteSummary),
     canUndoSave: ({ context }) => Boolean(context.dataSource?.revertRevision),
     isDirty: ({ context }) => context.dirty,
+    isDraftCleanAtBase: ({ context }) =>
+      context.draft === context.baseSnapshot &&
+      !context.dirty &&
+      context.summary === '' &&
+      context.revertError === null &&
+      context.conflict === null &&
+      context.validationErrors.length === 0 &&
+      context.networkError === null &&
+      context.pendingEntityChange === null &&
+      context.deleteSummary === '' &&
+      context.deleteError === null,
     hasPendingConflict: ({ context }) => hasPendingConflict(context.conflict),
     isOkResult: ({ context, event }) => {
       const output = readSaveEntityOutput(event);
@@ -122,7 +135,7 @@ export const entityEditorMachine = setup({
           entityType: event.entityType,
           entityId: event.entityId,
           revisionId: event.revisionId,
-          snapshot: structuredClone(event.snapshot),
+          snapshot: cloneEntityPayload(event.snapshot),
           hasPrimarySource: event.hasPrimarySource,
         },
       };
@@ -153,7 +166,10 @@ export const entityEditorMachine = setup({
           { guard: 'canSyncLatest', target: 'syncingRevision', actions: [{ type: 'applyOpenEditTarget' }] },
           { target: 'editing', actions: [{ type: 'applyOpenEditTarget' }] },
         ],
-        START_EDIT: { target: 'editing', actions: [{ type: 'resetDraftToBase' }] },
+        START_EDIT: [
+          { guard: 'isDraftCleanAtBase', target: 'editing' },
+          { target: 'editing', actions: [{ type: 'resetDraftToBase' }] },
+        ],
         ENTITY_CHANGED: { actions: [{ type: 'applyEntityTarget' }] },
       },
     },
@@ -173,10 +189,11 @@ export const entityEditorMachine = setup({
             if (!event.output) {
               return {};
             }
+            const nextSnapshot = cloneEntityPayload(event.output.snapshot);
             return {
               baseRevisionId: event.output.revisionId,
-              baseSnapshot: structuredClone(event.output.snapshot),
-              draft: structuredClone(event.output.snapshot),
+              baseSnapshot: nextSnapshot,
+              draft: nextSnapshot,
               citationMode: defaultCitationMode(event.output.hasPrimarySource),
               dirty: false,
               conflict: null,
@@ -232,8 +249,7 @@ export const entityEditorMachine = setup({
             EDIT_FIELD: [
               {
                 guard: ({ context, event }) =>
-                  JSON.stringify(event.draft) === JSON.stringify(context.baseSnapshot) &&
-                  context.sourceIds.length === 0,
+                  context.sourceIds.length === 0 && areEntityPayloadsEqual(event.draft, context.baseSnapshot),
                 target: 'clean',
                 actions: assign(({ event }) => ({ draft: event.draft, dirty: false })),
               },
@@ -371,25 +387,27 @@ export const entityEditorMachine = setup({
           {
             guard: 'isOkResult',
             target: 'saved',
-            actions: assign(({ context, event }) =>
-              event.output.kind === 'ok'
-                ? {
-                    beforeSaveSnapshot: structuredClone(context.baseSnapshot),
-                    preSaveDraft: structuredClone(context.draft),
-                    preSaveSummary: context.summary,
-                    baseRevisionId: event.output.revisionId,
-                    baseSnapshot: structuredClone(event.output.snapshot),
-                    draft: structuredClone(event.output.snapshot),
-                    dirty: false,
-                    conflict: null,
-                    lastAppliedGen: event.output.reqGen,
-                    lastSavedEntityId: event.output.entityId,
-                    lastEtag: event.output.etag,
-                    networkError: null,
-                    revertError: null,
-                  }
-                : {}
-            ),
+            actions: assign(({ context, event }) => {
+              if (event.output.kind !== 'ok') {
+                return {};
+              }
+              const nextSnapshot = cloneEntityPayload(event.output.snapshot);
+              return {
+                beforeSaveSnapshot: context.baseSnapshot,
+                preSaveDraft: context.draft,
+                preSaveSummary: context.summary,
+                baseRevisionId: event.output.revisionId,
+                baseSnapshot: nextSnapshot,
+                draft: nextSnapshot,
+                dirty: false,
+                conflict: null,
+                lastAppliedGen: event.output.reqGen,
+                lastSavedEntityId: event.output.entityId,
+                lastEtag: event.output.etag,
+                networkError: null,
+                revertError: null,
+              };
+            }),
           },
           {
             guard: 'isConflict409Result',
@@ -465,13 +483,16 @@ export const entityEditorMachine = setup({
         }),
         onDone: {
           target: 'reverted',
-          actions: assign(({ event }) => ({
-            baseRevisionId: event.output.revisionId,
-            baseSnapshot: structuredClone(event.output.snapshot),
-            draft: structuredClone(event.output.snapshot),
-            dirty: false,
-            revertError: null,
-          })),
+          actions: assign(({ event }) => {
+            const nextSnapshot = cloneEntityPayload(event.output.snapshot);
+            return {
+              baseRevisionId: event.output.revisionId,
+              baseSnapshot: nextSnapshot,
+              draft: nextSnapshot,
+              dirty: false,
+              revertError: null,
+            };
+          }),
         },
         onError: {
           target: 'saved',
@@ -490,7 +511,7 @@ export const entityEditorMachine = setup({
         REOPEN_AFTER_UNDO: {
           target: 'editing.dirty',
           actions: assign(({ context }) => ({
-            draft: structuredClone(context.preSaveDraft ?? context.baseSnapshot),
+            draft: context.preSaveDraft ?? context.baseSnapshot,
             summary: context.preSaveSummary,
             dirty: true,
             revertError: null,
@@ -518,20 +539,22 @@ export const entityEditorMachine = setup({
           on: {
             ACCEPT_SERVER: {
               target: '#entityEditor.viewing',
-              actions: assign(({ context }) =>
-                context.conflict
-                  ? {
-                      baseRevisionId: context.conflict.latestRevisionId,
-                      baseSnapshot: structuredClone(context.conflict.latestSnapshot),
-                      draft: structuredClone(context.conflict.latestSnapshot),
-                      summary: '',
-                      dirty: false,
-                      conflict: null,
-                      validationErrors: [],
-                      networkError: null,
-                    }
-                  : {}
-              ),
+              actions: assign(({ context }) => {
+                if (!context.conflict) {
+                  return {};
+                }
+                const nextSnapshot = cloneEntityPayload(context.conflict.latestSnapshot);
+                return {
+                  baseRevisionId: context.conflict.latestRevisionId,
+                  baseSnapshot: nextSnapshot,
+                  draft: nextSnapshot,
+                  summary: '',
+                  dirty: false,
+                  conflict: null,
+                  validationErrors: [],
+                  networkError: null,
+                };
+              }),
             },
             REBASE_AND_RETRY: { target: '#entityEditor.validating', actions: [{ type: 'rebaseOntoServer' }] },
             REBASE_TO_EDIT: {

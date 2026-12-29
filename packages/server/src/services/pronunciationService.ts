@@ -105,6 +105,7 @@ export class PronunciationService {
       pluginSettingsStore: this.pluginSettingsStore,
       injectedGenerator: this.pronunciationGenerator,
       envDefaults: this.pronunciationEnv,
+      clock: this.clock,
     });
 
     if (runtime.kind === 'disabled') {
@@ -190,6 +191,7 @@ export class PronunciationService {
       pluginSettingsStore: this.pluginSettingsStore,
       injectedGenerator: this.pronunciationGenerator,
       envDefaults: this.pronunciationEnv,
+      clock: this.clock,
     });
     if (runtime.kind === 'ready' && runtime.config.autoGenerateOnSave) {
       try {

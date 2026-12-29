@@ -1,12 +1,9 @@
 import type { EditorCitationMode, EntityPayload, EntityType } from '@kinloom/core';
 import { CHANGE_TITLE_MAX_LENGTH, CHANGE_TITLE_MIN_LENGTH, type ChangeKind } from '@kinloom/core/changesets';
+import { areEntityPayloadsEqual, areJsonValuesEqual } from '../../../machines/entityEditor/reducers.js';
 import { checkPlaceDraftCoordinates } from './editRegistry.js';
-import { asString, asStringArray } from './fieldTypes.js';
-import {
-  checkVitalDateChronology,
-  hasInvalidVitalDate,
-  suggestPersonEditSummary,
-} from './personFormAssist.js';
+import { asString } from './fieldTypes.js';
+import { areStringArraysEqual, evaluateVitalDates, suggestPersonEditSummary } from './personFormAssist.js';
 
 type PersonEditSummaryResult = ReturnType<typeof suggestPersonEditSummary>;
 
@@ -63,6 +60,31 @@ const MEDIA_FIELD_LABELS: readonly { readonly key: string; readonly label: strin
   { key: 'tags', label: 'tags' },
 ];
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+const PERSON_KEY_TO_LABEL: Readonly<Record<string, string>> = {
+  full_name: 'name',
+  given_name: 'given name',
+  surname: 'surname',
+  birth_edtf: 'birth date',
+  death_edtf: 'death date',
+  alt_names: 'nicknames',
+  is_living: 'living status',
+  sex: 'sex',
+  lineage_group: 'family branch',
+  bio: 'biography',
+  biography: 'biography',
+  notes: 'notes',
+  pronunciation: 'pronunciation',
+  sort_key: 'sort key',
+  tags: 'tags',
+  internal_tags: 'tags',
+};
+
+const RE_SUMMARY_WHITESPACE = /[\r\n\t]|\s{2,}/;
+const RE_CONTROL_WHITESPACE = /[\r\n\t]+/g;
+const RE_MULTI_SPACE = /\s+/g;
+
 function valuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) {
     return true;
@@ -73,7 +95,7 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   if (typeof a === 'string' && typeof b === 'string') {
     return a.trim() === b.trim();
   }
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return areJsonValuesEqual(a ?? null, b ?? null);
 }
 
 function diffMappedKeys(
@@ -81,6 +103,9 @@ function diffMappedKeys(
   draft: EntityPayload,
   fieldLabels: readonly { readonly key: string; readonly label: string }[]
 ): readonly string[] {
+  if (baseSnapshot === draft) {
+    return [];
+  }
   const labels: string[] = [];
   const seenLabels = new Set<string>();
   const seenKeys = new Set<string>();
@@ -93,10 +118,9 @@ function diffMappedKeys(
     }
   }
 
-  const extraKeys = new Set([...Object.keys(baseSnapshot), ...Object.keys(draft)]);
-  for (const key of extraKeys) {
+  const checkExtraKey = (key: string): void => {
     if (seenKeys.has(key) || key === 'id' || key === 'updated_at' || key === 'created_at') {
-      continue;
+      return;
     }
     if (!valuesEqual(baseSnapshot[key], draft[key])) {
       const readable = key.replace(/_/g, ' ');
@@ -104,6 +128,17 @@ function diffMappedKeys(
         seenLabels.add(readable);
         labels.push(readable);
       }
+    }
+  };
+
+  for (const key in baseSnapshot) {
+    if (HAS_OWN.call(baseSnapshot, key)) {
+      checkExtraKey(key);
+    }
+  }
+  for (const key in draft) {
+    if (HAS_OWN.call(draft, key) && !HAS_OWN.call(baseSnapshot, key)) {
+      checkExtraKey(key);
     }
   }
   return labels;
@@ -123,10 +158,9 @@ function formatFieldList(labels: readonly string[]): string {
 }
 
 function clampChangeSummary(raw: string, fallback: string): string {
-  const cleaned = raw
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const cleaned = RE_SUMMARY_WHITESPACE.test(raw)
+    ? raw.replace(RE_CONTROL_WHITESPACE, ' ').replace(RE_MULTI_SPACE, ' ').trim()
+    : raw.trim();
   const candidate = cleaned.length >= CHANGE_TITLE_MIN_LENGTH ? cleaned : fallback.trim();
   if (candidate.length <= CHANGE_TITLE_MAX_LENGTH) {
     return candidate;
@@ -167,47 +201,37 @@ function isOnlyPersonMinorChange(
   readonly changedMinorLabels: readonly string[];
   readonly changedSubstantiveLabels: readonly string[];
 } {
-  const allKeys = new Set([...Object.keys(baseSnapshot), ...Object.keys(draft)]);
+  if (baseSnapshot === draft) {
+    return {
+      isMinorOnly: false,
+      changedMinorLabels: [],
+      changedSubstantiveLabels: [],
+    };
+  }
   const changedMinorLabels: string[] = [];
   const changedSubstantiveLabels: string[] = [];
   const seenMinorLabels = new Set<string>();
   const seenSubstantiveLabels = new Set<string>();
 
-  const keyToLabel: Readonly<Record<string, string>> = {
-    full_name: 'name',
-    given_name: 'given name',
-    surname: 'surname',
-    birth_edtf: 'birth date',
-    death_edtf: 'death date',
-    alt_names: 'nicknames',
-    is_living: 'living status',
-    sex: 'sex',
-    lineage_group: 'family branch',
-    bio: 'biography',
-    biography: 'biography',
-    notes: 'notes',
-    pronunciation: 'pronunciation',
-    sort_key: 'sort key',
-    tags: 'tags',
-    internal_tags: 'tags',
-  };
-
-  for (const key of allKeys) {
+  const checkKey = (key: string): void => {
     if (key === 'id' || key === 'updated_at' || key === 'created_at') {
-      continue;
+      return;
     }
     const before = baseSnapshot[key];
     const after = draft[key];
+    if (before === after) {
+      return;
+    }
     const same =
       key === 'alt_names'
-        ? JSON.stringify(asStringArray(before)) === JSON.stringify(asStringArray(after))
+        ? areStringArraysEqual(before, after)
         : key === 'is_living'
           ? Boolean(before) === Boolean(after)
           : valuesEqual(before, after);
     if (same) {
-      continue;
+      return;
     }
-    const label = keyToLabel[key] ?? key.replace(/_/g, ' ');
+    const label = PERSON_KEY_TO_LABEL[key] ?? key.replace(/_/g, ' ');
     if (PERSON_MINOR_KEYS.has(key)) {
       if (!seenMinorLabels.has(label)) {
         seenMinorLabels.add(label);
@@ -216,6 +240,17 @@ function isOnlyPersonMinorChange(
     } else if (!seenSubstantiveLabels.has(label)) {
       seenSubstantiveLabels.add(label);
       changedSubstantiveLabels.push(label);
+    }
+  };
+
+  for (const key in baseSnapshot) {
+    if (HAS_OWN.call(baseSnapshot, key)) {
+      checkKey(key);
+    }
+  }
+  for (const key in draft) {
+    if (HAS_OWN.call(draft, key) && !HAS_OWN.call(baseSnapshot, key)) {
+      checkKey(key);
     }
   }
 
@@ -508,20 +543,15 @@ export function deriveEditDrawerState(params: {
       : isValidChangeSummary(autoDefaultSummary);
   const showSummaryError = (params.summaryTouched || params.submitted) && !summaryValid;
 
-  const personChronologyError = isPerson
-    ? checkVitalDateChronology(
+  const vitalEval = isPerson
+    ? evaluateVitalDates(
         asString(params.draft['birth_edtf']),
         asString(params.draft['death_edtf']),
         Boolean(params.draft['is_living'])
       )
     : null;
-  const personDateInvalid = isPerson
-    ? hasInvalidVitalDate(
-        asString(params.draft['birth_edtf']),
-        asString(params.draft['death_edtf']),
-        Boolean(params.draft['is_living'])
-      )
-    : false;
+  const personChronologyError = vitalEval?.chronologyError ?? null;
+  const personDateInvalid = vitalEval?.hasInvalidDate ?? false;
   const placeCoordinateError = isPlace ? checkPlaceDraftCoordinates(params.draft) : null;
 
   const clientValidationErrors: string[] = [];
@@ -594,6 +624,6 @@ export function isPreparedEditNoOp(
     preparedDraft &&
       !citationChanged &&
       !placeCoordinateError &&
-      JSON.stringify(preparedDraft) === JSON.stringify(baseSnapshot)
+      areEntityPayloadsEqual(preparedDraft, baseSnapshot)
   );
 }

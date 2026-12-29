@@ -159,6 +159,16 @@ describe('Wiki UI components and tree display polish helpers', () => {
     expect(container.textContent).toContain('~2 changed');
     expect(container.textContent).toContain('Clarissa Harlowe Barton');
     expect(container.textContent).toContain('Verified');
+
+    // Toggling Raw JSON updates formatted row keys and values cleanly.
+    const toggleBtn = container.querySelector<HTMLButtonElement>('button[aria-pressed]');
+    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false');
+    act(() => {
+      toggleBtn?.click();
+    });
+    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(container.textContent).toContain('full_name');
+    expect(container.textContent).toContain('birth_edtf');
     unmount();
   });
 

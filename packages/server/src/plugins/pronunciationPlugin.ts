@@ -1,4 +1,5 @@
 import type {
+  Clock,
   KinloomServerPluginStatusContext,
   PluginSettingScalarValue,
   PluginSettingsSchema,
@@ -7,6 +8,7 @@ import type {
 import type { KinloomServerPlugin } from '../http/pluginLifecycle.js';
 import {
   DEFAULT_PRONUNCIATION_RUNTIME_CONFIG,
+  invalidatePronunciationSettingsCache,
   loadPersistedPronunciationConfig,
   PRONUNCIATION_PLUGIN_ID,
   type PronunciationFallbackBackend,
@@ -35,6 +37,14 @@ export interface PronunciationPluginOptions {
   readonly defaultGcpProjectId?: string;
   readonly defaultPhonemeMode?: PronunciationPhonemeMode;
   readonly defaultAutoGenerateOnSave?: boolean;
+  /** Optional deterministic clock override for settings TTL cache expiration. */
+  readonly clock?: Clock;
+  /**
+   * Optional TTL (ms) for reusing hydrated persisted plugin settings inside one isolate
+   * before re-reading `pluginSettingsStore.getSettings`. Invalidated synchronously on
+   * `onSettingsUpdated`. Defaults to 30,000 ms.
+   */
+  readonly settingsCacheTtlMs?: number;
 }
 
 function buildPronunciationSettingsSchema(options: PronunciationPluginOptions): PluginSettingsSchema {
@@ -296,7 +306,11 @@ export function createPronunciationPlugin(
     getStatus: async (ctx?: KinloomServerPluginStatusContext) => {
       const { config } = await loadPersistedPronunciationConfig(
         ctx?.ports.pluginSettingsStore,
-        runtimeConfig
+        runtimeConfig,
+        {
+          clock: options.clock ?? ctx?.ports.clock,
+          settingsCacheTtlMs: options.settingsCacheTtlMs,
+        }
       );
       runtimeConfig = config;
       return {
@@ -333,6 +347,7 @@ export function createPronunciationPlugin(
     },
     onSettingsUpdated: (event) => {
       runtimeConfig = parsePronunciationRuntimeConfig(event.values, initialConfig);
+      invalidatePronunciationSettingsCache();
     },
   };
 }
