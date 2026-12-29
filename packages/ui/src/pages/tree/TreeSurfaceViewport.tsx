@@ -261,6 +261,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
 
       <TreeZoomControls
         controlsRef={controlsRef}
+        getZoom={viewport.getZoom}
         getViewportSnapshot={viewport.getViewportSnapshot}
         subscribeTransform={viewport.subscribeTransform}
         onPan={handleControlsPan}

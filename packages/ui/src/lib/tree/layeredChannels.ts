@@ -73,6 +73,8 @@ interface PersonUnitLocation {
   readonly normalizedOffset: number;
 }
 
+const EMPTY_PORT_MAP: ReadonlyMap<string, UnionPortSlot> = new Map();
+
 /**
  * Builds the layered graph of family units and inserts virtual channel dummy nodes into every
  * intermediate generation band whenever a parent-child edge spans more than one generation.
@@ -88,19 +90,28 @@ export function buildLayeredGraphWithDummyChannels(
   const numLayers = model.generations.length;
   const layers: LayerItem[][] = new Array(numLayers);
   const portsByUnitId = new Map<string, ReadonlyMap<string, UnionPortSlot>>();
-  const unitItemById = new Map<string, LayerUnitItem>();
   const unitByUnionId = new Map<string, LayerUnitItem>();
   const personLocation = new Map<string, PersonUnitLocation>();
   const cardStride = ARCHIVAL_NODE_W + ARCHIVAL_SPOUSE_GAP;
 
-  for (const [gSlot, gen] of model.generations.entries()) {
+  for (let gSlot = 0; gSlot < numLayers; gSlot += 1) {
+    const gen = model.generations[gSlot] as ArchivalTreeModel['generations'][number];
     const units = gen.units;
-    const layer: LayerItem[] = [];
-    for (const unit of units) {
+    const unitCount = units.length;
+    const layer: LayerItem[] = new Array(unitCount);
+    for (let uIdx = 0; uIdx < unitCount; uIdx += 1) {
+      const unit = units[uIdx] as TreeFamilyUnit;
       const portSlots = resolveUnitUnionPorts(model, unit);
-      const portMap = new Map<string, UnionPortSlot>();
-      for (const slot of portSlots) {
-        portMap.set(slot.unionId, slot);
+      let portMap: ReadonlyMap<string, UnionPortSlot>;
+      if (portSlots.length === 0) {
+        portMap = EMPTY_PORT_MAP;
+      } else {
+        const mutableMap = new Map<string, UnionPortSlot>();
+        for (let p = 0; p < portSlots.length; p += 1) {
+          const slot = portSlots[p] as UnionPortSlot;
+          mutableMap.set(slot.unionId, slot);
+        }
+        portMap = mutableMap;
       }
       portsByUnitId.set(unit.id, portMap);
 
@@ -113,17 +124,20 @@ export function buildLayeredGraphWithDummyChannels(
         width: footprint.width,
         memberOffsetX: footprint.memberOffsetX,
       };
-      layer.push(item);
-      unitItemById.set(unit.id, item);
+      layer[uIdx] = item;
 
-      for (const unionId of unit.unionIds) {
-        unitByUnionId.set(unionId, item);
+      const uUnionIds = unit.unionIds;
+      for (let k = 0; k < uUnionIds.length; k += 1) {
+        unitByUnionId.set(uUnionIds[k] as string, item);
       }
 
-      const memberCount = unit.orderedMemberIds.length;
-      for (const [m, pid] of unit.orderedMemberIds.entries()) {
+      const memberIds = unit.orderedMemberIds;
+      const memberCount = memberIds.length;
+      const memberScale = memberCount <= 1 ? 0 : 0.6 / (memberCount - 1);
+      for (let m = 0; m < memberCount; m += 1) {
+        const pid = memberIds[m] as string;
         const centerOffsetX = Math.round(footprint.memberOffsetX + m * cardStride + ARCHIVAL_NODE_W / 2);
-        const normalizedOffset = memberCount <= 1 ? 0 : (m / (memberCount - 1) - 0.5) * 0.6;
+        const normalizedOffset = memberCount <= 1 ? 0 : m * memberScale - 0.3;
         personLocation.set(pid, {
           unitId: unit.id,
           layerIndex: gSlot,
@@ -139,8 +153,11 @@ export function buildLayeredGraphWithDummyChannels(
   const dummyChainsByEdgeKey = new Map<string, DummyChainEntry[]>();
   const dummyCenterX = Math.round(DUMMY_CHANNEL_WIDTH / 2);
 
-  for (const union of model.unions) {
-    if (union.visibleChildIds.length === 0) {
+  const unions = model.unions;
+  for (let uIdx = 0; uIdx < unions.length; uIdx += 1) {
+    const union = unions[uIdx] as ArchivalTreeModel['unions'][number];
+    const visibleChildren = union.visibleChildIds;
+    if (visibleChildren.length === 0) {
       continue;
     }
     const sourceUnit = unitByUnionId.get(union.id);
@@ -154,7 +171,8 @@ export function buildLayeredGraphWithDummyChannels(
     const sourcePortOffsetX = sourceUnit.memberOffsetX + portSlot.relativeX;
     const sourcePortNorm = portSlot.normalizedOffset;
 
-    for (const childId of union.visibleChildIds) {
+    for (let cIdx = 0; cIdx < visibleChildren.length; cIdx += 1) {
+      const childId = visibleChildren[cIdx] as string;
       const targetLoc = personLocation.get(childId);
       if (!targetLoc || targetLoc.layerIndex <= sourceUnit.layerIndex) {
         continue;
@@ -246,10 +264,132 @@ export function buildLayeredGraphWithDummyChannels(
   };
 }
 
-interface PortEdgeRef {
-  readonly neighborIdx: number;
-  readonly neighborPortNorm: number;
-  readonly selfPortNorm: number;
+interface CsrPortAdj {
+  readonly start: Int32Array;
+  readonly nbr: Int32Array;
+  readonly nbrPort: Float64Array;
+  readonly selfPort: Float64Array;
+}
+
+function sortCsrSlicesBySelfPort(adj: CsrPortAdj, nodeCount: number): void {
+  const { start, nbr, nbrPort, selfPort } = adj;
+  for (let i = 0; i < nodeCount; i += 1) {
+    const s = start[i] as number;
+    const e = start[i + 1] as number;
+    if (e - s <= 1) continue;
+    for (let k = s + 1; k < e; k += 1) {
+      const kSelf = selfPort[k] as number;
+      const kNbr = nbr[k] as number;
+      const kNbrPort = nbrPort[k] as number;
+      let j = k - 1;
+      while (j >= s && (selfPort[j] as number) > kSelf) {
+        selfPort[j + 1] = selfPort[j] as number;
+        nbr[j + 1] = nbr[j] as number;
+        nbrPort[j + 1] = nbrPort[j] as number;
+        j -= 1;
+      }
+      selfPort[j + 1] = kSelf;
+      nbr[j + 1] = kNbr;
+      nbrPort[j + 1] = kNbrPort;
+    }
+  }
+}
+
+function buildCsrPortAdjacency(
+  edges: readonly LayeredEdge[],
+  idToIdx: ReadonlyMap<string, number>,
+  nodeCount: number,
+  sortBySelfPort: boolean,
+  layerFilter?: { readonly numLayers: number; readonly isAffectedLayer: Uint8Array }
+): { readonly upAdj: CsrPortAdj; readonly downAdj: CsrPortAdj; readonly validEdgeCount: number } {
+  const rawLen = edges.length;
+  const tmpSrc = new Int32Array(rawLen);
+  const tmpTgt = new Int32Array(rawLen);
+  const tmpSrcPort = new Float64Array(rawLen);
+  const tmpTgtPort = new Float64Array(rawLen);
+  const downStart = new Int32Array(nodeCount + 1);
+  const upStart = new Int32Array(nodeCount + 1);
+
+  let validEdgeCount = 0;
+  for (let e = 0; e < rawLen; e += 1) {
+    const edge = edges[e] as LayeredEdge;
+    if (
+      layerFilter &&
+      (edge.sourceLayer < 0 ||
+        edge.sourceLayer >= layerFilter.numLayers ||
+        edge.targetLayer < 0 ||
+        edge.targetLayer >= layerFilter.numLayers ||
+        (layerFilter.isAffectedLayer[edge.sourceLayer] === 0 &&
+          layerFilter.isAffectedLayer[edge.targetLayer] === 0))
+    ) {
+      continue;
+    }
+    const srcIdx = idToIdx.get(edge.sourceId);
+    const tgtIdx = idToIdx.get(edge.targetId);
+    if (srcIdx === undefined || tgtIdx === undefined) {
+      continue;
+    }
+    tmpSrc[validEdgeCount] = srcIdx;
+    tmpTgt[validEdgeCount] = tgtIdx;
+    tmpSrcPort[validEdgeCount] = edge.sourcePortNorm;
+    tmpTgtPort[validEdgeCount] = edge.targetPortNorm;
+    downStart[srcIdx + 1] = (downStart[srcIdx + 1] as number) + 1;
+    upStart[tgtIdx + 1] = (upStart[tgtIdx + 1] as number) + 1;
+    validEdgeCount += 1;
+  }
+
+  for (let i = 0; i < nodeCount; i += 1) {
+    downStart[i + 1] = (downStart[i + 1] as number) + (downStart[i] as number);
+    upStart[i + 1] = (upStart[i + 1] as number) + (upStart[i] as number);
+  }
+
+  const downNbr = new Int32Array(validEdgeCount);
+  const downNbrPort = new Float64Array(validEdgeCount);
+  const downSelfPort = new Float64Array(validEdgeCount);
+  const upNbr = new Int32Array(validEdgeCount);
+  const upNbrPort = new Float64Array(validEdgeCount);
+  const upSelfPort = new Float64Array(validEdgeCount);
+  const downCursor = new Int32Array(downStart.subarray(0, nodeCount));
+  const upCursor = new Int32Array(upStart.subarray(0, nodeCount));
+
+  for (let e = 0; e < validEdgeCount; e += 1) {
+    const srcIdx = tmpSrc[e] as number;
+    const tgtIdx = tmpTgt[e] as number;
+    const sp = tmpSrcPort[e] as number;
+    const tp = tmpTgtPort[e] as number;
+
+    const dPos = downCursor[srcIdx] as number;
+    downCursor[srcIdx] = dPos + 1;
+    downNbr[dPos] = tgtIdx;
+    downNbrPort[dPos] = tp;
+    downSelfPort[dPos] = sp;
+
+    const uPos = upCursor[tgtIdx] as number;
+    upCursor[tgtIdx] = uPos + 1;
+    upNbr[uPos] = srcIdx;
+    upNbrPort[uPos] = sp;
+    upSelfPort[uPos] = tp;
+  }
+
+  const downAdj: CsrPortAdj = {
+    start: downStart,
+    nbr: downNbr,
+    nbrPort: downNbrPort,
+    selfPort: downSelfPort,
+  };
+  const upAdj: CsrPortAdj = {
+    start: upStart,
+    nbr: upNbr,
+    nbrPort: upNbrPort,
+    selfPort: upSelfPort,
+  };
+
+  if (sortBySelfPort && validEdgeCount > 1) {
+    sortCsrSlicesBySelfPort(downAdj, nodeCount);
+    sortCsrSlicesBySelfPort(upAdj, nodeCount);
+  }
+
+  return { upAdj, downAdj, validEdgeCount };
 }
 
 const CROSSING_EPS = 1e-6;
@@ -416,7 +556,7 @@ function countBandCrossingsFallback(
 function countBandCrossings(
   row: readonly number[] | undefined,
   nextLayerLen: number,
-  downRefs: readonly (readonly PortEdgeRef[])[],
+  downAdj: CsrPortAdj,
   posInLayer: Int32Array,
   scratch: FenwickScratch,
   stats?: LayeredCrossingInstrumentation
@@ -432,6 +572,7 @@ function countBandCrossings(
   }
   const { edgeSlots, edgeCoords, edgeNext, groupEnds, bit, slotCount, slotHead, slotMinCoord, slotMaxCoord } =
     scratch;
+  const { start: downStart, nbr: downNbr, nbrPort: downNbrPort, selfPort: downSelfPort } = downAdj;
   let edgeCount = 0;
   let groupCount = 0;
   let prevGroupsMax = Number.NEGATIVE_INFINITY;
@@ -442,23 +583,22 @@ function countBandCrossings(
 
   for (let i = 0; i < row.length; i += 1) {
     const ri = row[i] as number;
-    const aDown = downRefs[ri];
-    if (!aDown || aDown.length === 0) {
+    const dStart = downStart[ri] as number;
+    const dEnd = downStart[ri + 1] as number;
+    if (dStart === dEnd) {
       continue;
     }
-    let groupStart = 0;
-    const dLen = aDown.length;
-    while (groupStart < dLen) {
-      const groupPort = (aDown[groupStart] as PortEdgeRef).selfPortNorm;
+    let groupStart = dStart;
+    while (groupStart < dEnd) {
+      const groupPort = downSelfPort[groupStart] as number;
       let groupMax = Number.NEGATIVE_INFINITY;
       let k = groupStart;
-      while (k < dLen) {
-        const ref = aDown[k] as PortEdgeRef;
-        if (k > groupStart && Math.abs(ref.selfPortNorm - groupPort) > CROSSING_EPS) {
+      while (k < dEnd) {
+        if (k > groupStart && Math.abs((downSelfPort[k] as number) - groupPort) > CROSSING_EPS) {
           break;
         }
-        const slot = posInLayer[ref.neighborIdx] as number;
-        const norm = ref.neighborPortNorm;
+        const slot = posInLayer[downNbr[k] as number] as number;
+        const norm = downNbrPort[k] as number;
         const coord = slot + norm;
         if (norm <= -0.49 || norm >= 0.49 || slot < 0 || slot >= nextLayerLen) {
           allPortsBounded = false;
@@ -614,8 +754,8 @@ interface LayerSweepContext {
   readonly bandCount: number;
   readonly rowIndicesByLayer: (number[] | undefined)[];
   readonly posInLayer: Int32Array;
-  readonly upRefs: readonly (readonly PortEdgeRef[])[];
-  readonly downRefs: readonly (readonly PortEdgeRef[])[];
+  readonly upAdj: CsrPortAdj;
+  readonly downAdj: CsrPortAdj;
   readonly upVals: Float64Array;
   readonly downVals: Float64Array;
   readonly upOffsets: Int32Array;
@@ -643,7 +783,7 @@ function markLayerDirtyInContext(ctx: LayerSweepContext, l: number): void {
 }
 
 function hasBandCrossingsInContext(ctx: LayerSweepContext, b: number): boolean {
-  const { bandDirty, bandCrossings, rowIndicesByLayer, downRefs, posInLayer, stats } = ctx;
+  const { bandDirty, bandCrossings, rowIndicesByLayer, downAdj, posInLayer, stats } = ctx;
   if (bandDirty[b] === 0) {
     if (stats) {
       stats.hasBandCrossingsCacheHits += 1;
@@ -659,25 +799,25 @@ function hasBandCrossingsInContext(ctx: LayerSweepContext, b: number): boolean {
     }
     return false;
   }
+  const { start: downStart, nbr: downNbr, nbrPort: downNbrPort, selfPort: downSelfPort } = downAdj;
   let prevGroupsMax = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < row.length; i += 1) {
     const ri = row[i] as number;
-    const aDown = downRefs[ri];
-    if (!aDown || aDown.length === 0) {
+    const dStart = downStart[ri] as number;
+    const dEnd = downStart[ri + 1] as number;
+    if (dStart === dEnd) {
       continue;
     }
-    let groupStart = 0;
-    const dLen = aDown.length;
-    while (groupStart < dLen) {
-      const groupPort = (aDown[groupStart] as PortEdgeRef).selfPortNorm;
+    let groupStart = dStart;
+    while (groupStart < dEnd) {
+      const groupPort = downSelfPort[groupStart] as number;
       let groupMax = Number.NEGATIVE_INFINITY;
       let k = groupStart;
-      while (k < dLen) {
-        const ref = aDown[k] as PortEdgeRef;
-        if (k > groupStart && Math.abs(ref.selfPortNorm - groupPort) > CROSSING_EPS) {
+      while (k < dEnd) {
+        if (k > groupStart && Math.abs((downSelfPort[k] as number) - groupPort) > CROSSING_EPS) {
           break;
         }
-        const coord = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
+        const coord = (posInLayer[downNbr[k] as number] as number) + (downNbrPort[k] as number);
         if (prevGroupsMax > coord + CROSSING_EPS) {
           if (stats) {
             stats.hasBandCrossingsEarlyExits += 1;
@@ -708,7 +848,9 @@ function prepareLayerNeighborsInContext(
   row: readonly number[],
   curLen: number
 ): void {
-  const { localIdxOfNode, upOffsets, downOffsets, upRefs, downRefs, upVals, downVals, posInLayer } = ctx;
+  const { localIdxOfNode, upOffsets, downOffsets, upAdj, downAdj, upVals, downVals, posInLayer } = ctx;
+  const { start: upStart, nbr: upNbr, nbrPort: upNbrPort } = upAdj;
+  const { start: downStart, nbr: downNbr, nbrPort: downNbrPort } = downAdj;
   let upCursor = 0;
   let downCursor = 0;
   for (let i = 0; i < curLen; i += 1) {
@@ -716,11 +858,12 @@ function prepareLayerNeighborsInContext(
     localIdxOfNode[idx] = i;
 
     upOffsets[i] = upCursor;
-    const uList = upRefs[idx];
-    if (uList && uList.length > 0) {
+    const uStart = upStart[idx] as number;
+    const uEnd = upStart[idx + 1] as number;
+    if (uEnd > uStart) {
       const start = upCursor;
-      for (const ref of uList) {
-        upVals[upCursor] = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
+      for (let e = uStart; e < uEnd; e += 1) {
+        upVals[upCursor] = (posInLayer[upNbr[e] as number] as number) + (upNbrPort[e] as number);
         upCursor += 1;
       }
       if (upCursor - start > 1) {
@@ -729,11 +872,12 @@ function prepareLayerNeighborsInContext(
     }
 
     downOffsets[i] = downCursor;
-    const dList = downRefs[idx];
-    if (dList && dList.length > 0) {
+    const dStart = downStart[idx] as number;
+    const dEnd = downStart[idx + 1] as number;
+    if (dEnd > dStart) {
       const start = downCursor;
-      for (const ref of dList) {
-        downVals[downCursor] = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
+      for (let e = dStart; e < dEnd; e += 1) {
+        downVals[downCursor] = (posInLayer[downNbr[e] as number] as number) + (downNbrPort[e] as number);
         downCursor += 1;
       }
       if (downCursor - start > 1) {
@@ -769,20 +913,23 @@ function markNodesWithBandCrossingsInContext(
   ctx: LayerSweepContext,
   row: readonly number[],
   curLen: number,
-  refs: readonly (readonly PortEdgeRef[])[]
+  adj: CsrPortAdj
 ): void {
   const { posInLayer, nodeMinBuf, nodeMaxBuf, hasIncidentCrossingBuf } = ctx;
+  const { start, nbr, nbrPort } = adj;
   for (let r = 0; r < curLen; r += 1) {
-    const list = refs[row[r] as number];
-    if (!list || list.length === 0) {
+    const idx = row[r] as number;
+    const s = start[idx] as number;
+    const e = start[idx + 1] as number;
+    if (s === e) {
       nodeMinBuf[r] = Number.POSITIVE_INFINITY;
       nodeMaxBuf[r] = Number.NEGATIVE_INFINITY;
       continue;
     }
     let mn = Number.POSITIVE_INFINITY;
     let mx = Number.NEGATIVE_INFINITY;
-    for (const ref of list) {
-      const c = (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm;
+    for (let k = s; k < e; k += 1) {
+      const c = (posInLayer[nbr[k] as number] as number) + (nbrPort[k] as number);
       if (c < mn) mn = c;
       if (c > mx) mx = c;
     }
@@ -861,8 +1008,8 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
     rowIndicesByLayer,
     bandCount,
     numLayers,
-    upRefs,
-    downRefs,
+    upAdj,
+    downAdj,
     upOffsets,
     downOffsets,
     upVals,
@@ -886,10 +1033,10 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
   const curLen = row.length;
   hasIncidentCrossingBuf.fill(0, 0, curLen);
   if (hasUpCross) {
-    markNodesWithBandCrossingsInContext(ctx, row, curLen, upRefs);
+    markNodesWithBandCrossingsInContext(ctx, row, curLen, upAdj);
   }
   if (hasDownCross) {
-    markNodesWithBandCrossingsInContext(ctx, row, curLen, downRefs);
+    markNodesWithBandCrossingsInContext(ctx, row, curLen, downAdj);
   }
 
   let markedCount = 0;
@@ -899,7 +1046,10 @@ function siftLayerIncrementalInContext(ctx: LayerSweepContext, layerIdx: number)
       markedCount += 1;
     } else if (stats) {
       const idx = row[r] as number;
-      if ((upRefs[idx]?.length ?? 0) > 0 || (downRefs[idx]?.length ?? 0) > 0) {
+      if (
+        (upAdj.start[idx + 1] as number) > (upAdj.start[idx] as number) ||
+        (downAdj.start[idx + 1] as number) > (downAdj.start[idx] as number)
+      ) {
         skippedConnected += 1;
       }
     }
@@ -1290,58 +1440,29 @@ function optimizeLayeredCrossingsInternal(
     return graph;
   }
 
-  const allItems: LayerItem[] = [];
+  const allItems: LayerItem[] = new Array(totalItems);
   const idToIdx = new Map<string, number>();
-  const rowIndicesByLayer: number[][] = [];
+  const rowIndicesByLayer: number[][] = new Array(numLayers);
   const posInLayer = new Int32Array(totalItems);
   const bary = new Float64Array(totalItems);
 
   let cursor = 0;
-  for (const layer of graph.layers) {
-    const row: number[] = [];
-    for (const [r, item] of layer.entries()) {
-      allItems.push(item);
+  for (let l = 0; l < numLayers; l += 1) {
+    const layer = graph.layers[l] as readonly LayerItem[];
+    const len = layer.length;
+    const row: number[] = new Array(len);
+    for (let r = 0; r < len; r += 1) {
+      const item = layer[r] as LayerItem;
+      allItems[cursor] = item;
       idToIdx.set(item.id, cursor);
-      row.push(cursor);
+      row[r] = cursor;
       posInLayer[cursor] = r;
       cursor += 1;
     }
-    rowIndicesByLayer.push(row);
+    rowIndicesByLayer[l] = row;
   }
 
-  const upRefs: PortEdgeRef[][] = Array.from({ length: totalItems }, () => []);
-  const downRefs: PortEdgeRef[][] = Array.from({ length: totalItems }, () => []);
-
-  let validEdgeCount = 0;
-  for (const edge of graph.edges) {
-    const srcIdx = idToIdx.get(edge.sourceId);
-    const tgtIdx = idToIdx.get(edge.targetId);
-    if (srcIdx === undefined || tgtIdx === undefined) {
-      continue;
-    }
-    validEdgeCount += 1;
-    downRefs[srcIdx]?.push({
-      neighborIdx: tgtIdx,
-      neighborPortNorm: edge.targetPortNorm,
-      selfPortNorm: edge.sourcePortNorm,
-    });
-    upRefs[tgtIdx]?.push({
-      neighborIdx: srcIdx,
-      neighborPortNorm: edge.sourcePortNorm,
-      selfPortNorm: edge.targetPortNorm,
-    });
-  }
-
-  for (let i = 0; i < totalItems; i += 1) {
-    const dList = downRefs[i];
-    if (dList && dList.length > 1) {
-      dList.sort((a, b) => a.selfPortNorm - b.selfPortNorm);
-    }
-    const uList = upRefs[i];
-    if (uList && uList.length > 1) {
-      uList.sort((a, b) => a.selfPortNorm - b.selfPortNorm);
-    }
-  }
+  const { upAdj, downAdj, validEdgeCount } = buildCsrPortAdjacency(graph.edges, idToIdx, totalItems, true);
 
   const edgeBufCap = Math.max(1, validEdgeCount);
   const slotBufCap = Math.max(1, maxLayerLen);
@@ -1370,8 +1491,8 @@ function optimizeLayeredCrossingsInternal(
     bandCount,
     rowIndicesByLayer,
     posInLayer,
-    upRefs,
-    downRefs,
+    upAdj,
+    downAdj,
     upVals: new Float64Array(edgeBufCap),
     downVals: new Float64Array(edgeBufCap),
     upOffsets: new Int32Array(maxLayerLen + 1),
@@ -1400,7 +1521,7 @@ function optimizeLayeredCrossingsInternal(
       bandCrossings[b] = countBandCrossings(
         rowIndicesByLayer[b],
         nextLayerLen,
-        downRefs,
+        downAdj,
         posInLayer,
         fenwickScratch,
         stats
@@ -1417,37 +1538,90 @@ function optimizeLayeredCrossingsInternal(
     return sum;
   };
 
-  const byBarycenter = (a: number, b: number): number => {
-    const diff = (bary[a] as number) - (bary[b] as number);
-    if (Math.abs(diff) > 1e-6) {
-      return diff;
+  const sortScratch = new Int32Array(slotBufCap);
+  const sortRowByBarycenter = (row: number[], len: number): void => {
+    if (len <= 16) {
+      for (let i = 1; i < len; i += 1) {
+        const key = row[i] as number;
+        const keyBary = bary[key] as number;
+        const keyPos = posInLayer[key] as number;
+        let j = i - 1;
+        while (j >= 0) {
+          const cur = row[j] as number;
+          const diff = (bary[cur] as number) - keyBary;
+          if (Math.abs(diff) > 1e-6 ? diff <= 0 : (posInLayer[cur] as number) <= keyPos) {
+            break;
+          }
+          row[j + 1] = cur;
+          j -= 1;
+        }
+        row[j + 1] = key;
+      }
+      return;
     }
-    return (posInLayer[a] as number) - (posInLayer[b] as number);
+    // Bottom-up stable merge sort with zero heap allocations.
+    for (let width = 1; width < len; width <<= 1) {
+      for (let left = 0; left < len; left += width << 1) {
+        const mid = Math.min(left + width, len);
+        const right = Math.min(left + (width << 1), len);
+        if (mid >= right) continue;
+        let i = left;
+        let j = mid;
+        let k = left;
+        while (i < mid && j < right) {
+          const a = row[i] as number;
+          const b = row[j] as number;
+          const diff = (bary[a] as number) - (bary[b] as number);
+          const aBeforeB =
+            Math.abs(diff) > 1e-6 ? diff <= 0 : (posInLayer[a] as number) <= (posInLayer[b] as number);
+          if (aBeforeB) {
+            sortScratch[k] = a;
+            i += 1;
+          } else {
+            sortScratch[k] = b;
+            j += 1;
+          }
+          k += 1;
+        }
+        while (i < mid) {
+          sortScratch[k] = row[i] as number;
+          i += 1;
+          k += 1;
+        }
+        while (j < right) {
+          sortScratch[k] = row[j] as number;
+          j += 1;
+          k += 1;
+        }
+        for (let p = left; p < right; p += 1) {
+          row[p] = sortScratch[p] as number;
+        }
+      }
+    }
   };
 
-  const refineLayerBarycenter = (
-    layerIdx: number,
-    refs: readonly (readonly PortEdgeRef[])[],
-    adjLayerLen: number
-  ): boolean => {
+  const refineLayerBarycenter = (layerIdx: number, adj: CsrPortAdj, adjLayerLen: number): boolean => {
     const row = rowIndicesByLayer[layerIdx];
     if (!row || row.length <= 1) {
       return false;
     }
     const curLen = row.length;
+    const { start, nbr, nbrPort, selfPort } = adj;
     let outOfOrder = false;
     let prevVal = Number.NEGATIVE_INFINITY;
     const scale = adjLayerLen > 1 ? (adjLayerLen - 1) / (curLen - 1) : 1;
 
-    for (const idx of row) {
-      const list = refs[idx] as readonly PortEdgeRef[];
+    for (let r = 0; r < curLen; r += 1) {
+      const idx = row[r] as number;
+      const s = start[idx] as number;
+      const e = start[idx + 1] as number;
       let val: number;
-      if (list.length > 0) {
+      if (e > s) {
         let sum = 0;
-        for (const ref of list) {
-          sum += (posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm - ref.selfPortNorm;
+        for (let k = s; k < e; k += 1) {
+          sum += (posInLayer[nbr[k] as number] as number) + (nbrPort[k] as number) - (selfPort[k] as number);
         }
-        val = sum / list.length;
+        val = sum / (e - s);
       } else {
         val = (posInLayer[idx] as number) * scale;
       }
@@ -1461,8 +1635,9 @@ function optimizeLayeredCrossingsInternal(
 
     let changed = false;
     if (outOfOrder) {
-      row.sort(byBarycenter);
-      for (const [r, idx] of row.entries()) {
+      sortRowByBarycenter(row, curLen);
+      for (let r = 0; r < curLen; r += 1) {
+        const idx = row[r] as number;
         if (posInLayer[idx] !== r) {
           posInLayer[idx] = r;
           changed = true;
@@ -1477,6 +1652,7 @@ function optimizeLayeredCrossingsInternal(
     siftLayerIncrementalInContext(sweepCtx, layerIdx);
 
   const computeTotalNormalizedEdgeSpan = (): number => {
+    const { start: downStart, nbr: downNbr, nbrPort: downNbrPort, selfPort: downSelfPort } = downAdj;
     let span = 0;
     for (let l = 0; l < bandCount; l += 1) {
       const row = rowIndicesByLayer[l];
@@ -1484,14 +1660,18 @@ function optimizeLayeredCrossingsInternal(
       if (!row || !nextRow || row.length === 0 || nextRow.length === 0) continue;
       const srcDenom = Math.max(1, row.length - 1);
       const tgtDenom = Math.max(1, nextRow.length - 1);
-      for (const srcIdx of row) {
-        const dList = downRefs[srcIdx];
-        if (!dList || dList.length === 0) continue;
+      const srcSingle = row.length === 1;
+      const tgtSingle = nextRow.length === 1;
+      for (let r = 0; r < row.length; r += 1) {
+        const srcIdx = row[r] as number;
+        const dStart = downStart[srcIdx] as number;
+        const dEnd = downStart[srcIdx + 1] as number;
+        if (dStart === dEnd) continue;
         const srcPos = posInLayer[srcIdx] as number;
-        for (const ref of dList) {
-          const tgtPos = posInLayer[ref.neighborIdx] as number;
-          const sNorm = row.length === 1 ? 0.5 : (srcPos + ref.selfPortNorm) / srcDenom;
-          const tNorm = nextRow.length === 1 ? 0.5 : (tgtPos + ref.neighborPortNorm) / tgtDenom;
+        for (let k = dStart; k < dEnd; k += 1) {
+          const tgtPos = posInLayer[downNbr[k] as number] as number;
+          const sNorm = srcSingle ? 0.5 : (srcPos + (downSelfPort[k] as number)) / srcDenom;
+          const tNorm = tgtSingle ? 0.5 : (tgtPos + (downNbrPort[k] as number)) / tgtDenom;
           span += Math.abs(sNorm - tNorm);
         }
       }
@@ -1570,12 +1750,8 @@ function optimizeLayeredCrossingsInternal(
   const candFlagsBuf = new Uint8Array(slotBufCap);
   const exclusiveMaskBuf = new Uint8Array(totalItems);
 
-  const markNodesWithBandCrossings = (
-    row: readonly number[],
-    curLen: number,
-    refs: readonly (readonly PortEdgeRef[])[]
-  ): void => {
-    markNodesWithBandCrossingsInContext(sweepCtx, row, curLen, refs);
+  const markNodesWithBandCrossings = (row: readonly number[], curLen: number, adj: CsrPortAdj): void => {
+    markNodesWithBandCrossingsInContext(sweepCtx, row, curLen, adj);
   };
 
   const siftParentWithLeaves = (layerIdx: number): boolean => {
@@ -1601,10 +1777,10 @@ function optimizeLayeredCrossingsInternal(
     const nextLen = nextRow.length;
     hasIncidentCrossingBuf.fill(0, 0, curLen);
     if (baseMidCross > 0) {
-      markNodesWithBandCrossings(row, curLen, downRefs);
+      markNodesWithBandCrossings(row, curLen, downAdj);
     }
     if (baseUpCross > 0) {
-      markNodesWithBandCrossings(row, curLen, upRefs);
+      markNodesWithBandCrossings(row, curLen, upAdj);
     }
 
     let improvedAny = false;
@@ -1622,23 +1798,23 @@ function optimizeLayeredCrossingsInternal(
     const nextDenom = Math.max(1, nextLen - 1);
     const prevRow = layerIdx > 0 ? rowIndicesByLayer[layerIdx - 1] : undefined;
     const prevLen = prevRow?.length ?? 0;
+    const { start: downStart, nbr: downNbr, nbrPort: downNbrPort, selfPort: downSelfPort } = downAdj;
+    const { start: upStart, nbr: upNbr, nbrPort: upNbrPort } = upAdj;
 
     const countNodeIncidentCrossings = (nodeIdx: number, nodePos: number): number => {
       let crossings = 0;
-      const dList = downRefs[nodeIdx];
-      if (dList && dList.length > 0) {
-        const dLen = dList.length;
-        // Count intra-node crossings between distinct outgoing ports (dList is sorted by selfPortNorm).
-        if (dLen > 1) {
-          for (let a = 0; a < dLen - 1; a += 1) {
-            const refA = dList[a] as PortEdgeRef;
-            const posA = (posInLayer[refA.neighborIdx] as number) + refA.neighborPortNorm;
-            for (let b = a + 1; b < dLen; b += 1) {
-              const refB = dList[b] as PortEdgeRef;
-              if (refB.selfPortNorm <= refA.selfPortNorm + CROSSING_EPS) {
+      const dStart = downStart[nodeIdx] as number;
+      const dEnd = downStart[nodeIdx + 1] as number;
+      if (dEnd > dStart) {
+        if (dEnd - dStart > 1) {
+          for (let a = dStart; a < dEnd - 1; a += 1) {
+            const selfA = downSelfPort[a] as number;
+            const posA = (posInLayer[downNbr[a] as number] as number) + (downNbrPort[a] as number);
+            for (let b = a + 1; b < dEnd; b += 1) {
+              if ((downSelfPort[b] as number) <= selfA + CROSSING_EPS) {
                 continue;
               }
-              const posB = (posInLayer[refB.neighborIdx] as number) + refB.neighborPortNorm;
+              const posB = (posInLayer[downNbr[b] as number] as number) + (downNbrPort[b] as number);
               if (posA > posB + CROSSING_EPS) {
                 crossings += 1;
               }
@@ -1648,15 +1824,14 @@ function optimizeLayeredCrossingsInternal(
         for (let r = 0; r < curLen; r += 1) {
           if (r === nodePos) continue;
           const other = row[r] as number;
-          const oDown = downRefs[other];
-          if (!oDown || oDown.length === 0) continue;
+          const oStart = downStart[other] as number;
+          const oEnd = downStart[other + 1] as number;
+          if (oStart === oEnd) continue;
           const isLeft = r < nodePos;
-          for (let a = 0; a < dLen; a += 1) {
-            const refA = dList[a] as PortEdgeRef;
-            const posA = (posInLayer[refA.neighborIdx] as number) + refA.neighborPortNorm;
-            for (let b = 0; b < oDown.length; b += 1) {
-              const refB = oDown[b] as PortEdgeRef;
-              const posB = (posInLayer[refB.neighborIdx] as number) + refB.neighborPortNorm;
+          for (let a = dStart; a < dEnd; a += 1) {
+            const posA = (posInLayer[downNbr[a] as number] as number) + (downNbrPort[a] as number);
+            for (let b = oStart; b < oEnd; b += 1) {
+              const posB = (posInLayer[downNbr[b] as number] as number) + (downNbrPort[b] as number);
               if (isLeft ? posB > posA + CROSSING_EPS : posA > posB + CROSSING_EPS) {
                 crossings += 1;
               }
@@ -1664,21 +1839,20 @@ function optimizeLayeredCrossingsInternal(
           }
         }
       }
-      const uList = upRefs[nodeIdx];
-      if (uList && uList.length > 0) {
-        const uLen = uList.length;
+      const uStart = upStart[nodeIdx] as number;
+      const uEnd = upStart[nodeIdx + 1] as number;
+      if (uEnd > uStart) {
         for (let r = 0; r < curLen; r += 1) {
           if (r === nodePos) continue;
           const other = row[r] as number;
-          const oUp = upRefs[other];
-          if (!oUp || oUp.length === 0) continue;
+          const oStart = upStart[other] as number;
+          const oEnd = upStart[other + 1] as number;
+          if (oStart === oEnd) continue;
           const isLeft = r < nodePos;
-          for (let a = 0; a < uLen; a += 1) {
-            const refA = uList[a] as PortEdgeRef;
-            const posA = (posInLayer[refA.neighborIdx] as number) + refA.neighborPortNorm;
-            for (let b = 0; b < oUp.length; b += 1) {
-              const refB = oUp[b] as PortEdgeRef;
-              const posB = (posInLayer[refB.neighborIdx] as number) + refB.neighborPortNorm;
+          for (let a = uStart; a < uEnd; a += 1) {
+            const posA = (posInLayer[upNbr[a] as number] as number) + (upNbrPort[a] as number);
+            for (let b = oStart; b < oEnd; b += 1) {
+              const posB = (posInLayer[upNbr[b] as number] as number) + (upNbrPort[b] as number);
               if (isLeft ? posB > posA + CROSSING_EPS : posA > posB + CROSSING_EPS) {
                 crossings += 1;
               }
@@ -1690,32 +1864,41 @@ function optimizeLayeredCrossingsInternal(
     };
 
     const exclusiveChildren: number[] = [];
-    for (const nodeIdx of candidateNodes) {
-      const dList = downRefs[nodeIdx];
-      if (!dList || dList.length === 0) {
+    for (let ci = 0; ci < candidateNodes.length; ci += 1) {
+      const nodeIdx = candidateNodes[ci] as number;
+      const dStart = downStart[nodeIdx] as number;
+      const dEnd = downStart[nodeIdx + 1] as number;
+      if (dStart === dEnd) {
         continue;
       }
       exclusiveChildren.length = 0;
-      for (const ref of dList) {
-        const childIdx = ref.neighborIdx;
+      for (let k = dStart; k < dEnd; k += 1) {
+        const childIdx = downNbr[k] as number;
         if (exclusiveMaskBuf[childIdx] === 1) {
           continue;
         }
-        // Restrict to true exclusive leaf children (no outgoing edges to layerIdx + 2) so
-        // moving the cluster cannot introduce crossings in band layerIdx + 1.
-        if ((downRefs[childIdx]?.length ?? 0) > 0) {
+        if ((downStart[childIdx + 1] as number) > (downStart[childIdx] as number)) {
           continue;
         }
-        const childUps = upRefs[childIdx];
-        if (childUps && childUps.every((u) => u.neighborIdx === nodeIdx)) {
-          exclusiveMaskBuf[childIdx] = 1;
-          exclusiveChildren.push(childIdx);
+        const cUpStart = upStart[childIdx] as number;
+        const cUpEnd = upStart[childIdx + 1] as number;
+        if (cUpEnd > cUpStart) {
+          let allSameParent = true;
+          for (let u = cUpStart; u < cUpEnd; u += 1) {
+            if (upNbr[u] !== nodeIdx) {
+              allSameParent = false;
+              break;
+            }
+          }
+          if (allSameParent) {
+            exclusiveMaskBuf[childIdx] = 1;
+            exclusiveChildren.push(childIdx);
+          }
         }
       }
       if (exclusiveChildren.length === 0) {
         continue;
       }
-      // Preserve current left-to-right order of exclusive children in nextRow.
       exclusiveChildren.sort((a, b) => (posInLayer[a] as number) - (posInLayer[b] as number));
 
       for (let r = 0; r < curLen; r += 1) {
@@ -1725,10 +1908,9 @@ function optimizeLayeredCrossingsInternal(
         savedNextBuf[r] = nextRow[r] as number;
       }
       const origPos = posInLayer[nodeIdx] as number;
-      const uList = upRefs[nodeIdx];
+      const uStart = upStart[nodeIdx] as number;
+      const uEnd = upStart[nodeIdx + 1] as number;
 
-      // Non-nodeIdx relative order in row and non-exclusive relative order in nextRow are invariant,
-      // so exact crossing delta equals the change in nodeIdx's incident crossings (no Fenwick sorts).
       let bestCross = countNodeIncidentCrossings(nodeIdx, origPos);
       if (bestCross === 0) {
         for (const c of exclusiveChildren) {
@@ -1738,26 +1920,26 @@ function optimizeLayeredCrossingsInternal(
       }
       let hasBest = false;
 
-      // Bound candidate slots around neighbor barycenter window (full scan only on small layers).
       candFlagsBuf.fill(0, 0, curLen);
       if (curLen <= 10) {
         candFlagsBuf.fill(1, 0, curLen);
       } else {
         let bSum = 0;
         let bCount = 0;
-        if (uList && uList.length > 0 && prevLen > 0) {
+        if (uEnd > uStart && prevLen > 0) {
           const scaleUp = prevLen > 1 ? curDenom / (prevLen - 1) : 0;
-          for (const ref of uList) {
+          for (let k = uStart; k < uEnd; k += 1) {
             bSum +=
               prevLen > 1
-                ? ((posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm) * scaleUp
+                ? ((posInLayer[upNbr[k] as number] as number) + (upNbrPort[k] as number)) * scaleUp
                 : curDenom * 0.5;
             bCount += 1;
           }
         }
-        for (const ref of dList) {
-          if (exclusiveMaskBuf[ref.neighborIdx] === 0) {
-            bSum += ((posInLayer[ref.neighborIdx] as number) + ref.neighborPortNorm) * (curDenom / nextDenom);
+        for (let k = dStart; k < dEnd; k += 1) {
+          const childIdx = downNbr[k] as number;
+          if (exclusiveMaskBuf[childIdx] === 0) {
+            bSum += ((posInLayer[childIdx] as number) + (downNbrPort[k] as number)) * (curDenom / nextDenom);
             bCount += 1;
           }
         }
@@ -1915,7 +2097,7 @@ function optimizeLayeredCrossingsInternal(
           const next = countBandCrossings(
             rowIndicesByLayer[l],
             nextLayerLen,
-            downRefs,
+            downAdj,
             posInLayer,
             fenwickScratch,
             stats
@@ -1937,7 +2119,7 @@ function optimizeLayeredCrossingsInternal(
         let downChanged = false;
         for (let l = 1; l < numLayers; l += 1) {
           let layerChanged = false;
-          if (refineLayerBarycenter(l, upRefs, rowIndicesByLayer[l - 1]?.length ?? 0)) {
+          if (refineLayerBarycenter(l, upAdj, rowIndicesByLayer[l - 1]?.length ?? 0)) {
             layerChanged = true;
           }
           if (greedySwitchLayer(l)) {
@@ -1958,7 +2140,7 @@ function optimizeLayeredCrossingsInternal(
         let upChanged = false;
         for (let l = numLayers - 2; l >= 0; l -= 1) {
           let layerChanged = false;
-          if (refineLayerBarycenter(l, downRefs, rowIndicesByLayer[l + 1]?.length ?? 0)) {
+          if (refineLayerBarycenter(l, downAdj, rowIndicesByLayer[l + 1]?.length ?? 0)) {
             layerChanged = true;
           }
           if (greedySwitchLayer(l)) {
@@ -1990,46 +2172,61 @@ function optimizeLayeredCrossingsInternal(
     };
   };
 
-  const buildSubtreeSeed = (direction: 'top-down' | 'bottom-up', reverseOrder: boolean): Int32Array[] => {
-    const visited = new Uint8Array(totalItems);
-    const seededRows: number[][] = Array.from({ length: numLayers }, () => []);
-    const itemLayer = new Int32Array(totalItems);
-    for (let l = 0; l < numLayers; l += 1) {
-      const row = rowIndicesByLayer[l];
-      if (!row) continue;
-      for (const idx of row) {
-        itemLayer[idx] = l;
-      }
+  const seedVisited = new Uint8Array(totalItems);
+  const seedItemLayer = new Int32Array(totalItems);
+  for (let l = 0; l < numLayers; l += 1) {
+    const row = rowIndicesByLayer[l] as number[];
+    for (let r = 0; r < row.length; r += 1) {
+      seedItemLayer[row[r] as number] = l;
     }
+  }
+  const seedLayerCursor = new Int32Array(numLayers);
+
+  const buildSubtreeSeed = (direction: 'top-down' | 'bottom-up', reverseOrder: boolean): Int32Array[] => {
+    seedVisited.fill(0);
+    seedLayerCursor.fill(0);
+    const seededRows: Int32Array[] = new Array(numLayers);
+    for (let l = 0; l < numLayers; l += 1) {
+      seededRows[l] = new Int32Array((rowIndicesByLayer[l] as number[]).length);
+    }
+    const primaryAdj = direction === 'top-down' ? downAdj : upAdj;
+    const secondaryAdj = direction === 'top-down' ? upAdj : downAdj;
+    const pStartArr = primaryAdj.start;
+    const pNbrArr = primaryAdj.nbr;
+    const sStartArr = secondaryAdj.start;
+    const sNbrArr = secondaryAdj.nbr;
+    const reversePrimary = reverseOrder && direction === 'bottom-up';
+    const reverseSecondary = reverseOrder && direction === 'top-down';
 
     const visit = (idx: number): void => {
-      if (visited[idx] === 1) return;
-      visited[idx] = 1;
-      seededRows[itemLayer[idx] as number]?.push(idx);
-      const primary = direction === 'top-down' ? downRefs[idx] : upRefs[idx];
-      if (primary) {
-        if (reverseOrder && direction === 'bottom-up') {
-          for (let k = primary.length - 1; k >= 0; k -= 1) {
-            const ref = primary[k];
-            if (ref) visit(ref.neighborIdx);
-          }
-        } else {
-          for (const ref of primary) {
-            visit(ref.neighborIdx);
-          }
+      if (seedVisited[idx] === 1) return;
+      seedVisited[idx] = 1;
+      const l = seedItemLayer[idx] as number;
+      const pos = seedLayerCursor[l] as number;
+      (seededRows[l] as Int32Array)[pos] = idx;
+      seedLayerCursor[l] = pos + 1;
+
+      const ps = pStartArr[idx] as number;
+      const pe = pStartArr[idx + 1] as number;
+      if (reversePrimary) {
+        for (let k = pe - 1; k >= ps; k -= 1) {
+          visit(pNbrArr[k] as number);
+        }
+      } else {
+        for (let k = ps; k < pe; k += 1) {
+          visit(pNbrArr[k] as number);
         }
       }
-      const secondary = direction === 'top-down' ? upRefs[idx] : downRefs[idx];
-      if (secondary) {
-        if (reverseOrder && direction === 'top-down') {
-          for (let k = secondary.length - 1; k >= 0; k -= 1) {
-            const ref = secondary[k];
-            if (ref) visit(ref.neighborIdx);
-          }
-        } else {
-          for (const ref of secondary) {
-            visit(ref.neighborIdx);
-          }
+
+      const ss = sStartArr[idx] as number;
+      const se = sStartArr[idx + 1] as number;
+      if (reverseSecondary) {
+        for (let k = se - 1; k >= ss; k -= 1) {
+          visit(sNbrArr[k] as number);
+        }
+      } else {
+        for (let k = ss; k < se; k += 1) {
+          visit(sNbrArr[k] as number);
         }
       }
     };
@@ -2041,8 +2238,8 @@ function optimizeLayeredCrossingsInternal(
           visit(row[r] as number);
         }
       } else {
-        for (const idx of row) {
-          visit(idx);
+        for (let r = 0; r < row.length; r += 1) {
+          visit(row[r] as number);
         }
       }
     };
@@ -2057,7 +2254,7 @@ function optimizeLayeredCrossingsInternal(
       }
     }
 
-    return seededRows.map((row) => Int32Array.from(row));
+    return seededRows;
   };
 
   // Evaluate chronological seed first; adapt DFS subtree restart budget to graph size.
@@ -2264,54 +2461,17 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
     rowIndicesByLayer[l] = row;
   }
 
-  const upRefs: PortEdgeRef[][] = Array.from({ length: indexedItemCount }, () => []);
-  const downRefs: PortEdgeRef[][] = Array.from({ length: indexedItemCount }, () => []);
-
-  let validEdgeCount = 0;
-  for (const edge of graph.edges) {
-    if (
-      edge.sourceLayer < 0 ||
-      edge.sourceLayer >= numLayers ||
-      edge.targetLayer < 0 ||
-      edge.targetLayer >= numLayers ||
-      (isAffectedLayer[edge.sourceLayer] === 0 && isAffectedLayer[edge.targetLayer] === 0)
-    ) {
-      continue;
-    }
-    const srcIdx = idToIdx.get(edge.sourceId);
-    const tgtIdx = idToIdx.get(edge.targetId);
-    if (srcIdx === undefined || tgtIdx === undefined) {
-      continue;
-    }
-    validEdgeCount += 1;
-    downRefs[srcIdx]?.push({
-      neighborIdx: tgtIdx,
-      neighborPortNorm: edge.targetPortNorm,
-      selfPortNorm: edge.sourcePortNorm,
-    });
-    upRefs[tgtIdx]?.push({
-      neighborIdx: srcIdx,
-      neighborPortNorm: edge.sourcePortNorm,
-      selfPortNorm: edge.targetPortNorm,
-    });
-  }
+  const runSift = totalItems <= 120;
+  const { upAdj, downAdj, validEdgeCount } = buildCsrPortAdjacency(
+    graph.edges,
+    idToIdx,
+    indexedItemCount,
+    runSift,
+    { numLayers, isAffectedLayer }
+  );
 
   if (validEdgeCount === 0) {
     return graph;
-  }
-
-  const runSift = totalItems <= 120;
-  if (runSift) {
-    for (let i = 0; i < indexedItemCount; i += 1) {
-      const dList = downRefs[i];
-      if (dList && dList.length > 1) {
-        dList.sort((a, b) => a.selfPortNorm - b.selfPortNorm);
-      }
-      const uList = upRefs[i];
-      if (uList && uList.length > 1) {
-        uList.sort((a, b) => a.selfPortNorm - b.selfPortNorm);
-      }
-    }
   }
 
   const edgeBufCap = Math.max(1, validEdgeCount);
@@ -2327,8 +2487,8 @@ function polishAffectedLayers(graph: LayeredGraph, affectedLayers: ReadonlySet<n
     bandCount,
     rowIndicesByLayer,
     posInLayer,
-    upRefs,
-    downRefs,
+    upAdj,
+    downAdj,
     upVals: new Float64Array(edgeBufCap),
     downVals: new Float64Array(edgeBufCap),
     upOffsets: new Int32Array(maxIndexedLayerLen + 1),
@@ -2549,65 +2709,81 @@ export function orientCouplesTowardParents(
   readonly flippedCount: number;
   readonly flippedUnitIds: ReadonlySet<string>;
 } {
-  const posById = new Map<string, number>();
-  const layerLenById = new Map<string, number>();
-  for (const layer of orderedGraph.layers) {
-    for (let r = 0; r < layer.length; r += 1) {
-      const item = layer[r] as LayerItem;
-      posById.set(item.id, r);
-      layerLenById.set(item.id, layer.length);
+  let totalItems = 0;
+  for (let l = 0; l < orderedGraph.layers.length; l += 1) {
+    totalItems += (orderedGraph.layers[l] as readonly LayerItem[]).length;
+  }
+  const idToIdx = new Map<string, number>();
+  const posArr = new Int32Array(totalItems);
+  const lenArr = new Int32Array(totalItems);
+  let cursor = 0;
+  for (let l = 0; l < orderedGraph.layers.length; l += 1) {
+    const layer = orderedGraph.layers[l] as readonly LayerItem[];
+    const layerLen = layer.length;
+    for (let r = 0; r < layerLen; r += 1) {
+      idToIdx.set((layer[r] as LayerItem).id, cursor);
+      posArr[cursor] = r;
+      lenArr[cursor] = layerLen;
+      cursor += 1;
     }
   }
 
-  const incomingByUnitId = new Map<
-    string,
-    { leftSum: number; leftCount: number; rightSum: number; rightCount: number }
-  >();
-  for (const edge of orderedGraph.edges) {
-    const srcPos = posById.get(edge.sourceId);
-    if (srcPos === undefined || Math.abs(edge.targetPortNorm) < CROSSING_EPS) {
+  const leftSum = new Float64Array(totalItems);
+  const leftCount = new Int32Array(totalItems);
+  const rightSum = new Float64Array(totalItems);
+  const rightCount = new Int32Array(totalItems);
+
+  const edges = orderedGraph.edges;
+  for (let e = 0; e < edges.length; e += 1) {
+    const edge = edges[e] as LayeredEdge;
+    if (Math.abs(edge.targetPortNorm) < CROSSING_EPS) {
       continue;
     }
-    const srcLen = layerLenById.get(edge.sourceId) as number;
-    const srcCoord = srcPos + edge.sourcePortNorm;
-    const srcNorm = srcLen <= 1 ? 0.5 : srcCoord / (srcLen - 1);
-    let rec = incomingByUnitId.get(edge.targetId);
-    if (!rec) {
-      rec = { leftSum: 0, leftCount: 0, rightSum: 0, rightCount: 0 };
-      incomingByUnitId.set(edge.targetId, rec);
+    const srcIdx = idToIdx.get(edge.sourceId);
+    const tgtIdx = idToIdx.get(edge.targetId);
+    if (srcIdx === undefined || tgtIdx === undefined) {
+      continue;
     }
+    const srcLen = lenArr[srcIdx] as number;
+    const srcCoord = (posArr[srcIdx] as number) + edge.sourcePortNorm;
+    const srcNorm = srcLen <= 1 ? 0.5 : srcCoord / (srcLen - 1);
     if (edge.targetPortNorm < 0) {
-      rec.leftSum += srcNorm;
-      rec.leftCount += 1;
+      leftSum[tgtIdx] = (leftSum[tgtIdx] as number) + srcNorm;
+      leftCount[tgtIdx] = (leftCount[tgtIdx] as number) + 1;
     } else {
-      rec.rightSum += srcNorm;
-      rec.rightCount += 1;
+      rightSum[tgtIdx] = (rightSum[tgtIdx] as number) + srcNorm;
+      rightCount[tgtIdx] = (rightCount[tgtIdx] as number) + 1;
     }
   }
 
   let flippedCount = 0;
   const flippedUnitsById = new Map<string, TreeFamilyUnit>();
+  let idxCursor = 0;
 
-  for (const layer of orderedGraph.layers) {
+  for (let l = 0; l < orderedGraph.layers.length; l += 1) {
+    const layer = orderedGraph.layers[l] as readonly LayerItem[];
     const layerLen = layer.length;
     for (let r = 0; r < layerLen; r += 1) {
+      const idx = idxCursor;
+      idxCursor += 1;
       const item = layer[r] as LayerItem;
       if (item.kind !== 'unit') continue;
       const unit = item.unit;
       if (unit.orderedMemberIds.length !== 2 || unit.unionIds.length > 1) {
         continue;
       }
-      const inc = incomingByUnitId.get(unit.id);
-      if (!inc) continue;
+      const lc = leftCount[idx] as number;
+      const rc = rightCount[idx] as number;
+      if (lc === 0 && rc === 0) continue;
       let shouldFlip = false;
-      if (inc.leftCount > 0 && inc.rightCount > 0) {
-        shouldFlip = inc.leftSum / inc.leftCount > inc.rightSum / inc.rightCount + CROSSING_EPS;
+      if (lc > 0 && rc > 0) {
+        shouldFlip = (leftSum[idx] as number) / lc > (rightSum[idx] as number) / rc + CROSSING_EPS;
       } else if (layerLen > 1) {
         const unitNorm = r / (layerLen - 1);
         shouldFlip =
-          inc.leftCount > 0
-            ? inc.leftSum / inc.leftCount > unitNorm + 0.08
-            : inc.rightSum / inc.rightCount < unitNorm - 0.08;
+          lc > 0
+            ? (leftSum[idx] as number) / lc > unitNorm + 0.08
+            : (rightSum[idx] as number) / rc < unitNorm - 0.08;
       }
       if (shouldFlip) {
         const [a, b] = unit.orderedMemberIds as [string, string];

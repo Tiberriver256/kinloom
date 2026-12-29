@@ -12,17 +12,19 @@ import type { ViewportSnapshot } from './useTreeViewportTransform.js';
 const getServerZoomPercent = (): number => 100;
 
 interface TreeZoomReadoutProps {
+  readonly getZoom?: (() => number) | undefined;
   readonly getViewportSnapshot: () => ViewportSnapshot;
   readonly subscribeTransform: (listener: (snapshot: ViewportSnapshot) => void) => () => void;
 }
 
 const TreeZoomReadout = memo(function TreeZoomReadout({
+  getZoom,
   getViewportSnapshot,
   subscribeTransform,
 }: TreeZoomReadoutProps) {
   const getZoomPercentSnapshot = useCallback(
-    (): number => Math.round(getViewportSnapshot().zoom * 100),
-    [getViewportSnapshot]
+    (): number => Math.round((getZoom ? getZoom() : getViewportSnapshot().zoom) * 100),
+    [getZoom, getViewportSnapshot]
   );
   const zoomPercent = useSyncExternalStore(subscribeTransform, getZoomPercentSnapshot, getServerZoomPercent);
 
@@ -39,6 +41,7 @@ const TreeZoomReadout = memo(function TreeZoomReadout({
 
 export interface TreeZoomControlsProps {
   readonly controlsRef?: React.RefObject<HTMLDivElement | null>;
+  readonly getZoom?: (() => number) | undefined;
   readonly getViewportSnapshot: () => ViewportSnapshot;
   readonly subscribeTransform: (listener: (snapshot: ViewportSnapshot) => void) => () => void;
   readonly onPan?: (direction: CanvasPanDirection) => void;
@@ -50,6 +53,7 @@ export interface TreeZoomControlsProps {
 
 export const TreeZoomControls = memo(function TreeZoomControls({
   controlsRef,
+  getZoom,
   getViewportSnapshot,
   subscribeTransform,
   onPan,
@@ -101,7 +105,11 @@ export const TreeZoomControls = memo(function TreeZoomControls({
       >
         1:1
       </button>
-      <TreeZoomReadout getViewportSnapshot={getViewportSnapshot} subscribeTransform={subscribeTransform} />
+      <TreeZoomReadout
+        getZoom={getZoom}
+        getViewportSnapshot={getViewportSnapshot}
+        subscribeTransform={subscribeTransform}
+      />
     </div>
   );
 });

@@ -11,7 +11,7 @@ import {
   EMPTY_DIAGRAM_LAYOUT,
   isTreeSearchEligible,
 } from '../../lib/archivalTreeModel.js';
-import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanChartLayout.js';
+import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanFocalPerson.js';
 import {
   buildNextTreeSearchParams,
   computeTreeBranchCounts,
@@ -189,7 +189,7 @@ export function useTreeDerivedModel({
     [selectedPersonId, fullPeopleById, model.peopleById]
   );
   const fanFocalPerson = useMemo(() => {
-    if (!bundle) {
+    if (surface !== 'fan' || !bundle) {
       return null;
     }
     return resolveDefaultFanFocalPerson({
@@ -197,7 +197,7 @@ export function useTreeDerivedModel({
       kinship: bundle.kinship,
       preferredPersonId: activeAnchorPerson?.id ?? null,
     });
-  }, [bundle, activeAnchorPerson]);
+  }, [surface, bundle, activeAnchorPerson]);
 
   const spotlight = useMemo(
     () =>

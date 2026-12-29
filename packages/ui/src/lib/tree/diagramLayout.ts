@@ -235,7 +235,7 @@ export function hasAnyHorizontalBlocker(
   }
   const maxR = index.stripePrefixMaxRight[s] as Float64Array;
   const bLen = bucket.length;
-  if (Number(maxR[bLen - 1]) <= minX) {
+  if ((maxR[bLen - 1] as number) <= minX) {
     return false;
   }
   // Binary search for the first index whose prefixMaxRight > minX.
@@ -243,7 +243,7 @@ export function hasAnyHorizontalBlocker(
   let hi = bLen - 1;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (Number(maxR[mid]) <= minX) {
+    if ((maxR[mid] as number) <= minX) {
       lo = mid + 1;
     } else {
       hi = mid;
@@ -325,14 +325,14 @@ export function findVerticalBlockerBounds(
     if (!bucket || bucket.length === 0) continue;
     const maxR = prefixMaxRights[s] as Float64Array;
     const bLen = bucket.length;
-    if (Number(maxR[bLen - 1]) < x) {
+    if ((maxR[bLen - 1] as number) < x) {
       continue;
     }
     let lo = 0;
     let hi = bLen - 1;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (Number(maxR[mid]) < x) {
+      if ((maxR[mid] as number) < x) {
         lo = mid + 1;
       } else {
         hi = mid;
@@ -921,8 +921,10 @@ function buildOrthogonalBuses(params: {
   } = params;
   const draftsByGen = new Map<number, BusDraft[]>();
   const orderedGens: number[] = [];
+  const hasDummyChains = dummyChainsByEdgeKey.size > 0;
 
-  for (const union of model.unions) {
+  for (let uIdx = 0; uIdx < model.unions.length; uIdx += 1) {
+    const union = model.unions[uIdx] as ArchivalTreeModel['unions'][number];
     if (union.visibleChildIds.length === 0) {
       continue;
     }
@@ -938,13 +940,17 @@ function buildOrthogonalBuses(params: {
     let railMaxX = hub.x;
     let anyDirectDrop = false;
 
-    for (const cid of union.visibleChildIds) {
+    const visibleChildIds = union.visibleChildIds;
+    for (let cIdx = 0; cIdx < visibleChildIds.length; cIdx += 1) {
+      const cid = visibleChildIds[cIdx] as string;
       const childNode = byId.get(cid);
       if (!childNode) {
         continue;
       }
       const childCenterX = Math.round(childNode.x + childNode.width / 2);
-      const dummyChain = dummyChainsByEdgeKey.get(makeLayeredEdgeKey(union.id, cid));
+      const dummyChain = hasDummyChains
+        ? dummyChainsByEdgeKey.get(makeLayeredEdgeKey(union.id, cid))
+        : undefined;
       let railAttachX = childCenterX;
       const firstDummy = dummyChain?.[0];
       if (firstDummy) {
@@ -1001,17 +1007,25 @@ function buildOrthogonalBuses(params: {
       continue;
     }
 
+    const draftCount = drafts.length;
     const draftById = new Map<string, BusDraft>();
-    const constraintInputs: BusConstraintInput[] = drafts.map((d) => {
+    const constraintInputs: BusConstraintInput[] = new Array(draftCount);
+    for (let dIdx = 0; dIdx < draftCount; dIdx += 1) {
+      const d = drafts[dIdx] as BusDraft;
       draftById.set(d.union.id, d);
-      return {
+      const dropLen = d.rawDrops.length;
+      const dropXs: number[] = new Array(dropLen);
+      for (let k = 0; k < dropLen; k += 1) {
+        dropXs[k] = (d.rawDrops[k] as RawBusDrop).railAttachX;
+      }
+      constraintInputs[dIdx] = {
         id: d.union.id,
         hubX: d.hub.x,
-        dropXs: d.rawDrops.map((drop) => drop.railAttachX),
+        dropXs,
         railMinX: d.railMinX,
         railMaxX: d.railMaxX,
       };
-    });
+    }
 
     const trackAssignments = assignBusTracksWithConstraintGraph(constraintInputs);
     const genBandIdx = genBandIdxByGen.get(gen) ?? -1;
@@ -1208,12 +1222,14 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
   let cursorY = topPad;
   let maxRightX = leftPad;
 
-  for (const [gIdx, g] of model.generations.entries()) {
+  for (let gIdx = 0; gIdx < numGens; gIdx += 1) {
+    const g = model.generations[gIdx] as ArchivalTreeModel['generations'][number];
     const layerItems = layeredGraph.layers[gIdx] ?? [];
     const rowTopY = cursorY;
     let rowBottomY = rowTopY + ARCHIVAL_NODE_H;
 
-    for (const layerItem of layerItems) {
+    for (let li = 0; li < layerItems.length; li += 1) {
+      const layerItem = layerItems[li] as (typeof layerItems)[number];
       const itemLeftX = itemXById.get(layerItem.id) ?? leftPad;
       if (itemLeftX + layerItem.width > maxRightX) {
         maxRightX = itemLeftX + layerItem.width;
@@ -1226,7 +1242,9 @@ export function computeArchivalDiagramLayout(model: ArchivalTreeModel): Archival
       const memberStartX = itemLeftX + layerItem.memberOffsetX;
       const unitPorts = layeredGraph.portsByUnitId.get(unit.id);
 
-      for (const [idx, pid] of unit.orderedMemberIds.entries()) {
+      const memberIds = unit.orderedMemberIds;
+      for (let idx = 0; idx < memberIds.length; idx += 1) {
+        const pid = memberIds[idx] as string;
         const person = model.peopleById.get(pid);
         if (!person) {
           continue;

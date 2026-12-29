@@ -84,6 +84,7 @@ export interface TreeViewportTransformEngine {
   readonly centerDiagramOnPerson: (personId: string, animate: boolean) => boolean;
   readonly handleDiagramZoomBy: (factor: number) => void;
   readonly handleDiagramResetZoom: () => void;
+  readonly getZoom?: (() => number) | undefined;
   readonly getViewportSnapshot: () => ViewportSnapshot;
   readonly subscribeTransform: (listener: (snapshot: ViewportSnapshot) => void) => () => void;
 }
@@ -178,6 +179,13 @@ export function useTreeViewportTransform(params: {
   const inertiaSpeedRef = useRef(0);
   const zoomSettleTimerRef = useRef<number | null>(null);
   const listenersRef = useRef<Set<(snapshot: ViewportSnapshot) => void>>(new Set());
+  const viewportSizeRef = useRef<{ readonly width: number; readonly height: number } | null>(null);
+  const [initialWindowSize] = useState<{ readonly width: number; readonly height: number }>(() => ({
+    width: typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1200,
+    height: typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 760,
+  }));
+  const windowSizeRef = useRef<{ readonly width: number; readonly height: number }>(initialWindowSize);
+  const pendingInitialViewportRef = useRef<InitialViewportRequest | null>(null);
   const containerRectRef = useRef<ContainerOffsetRect>({
     left: 0,
     top: 0,
@@ -186,25 +194,62 @@ export function useTreeViewportTransform(params: {
     ts: 0,
   });
 
-  const getViewportSize = useCallback((): { width: number; height: number } => {
-    const el = containerRef.current;
-    const width =
-      el && el.clientWidth > 0
-        ? el.clientWidth
-        : typeof window !== 'undefined' && window.innerWidth > 0
-          ? window.innerWidth
-          : 1200;
-    const height =
-      el && el.clientHeight > 0
-        ? el.clientHeight
-        : typeof window !== 'undefined' && window.innerHeight > 0
-          ? window.innerHeight
-          : 760;
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const onResize = (): void => {
+      if (window.innerWidth > 0 && window.innerHeight > 0) {
+        windowSizeRef.current = { width: window.innerWidth, height: window.innerHeight };
+      }
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return (): void => {
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  const getWindowFallbackSize = useCallback((): { width: number; height: number } => {
+    if (typeof ResizeObserver !== 'undefined') {
+      return windowSizeRef.current;
+    }
+    const width = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1200;
+    const height = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 760;
     return { width, height };
-  }, [containerRef]);
+  }, []);
+
+  const getCachedViewportSize = useCallback((): { width: number; height: number } => {
+    const cached = viewportSizeRef.current;
+    if (cached) {
+      return cached;
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      return getWindowFallbackSize();
+    }
+    const el = containerRef.current;
+    const fallback = getWindowFallbackSize();
+    return {
+      width: el && el.clientWidth > 0 ? el.clientWidth : fallback.width,
+      height: el && el.clientHeight > 0 ? el.clientHeight : fallback.height,
+    };
+  }, [containerRef, getWindowFallbackSize]);
+
+  const getViewportSize = useCallback((): { width: number; height: number } => {
+    const cached = viewportSizeRef.current;
+    if (cached) {
+      return cached;
+    }
+    const el = containerRef.current;
+    const fallback = getWindowFallbackSize();
+    const width = el && el.clientWidth > 0 ? el.clientWidth : fallback.width;
+    const height = el && el.clientHeight > 0 ? el.clientHeight : fallback.height;
+    return { width, height };
+  }, [containerRef, getWindowFallbackSize]);
+
+  const getZoom = useCallback((): number => transformRef.current.zoom, []);
 
   const getViewportSnapshot = useCallback((): ViewportSnapshot => {
-    const { width, height } = getViewportSize();
+    const { width, height } = getCachedViewportSize();
     const { current } = transformRef;
     return {
       pan: { x: current.pan.x, y: current.pan.y },
@@ -212,14 +257,14 @@ export function useTreeViewportTransform(params: {
       viewportWidth: width,
       viewportHeight: height,
     };
-  }, [getViewportSize]);
+  }, [getCachedViewportSize]);
 
   const notifySubscribers = useCallback(
     (next: CanvasTransform): void => {
       if (listenersRef.current.size === 0) {
         return;
       }
-      const { width, height } = getViewportSize();
+      const { width, height } = getCachedViewportSize();
       const snapshot: ViewportSnapshot = {
         pan: { x: next.pan.x, y: next.pan.y },
         zoom: next.zoom,
@@ -230,7 +275,7 @@ export function useTreeViewportTransform(params: {
         listener(snapshot);
       }
     },
-    [getViewportSize]
+    [getCachedViewportSize]
   );
 
   const subscribeTransform = useCallback((listener: (snapshot: ViewportSnapshot) => void): (() => void) => {
@@ -352,6 +397,9 @@ export function useTreeViewportTransform(params: {
         ts: now,
       };
       containerRectRef.current = next;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        viewportSizeRef.current = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      }
       return next;
     },
     [containerRef]
@@ -374,6 +422,107 @@ export function useTreeViewportTransform(params: {
     [containerRef, controlsRef, getViewportSize, minimapRef, toolbarRef]
   );
 
+  const computeFitTransformForInsets = useCallback(
+    (insets: SafeViewportInsets): CanvasTransform => {
+      const safeW = Math.max(120, insets.viewportWidth - insets.left - insets.right);
+      const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
+      const gw = Math.max(1, diagramLayout.bounds.maxX - diagramLayout.bounds.minX);
+      const gh = Math.max(1, diagramLayout.bounds.maxY - diagramLayout.bounds.minY);
+      const rawZoom = Math.min(safeW / gw, safeH / gh);
+      const nextZoom = Math.max(MIN_FIT_ZOOM, Math.min(1, Math.floor(rawZoom * 1000) / 1000));
+      const nextX = insets.left + (safeW - gw * nextZoom) / 2 - diagramLayout.bounds.minX * nextZoom;
+      const nextY = insets.top + (safeH - gh * nextZoom) / 2 - diagramLayout.bounds.minY * nextZoom;
+      return {
+        zoom: Number(nextZoom.toFixed(3)),
+        pan: { x: Math.round(nextX), y: Math.round(nextY) },
+      };
+    },
+    [
+      diagramLayout.bounds.maxX,
+      diagramLayout.bounds.minX,
+      diagramLayout.bounds.maxY,
+      diagramLayout.bounds.minY,
+    ]
+  );
+
+  const computeInitialTransformForInsets = useCallback(
+    (req: InitialViewportRequest, insets: SafeViewportInsets): CanvasTransform => {
+      const fit = computeFitTransformForInsets(insets);
+      const isNarrow = insets.viewportWidth < MOBILE_TREE_BREAKPOINT_PX;
+      const minReadableZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : MIN_READABLE_INITIAL_ZOOM;
+      const needsReadableFocus =
+        req.totalVisibleCount > LARGE_TREE_PEOPLE_THRESHOLD ||
+        req.generationCount > LARGE_TREE_GENERATION_THRESHOLD ||
+        fit.zoom < minReadableZoom;
+
+      if (!needsReadableFocus) {
+        return fit;
+      }
+
+      const focalNode =
+        (req.pivotPersonId ? diagramLayout.byId.get(req.pivotPersonId) : undefined) ??
+        diagramLayout.nodes.find((n) => n.isDirect) ??
+        diagramLayout.nodes[0];
+      if (!focalNode) {
+        return fit;
+      }
+
+      const targetZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : 0.9;
+      const effectiveRight = isNarrow ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, insets.right) : insets.right;
+      const safeW = Math.max(120, insets.viewportWidth - insets.left - effectiveRight);
+      const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
+      const focalX = insets.left + safeW / 2;
+      const focalY = insets.top + safeH * 0.42;
+
+      const cx = focalNode.x + focalNode.width / 2;
+      const cy = focalNode.y + focalNode.height / 2;
+      let panX = Math.round(focalX - cx * targetZoom);
+      if (isNarrow) {
+        const rightClearX = insets.viewportWidth - effectiveRight;
+        const focalRightScreen = (focalNode.x + focalNode.width) * targetZoom + panX;
+        if (focalRightScreen > rightClearX) {
+          panX -= Math.ceil(focalRightScreen - rightClearX);
+        }
+        const focalLeftScreen = focalNode.x * targetZoom + panX;
+        if (focalLeftScreen < insets.left) {
+          panX += Math.ceil(insets.left - focalLeftScreen);
+        }
+      }
+      let panY = Math.round(focalY - cy * targetZoom);
+      const firstBandY = diagramLayout.genBands[0]?.y;
+      if (firstBandY !== undefined && focalNode.gen === diagramLayout.genBands[0]?.gen) {
+        const minPanYForG1 = Math.ceil(insets.top - firstBandY * targetZoom);
+        if (panY < minPanYForG1) {
+          panY = minPanYForG1;
+        }
+      } else if (diagramLayout.genBands.length > 0) {
+        panY = resolveToolbarSafePanY({
+          initialPanY: panY,
+          zoom: targetZoom,
+          focalTopGraphY: focalNode.y,
+          focalBottomGraphY: focalNode.y + focalNode.height,
+          insets,
+          genBands: diagramLayout.genBands,
+        });
+      }
+
+      return {
+        zoom: targetZoom,
+        pan: clampPan({ x: panX, y: panY }, targetZoom, diagramLayout.bounds, {
+          width: insets.viewportWidth,
+          height: insets.viewportHeight,
+        }),
+      };
+    },
+    [
+      computeFitTransformForInsets,
+      diagramLayout.bounds,
+      diagramLayout.byId,
+      diagramLayout.genBands,
+      diagramLayout.nodes,
+    ]
+  );
+
   // Keep top generation cards clear of the toolbar when responsive toolbar wrapping changes its height.
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') {
@@ -385,7 +534,17 @@ export function useTreeViewportTransform(params: {
     if (!toolbarEl) {
       return undefined;
     }
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === container && entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+          viewportSizeRef.current = {
+            width: Math.round(entry.contentRect.width),
+            height: Math.round(entry.contentRect.height),
+          };
+        }
+      }
+      containerRectRef.current = { ...containerRectRef.current, ts: 0 };
+
       const current = transformRef.current;
       const isInteracting =
         Boolean(
@@ -396,12 +555,20 @@ export function useTreeViewportTransform(params: {
         notifySubscribers(current);
         return;
       }
-      readContainerOffset(true);
-      const insets = measureSafeInsets();
+
+      const pendingReq = pendingInitialViewportRef.current;
+      if (pendingReq !== null && entries.length > 0) {
+        pendingInitialViewportRef.current = null;
+        const insets = measureSafeInsets();
+        applyTransformNow(computeInitialTransformForInsets(pendingReq, insets));
+        return;
+      }
+
       const firstBandY = diagramLayout.genBands[0]?.y;
-      if (firstBandY !== undefined) {
+      if (firstBandY !== undefined && current.pan.y >= 0) {
+        const insets = measureSafeInsets();
         const renderedFirstBandTop = firstBandY * current.zoom + current.pan.y;
-        if (renderedFirstBandTop < insets.top && current.pan.y >= 0 && current.pan.y < insets.top) {
+        if (renderedFirstBandTop < insets.top && current.pan.y < insets.top) {
           const shiftedY = Math.ceil(insets.top - firstBandY * current.zoom);
           if (shiftedY > current.pan.y) {
             applyTransformNow({
@@ -431,25 +598,25 @@ export function useTreeViewportTransform(params: {
     };
   }, [
     applyTransformNow,
+    computeInitialTransformForInsets,
     containerRef,
     controlsRef,
     diagramLayout.genBands,
     measureSafeInsets,
     minimapRef,
     notifySubscribers,
-    readContainerOffset,
     toolbarRef,
   ]);
 
   const clampTransform = useCallback(
     (next: CanvasTransform): CanvasTransform => {
-      const viewport = getViewportSize();
+      const viewport = getCachedViewportSize();
       return {
         zoom: next.zoom,
         pan: clampPan(next.pan, next.zoom, diagramLayout.bounds, viewport),
       };
     },
-    [diagramLayout.bounds, getViewportSize]
+    [diagramLayout.bounds, getCachedViewportSize]
   );
 
   const animateToTransform = useCallback(
@@ -538,113 +705,40 @@ export function useTreeViewportTransform(params: {
     [cancelMotion, clampTransform, writeTransformToDom]
   );
 
-  const computeFitTransform = useCallback((): CanvasTransform => {
-    const insets = measureSafeInsets();
-    const safeW = Math.max(120, insets.viewportWidth - insets.left - insets.right);
-    const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
-    const gw = Math.max(1, diagramLayout.bounds.maxX - diagramLayout.bounds.minX);
-    const gh = Math.max(1, diagramLayout.bounds.maxY - diagramLayout.bounds.minY);
-    const rawZoom = Math.min(safeW / gw, safeH / gh);
-    const nextZoom = Math.max(MIN_FIT_ZOOM, Math.min(1, Math.floor(rawZoom * 1000) / 1000));
-    const nextX = insets.left + (safeW - gw * nextZoom) / 2 - diagramLayout.bounds.minX * nextZoom;
-    const nextY = insets.top + (safeH - gh * nextZoom) / 2 - diagramLayout.bounds.minY * nextZoom;
-    return {
-      zoom: Number(nextZoom.toFixed(3)),
-      pan: { x: Math.round(nextX), y: Math.round(nextY) },
-    };
-  }, [
-    diagramLayout.bounds.maxX,
-    diagramLayout.bounds.minX,
-    diagramLayout.bounds.maxY,
-    diagramLayout.bounds.minY,
-    measureSafeInsets,
-  ]);
+  const computeFitTransform = useCallback(
+    (): CanvasTransform => computeFitTransformForInsets(measureSafeInsets()),
+    [computeFitTransformForInsets, measureSafeInsets]
+  );
 
   const computeInitialTransform = useCallback(
-    (req: InitialViewportRequest): CanvasTransform => {
-      const fit = computeFitTransform();
-      const insets = measureSafeInsets();
-      const isNarrow = insets.viewportWidth < MOBILE_TREE_BREAKPOINT_PX;
-      const minReadableZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : MIN_READABLE_INITIAL_ZOOM;
-      const needsReadableFocus =
-        req.totalVisibleCount > LARGE_TREE_PEOPLE_THRESHOLD ||
-        req.generationCount > LARGE_TREE_GENERATION_THRESHOLD ||
-        fit.zoom < minReadableZoom;
-
-      if (!needsReadableFocus) {
-        return fit;
-      }
-
-      const focalNode =
-        (req.pivotPersonId ? diagramLayout.byId.get(req.pivotPersonId) : undefined) ??
-        diagramLayout.nodes.find((n) => n.isDirect) ??
-        diagramLayout.nodes[0];
-      if (!focalNode) {
-        return fit;
-      }
-
-      const targetZoom = isNarrow ? MIN_MOBILE_INITIAL_ZOOM : 0.9;
-      const effectiveRight = isNarrow ? Math.max(MOBILE_ZOOM_CONTROLS_COLUMN_PX, insets.right) : insets.right;
-      const safeW = Math.max(120, insets.viewportWidth - insets.left - effectiveRight);
-      const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
-      const focalX = insets.left + safeW / 2;
-      const focalY = insets.top + safeH * 0.42;
-
-      const cx = focalNode.x + focalNode.width / 2;
-      const cy = focalNode.y + focalNode.height / 2;
-      let panX = Math.round(focalX - cx * targetZoom);
-      if (isNarrow) {
-        const rightClearX = insets.viewportWidth - effectiveRight;
-        const focalRightScreen = (focalNode.x + focalNode.width) * targetZoom + panX;
-        if (focalRightScreen > rightClearX) {
-          panX -= Math.ceil(focalRightScreen - rightClearX);
-        }
-        const focalLeftScreen = focalNode.x * targetZoom + panX;
-        if (focalLeftScreen < insets.left) {
-          panX += Math.ceil(insets.left - focalLeftScreen);
-        }
-      }
-      let panY = Math.round(focalY - cy * targetZoom);
-      const firstBandY = diagramLayout.genBands[0]?.y;
-      if (firstBandY !== undefined && focalNode.gen === diagramLayout.genBands[0]?.gen) {
-        const minPanYForG1 = Math.ceil(insets.top - firstBandY * targetZoom);
-        if (panY < minPanYForG1) {
-          panY = minPanYForG1;
-        }
-      } else if (diagramLayout.genBands.length > 0) {
-        panY = resolveToolbarSafePanY({
-          initialPanY: panY,
-          zoom: targetZoom,
-          focalTopGraphY: focalNode.y,
-          focalBottomGraphY: focalNode.y + focalNode.height,
-          insets,
-          genBands: diagramLayout.genBands,
-        });
-      }
-
-      return clampTransform({
-        zoom: targetZoom,
-        pan: {
-          x: panX,
-          y: panY,
-        },
-      });
-    },
-    [
-      clampTransform,
-      computeFitTransform,
-      diagramLayout.byId,
-      diagramLayout.genBands,
-      diagramLayout.nodes,
-      measureSafeInsets,
-    ]
+    (req: InitialViewportRequest): CanvasTransform =>
+      computeInitialTransformForInsets(req, measureSafeInsets()),
+    [computeInitialTransformForInsets, measureSafeInsets]
   );
 
   const applyInitialViewport = useCallback(
     (req: InitialViewportRequest) => {
+      // Defer DOM geometry measurement to the first ResizeObserver tick before paint when available
+      // so initial mount never triggers a synchronous forced reflow in useLayoutEffect.
+      if (typeof ResizeObserver !== 'undefined' && viewportSizeRef.current === null) {
+        const { width, height } = getWindowFallbackSize();
+        const isNarrow = width < MOBILE_TREE_BREAKPOINT_PX;
+        const estimatedInsets: SafeViewportInsets = {
+          top: isNarrow ? 116 : 68,
+          right: isNarrow ? MOBILE_ZOOM_CONTROLS_COLUMN_PX : 138,
+          bottom: isNarrow ? 60 : 68,
+          left: isNarrow ? 12 : 20,
+          viewportWidth: width,
+          viewportHeight: height,
+        };
+        pendingInitialViewportRef.current = req;
+        applyTransformNow(computeInitialTransformForInsets(req, estimatedInsets));
+        return;
+      }
+      pendingInitialViewportRef.current = null;
       applyTransformNow(computeInitialTransform(req));
     },
-    [applyTransformNow, computeInitialTransform]
+    [applyTransformNow, computeInitialTransform, computeInitialTransformForInsets, getWindowFallbackSize]
   );
 
   const fitToViewport = useCallback(() => {
@@ -872,6 +966,7 @@ export function useTreeViewportTransform(params: {
     centerDiagramOnPerson,
     handleDiagramZoomBy,
     handleDiagramResetZoom,
+    getZoom,
     getViewportSnapshot,
     subscribeTransform,
   };

@@ -3,7 +3,7 @@ import { findKinshipPath } from '@kinloom/core';
 import type React from 'react';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
-import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanChartLayout.js';
+import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanFocalPerson.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { ShareInviteModal } from '../ShareInviteModal.js';
 import { formatKinshipShareSubject, type ShareContentKind } from '../shareHelpers.js';

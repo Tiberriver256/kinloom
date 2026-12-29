@@ -1,6 +1,14 @@
 import type { KinshipEdge, Person } from '@kinloom/core';
+import {
+  FAN_DEFAULT_GENERATIONS,
+  FAN_MAX_GENERATIONS,
+  FAN_MIN_GENERATIONS,
+  resolveDefaultFanFocalPerson,
+} from './fanFocalPerson.js';
 import { buildKinshipAdjacencyMaps } from './generationInference.js';
 import { formatCardLifespan, isRedactedLivingPlaceholder, sortPeopleChronologically } from './types.js';
+
+export { FAN_DEFAULT_GENERATIONS, FAN_MAX_GENERATIONS, FAN_MIN_GENERATIONS, resolveDefaultFanFocalPerson };
 
 export type FanQuadrant =
   'center' | 'paternal-paternal' | 'paternal-maternal' | 'maternal-paternal' | 'maternal-maternal';
@@ -48,10 +56,6 @@ export interface FanChartModel {
     readonly height: number;
   };
 }
-
-export const FAN_MIN_GENERATIONS = 3;
-export const FAN_MAX_GENERATIONS = 5;
-export const FAN_DEFAULT_GENERATIONS = 5;
 
 const FAN_SWEEP_DEG = 210;
 const FAN_START_DEG = -90 - FAN_SWEEP_DEG / 2; // -195 deg (lower-left)
@@ -255,81 +259,6 @@ function orderParentsForFan(
 
   // Fallback deterministic order by id
   return pA.id.localeCompare(pB.id) <= 0 ? [pA, pB] : [pB, pA];
-}
-
-function computeAncestorRichness(
-  personId: string,
-  parentMap: ReadonlyMap<string, readonly string[]>,
-  maxGen = 5
-): { readonly depth: number; readonly count: number } {
-  const seen = new Set<string>([personId]);
-  let frontier: string[] = [personId];
-  let depth = 0;
-  let count = 0;
-  for (let gen = 1; gen <= maxGen; gen += 1) {
-    const nextFrontier: string[] = [];
-    for (const id of frontier) {
-      const parents = parentMap.get(id) ?? [];
-      for (const pid of parents) {
-        if (!seen.has(pid)) {
-          seen.add(pid);
-          nextFrontier.push(pid);
-          count += 1;
-        }
-      }
-    }
-    if (nextFrontier.length === 0) {
-      break;
-    }
-    depth = gen;
-    frontier = nextFrontier;
-  }
-  return { depth, count };
-}
-
-/**
- * Picks a rich default focal person for the Fan Chart when none is explicitly chosen:
- * prefers a person with the richest documented ancestor fan (total documented ancestors
- * across up to 5 generations, both parents known, and multi-generation depth).
- */
-export function resolveDefaultFanFocalPerson(params: {
-  readonly people: readonly Person[];
-  readonly kinship: readonly KinshipEdge[];
-  readonly preferredPersonId?: string | null;
-}): Person | null {
-  const { people, kinship, preferredPersonId } = params;
-  const { peopleById, parentMap } = buildKinshipLookups(people, kinship);
-
-  if (preferredPersonId) {
-    const preferred = peopleById.get(preferredPersonId);
-    if (preferred) {
-      return preferred;
-    }
-  }
-
-  let bestPerson: Person | null = null;
-  let bestScore = -1;
-
-  for (const person of peopleById.values()) {
-    const { depth, count } = computeAncestorRichness(person.id, parentMap, FAN_MAX_GENERATIONS);
-    const parentCount = Math.min(2, parentMap.get(person.id)?.length ?? 0);
-    const isDirect =
-      person.lineage_group === 'descendant' ||
-      person.lineage_group === 'ancestor' ||
-      person.lineage_group === 'pivot_ancestor'
-        ? 1
-        : 0;
-    const score = count * 40 + depth * 55 + parentCount * 20 + isDirect * 5;
-    if (
-      score > bestScore ||
-      (score === bestScore && bestPerson && (person.birth_year ?? 0) > (bestPerson.birth_year ?? 0))
-    ) {
-      bestScore = score;
-      bestPerson = person;
-    }
-  }
-
-  return bestPerson;
 }
 
 export function buildFanChartModel(params: {

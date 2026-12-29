@@ -50,7 +50,32 @@ export function assignBusTracksWithConstraintGraph(
     return only ? [{ id: only.id, trackIndex: 0 }] : [];
   }
 
-  const outEdges: { readonly to: number; readonly weight: number }[][] = Array.from({ length: n }, () => []);
+  const edgeHead = new Int32Array(n).fill(-1);
+  let edgeCap = Math.max(16, n * 4);
+  let edgeNext = new Int32Array(edgeCap);
+  let edgeTo = new Int32Array(edgeCap);
+  let edgeWeight = new Int32Array(edgeCap);
+  let edgeCount = 0;
+  const addOutEdge = (from: number, to: number, weight: number): void => {
+    if (edgeCount === edgeCap) {
+      const nextCap = edgeCap * 2;
+      const nextNext = new Int32Array(nextCap);
+      nextNext.set(edgeNext);
+      edgeNext = nextNext;
+      const nextTo = new Int32Array(nextCap);
+      nextTo.set(edgeTo);
+      edgeTo = nextTo;
+      const nextW = new Int32Array(nextCap);
+      nextW.set(edgeWeight);
+      edgeWeight = nextW;
+      edgeCap = nextCap;
+    }
+    edgeTo[edgeCount] = to;
+    edgeWeight[edgeCount] = weight;
+    edgeNext[edgeCount] = edgeHead[from] as number;
+    edgeHead[from] = edgeCount;
+    edgeCount += 1;
+  };
   const inDegree = new Int32Array(n);
   const inWeight = new Int32Array(n);
   const outWeight = new Int32Array(n);
@@ -96,13 +121,13 @@ export function assignBusTracksWithConstraintGraph(
       const cJI = countBusOrderCrossings(busJ, busI);
       if (cIJ < cJI) {
         const w = cJI - cIJ;
-        outEdges[i]?.push({ to: j, weight: w });
+        addOutEdge(i, j, w);
         inDegree[j] = (inDegree[j] as number) + 1;
         inWeight[j] = (inWeight[j] as number) + w;
         outWeight[i] = (outWeight[i] as number) + w;
       } else if (cJI < cIJ) {
         const w = cIJ - cJI;
-        outEdges[j]?.push({ to: i, weight: w });
+        addOutEdge(j, i, w);
         inDegree[i] = (inDegree[i] as number) + 1;
         inWeight[i] = (inWeight[i] as number) + w;
         outWeight[j] = (outWeight[j] as number) + w;
@@ -111,7 +136,7 @@ export function assignBusTracksWithConstraintGraph(
   }
 
   const placed = new Uint8Array(n);
-  const orderedIndices: number[] = [];
+  const orderedIndices = new Int32Array(n);
 
   const compareTieBreak = (a: number, b: number): number => {
     const spanA = spans[a] as number;
@@ -231,15 +256,15 @@ export function assignBusTracksWithConstraintGraph(
     }
 
     placed[chosen] = 1;
-    orderedIndices.push(chosen);
-    const edges = outEdges[chosen] ?? [];
-    for (const e of edges) {
-      if (placed[e.to] === 0) {
-        const nextDeg = (inDegree[e.to] as number) - 1;
-        inDegree[e.to] = nextDeg;
-        inWeight[e.to] = (inWeight[e.to] as number) - e.weight;
+    orderedIndices[step] = chosen;
+    for (let e = edgeHead[chosen] as number; e !== -1; e = edgeNext[e] as number) {
+      const to = edgeTo[e] as number;
+      if (placed[to] === 0) {
+        const nextDeg = (inDegree[to] as number) - 1;
+        inDegree[to] = nextDeg;
+        inWeight[to] = (inWeight[to] as number) - (edgeWeight[e] as number);
         if (nextDeg === 0) {
-          heapPush(e.to);
+          heapPush(to);
         }
       }
     }
@@ -269,16 +294,13 @@ export function assignBusTracksWithConstraintGraph(
     }
   }
 
-  const assignments: BusTrackAssignment[] = [];
-  for (let i = 0; i < orderedIndices.length; i += 1) {
-    const idx = orderedIndices[i];
-    const bus = idx !== undefined ? buses[idx] : undefined;
-    if (bus) {
-      assignments.push({
-        id: bus.id,
-        trackIndex: i,
-      });
-    }
+  const assignments: BusTrackAssignment[] = new Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const bus = buses[orderedIndices[i] as number] as BusConstraintInput;
+    assignments[i] = {
+      id: bus.id,
+      trackIndex: i,
+    };
   }
   return assignments;
 }

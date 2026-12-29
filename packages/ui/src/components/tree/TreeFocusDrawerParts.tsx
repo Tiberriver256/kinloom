@@ -163,10 +163,14 @@ export const TreeFocusBreadcrumb: React.FC<TreeFocusBreadcrumbProps> = ({
       return undefined;
     }
     const syncOverflow = (): void => {
-      const isOverflowing = nav.scrollWidth > nav.clientWidth + 1;
-      nav.setAttribute('data-overflow', isOverflowing ? 'true' : 'false');
+      const scrollWidth = nav.scrollWidth;
+      const isOverflowing = scrollWidth > nav.clientWidth + 1;
+      const nextOverflowAttr = isOverflowing ? 'true' : 'false';
+      if (nav.getAttribute('data-overflow') !== nextOverflowAttr) {
+        nav.setAttribute('data-overflow', nextOverflowAttr);
+      }
       if (isOverflowing) {
-        nav.scrollLeft = nav.scrollWidth;
+        nav.scrollLeft = scrollWidth;
       }
     };
     syncOverflow();

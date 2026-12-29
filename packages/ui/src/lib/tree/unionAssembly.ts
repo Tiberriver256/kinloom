@@ -303,14 +303,18 @@ export function buildGenerationGroups(params: {
 
     const rawGenUnions = unionsByGen.get(g);
     const genUnions: TreeUnion[] = [];
-    const coupleUnionsByPartner = new Map<string, TreeUnion[]>();
-    const unionsByPrimaryPartner = new Map<string, TreeUnion[]>();
+    const coupleFirstByPartner = new Map<string, TreeUnion>();
+    let coupleExtraByPartner: Map<string, TreeUnion[]> | null = null;
+    const primaryFirstByPartner = new Map<string, TreeUnion>();
+    let primaryExtraByPartner: Map<string, TreeUnion[]> | null = null;
 
     if (rawGenUnions) {
-      for (const u of rawGenUnions) {
+      for (let uIdx = 0; uIdx < rawGenUnions.length; uIdx += 1) {
+        const u = rawGenUnions[uIdx] as TreeUnion;
         let allInGen = true;
-        for (const pid of u.partnerIds) {
-          if (!genMemberIds.has(pid)) {
+        const pids = u.partnerIds;
+        for (let p = 0; p < pids.length; p += 1) {
+          if (!genMemberIds.has(pids[p] as string)) {
             allInGen = false;
             break;
           }
@@ -318,25 +322,49 @@ export function buildGenerationGroups(params: {
         if (allInGen) {
           genUnions.push(u);
         }
-        const byPrimary = unionsByPrimaryPartner.get(u.primaryPartnerId);
-        if (byPrimary) {
-          byPrimary.push(u);
+        const existingPrimary = primaryFirstByPartner.get(u.primaryPartnerId);
+        if (!existingPrimary) {
+          primaryFirstByPartner.set(u.primaryPartnerId, u);
         } else {
-          unionsByPrimaryPartner.set(u.primaryPartnerId, [u]);
+          if (!primaryExtraByPartner) {
+            primaryExtraByPartner = new Map();
+          }
+          const list = primaryExtraByPartner.get(u.primaryPartnerId);
+          if (list) {
+            list.push(u);
+          } else {
+            primaryExtraByPartner.set(u.primaryPartnerId, [existingPrimary, u]);
+          }
         }
         if (u.kind === 'couple') {
-          const listA = coupleUnionsByPartner.get(u.primaryPartnerId);
-          if (listA) {
-            listA.push(u);
+          const existingA = coupleFirstByPartner.get(u.primaryPartnerId);
+          if (!existingA) {
+            coupleFirstByPartner.set(u.primaryPartnerId, u);
           } else {
-            coupleUnionsByPartner.set(u.primaryPartnerId, [u]);
+            if (!coupleExtraByPartner) {
+              coupleExtraByPartner = new Map();
+            }
+            const listA = coupleExtraByPartner.get(u.primaryPartnerId);
+            if (listA) {
+              listA.push(u);
+            } else {
+              coupleExtraByPartner.set(u.primaryPartnerId, [existingA, u]);
+            }
           }
           if (u.secondaryPartnerId && u.secondaryPartnerId !== u.primaryPartnerId) {
-            const listB = coupleUnionsByPartner.get(u.secondaryPartnerId);
-            if (listB) {
-              listB.push(u);
+            const existingB = coupleFirstByPartner.get(u.secondaryPartnerId);
+            if (!existingB) {
+              coupleFirstByPartner.set(u.secondaryPartnerId, u);
             } else {
-              coupleUnionsByPartner.set(u.secondaryPartnerId, [u]);
+              if (!coupleExtraByPartner) {
+                coupleExtraByPartner = new Map();
+              }
+              const listB = coupleExtraByPartner.get(u.secondaryPartnerId);
+              if (listB) {
+                listB.push(u);
+              } else {
+                coupleExtraByPartner.set(u.secondaryPartnerId, [existingB, u]);
+              }
             }
           }
         }
@@ -346,97 +374,204 @@ export function buildGenerationGroups(params: {
     const placedInUnit = new Set<string>();
     const genUnits: TreeFamilyUnit[] = [];
 
-    for (const anchor of genMembers) {
-      if (placedInUnit.has(anchor.id)) {
+    for (let mIdx = 0; mIdx < genMembers.length; mIdx += 1) {
+      const anchor = genMembers[mIdx] as Person;
+      const anchorId = anchor.id;
+      if (placedInUnit.has(anchorId)) {
         continue;
       }
-      const rawAnchorCouples = coupleUnionsByPartner.get(anchor.id);
-      const anchorCoupleUnions =
-        rawAnchorCouples && rawAnchorCouples.length > 1
-          ? rawAnchorCouples.toSorted((u1, u2) => u1.marriageOrder - u2.marriageOrder)
-          : (rawAnchorCouples ?? []);
-
-      const availableSpouseIds: string[] = [];
-      for (const u of anchorCoupleUnions) {
-        const otherId = u.primaryPartnerId === anchor.id ? u.secondaryPartnerId : u.primaryPartnerId;
-        if (otherId && !placedInUnit.has(otherId) && genMemberIds.has(otherId)) {
-          availableSpouseIds.push(otherId);
-        }
-      }
-
-      placedInUnit.add(anchor.id);
-      for (const spId of availableSpouseIds) {
-        placedInUnit.add(spId);
-      }
-
+      const multiCouples = coupleExtraByPartner?.get(anchorId);
       let orderedMemberIds: string[];
-      const [firstSpouse, secondSpouse] = availableSpouseIds;
-      if (availableSpouseIds.length === 2 && firstSpouse && secondSpouse) {
-        orderedMemberIds = [firstSpouse, anchor.id, secondSpouse];
-      } else if (availableSpouseIds.length === 0) {
-        orderedMemberIds = [anchor.id];
-      } else if (availableSpouseIds.length === 1 && firstSpouse) {
-        orderedMemberIds = [anchor.id, firstSpouse];
+
+      if (multiCouples) {
+        const anchorCoupleUnions = multiCouples.toSorted((u1, u2) => u1.marriageOrder - u2.marriageOrder);
+        const availableSpouseIds: string[] = [];
+        for (let c = 0; c < anchorCoupleUnions.length; c += 1) {
+          const u = anchorCoupleUnions[c] as TreeUnion;
+          const otherId = u.primaryPartnerId === anchorId ? u.secondaryPartnerId : u.primaryPartnerId;
+          if (otherId && !placedInUnit.has(otherId) && genMemberIds.has(otherId)) {
+            availableSpouseIds.push(otherId);
+          }
+        }
+        placedInUnit.add(anchorId);
+        for (let s = 0; s < availableSpouseIds.length; s += 1) {
+          placedInUnit.add(availableSpouseIds[s] as string);
+        }
+        const firstSpouse = availableSpouseIds[0];
+        const secondSpouse = availableSpouseIds[1];
+        if (availableSpouseIds.length === 2 && firstSpouse && secondSpouse) {
+          orderedMemberIds = [firstSpouse, anchorId, secondSpouse];
+        } else if (availableSpouseIds.length === 0) {
+          orderedMemberIds = [anchorId];
+        } else if (availableSpouseIds.length === 1 && firstSpouse) {
+          orderedMemberIds = [anchorId, firstSpouse];
+        } else {
+          orderedMemberIds = [anchorId, ...availableSpouseIds];
+        }
       } else {
-        orderedMemberIds = [anchor.id, ...availableSpouseIds];
+        const onlyUnion = coupleFirstByPartner.get(anchorId);
+        placedInUnit.add(anchorId);
+        if (onlyUnion) {
+          const otherId =
+            onlyUnion.primaryPartnerId === anchorId
+              ? onlyUnion.secondaryPartnerId
+              : onlyUnion.primaryPartnerId;
+          if (otherId && !placedInUnit.has(otherId) && genMemberIds.has(otherId)) {
+            placedInUnit.add(otherId);
+            orderedMemberIds = [anchorId, otherId];
+          } else {
+            orderedMemberIds = [anchorId];
+          }
+        } else {
+          orderedMemberIds = [anchorId];
+        }
       }
 
       let unitUnionIds: string[];
-      if (orderedMemberIds.length === 1) {
-        const singleCandidates = unionsByPrimaryPartner.get(anchor.id);
-        if (!singleCandidates) {
-          unitUnionIds = [];
-        } else {
+      const memberCount = orderedMemberIds.length;
+      if (memberCount === 1) {
+        const multiPrimary = primaryExtraByPartner?.get(anchorId);
+        if (multiPrimary) {
           const matched: TreeUnion[] = [];
-          for (const u of singleCandidates) {
-            if (u.partnerIds.length === 1 && u.partnerIds[0] === anchor.id) {
+          for (let c = 0; c < multiPrimary.length; c += 1) {
+            const u = multiPrimary[c] as TreeUnion;
+            if (u.partnerIds.length === 1 && u.partnerIds[0] === anchorId) {
               matched.push(u);
             }
           }
-          if (matched.length > 1) {
+          if (matched.length === 0) {
+            unitUnionIds = [];
+          } else if (matched.length === 1) {
+            unitUnionIds = [(matched[0] as TreeUnion).id];
+          } else {
             matched.sort((u1, u2) => u1.marriageOrder - u2.marriageOrder);
+            unitUnionIds = new Array<string>(matched.length);
+            for (let k = 0; k < matched.length; k += 1) {
+              unitUnionIds[k] = (matched[k] as TreeUnion).id;
+            }
           }
-          unitUnionIds = matched.map((u) => u.id);
+        } else {
+          const only = primaryFirstByPartner.get(anchorId);
+          unitUnionIds =
+            only && only.partnerIds.length === 1 && only.partnerIds[0] === anchorId ? [only.id] : [];
+        }
+      } else if (memberCount === 2) {
+        const m0 = orderedMemberIds[0] as string;
+        const m1 = orderedMemberIds[1] as string;
+        let firstMatch: TreeUnion | null = null;
+        let matched: TreeUnion[] | null = null;
+        const checkCandidate = (u: TreeUnion): void => {
+          const pids = u.partnerIds;
+          for (let p = 0; p < pids.length; p += 1) {
+            const pid = pids[p];
+            if (pid !== m0 && pid !== m1) {
+              return;
+            }
+          }
+          if (firstMatch === null) {
+            firstMatch = u;
+          } else {
+            if (matched === null) {
+              matched = [firstMatch];
+            }
+            matched.push(u);
+          }
+        };
+        for (let mi = 0; mi < 2; mi += 1) {
+          const memberId = mi === 0 ? m0 : m1;
+          const multiPrimary = primaryExtraByPartner?.get(memberId);
+          if (multiPrimary) {
+            for (let c = 0; c < multiPrimary.length; c += 1) {
+              checkCandidate(multiPrimary[c] as TreeUnion);
+            }
+          } else {
+            const only = primaryFirstByPartner.get(memberId);
+            if (only) {
+              checkCandidate(only);
+            }
+          }
+        }
+        if (firstMatch === null) {
+          unitUnionIds = [];
+        } else if (matched === null) {
+          unitUnionIds = [(firstMatch as TreeUnion).id];
+        } else {
+          const list = matched as TreeUnion[];
+          list.sort((u1, u2) => u1.marriageOrder - u2.marriageOrder);
+          unitUnionIds = new Array<string>(list.length);
+          for (let k = 0; k < list.length; k += 1) {
+            unitUnionIds[k] = (list[k] as TreeUnion).id;
+          }
         }
       } else {
-        const memberSet = new Set(orderedMemberIds);
         const matched: TreeUnion[] = [];
-        const seenUnionIds = new Set<string>();
-        for (const memberId of orderedMemberIds) {
-          const candidates = unionsByPrimaryPartner.get(memberId);
-          if (!candidates) {
-            continue;
-          }
-          for (const u of candidates) {
-            if (seenUnionIds.has(u.id)) {
-              continue;
+        for (let mi = 0; mi < memberCount; mi += 1) {
+          const memberId = orderedMemberIds[mi] as string;
+          const multiPrimary = primaryExtraByPartner?.get(memberId);
+          if (multiPrimary) {
+            for (let c = 0; c < multiPrimary.length; c += 1) {
+              const u = multiPrimary[c] as TreeUnion;
+              const pids = u.partnerIds;
+              let allInUnit = true;
+              for (let p = 0; p < pids.length; p += 1) {
+                if (!orderedMemberIds.includes(pids[p] as string)) {
+                  allInUnit = false;
+                  break;
+                }
+              }
+              if (allInUnit) {
+                matched.push(u);
+              }
             }
-            if (u.partnerIds.every((pid) => memberSet.has(pid))) {
-              seenUnionIds.add(u.id);
-              matched.push(u);
+          } else {
+            const only = primaryFirstByPartner.get(memberId);
+            if (only) {
+              const pids = only.partnerIds;
+              let allInUnit = true;
+              for (let p = 0; p < pids.length; p += 1) {
+                if (!orderedMemberIds.includes(pids[p] as string)) {
+                  allInUnit = false;
+                  break;
+                }
+              }
+              if (allInUnit) {
+                matched.push(only);
+              }
             }
           }
         }
-        if (matched.length > 1) {
+        if (matched.length === 0) {
+          unitUnionIds = [];
+        } else if (matched.length === 1) {
+          unitUnionIds = [(matched[0] as TreeUnion).id];
+        } else {
           matched.sort((u1, u2) => u1.marriageOrder - u2.marriageOrder);
+          unitUnionIds = new Array<string>(matched.length);
+          for (let k = 0; k < matched.length; k += 1) {
+            unitUnionIds[k] = (matched[k] as TreeUnion).id;
+          }
         }
-        unitUnionIds = matched.map((u) => u.id);
       }
 
       let isDirect = false;
-      for (const memberId of orderedMemberIds) {
-        if (directPersonIds.has(memberId)) {
+      for (let mi = 0; mi < memberCount; mi += 1) {
+        if (directPersonIds.has(orderedMemberIds[mi] as string)) {
           isDirect = true;
           break;
         }
       }
 
-      const unitId = orderedMemberIds.join('+');
+      const unitId =
+        memberCount === 1
+          ? (orderedMemberIds[0] as string)
+          : memberCount === 2
+            ? `${orderedMemberIds[0]}+${orderedMemberIds[1]}`
+            : orderedMemberIds.join('+');
 
       const unit: TreeFamilyUnit = {
         id: unitId,
         gen: g,
-        anchorId: anchor.id,
+        anchorId,
         orderedMemberIds,
         unionIds: unitUnionIds,
         isDirect,

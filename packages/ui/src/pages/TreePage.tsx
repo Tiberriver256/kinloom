@@ -186,9 +186,10 @@ function TreeMainContent({
   );
 
   const handleSurfaceChange = (nextSurface: typeof state.surface) => {
+    const currentZoom = viewport.getZoom ? viewport.getZoom() : viewport.getViewportSnapshot().zoom;
     const patch = computeTreeSurfaceChangePatch({
       nextSurface,
-      zoomPercent: Math.round(viewport.getViewportSnapshot().zoom * 100),
+      zoomPercent: Math.round(currentZoom * 100),
       resetDiagramZoom: viewport.handleDiagramResetZoom,
       selectedPerson: state.selectedPerson,
       activeAnchorPerson: state.activeAnchorPerson,
@@ -398,7 +399,9 @@ export const TreePage: React.FC = () => {
         familyName={siteConfig.site.familyName}
         baseUrl={baseUrl}
         branches={siteConfig.branches}
-        initialFocalPersonId={state.selectedPerson?.id ?? state.fanFocalPerson?.id ?? null}
+        initialFocalPersonId={
+          state.selectedPerson?.id ?? state.fanFocalPerson?.id ?? state.model.pivotPersonId ?? null
+        }
         onCloseCreatePerson={() => setCreatePersonOpen(false)}
         onCloseWallPrint={() => setWallPrintOpen(false)}
       />
