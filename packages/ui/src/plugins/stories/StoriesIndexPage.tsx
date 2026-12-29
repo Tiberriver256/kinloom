@@ -15,7 +15,11 @@ import {
 } from '../../lib/storiesModel.js';
 import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
-import { hasStoredStoryDraft, loadStoredStoryDraft } from './storyDraftHelpers.js';
+import {
+  isStoryDraftStorageKey,
+  loadStoredStoryDraft,
+  STORY_DRAFT_CHANGE_EVENT,
+} from './storyDraftHelpers.js';
 
 const FORMAT_FILTERS: readonly { readonly value: StoryFormatFilter; readonly label: string }[] = [
   { value: 'all', label: 'All Formats' },
@@ -43,6 +47,29 @@ export const StoriesIndexPage: React.FC = () => {
 
   const [stories, setStories] = useState<readonly StoryManifestEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [draftRevision, setDraftRevision] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+      return undefined;
+    }
+    const bumpRevision = (): void => {
+      setDraftRevision((prev) => prev + 1);
+    };
+    const handleStorage = (event: StorageEvent): void => {
+      if (isStoryDraftStorageKey(event.key)) {
+        bumpRevision();
+      }
+    };
+    window.addEventListener(STORY_DRAFT_CHANGE_EVENT, bumpRevision);
+    window.addEventListener('focus', bumpRevision);
+    window.addEventListener('storage', handleStorage);
+    return (): void => {
+      window.removeEventListener(STORY_DRAFT_CHANGE_EVENT, bumpRevision);
+      window.removeEventListener('focus', bumpRevision);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
 
   const activeFormat = parseStoryFormatFilter(searchParams.get('format'));
   const query = searchParams.get('q') ?? '';
@@ -93,21 +120,23 @@ export const StoriesIndexPage: React.FC = () => {
     };
   }, [client]);
 
-  const storiesWithLocalDrafts = useMemo(
-    () =>
-      stories.map((story) => {
-        const stored = loadStoredStoryDraft(story.slug);
-        if (!stored) {
-          return story;
-        }
-        return {
-          ...story,
-          title: stored.title.trim() || story.title,
-          summary: stored.summary.trim() || story.summary,
-        };
-      }),
-    [stories]
-  );
+  const { storiesWithLocalDrafts, draftSlugs } = useMemo(() => {
+    void draftRevision;
+    const slugs = new Set<string>();
+    const merged = stories.map((story) => {
+      const stored = loadStoredStoryDraft(story.slug);
+      if (!stored) {
+        return story;
+      }
+      slugs.add(story.slug);
+      return {
+        ...story,
+        title: stored.title.trim() || story.title,
+        summary: stored.summary.trim() || story.summary,
+      };
+    });
+    return { storiesWithLocalDrafts: merged, draftSlugs: slugs };
+  }, [stories, draftRevision]);
 
   const filtered = useMemo(
     () => filterStorySummaries(storiesWithLocalDrafts, { format: activeFormat, query }),
@@ -195,7 +224,7 @@ export const StoriesIndexPage: React.FC = () => {
           <div className={cx(styles, 'story-slot-grid')}>
             {filtered.map((story) => {
               const duration = formatStoryDurationLabel(story.durationMs);
-              const hasDraft = hasStoredStoryDraft(story.slug);
+              const hasDraft = draftSlugs.has(story.slug);
               const metaParts = [
                 `${story.beatCount}\u00A0${story.beatCount === 1 ? 'beat' : 'beats'}`,
                 duration || undefined,

@@ -488,9 +488,12 @@ describe('narrativeAudio render isolation', () => {
       expect(renderedClassKeys.some((k) => k.startsWith('narrative-audio-dock-progress-fill'))).toBe(true);
       expect(renderedClassKeys).toContain('narrative-audio-dock-sub');
 
-      // Verify updated DOM values
+      // Verify updated DOM values and GPU-composited scaleX progress transform
       const slider = dock?.querySelector<HTMLInputElement>('input[type="range"]');
       expect(slider?.value).toBe('95');
+      const progressFill = dock?.querySelector<HTMLElement>('[class*="narrative-audio-dock-progress-fill"]');
+      expect(progressFill?.style.width).toBe('');
+      expect(progressFill?.style.transform).toContain('scaleX(');
       expect(dock?.textContent).toContain('1:35');
       expect(dock?.textContent).toContain("Editor's Notes");
       expect(dock?.textContent).toContain('↩ Story');

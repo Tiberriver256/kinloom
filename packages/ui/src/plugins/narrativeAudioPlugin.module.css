@@ -149,12 +149,16 @@
 .narrative-audio-dock-progress {
   height: 4px;
   width: 100%;
+  overflow: hidden;
   background: var(--surface-chrome-bar-hover);
 }
 
 .narrative-audio-dock-progress-fill {
+  width: 100%;
   height: 100%;
-  transition: width 0.2s linear;
+  transform-origin: left center;
+  transition: transform 0.2s linear;
+  will-change: transform;
 }
 
 .narrative-audio-dock-progress-fill:global(.is-story) {

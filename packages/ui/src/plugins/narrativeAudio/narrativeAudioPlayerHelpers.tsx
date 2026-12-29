@@ -365,7 +365,7 @@ export const DockProgressScrubBar: React.FC<DockProgressScrubBarProps> = ({
             audioPluginStyles,
             `narrative-audio-dock-progress-fill ${inNotes ? 'is-notes' : 'is-story'}`
           )}
-          style={{ width: `${pct}%` }}
+          style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
         />
       </div>
     }

@@ -265,6 +265,21 @@ export function applyStoryEditorDraft(story: SpecialtyStory, draft: StoryEditorD
 }
 
 const DRAFT_STORAGE_PREFIX = 'kinloom:story-draft:';
+export const STORY_DRAFT_CHANGE_EVENT = 'kinloom:story-draft-change';
+
+function notifyStoryDraftChanged(): void {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof Event === 'function'
+  ) {
+    window.dispatchEvent(new Event(STORY_DRAFT_CHANGE_EVENT));
+  }
+}
+
+export function isStoryDraftStorageKey(key: string | null): boolean {
+  return key === null || key.startsWith(DRAFT_STORAGE_PREFIX);
+}
 
 export function loadStoredStoryDraft(slug: string): StoryEditorDraft | null {
   if (typeof window === 'undefined') {
@@ -295,6 +310,7 @@ export function saveStoredStoryDraft(slug: string, draft: StoryEditorDraft): voi
   }
   try {
     window.sessionStorage.setItem(`${DRAFT_STORAGE_PREFIX}${slug}`, JSON.stringify(draft));
+    notifyStoryDraftChanged();
   } catch {
     // Ignore storage quota errors in private browsing
   }
@@ -306,6 +322,7 @@ export function clearStoredStoryDraft(slug: string): void {
   }
   try {
     window.sessionStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${slug}`);
+    notifyStoryDraftChanged();
   } catch {
     // Ignore storage errors
   }

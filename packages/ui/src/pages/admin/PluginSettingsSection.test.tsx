@@ -9,7 +9,7 @@ import type {
 } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -674,5 +674,56 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     expect(emptyContainer.textContent).toContain(
       'Could not load plugin settings: Timeout loading plugin settings'
     );
+  });
+
+  it('mounts PluginSettingsCard in a single commit without redundant initial effect re-render and syncs when snapshot prop changes', async () => {
+    let commits = 0;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    });
+
+    const renderSection = (snapshots: readonly PluginSettingsSnapshot[]) => (
+      <Profiler
+        id="plugin-settings-mount"
+        onRender={() => {
+          commits += 1;
+        }}
+      >
+        <PluginSettingsSection
+          plugins={snapshots}
+          loading={false}
+          error={null}
+          supported={true}
+          onRefresh={async () => {}}
+          onUpdatePlugin={async () => snapshots[0]!}
+        />
+      </Profiler>
+    );
+
+    await act(async () => {
+      root.render(renderSection([OBSERVABILITY_SNAPSHOT, PRONUNCIATION_SNAPSHOT]));
+    });
+    expect(commits).toBe(1);
+
+    const voiceInput = container.querySelector<HTMLInputElement>('input[name="default_voice"]');
+    expect(voiceInput?.value).toBe('Charon');
+
+    const refreshedPronunciation: PluginSettingsSnapshot = {
+      ...PRONUNCIATION_SNAPSHOT,
+      values: {
+        ...PRONUNCIATION_SNAPSHOT.values,
+        default_voice: 'Fenrir',
+      },
+    };
+    await act(async () => {
+      root.render(renderSection([OBSERVABILITY_SNAPSHOT, refreshedPronunciation]));
+    });
+    expect(container.querySelector<HTMLInputElement>('input[name="default_voice"]')?.value).toBe('Fenrir');
   });
 });

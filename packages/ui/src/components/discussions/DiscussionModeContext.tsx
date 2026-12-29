@@ -157,8 +157,40 @@ function getAnchorRevisionKey(thread: DiscussionThread): string | null {
   return null;
 }
 
+const EMPTY_THREADS: readonly DiscussionThread[] = [];
+const EMPTY_ENTITY_REVISIONS: Readonly<Record<string, number>> = {};
 const EMPTY_RESOLVED_THREADS: readonly ResolvedDiscussionThread[] = [];
 const EMPTY_SPANS_BY_FIELD: ReadonlyMap<string, readonly HighlightSpanInput[]> = new Map();
+const EMPTY_SPANS: readonly HighlightSpanInput[] = [];
+const EMPTY_FIELD_TEXT_MAP: ReadonlyMap<string, string> = new Map();
+const EMPTY_FIELD_SET: ReadonlySet<string> = new Set();
+
+function collectReferencedTextFields(threads: readonly DiscussionThread[]): ReadonlySet<string> {
+  if (threads.length === 0) {
+    return EMPTY_FIELD_SET;
+  }
+  const fields = new Set<string>();
+  for (const thread of threads) {
+    const field = resolveEffectiveAnchorField(thread);
+    if (field !== null) {
+      fields.add(field);
+    }
+  }
+  return fields.size === 0 ? EMPTY_FIELD_SET : fields;
+}
+
+function hasReferencedFieldDelta(
+  live: ReadonlyMap<string, string>,
+  committed: ReadonlyMap<string, string>,
+  referenced: ReadonlySet<string>
+): boolean {
+  for (const field of referenced) {
+    if (live.get(field) !== committed.get(field)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function resolveThreadsForEntity(
   threads: readonly DiscussionThread[],
@@ -166,6 +198,9 @@ function resolveThreadsForEntity(
   currentRevisionId: number,
   entityRevisions: Readonly<Record<string, number>>
 ): readonly ResolvedDiscussionThread[] {
+  if (threads.length === 0) {
+    return EMPTY_RESOLVED_THREADS;
+  }
   const normalizedIndexByField = new Map<string, NormalizedTextIndex>();
   const getNormalizedIndex = (field: string, canonical: string): NormalizedTextIndex => {
     let index = normalizedIndexByField.get(field);
@@ -232,6 +267,9 @@ function resolveThreadsForEntity(
 function groupHighlightSpansByField(
   resolvedThreads: readonly ResolvedDiscussionThread[]
 ): ReadonlyMap<string, readonly HighlightSpanInput[]> {
+  if (resolvedThreads.length === 0) {
+    return EMPTY_SPANS_BY_FIELD;
+  }
   const grouped = new Map<string, HighlightSpanInput[]>();
   for (const item of resolvedThreads) {
     if (item.thread.anchor.kind !== 'text_quote' || item.textResolution?.status !== 'anchored') {
@@ -274,6 +312,8 @@ function useDiscussionModeController(
 
   const urlState = useMemo(() => parseDiscussionUrlParams(location.search), [location.search]);
 
+  const entityKey = `${entityType}:${entityId}`;
+  const [trackedEntityKey, setTrackedEntityKey] = useState<string>(entityKey);
   const [isDiscussionMode, setIsDiscussionModeState] = useState<boolean>(
     () => isAvailable && urlState.isDiscussionMode
   );
@@ -281,32 +321,103 @@ function useDiscussionModeController(
   const [mobileSheetThreadId, setMobileSheetThreadId] = useState<string | null>(null);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   const [draftAnchor, setDraftAnchor] = useState<DiscussionDraftAnchor | null>(null);
-  const [threads, setThreads] = useState<readonly DiscussionThread[]>([]);
+  const [threads, setThreads] = useState<readonly DiscussionThread[]>(EMPTY_THREADS);
   const [currentRevisionId, setCurrentRevisionId] = useState<number>(() => Math.max(1, fallbackRevisionId));
-  const [entityRevisions, setEntityRevisions] = useState<Readonly<Record<string, number>>>({});
-  const [loading, setLoading] = useState<boolean>(false);
+  const [entityRevisions, setEntityRevisions] =
+    useState<Readonly<Record<string, number>>>(EMPTY_ENTITY_REVISIONS);
+  const [loading, setLoading] = useState<boolean>(() => isAvailable);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
-  const [fieldTextMap, setFieldTextMap] = useState<ReadonlyMap<string, string>>(() => new Map());
+  if (trackedEntityKey !== entityKey) {
+    setTrackedEntityKey(entityKey);
+    if (draftAnchor !== null) {
+      setDraftAnchor(null);
+    }
+    if (mobileSheetThreadId !== null) {
+      setMobileSheetThreadId(null);
+    }
+    if (hoveredThreadId !== null) {
+      setHoveredThreadId(null);
+    }
+    if (threads.length > 0) {
+      setThreads(EMPTY_THREADS);
+    }
+    if (entityRevisions !== EMPTY_ENTITY_REVISIONS) {
+      setEntityRevisions(EMPTY_ENTITY_REVISIONS);
+    }
+    const nextFallbackRev = Math.max(1, fallbackRevisionId);
+    if (currentRevisionId !== nextFallbackRev) {
+      setCurrentRevisionId(nextFallbackRev);
+    }
+    if (loading !== isAvailable) {
+      setLoading(isAvailable);
+    }
+    if (error !== null) {
+      setError(null);
+    }
+  }
+
+  const [fieldTextMap, setFieldTextMap] = useState<ReadonlyMap<string, string>>(EMPTY_FIELD_TEXT_MAP);
   const fieldTextRef = useRef<Map<string, string>>(new Map());
+  const committedFieldTextRef = useRef<ReadonlyMap<string, string>>(EMPTY_FIELD_TEXT_MAP);
+  const referencedTextFieldsRef = useRef<ReadonlySet<string>>(EMPTY_FIELD_SET);
+  const fieldTextFlushScheduledRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
   const isDiscussionModeRef = useRef<boolean>(isDiscussionMode);
   const loadSeqRef = useRef(0);
   const lastAutoOpenedThreadIdRef = useRef<string | null>(null);
   const onOpenMediaRegionRef = useRef(onOpenMediaRegion);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     onOpenMediaRegionRef.current = onOpenMediaRegion;
   }, [onOpenMediaRegion]);
+
+  useEffect(() => {
+    referencedTextFieldsRef.current = collectReferencedTextFields(threads);
+  }, [threads]);
+
+  const flushFieldTextSnapshot = useCallback((referenced: ReadonlySet<string>): void => {
+    if (!isDiscussionModeRef.current) {
+      return;
+    }
+    if (!hasReferencedFieldDelta(fieldTextRef.current, committedFieldTextRef.current, referenced)) {
+      return;
+    }
+    const snapshot = new Map(fieldTextRef.current);
+    committedFieldTextRef.current = snapshot;
+    setFieldTextMap(snapshot);
+  }, []);
+
+  const scheduleFieldTextFlush = useCallback((): void => {
+    if (fieldTextFlushScheduledRef.current) {
+      return;
+    }
+    fieldTextFlushScheduledRef.current = true;
+    queueMicrotask(() => {
+      fieldTextFlushScheduledRef.current = false;
+      if (!isMountedRef.current) {
+        return;
+      }
+      flushFieldTextSnapshot(referencedTextFieldsRef.current);
+    });
+  }, [flushFieldTextSnapshot]);
 
   const activateDiscussionMode = useCallback(() => {
     if (isDiscussionModeRef.current) {
       return;
     }
     isDiscussionModeRef.current = true;
-    setFieldTextMap(new Map(fieldTextRef.current));
+    flushFieldTextSnapshot(referencedTextFieldsRef.current);
     setIsDiscussionModeState(true);
-  }, []);
+  }, [flushFieldTextSnapshot]);
 
   const deactivateDiscussionMode = useCallback(() => {
     if (!isDiscussionModeRef.current) {
@@ -388,7 +499,8 @@ function useDiscussionModeController(
 
   const refreshThreads = useCallback(async (): Promise<void> => {
     if (!isAvailable) {
-      setThreads([]);
+      referencedTextFieldsRef.current = EMPTY_FIELD_SET;
+      setThreads(EMPTY_THREADS);
       setLoading(false);
       return;
     }
@@ -401,11 +513,19 @@ function useDiscussionModeController(
         return;
       }
       if (!result) {
-        setThreads([]);
-        setEntityRevisions({});
+        referencedTextFieldsRef.current = EMPTY_FIELD_SET;
+        setThreads(EMPTY_THREADS);
+        setEntityRevisions(EMPTY_ENTITY_REVISIONS);
       } else {
-        setThreads(result.threads);
-        setEntityRevisions(result.entity_revisions ?? {});
+        const nextThreads = result.threads.length === 0 ? EMPTY_THREADS : result.threads;
+        const nextReferenced = collectReferencedTextFields(nextThreads);
+        referencedTextFieldsRef.current = nextReferenced;
+        flushFieldTextSnapshot(nextReferenced);
+        const rawRevisions = result.entity_revisions;
+        const nextRevisions =
+          rawRevisions && Object.keys(rawRevisions).length > 0 ? rawRevisions : EMPTY_ENTITY_REVISIONS;
+        setThreads(nextThreads);
+        setEntityRevisions(nextRevisions);
         if (result.current_revision_id > 0) {
           setCurrentRevisionId(result.current_revision_id);
         }
@@ -419,12 +539,11 @@ function useDiscussionModeController(
         setLoading(false);
       }
     }
-  }, [client, entityId, entityType, isAvailable]);
+  }, [client, entityId, entityType, flushFieldTextSnapshot, isAvailable]);
 
   useEffect(() => {
-    setDraftAnchor(null);
-    setMobileSheetThreadId(null);
-    setHoveredThreadId(null);
+    lastAutoOpenedThreadIdRef.current = null;
+    referencedTextFieldsRef.current = EMPTY_FIELD_SET;
     void refreshThreads();
   }, [refreshThreads]);
 
@@ -478,25 +597,31 @@ function useDiscussionModeController(
     setMobileSheetThreadId(null);
   }, []);
 
-  const registerFieldText = useCallback((field: string, text: string) => {
-    if (fieldTextRef.current.get(field) === text) {
-      return;
-    }
-    fieldTextRef.current.set(field, text);
-    if (isDiscussionModeRef.current) {
-      setFieldTextMap(new Map(fieldTextRef.current));
-    }
-  }, []);
+  const registerFieldText = useCallback(
+    (field: string, text: string) => {
+      if (fieldTextRef.current.get(field) === text) {
+        return;
+      }
+      fieldTextRef.current.set(field, text);
+      if (isDiscussionModeRef.current && referencedTextFieldsRef.current.has(field)) {
+        scheduleFieldTextFlush();
+      }
+    },
+    [scheduleFieldTextFlush]
+  );
 
-  const unregisterFieldText = useCallback((field: string) => {
-    if (!fieldTextRef.current.has(field)) {
-      return;
-    }
-    fieldTextRef.current.delete(field);
-    if (isDiscussionModeRef.current) {
-      setFieldTextMap(new Map(fieldTextRef.current));
-    }
-  }, []);
+  const unregisterFieldText = useCallback(
+    (field: string) => {
+      if (!fieldTextRef.current.has(field)) {
+        return;
+      }
+      fieldTextRef.current.delete(field);
+      if (isDiscussionModeRef.current && referencedTextFieldsRef.current.has(field)) {
+        scheduleFieldTextFlush();
+      }
+    },
+    [scheduleFieldTextFlush]
+  );
 
   const getFieldText = useCallback((field: string): string | undefined => {
     return fieldTextRef.current.get(field);
@@ -516,7 +641,7 @@ function useDiscussionModeController(
   );
 
   const getSpansForField = useCallback(
-    (field: string): readonly HighlightSpanInput[] => spansByField.get(field) ?? [],
+    (field: string): readonly HighlightSpanInput[] => spansByField.get(field) ?? EMPTY_SPANS,
     [spansByField]
   );
 
@@ -607,6 +732,13 @@ function useDiscussionModeController(
     async (input: CreateDiscussionThreadInput): Promise<DiscussionThread> => {
       setError(null);
       const { thread } = await client.createThread(entityType, entityId, input);
+      const effectiveField = resolveEffectiveAnchorField(thread);
+      if (effectiveField !== null) {
+        const nextReferenced = new Set(referencedTextFieldsRef.current);
+        nextReferenced.add(effectiveField);
+        referencedTextFieldsRef.current = nextReferenced;
+        flushFieldTextSnapshot(nextReferenced);
+      }
       setThreads((prev) => [...prev, thread]);
       setCurrentRevisionId((prev) => Math.max(prev, thread.revision_id));
       const revKey = getAnchorRevisionKey(thread);
@@ -628,7 +760,7 @@ function useDiscussionModeController(
       }
       return thread;
     },
-    [announce, client, entityId, entityType, refreshOpenResearchCount, syncUrl]
+    [announce, client, entityId, entityType, flushFieldTextSnapshot, refreshOpenResearchCount, syncUrl]
   );
 
   const submitReply = useCallback(

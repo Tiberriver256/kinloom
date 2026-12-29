@@ -1,6 +1,6 @@
 import type { PluginSettingField, PluginSettingsSnapshot, PluginSettingsUpdateRequest } from '@kinloom/core';
 import type React from 'react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import wikiPanelStyles from '../../components/wiki/WikiPanels.module.css';
 import { cx } from '../../lib/cx.js';
@@ -47,14 +47,16 @@ interface PluginSettingsCardProps {
 
 const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpdatePlugin }) => {
   const idPrefix = useId();
+  const [syncedSnapshot, setSyncedSnapshot] = useState<PluginSettingsSnapshot>(snapshot);
   const [draft, setDraft] = useState<PluginSettingsFormDraft>(() => createPluginSettingsDraft(snapshot));
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<FormSubmitFeedback>({ kind: 'idle' });
   const formRef = useRef<HTMLFormElement | null>(null);
 
-  useEffect(() => {
+  if (syncedSnapshot !== snapshot) {
+    setSyncedSnapshot(snapshot);
     setDraft(createPluginSettingsDraft(snapshot));
-  }, [snapshot]);
+  }
 
   const dirty = useMemo(() => isPluginSettingsDraftDirty(snapshot, draft), [snapshot, draft]);
   const headingId = `${idPrefix}-heading`;
@@ -102,6 +104,7 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
     setSaving(true);
     try {
       const updated = await onUpdatePlugin(snapshot.plugin_id, prepared.payload);
+      setSyncedSnapshot(updated);
       setDraft(createPluginSettingsDraft(updated));
       setFeedback({ kind: 'success', message: 'Settings saved.' });
     } catch (err) {

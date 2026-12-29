@@ -1,6 +1,6 @@
 import type { StoryCitation } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { cx } from '../../lib/cx.js';
 import { buildStoryIndexSearchParams, clampBeatIndex, parseStoryIndexParam } from '../../lib/storiesModel.js';
@@ -106,7 +106,7 @@ export function useStoryUrlSync(
 } {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawParam = searchParams.get(paramName);
-  const initialIndexRef = useRef<number>(parseStoryIndexParam(rawParam, totalCount));
+  const [initialIndex] = useState<number>(() => parseStoryIndexParam(rawParam, totalCount));
   const lastObservedParamRef = useRef<string | null>(rawParam);
 
   const commitIndexToUrl = useCallback(
@@ -136,7 +136,7 @@ export function useStoryUrlSync(
   }, [rawParam, totalCount, onExternalIndexChange]);
 
   return {
-    initialIndex: initialIndexRef.current,
+    initialIndex,
     commitIndexToUrl,
   };
 }

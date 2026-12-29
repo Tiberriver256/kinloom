@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import type { ArchiveBundle, DiscussionThread, KinloomSiteConfig } from '@kinloom/core';
-import { act, useEffect } from 'react';
+import { act, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -219,6 +219,43 @@ const DiscussionModeTestHarness: React.FC = () => {
         {ctx.isDiscussionMode ? 'Exit Discussion Mode' : 'Turn on Discussion Mode'}
       </button>
     </div>
+  );
+};
+
+const SCALED_FIELD_IDS: readonly string[] = Array.from({ length: 30 }, (_, n) => `nar_${n}`);
+
+interface ScaledEntityHarnessState {
+  readonly entityId: string;
+  readonly unanchoredTick: number;
+  readonly anchoredTick: number;
+}
+
+const ScaledEntityHarness: React.FC<{
+  readonly onBindSetter: (setter: React.Dispatch<React.SetStateAction<ScaledEntityHarnessState>>) => void;
+}> = ({ onBindSetter }) => {
+  const [state, setState] = useState<ScaledEntityHarnessState>({
+    entityId: 'per_clara',
+    unanchoredTick: 0,
+    anchoredTick: 0,
+  });
+  useEffect(() => {
+    onBindSetter(setState);
+  }, [onBindSetter]);
+  return (
+    <DiscussionModeProvider entityType="person" entityId={state.entityId} fallbackRevisionId={7}>
+      {SCALED_FIELD_IDS.map((fieldId) => (
+        <AnnotatedTextRegion
+          key={`${state.entityId}-${fieldId}`}
+          field={`narrative.${fieldId}`}
+          text={
+            fieldId === 'nar_0' || fieldId === 'nar_1'
+              ? `${BIO_PLAIN} [a${state.anchoredTick}]`
+              : `Unanchored section ${fieldId} tick ${state.unanchoredTick}.`
+          }
+          sectionLabel={`Section ${fieldId}`}
+        />
+      ))}
+    </DiscussionModeProvider>
   );
 };
 
@@ -511,5 +548,109 @@ describe('Discussion Mode performance regressions', () => {
     });
     expect(onOpenMediaRegion).toHaveBeenCalledTimes(1);
     expect(onOpenMediaRegion).toHaveBeenCalledWith('med_porch');
+  });
+
+  it('batches 30 field registrations without redundant re-anchoring, skips unanchored field updates, and avoids stale re-anchoring on entity switch', async () => {
+    const entityAThreads = [
+      makeThread('thr_a_1', {
+        kind: 'text_quote',
+        field: 'narrative.nar_0',
+        exact: 'taught piano in Cedar Falls',
+        prefix: 'Clara Alder ',
+        suffix: ' during the autumn',
+        revision_id: 7,
+      }),
+      makeThread('thr_a_2', {
+        kind: 'text_quote',
+        field: 'narrative.nar_1',
+        exact: 'ORGANIZED  RECITALS  FOR  LOCAL',
+        prefix: 'She ',
+        suffix: ' families',
+        revision_id: 5,
+      }),
+    ];
+    const entityBThreads = [
+      {
+        ...makeThread('thr_b_1', {
+          kind: 'text_quote',
+          field: 'narrative.nar_0',
+          exact: 'recorded timber deliveries in the ledger',
+          prefix: 'and ',
+          suffix: '.',
+          revision_id: 9,
+        }),
+        entity_id: 'per_thomas',
+      },
+    ];
+
+    const client: DiscussionsClient = {
+      ...createUnavailableDiscussionsClient(),
+      isAvailable: true,
+      listDiscussions: vi.fn(async (_type, entityId) => ({
+        entity_type: 'person' as const,
+        entity_id: entityId,
+        current_revision_id: entityId === 'per_clara' ? 7 : 9,
+        entity_revisions: {},
+        threads: entityId === 'per_clara' ? entityAThreads : entityBThreads,
+      })),
+    };
+
+    let setHarnessState!: React.Dispatch<React.SetStateAction<ScaledEntityHarnessState>>;
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE} discussionsClient={client}>
+            <Routes>
+              <Route
+                path="/person/:slug"
+                element={
+                  <ScaledEntityHarness
+                    onBindSetter={(setter) => {
+                      setHarnessState = setter;
+                    }}
+                  />
+                }
+              />
+            </Routes>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(container.querySelector('mark[data-discussion-thread-id="thr_a_1"]')).not.toBeNull();
+    expect(container.querySelector('mark[data-discussion-thread-id="thr_a_2"]')).not.toBeNull();
+    expect(coreSpies.reanchorTextQuote).toHaveBeenCalledTimes(2);
+
+    coreSpies.reanchorTextQuote.mockClear();
+    await act(async () => {
+      setHarnessState((prev) => ({ ...prev, unanchoredTick: 1 }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(coreSpies.reanchorTextQuote).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      setHarnessState((prev) => ({ ...prev, anchoredTick: 1 }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(coreSpies.reanchorTextQuote).toHaveBeenCalledTimes(2);
+
+    coreSpies.reanchorTextQuote.mockClear();
+    await act(async () => {
+      setHarnessState({ entityId: 'per_thomas', unanchoredTick: 0, anchoredTick: 0 });
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.querySelector('mark[data-discussion-thread-id="thr_b_1"]')).not.toBeNull();
+    expect(container.querySelector('mark[data-discussion-thread-id="thr_a_1"]')).toBeNull();
+    expect(coreSpies.reanchorTextQuote).toHaveBeenCalledTimes(1);
   });
 });
