@@ -342,76 +342,114 @@ async function configureUiStateRoute(
   });
 }
 
-async function auditFocusOcclusion(page: DesignAuditBrowserPage): Promise<DesignAuditFocusIssue[]> {
+const COLLECT_FOCUS_OVERLAYS_EXPR = `(() => {
+  const overlays = [];
+  for (const candidate of document.querySelectorAll('*')) {
+    const pos = getComputedStyle(candidate).position;
+    if (pos === 'fixed' || pos === 'sticky') {
+      overlays.push(candidate);
+    }
+  }
+  globalThis.__kinloomDesignAuditFocusOverlays = overlays;
+  return overlays.length;
+})()`;
+
+const CHECK_ACTIVE_FOCUS_OCCLUSION_EXPR = `(() => {
+  const el = document.activeElement;
+  if (!el || el === document.body) return null;
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  const occluders = [];
+  const cached = globalThis.__kinloomDesignAuditFocusOverlays;
+  if (Array.isArray(cached)) {
+    for (const candidate of cached) {
+      if (candidate === el || candidate.contains(el)) continue;
+      if (candidate.isConnected === false) continue;
+      const cr = candidate.getBoundingClientRect();
+      if (cr.right - cr.left <= 0 || cr.bottom - cr.top <= 0) continue;
+      const overlapX = Math.max(0, Math.min(r.right, cr.right) - Math.max(r.left, cr.left));
+      const overlapY = Math.max(0, Math.min(r.bottom, cr.bottom) - Math.max(r.top, cr.top));
+      if (overlapX > 2 && overlapY > 2) {
+        occluders.push(candidate.tagName.toLowerCase());
+      }
+    }
+  } else {
+    for (const candidate of document.querySelectorAll('*')) {
+      const pos = getComputedStyle(candidate).position;
+      if (pos !== 'fixed' && pos !== 'sticky') continue;
+      if (candidate === el || candidate.contains(el)) continue;
+      const cr = candidate.getBoundingClientRect();
+      if (cr.right - cr.left <= 0 || cr.bottom - cr.top <= 0) continue;
+      const overlapX = Math.max(0, Math.min(r.right, cr.right) - Math.max(r.left, cr.left));
+      const overlapY = Math.max(0, Math.min(r.bottom, cr.bottom) - Math.max(r.top, cr.top));
+      if (overlapX > 2 && overlapY > 2) {
+        occluders.push(candidate.tagName.toLowerCase());
+      }
+    }
+  }
+  return {
+    tag: el.tagName.toLowerCase(),
+    text: (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 60),
+    rect: [r.left, r.top, r.right, r.bottom],
+    outlineStyle: cs.outlineStyle,
+    boxShadow: cs.boxShadow,
+    occluders,
+  };
+})()`;
+
+const CLEAR_FOCUS_OVERLAYS_EXPR = `(() => {
+  delete globalThis.__kinloomDesignAuditFocusOverlays;
+})()`;
+
+export async function auditFocusOcclusion(page: DesignAuditBrowserPage): Promise<DesignAuditFocusIssue[]> {
   if (!page.keyboard) {
     return [];
   }
   const issues: DesignAuditFocusIssue[] = [];
 
-  for (let step = 0; step < 10; step += 1) {
-    await page.keyboard.press('Tab');
-    const active = await page.evaluate<{
-      tag: string;
-      text: string;
-      rect: [number, number, number, number];
-      outlineStyle: string;
-      boxShadow: string;
-      occluders?: string[];
-    } | null>(`(() => {
-      const el = document.activeElement;
-      if (!el || el === document.body) return null;
-      const r = el.getBoundingClientRect();
-      const cs = getComputedStyle(el);
-      const occluders = [];
-      for (const candidate of document.querySelectorAll('*')) {
-        const pos = getComputedStyle(candidate).position;
-        if (pos !== 'fixed' && pos !== 'sticky') continue;
-        if (candidate === el || candidate.contains(el)) continue;
-        const cr = candidate.getBoundingClientRect();
-        if (cr.right - cr.left <= 0 || cr.bottom - cr.top <= 0) continue;
-        const overlapX = Math.max(0, Math.min(r.right, cr.right) - Math.max(r.left, cr.left));
-        const overlapY = Math.max(0, Math.min(r.bottom, cr.bottom) - Math.max(r.top, cr.top));
-        if (overlapX > 2 && overlapY > 2) {
-          occluders.push(candidate.tagName.toLowerCase());
-        }
+  await page.evaluate<number>(COLLECT_FOCUS_OVERLAYS_EXPR);
+  try {
+    for (let step = 0; step < 10; step += 1) {
+      await page.keyboard.press('Tab');
+      const active = await page.evaluate<{
+        tag: string;
+        text: string;
+        rect: [number, number, number, number];
+        outlineStyle: string;
+        boxShadow: string;
+        occluders?: string[];
+      } | null>(CHECK_ACTIVE_FOCUS_OCCLUSION_EXPR);
+      if (!active) {
+        continue;
       }
-      return {
-        tag: el.tagName.toLowerCase(),
-        text: (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 60),
-        rect: [r.left, r.top, r.right, r.bottom],
-        outlineStyle: cs.outlineStyle,
-        boxShadow: cs.boxShadow,
-        occluders,
-      };
-    })()`);
-    if (!active) {
-      continue;
+      for (const occluder of active.occluders ?? []) {
+        issues.push({
+          type: 'focus-occluded',
+          target: active.text || active.tag,
+          rect: [
+            Math.round(active.rect[0]),
+            Math.round(active.rect[1]),
+            Math.round(active.rect[2]),
+            Math.round(active.rect[3]),
+          ],
+          occluder,
+        });
+      }
+      if (active.outlineStyle === 'none' && (!active.boxShadow || active.boxShadow === 'none')) {
+        issues.push({
+          type: 'focus-missing-indicator',
+          target: active.text || active.tag,
+          rect: [
+            Math.round(active.rect[0]),
+            Math.round(active.rect[1]),
+            Math.round(active.rect[2]),
+            Math.round(active.rect[3]),
+          ],
+        });
+      }
     }
-    for (const occluder of active.occluders ?? []) {
-      issues.push({
-        type: 'focus-occluded',
-        target: active.text || active.tag,
-        rect: [
-          Math.round(active.rect[0]),
-          Math.round(active.rect[1]),
-          Math.round(active.rect[2]),
-          Math.round(active.rect[3]),
-        ],
-        occluder,
-      });
-    }
-    if (active.outlineStyle === 'none' && (!active.boxShadow || active.boxShadow === 'none')) {
-      issues.push({
-        type: 'focus-missing-indicator',
-        target: active.text || active.tag,
-        rect: [
-          Math.round(active.rect[0]),
-          Math.round(active.rect[1]),
-          Math.round(active.rect[2]),
-          Math.round(active.rect[3]),
-        ],
-      });
-    }
+  } finally {
+    await page.evaluate(CLEAR_FOCUS_OVERLAYS_EXPR).catch(() => undefined);
   }
   return issues;
 }

@@ -1991,4 +1991,135 @@ describe('mcpCatalog tools, resources, prompts, and privacy redaction', () => {
     expect(seenMedia?.[0]?.callouts?.[0]?.note).toBe('Margin note mentions Living.');
     expect(seenMedia?.[0]?.callouts?.[1]?.label).toBe('Zoom to date');
   });
+
+  it('memoizes scrubbed search_events results without leaking living names across queries, pagination, or reference years', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const deceased = createSyntheticHistoricalPerson({
+      id: 'per_sidney',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      birth_edtf: '1875-04-12',
+      death_edtf: '1945-10-03',
+    });
+    const living = createSyntheticLivingPerson({
+      id: 'per_living_taylor',
+      slug: 'taylor-livingmarker',
+      full_name: 'Taylor LivingMarker',
+      given_name: 'Taylor',
+      surname: 'LivingMarker',
+    });
+    const borderline = createSyntheticHistoricalPerson({
+      id: 'per_borderline',
+      slug: 'casey-borderline',
+      full_name: 'Casey Borderline',
+      given_name: 'Casey',
+      surname: 'Borderline',
+      birth_edtf: '1930-06-15',
+      death_edtf: '',
+    });
+
+    const ev1 = createSyntheticEvent({
+      id: 'evt_census_1',
+      event_kind: 'point_event',
+      category: 'census',
+      title: '1900 Census noted by Taylor LivingMarker',
+      summary: 'Sidney Jones census entry transcribed by Taylor LivingMarker.',
+      edtf_date: '1900',
+      participants: [{ person_id: deceased.id, role: 'principal' }],
+    });
+    const ev2 = createSyntheticEvent({
+      id: 'evt_census_2',
+      event_kind: 'point_event',
+      category: 'census',
+      title: '1910 Census for Sidney Jones',
+      summary: 'Second historical census record.',
+      edtf_date: '1910',
+      participants: [{ person_id: deceased.id, role: 'principal' }],
+    });
+    const ev3 = createSyntheticEvent({
+      id: 'evt_borderline',
+      event_kind: 'point_event',
+      category: 'census',
+      title: '1940 Census for Casey Borderline',
+      summary: 'Borderline age-cutoff census record.',
+      edtf_date: '1940',
+      participants: [{ person_id: borderline.id, role: 'principal' }],
+    });
+
+    const compiled = compileArchive({
+      mode: 'private',
+      referenceYear: 2040,
+      siteConfig,
+      people: [deceased, living, borderline],
+      events: [ev1, ev2, ev3],
+      places: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      kinship: [],
+    });
+
+    const baseCtx: McpCatalogExecutionContext = {
+      bundle: compiled.bundle,
+      siteConfig,
+      mode: 'private',
+      origin: 'https://archive.example.org',
+      scope: 'archive:read',
+      referenceYear: 2026,
+      listRevisions: async () => [],
+      siblingPlugins: [],
+    };
+
+    // Living name must never match search_events query, and borderline person (born 1930, age 96 in 2026) is living.
+    const livingQuery = await executeMcpTool('search_events', { query: 'Taylor LivingMarker' }, baseCtx);
+    expect((livingQuery.payload as { items: unknown[]; total: number }).total).toBe(0);
+
+    // Keyword search returns scrubbed titles and exact pagination across pages.
+    const page1 = await executeMcpTool('search_events', { query: 'census', limit: 1 }, baseCtx);
+    const p1 = page1.payload as {
+      items: Array<{ id: string; title: string; person_ids: string[] }>;
+      total: number;
+      has_more: boolean;
+      next_cursor: string | null;
+    };
+    expect(p1.total).toBe(2);
+    expect(p1.has_more).toBe(true);
+    expect(p1.next_cursor).toBe('1');
+    expect(p1.items[0]?.id).toBe('evt_census_1');
+    expect(p1.items[0]?.title).toBe('1900 Census noted by Living');
+    expect(p1.items[0]?.title).not.toContain('Taylor LivingMarker');
+
+    // Mutating returned person_ids must not corrupt memoized state.
+    p1.items[0]?.person_ids.push('per_mutated');
+    const page1Repeat = await executeMcpTool('search_events', { query: 'census', limit: 1 }, baseCtx);
+    expect((page1Repeat.payload as { items: Array<{ person_ids: string[] }> }).items[0]?.person_ids).toEqual([
+      deceased.id,
+    ]);
+
+    const page2 = await executeMcpTool(
+      'search_events',
+      { query: 'census', limit: 1, cursor: p1.next_cursor ?? undefined },
+      baseCtx
+    );
+    const p2 = page2.payload as {
+      items: Array<{ id: string; title: string }>;
+      total: number;
+      has_more: boolean;
+      next_cursor: string | null;
+    };
+    expect(p2.total).toBe(2);
+    expect(p2.has_more).toBe(false);
+    expect(p2.next_cursor).toBeNull();
+    expect(p2.items[0]?.id).toBe('evt_census_2');
+
+    // Different referenceYear (2040 -> born 1930 is 110 > 101 cutoff) uses a distinct memo key.
+    const laterYear = await executeMcpTool(
+      'search_events',
+      { query: 'census', limit: 10 },
+      { ...baseCtx, referenceYear: 2040 }
+    );
+    expect((laterYear.payload as { total: number }).total).toBe(3);
+  });
 });

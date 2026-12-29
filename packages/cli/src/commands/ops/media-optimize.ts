@@ -5,6 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { CliValidationError } from '../../errors.js';
 import { runWithConcurrency } from '../records/runtime/primitives.js';
+import { inspectImageBuffer } from './shared/imageHeader.js';
 import { indexDirectorySha256 } from './shared/mediaFiles.js';
 
 export const DEFAULT_MEDIA_OPTIMIZE_MAX_DIM = 2000;
@@ -175,8 +176,34 @@ export async function runMediaOptimizeCommand(
     async ({ inputPath, outPath }): Promise<MediaOptimizeItemResult> => {
       const inputBuf = await fs.promises.readFile(inputPath);
       const sha256Before = createHash('sha256').update(inputBuf).digest('hex');
+      const header = inspectImageBuffer(inputBuf);
+      const headerWidth = header.valid && header.width !== null && header.width > 0 ? header.width : null;
+      const headerHeight = header.valid && header.height !== null && header.height > 0 ? header.height : null;
 
-      const inputMeta = await sharp(inputBuf).metadata();
+      const inputMatch = dedupByHash?.get(sha256Before)?.[0];
+      if (inputMatch !== undefined && headerWidth !== null && headerHeight !== null) {
+        return {
+          inputPath,
+          bytesBefore: inputBuf.byteLength,
+          bytesAfter: inputBuf.byteLength,
+          widthBefore: headerWidth,
+          heightBefore: headerHeight,
+          widthAfter: headerWidth,
+          heightAfter: headerHeight,
+          sha256Before,
+          sha256After: sha256Before,
+          exifStripped: true,
+          status: 'skipped_duplicate',
+          outputPath: null,
+          duplicateOf: inputMatch,
+          duplicateMatchKind: 'input_sha256',
+        };
+      }
+
+      const inputMeta =
+        headerWidth !== null && headerHeight !== null ? null : await sharp(inputBuf).metadata();
+      const widthBefore = headerWidth ?? inputMeta?.width ?? null;
+      const heightBefore = headerHeight ?? inputMeta?.height ?? null;
       const { data: outputBuf, info: outInfo } = await sharp(inputBuf)
         .rotate()
         .resize({
@@ -190,7 +217,6 @@ export async function runMediaOptimizeCommand(
         .toBuffer({ resolveWithObject: true });
 
       const sha256After = createHash('sha256').update(outputBuf).digest('hex');
-      const inputMatch = dedupByHash?.get(sha256Before)?.[0];
       const outputMatch = dedupByHash?.get(sha256After)?.[0];
       const duplicateOf = inputMatch ?? outputMatch;
 
@@ -199,8 +225,8 @@ export async function runMediaOptimizeCommand(
           inputPath,
           bytesBefore: inputBuf.byteLength,
           bytesAfter: outputBuf.byteLength,
-          widthBefore: inputMeta.width ?? null,
-          heightBefore: inputMeta.height ?? null,
+          widthBefore,
+          heightBefore,
           widthAfter: outInfo.width,
           heightAfter: outInfo.height,
           sha256Before,
@@ -218,8 +244,8 @@ export async function runMediaOptimizeCommand(
         inputPath,
         bytesBefore: inputBuf.byteLength,
         bytesAfter: outputBuf.byteLength,
-        widthBefore: inputMeta.width ?? null,
-        heightBefore: inputMeta.height ?? null,
+        widthBefore,
+        heightBefore,
         widthAfter: outInfo.width,
         heightAfter: outInfo.height,
         sha256Before,

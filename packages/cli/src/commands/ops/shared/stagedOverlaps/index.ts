@@ -14,7 +14,16 @@ export * from './detectors.js';
 export * from './loader.js';
 export * from './types.js';
 
-export function analyzeStagedOverlaps(repoDir: string, personIds: readonly string[]): StagedOverlapAnalysis {
+export interface AnalyzeStagedOverlapsOptions {
+  readonly preparsedPatches?: ReadonlyMap<string, Record<string, unknown>> | undefined;
+  readonly liveMedia?: readonly { readonly id: string; readonly file: string }[] | undefined;
+}
+
+export function analyzeStagedOverlaps(
+  repoDir: string,
+  personIds: readonly string[],
+  options?: AnalyzeStagedOverlapsOptions
+): StagedOverlapAnalysis {
   const resolvedRepo = path.resolve(repoDir);
   if (personIds.length === 0) {
     const overlaps = createEmptyAuditOverlaps();
@@ -22,13 +31,17 @@ export function analyzeStagedOverlaps(repoDir: string, personIds: readonly strin
     return { overlaps, blocking, hasBlockingConflicts: false };
   }
   const packages = personIds.map((personId) =>
-    loadStagedPackage(personId, path.join(resolvedRepo, 'research', 'people', personId))
+    loadStagedPackage(
+      personId,
+      path.join(resolvedRepo, 'research', 'people', personId),
+      options?.preparsedPatches?.get(personId)
+    )
   );
   const scanEntries = loadStagedScanEntries(packages);
   const overlaps = computeAuditOverlaps({
     packages,
     scanEntries,
-    liveMedia: loadLiveMedia(resolvedRepo),
+    liveMedia: options?.liveMedia ?? loadLiveMedia(resolvedRepo),
   });
   const blocking = countBlockingOverlaps(overlaps);
   return {

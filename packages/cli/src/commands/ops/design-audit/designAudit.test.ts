@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CliIo, runCli } from '../../../cli.js';
 import { EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../../../errors.js';
@@ -32,6 +33,7 @@ import {
 } from '../design-audit.js';
 import { extractEnabledPluginRoutesFromBundle } from '../shared/routeDiscovery.js';
 import type { WranglerExecutor } from '../shared/wrangler.js';
+import { auditFocusOcclusion } from './capture.js';
 
 const tempDirs: string[] = [];
 
@@ -1843,5 +1845,142 @@ describe('design-audit Issue #125 extension route discovery', () => {
     expect(manifest.captures[0]?.id).toBe('root__360x800__light__ideal');
     expect(manifest.captures[7]?.id).toBe('root__1440x900__light__reduced-motion');
     expect(manifest.captures[26]?.id).toBe('time__1440x900__dark__ideal');
+  });
+
+  it('auditFocusOcclusion collects fixed/sticky overlays once before the 10-Tab loop and detects occlusion and missing focus indicators identically', async () => {
+    interface FakeEl {
+      tagName: string;
+      innerText: string;
+      isConnected: boolean;
+      position: string;
+      outlineStyle: string;
+      boxShadow: string;
+      rect: { left: number; top: number; right: number; bottom: number };
+      contains: (other: FakeEl) => boolean;
+      getAttribute: (name: string) => string | null;
+      getBoundingClientRect: () => { left: number; top: number; right: number; bottom: number };
+    }
+
+    const makeEl = (opts: {
+      tagName: string;
+      innerText?: string;
+      position?: string;
+      outlineStyle?: string;
+      boxShadow?: string;
+      rect: [number, number, number, number];
+    }): FakeEl => ({
+      tagName: opts.tagName,
+      innerText: opts.innerText ?? '',
+      isConnected: true,
+      position: opts.position ?? 'static',
+      outlineStyle: opts.outlineStyle ?? 'solid',
+      boxShadow: opts.boxShadow ?? 'none',
+      rect: { left: opts.rect[0], top: opts.rect[1], right: opts.rect[2], bottom: opts.rect[3] },
+      contains: () => false,
+      getAttribute: () => null,
+      getBoundingClientRect() {
+        return this.rect;
+      },
+    });
+
+    const header = makeEl({ tagName: 'HEADER', position: 'fixed', rect: [0, 0, 1440, 64] });
+    const stickyBar = makeEl({ tagName: 'NAV', position: 'sticky', rect: [0, 64, 1440, 100] });
+    const occludedLink = makeEl({
+      tagName: 'A',
+      innerText: 'Occluded Skip Link',
+      rect: [20, 10, 180, 44],
+      outlineStyle: 'solid',
+    });
+    const noOutlineButton = makeEl({
+      tagName: 'BUTTON',
+      innerText: 'No Outline Button',
+      rect: [20, 200, 140, 240],
+      outlineStyle: 'none',
+      boxShadow: 'none',
+    });
+    const clearLink = makeEl({
+      tagName: 'A',
+      innerText: 'Clear Link',
+      rect: [20, 300, 140, 336],
+      outlineStyle: 'solid',
+    });
+    const fillerNodes = Array.from({ length: 120 }, (_, i) =>
+      makeEl({ tagName: 'DIV', rect: [0, 400 + i * 20, 200, 418 + i * 20] })
+    );
+    const allNodes: FakeEl[] = [header, stickyBar, occludedLink, noOutlineButton, clearLink, ...fillerNodes];
+    const tabSequence: Array<FakeEl | null> = [
+      occludedLink,
+      noOutlineButton,
+      clearLink,
+      clearLink,
+      clearLink,
+      clearLink,
+      clearLink,
+      clearLink,
+      clearLink,
+      clearLink,
+    ];
+
+    let queryAllStarCalls = 0;
+    let getComputedStyleCalls = 0;
+    let tabIdx = -1;
+    const fakeBody = makeEl({ tagName: 'BODY', rect: [0, 0, 1440, 2000] });
+    const fakeDocument = {
+      body: fakeBody,
+      get activeElement() {
+        return tabIdx >= 0 ? (tabSequence[tabIdx] ?? fakeBody) : fakeBody;
+      },
+      querySelectorAll(selector: string) {
+        if (selector === '*') {
+          queryAllStarCalls += 1;
+          return allNodes;
+        }
+        return [];
+      },
+    };
+    const sandbox: Record<string, unknown> = {
+      document: fakeDocument,
+      getComputedStyle(el: FakeEl) {
+        getComputedStyleCalls += 1;
+        return {
+          position: el.position,
+          outlineStyle: el.outlineStyle,
+          boxShadow: el.boxShadow,
+        };
+      },
+    };
+    sandbox['globalThis'] = sandbox;
+    const vmCtx = vm.createContext(sandbox);
+
+    const fakePage: DesignAuditBrowserPage = {
+      goto: async () => undefined,
+      screenshot: async () => undefined,
+      keyboard: {
+        press: async () => {
+          tabIdx += 1;
+        },
+      },
+      evaluate: async <T = unknown>(fn: string | ((...args: never[]) => T)): Promise<T> =>
+        vm.runInContext(String(fn), vmCtx) as T,
+    };
+
+    const issues = await auditFocusOcclusion(fakePage);
+    expect(issues).toEqual([
+      {
+        type: 'focus-occluded',
+        target: 'Occluded Skip Link',
+        rect: [20, 10, 180, 44],
+        occluder: 'header',
+      },
+      {
+        type: 'focus-missing-indicator',
+        target: 'No Outline Button',
+        rect: [20, 200, 140, 240],
+      },
+    ]);
+    // Full-DOM scan happens exactly ONCE (not 10x), and temporary cache is cleaned up afterward.
+    expect(queryAllStarCalls).toBe(1);
+    expect(getComputedStyleCalls).toBe(allNodes.length + 10);
+    expect('__kinloomDesignAuditFocusOverlays' in sandbox).toBe(false);
   });
 });

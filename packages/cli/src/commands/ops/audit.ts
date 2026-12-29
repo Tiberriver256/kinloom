@@ -172,17 +172,24 @@ export async function runAuditCommand(options: AuditCommandOptions): Promise<Aud
     throw new CliValidationError(`Missing data/people.yaml at ${peoplePath}.`);
   }
 
+  const cachedPatch = options.parsedPatchCache?.get(personId);
   const [patchText, dossierText, typedRepo] = await Promise.all([
-    readFile(patchPath, 'utf8'),
+    cachedPatch ? Promise.resolve('') : readFile(patchPath, 'utf8'),
     readOptionalUtf8(dossierPath),
     options.preloadedRepo ? Promise.resolve(options.preloadedRepo) : tryLoadTypedArchiveRepo(repoDir),
   ]);
 
-  const parsedPatch: unknown = JSON.parse(patchText);
-  if (!isPlainRecord(parsedPatch)) {
-    throw new CliValidationError(`patch.json at ${patchPath} must contain a JSON object.`);
+  let patch: LooseRecord;
+  if (cachedPatch) {
+    patch = cachedPatch;
+  } else {
+    const parsedPatch: unknown = JSON.parse(patchText);
+    if (!isPlainRecord(parsedPatch)) {
+      throw new CliValidationError(`patch.json at ${patchPath} must contain a JSON object.`);
+    }
+    patch = parsedPatch;
+    options.parsedPatchCache?.set(personId, patch);
   }
-  const patch = parsedPatch;
 
   let parsedSiteConfig = typedRepo?.siteConfig ?? null;
   let parsedPeople: LooseRecord[];
@@ -368,9 +375,9 @@ export async function runAuditCommand(options: AuditCommandOptions): Promise<Aud
   let pluginDiscoveryWarnings: string[] = [];
   let resolvedPluginAuditChecks = resolvePluginCommands(options.plugins ?? []);
   if (options.plugins === undefined) {
-    const discovered = await discoverSiteCliPlugins(repoDir);
+    const discovered = options.preloadedDiscoveredPlugins ?? (await discoverSiteCliPlugins(repoDir));
     resolvedPluginAuditChecks = resolvePluginCommands(discovered.plugins);
-    pluginDiscoveryWarnings = discovered.warnings;
+    pluginDiscoveryWarnings = [...discovered.warnings];
   }
   const pluginChecks: ExecutedPluginCheckResult[] = [];
   for (const reg of resolvedPluginAuditChecks.auditChecks) {

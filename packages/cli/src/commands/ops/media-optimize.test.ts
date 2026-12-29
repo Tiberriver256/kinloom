@@ -365,6 +365,70 @@ describe('kinloom media optimize', () => {
     expect(dupItem?.sha256After).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('skips sharp completely on valid input_sha256 duplicates while still optimizing unique images', async () => {
+    const tmp = await makeTempDir('kinloom-media-zero-sharp-dup-');
+    const srcDir = path.join(tmp, 'incoming');
+    const dedupDir = path.join(tmp, 'dedup');
+    const outDir = path.join(tmp, 'out');
+    await mkdir(srcDir, { recursive: true });
+    await mkdir(dedupDir, { recursive: true });
+
+    const dupJpeg = await sharp({
+      create: { width: 640, height: 480, channels: 3, background: { r: 100, g: 80, b: 60 } },
+    })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    const uniqueJpeg = await sharp({
+      create: { width: 320, height: 240, channels: 3, background: { r: 50, g: 110, b: 140 } },
+    })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+
+    const dupPath = path.join(srcDir, 'already-imported.jpg');
+    const archivedDupPath = path.join(dedupDir, 'archived.jpg');
+    const uniquePath = path.join(srcDir, 'fresh.jpg');
+    await writeFile(dupPath, dupJpeg);
+    await writeFile(archivedDupPath, dupJpeg);
+    await writeFile(uniquePath, uniqueJpeg);
+
+    const sharpSpy = vi.fn((...args: Parameters<typeof sharp>) => sharp(...args));
+    Object.assign(sharpSpy, { cache: vi.fn() });
+    vi.resetModules();
+    vi.doMock('sharp', () => ({ default: sharpSpy }));
+    try {
+      const { runMediaOptimizeCommand: runIsolated } = await import('./media-optimize.js');
+      const dupOnly = await runIsolated({ inputs: [dupPath], outDir, dedupDir });
+      expect(sharpSpy).toHaveBeenCalledTimes(0);
+      expect(dupOnly.skippedDuplicateCount).toBe(1);
+      expect(dupOnly.optimizedCount).toBe(0);
+      expect(dupOnly.items[0]).toEqual({
+        inputPath: dupPath,
+        bytesBefore: dupJpeg.byteLength,
+        bytesAfter: dupJpeg.byteLength,
+        widthBefore: 640,
+        heightBefore: 480,
+        widthAfter: 640,
+        heightAfter: 480,
+        sha256Before: createHash('sha256').update(dupJpeg).digest('hex'),
+        sha256After: createHash('sha256').update(dupJpeg).digest('hex'),
+        exifStripped: true,
+        status: 'skipped_duplicate',
+        outputPath: null,
+        duplicateOf: archivedDupPath,
+        duplicateMatchKind: 'input_sha256',
+      });
+
+      const mixed = await runIsolated({ inputs: [dupPath, uniquePath], outDir, dedupDir });
+      expect(sharpSpy).toHaveBeenCalledTimes(1);
+      expect(mixed.skippedDuplicateCount).toBe(1);
+      expect(mixed.optimizedCount).toBe(1);
+      expect(mixed.items[1]?.status).toBe('optimized');
+    } finally {
+      vi.doUnmock('sharp');
+      vi.resetModules();
+    }
+  });
+
   it('bounds active workers to --concurrency and preserves deterministic input order when later items finish first', async () => {
     const tmp = await makeTempDir('kinloom-media-concurrency-');
     const srcDir = path.join(tmp, 'src');

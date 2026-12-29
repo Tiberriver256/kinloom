@@ -30,6 +30,7 @@ import {
   type RevisionRecord,
   redactSingleSource,
   resolveEffectiveLiving,
+  type SourceRecord,
   scrubLivingNames,
   validateMediaForPrivacy,
 } from '@kinloom/core';
@@ -408,17 +409,46 @@ function redactBundleForMcpSibling(
 
 const MAX_PRIVACY_MEMOS_PER_BUNDLE = 4;
 
+interface SearchableMcpPerson {
+  readonly person: Person;
+  readonly searchHaystack: string;
+}
+
+interface SearchableMcpEvent {
+  readonly event: ArchiveEvent;
+  readonly scrubbedTitle: string;
+  readonly searchHaystack: string;
+  readonly participantIds: readonly string[];
+}
+
+interface SearchableMcpPlace {
+  readonly place: Place;
+  readonly searchHaystack: string;
+}
+
+interface SearchableMcpSource {
+  readonly source: SourceRecord;
+  readonly searchHaystack: string;
+}
+
 interface McpBundlePrivacyMemo {
   readonly getLivingIds: () => ReadonlySet<string>;
   readonly getLivingNamePattern: () => RegExp | null;
   readonly getDeceasedPeople: () => readonly Person[];
   readonly getPeopleById: () => ReadonlyMap<string, Person>;
+  readonly getPeopleBySlug: () => ReadonlyMap<string, Person>;
   readonly getVisibleEvents: () => readonly ArchiveEvent[];
+  readonly getVisibleEventsById: () => ReadonlyMap<string, ArchiveEvent>;
   readonly getVisibleNarratives: () => readonly Narrative[];
   readonly getVisiblePlaces: () => readonly Place[];
   readonly getVisiblePlaceIds: () => ReadonlySet<string>;
   readonly getVisiblePlacesById: () => ReadonlyMap<string, Place>;
   readonly getVisibleEventCountByPlaceId: () => ReadonlyMap<string, number>;
+  readonly getSearchablePeople: () => readonly SearchableMcpPerson[];
+  readonly getSearchableEvents: () => readonly SearchableMcpEvent[];
+  readonly peekSearchableEvents: () => readonly SearchableMcpEvent[] | undefined;
+  readonly getSearchablePlaces: () => readonly SearchableMcpPlace[];
+  readonly getSearchableSources: () => readonly SearchableMcpSource[];
   readonly getAllowedByType: () => Readonly<Record<string, ReadonlySet<string>>>;
   readonly getDeceasedKinshipBundle: () => ArchiveBundle;
   readonly cloneRedactedSiblingBundle: () => ArchiveBundle;
@@ -451,12 +481,18 @@ function createMcpBundlePrivacyMemo(
   let livingNamePattern: RegExp | null = null;
   let deceasedPeople: readonly Person[] | undefined;
   let peopleById: ReadonlyMap<string, Person> | undefined;
+  let peopleBySlug: ReadonlyMap<string, Person> | undefined;
   let visibleEvents: readonly ArchiveEvent[] | undefined;
+  let visibleEventsById: ReadonlyMap<string, ArchiveEvent> | undefined;
   let visibleNarratives: readonly Narrative[] | undefined;
   let visiblePlaces: readonly Place[] | undefined;
   let visiblePlaceIds: ReadonlySet<string> | undefined;
   let visiblePlacesById: ReadonlyMap<string, Place> | undefined;
   let visibleEventCountByPlaceId: ReadonlyMap<string, number> | undefined;
+  let searchablePeople: readonly SearchableMcpPerson[] | undefined;
+  let searchableEvents: readonly SearchableMcpEvent[] | undefined;
+  let searchablePlaces: readonly SearchableMcpPlace[] | undefined;
+  let searchableSources: readonly SearchableMcpSource[] | undefined;
   let allowedByType: Readonly<Record<string, ReadonlySet<string>>> | undefined;
   let deceasedKinshipBundle: ArchiveBundle | undefined;
   let redactedSiblingBundleTemplate: ArchiveBundle | undefined;
@@ -491,12 +527,32 @@ function createMcpBundlePrivacyMemo(
     return peopleById;
   };
 
+  const getPeopleBySlug = (): ReadonlyMap<string, Person> => {
+    if (peopleBySlug === undefined) {
+      const bySlug = new Map<string, Person>();
+      for (const p of bundle.people) {
+        if (!bySlug.has(p.slug)) {
+          bySlug.set(p.slug, p);
+        }
+      }
+      peopleBySlug = bySlug;
+    }
+    return peopleBySlug;
+  };
+
   const getVisibleEvents = (): readonly ArchiveEvent[] => {
     if (visibleEvents === undefined) {
       const ids = getLivingIds();
       visibleEvents = bundle.events.filter((e) => !eventReferencesLivingPerson(e, ids));
     }
     return visibleEvents;
+  };
+
+  const getVisibleEventsById = (): ReadonlyMap<string, ArchiveEvent> => {
+    if (visibleEventsById === undefined) {
+      visibleEventsById = new Map(getVisibleEvents().map((e) => [e.id, e]));
+    }
+    return visibleEventsById;
   };
 
   const getVisibleNarratives = (): readonly Narrative[] => {
@@ -539,6 +595,65 @@ function createMcpBundlePrivacyMemo(
       visibleEventCountByPlaceId = counts;
     }
     return visibleEventCountByPlaceId;
+  };
+
+  const getSearchablePeople = (): readonly SearchableMcpPerson[] => {
+    if (searchablePeople === undefined) {
+      searchablePeople = getDeceasedPeople().map((person) => ({
+        person,
+        searchHaystack: `${person.full_name} ${person.slug} ${person.alt_names.join(' ')}`.toLowerCase(),
+      }));
+    }
+    return searchablePeople;
+  };
+
+  const getSearchableEvents = (): readonly SearchableMcpEvent[] => {
+    if (searchableEvents === undefined) {
+      const pattern = getLivingNamePatternMemo();
+      searchableEvents = getVisibleEvents().map((event) => {
+        const scrubbedTitle = scrubLivingNames(event.title, pattern);
+        const scrubbedSummary = scrubLivingNames(event.summary, pattern);
+        return {
+          event,
+          scrubbedTitle,
+          searchHaystack:
+            `${scrubbedTitle} ${scrubbedSummary} ${event.category ?? ''} ${event.event_kind}`.toLowerCase(),
+          participantIds: event.participants.map((part) => part.person_id),
+        };
+      });
+    }
+    return searchableEvents;
+  };
+
+  const peekSearchableEvents = (): readonly SearchableMcpEvent[] | undefined => searchableEvents;
+
+  const getSearchablePlaces = (): readonly SearchableMcpPlace[] => {
+    if (searchablePlaces === undefined) {
+      const pattern = getLivingNamePatternMemo();
+      searchablePlaces = getVisiblePlaces().map((place) => {
+        const scrubbedSummary = place.summary ? scrubLivingNames(place.summary, pattern) : '';
+        return {
+          place,
+          searchHaystack: `${place.name} ${place.full_name} ${place.slug} ${scrubbedSummary}`.toLowerCase(),
+        };
+      });
+    }
+    return searchablePlaces;
+  };
+
+  const getSearchableSources = (): readonly SearchableMcpSource[] => {
+    if (searchableSources === undefined) {
+      const pattern = getLivingNamePatternMemo();
+      searchableSources = bundle.sources.map((raw) => {
+        const source = redactSingleSource(raw, pattern, 'public', { clone: true });
+        return {
+          source,
+          searchHaystack:
+            `${source.citation} ${source.author ?? ''} ${source.repository ?? ''}`.toLowerCase(),
+        };
+      });
+    }
+    return searchableSources;
   };
 
   const getAllowedByType = (): Readonly<Record<string, ReadonlySet<string>>> => {
@@ -593,12 +708,19 @@ function createMcpBundlePrivacyMemo(
     getLivingNamePattern: getLivingNamePatternMemo,
     getDeceasedPeople,
     getPeopleById,
+    getPeopleBySlug,
     getVisibleEvents,
+    getVisibleEventsById,
     getVisibleNarratives,
     getVisiblePlaces,
     getVisiblePlaceIds,
     getVisiblePlacesById,
     getVisibleEventCountByPlaceId,
+    getSearchablePeople,
+    getSearchableEvents,
+    peekSearchableEvents,
+    getSearchablePlaces,
+    getSearchableSources,
     getAllowedByType,
     getDeceasedKinshipBundle,
     cloneRedactedSiblingBundle,
@@ -641,23 +763,31 @@ function parseOffsetCursor(cursor: string | undefined): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
-function paginate<T>(
+function paginateAndMap<T, U>(
   items: readonly T[],
   cursor: string | undefined,
-  limit: number
+  limit: number,
+  mapItem: (item: T) => U
 ): {
-  readonly items: readonly T[];
+  readonly items: readonly U[];
   readonly total: number;
   readonly has_more: boolean;
   readonly next_cursor: string | null;
 } {
   const offset = parseOffsetCursor(cursor);
   const clamped = Math.max(1, Math.min(50, Math.floor(limit)));
-  const slice = items.slice(offset, offset + clamped);
-  const nextOffset = offset + slice.length;
+  const end = Math.min(items.length, offset + clamped);
+  const mapped: U[] = [];
+  for (let i = offset; i < end; i += 1) {
+    const item = items[i];
+    if (item !== undefined) {
+      mapped.push(mapItem(item));
+    }
+  }
+  const nextOffset = offset + mapped.length;
   const hasMore = nextOffset < items.length;
   return {
-    items: slice,
+    items: mapped,
     total: items.length,
     has_more: hasMore,
     next_cursor: hasMore ? String(nextOffset) : null,
@@ -977,21 +1107,26 @@ export async function executeMcpTool(
       }
       const memo = getMemo();
       const needle = parsed.data.query.toLowerCase();
-      const matched = memo
-        .getDeceasedPeople()
-        .filter((p) => {
-          const hay = `${p.full_name} ${p.slug} ${p.alt_names.join(' ')}`.toLowerCase();
-          if (!hay.includes(needle)) return false;
-          const by = p.birth_year;
-          if (parsed.data.birth_year_min !== undefined && (by === null || by < parsed.data.birth_year_min)) {
-            return false;
-          }
-          if (parsed.data.birth_year_max !== undefined && (by === null || by > parsed.data.birth_year_max)) {
-            return false;
-          }
-          return true;
-        })
-        .map((p) => ({
+      const birthYearMin = parsed.data.birth_year_min;
+      const birthYearMax = parsed.data.birth_year_max;
+      const matched: Person[] = [];
+      for (const entry of memo.getSearchablePeople()) {
+        const p = entry.person;
+        const by = p.birth_year;
+        if (birthYearMin !== undefined && (by === null || by < birthYearMin)) {
+          continue;
+        }
+        if (birthYearMax !== undefined && (by === null || by > birthYearMax)) {
+          continue;
+        }
+        if (!entry.searchHaystack.includes(needle)) {
+          continue;
+        }
+        matched.push(p);
+      }
+      return {
+        found: true,
+        payload: paginateAndMap(matched, parsed.data.cursor, parsed.data.limit ?? 20, (p) => ({
           id: p.id,
           slug: p.slug,
           full_name: p.full_name,
@@ -1000,10 +1135,7 @@ export async function executeMcpTool(
           branch: p.branch ?? null,
           has_primary_source: Boolean(p.has_primary_source),
           resource_uri: `kinloom://person/${p.id}`,
-        }));
-      return {
-        found: true,
-        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+        })),
       };
     }
 
@@ -1016,7 +1148,7 @@ export async function executeMcpTool(
       const livingIds = memo.getLivingIds();
       const peopleById = memo.getPeopleById();
       const key = parsed.data.id_or_slug;
-      const person = peopleById.get(key) ?? bundle.people.find((p) => p.slug === key);
+      const person = peopleById.get(key) ?? memo.getPeopleBySlug().get(key);
       if (!person || livingIds.has(person.id)) {
         return {
           found: true,
@@ -1038,17 +1170,40 @@ export async function executeMcpTool(
           relation: edge.relation,
         });
       }
-      const events = memo
-        .getVisibleEvents()
-        .filter((e) => e.participants.some((part) => part.person_id === person.id))
-        .slice(0, 30)
-        .map((e) => ({
-          id: e.id,
-          event_kind: e.event_kind,
-          category: e.category ?? null,
-          title: scrubLivingNames(e.title, livingNamePattern),
-          date: e.display_date || e.edtf_date || null,
-        }));
+      const events: {
+        id: string;
+        event_kind: ArchiveEvent['event_kind'];
+        category: ArchiveEvent['category'] | null;
+        title: string;
+        date: string | null;
+      }[] = [];
+      const cachedSearchable = memo.peekSearchableEvents();
+      if (cachedSearchable) {
+        for (const entry of cachedSearchable) {
+          if (!entry.participantIds.includes(person.id)) continue;
+          const e = entry.event;
+          events.push({
+            id: e.id,
+            event_kind: e.event_kind,
+            category: e.category ?? null,
+            title: entry.scrubbedTitle,
+            date: e.display_date || e.edtf_date || null,
+          });
+          if (events.length >= 30) break;
+        }
+      } else {
+        for (const e of memo.getVisibleEvents()) {
+          if (!e.participants.some((part) => part.person_id === person.id)) continue;
+          events.push({
+            id: e.id,
+            event_kind: e.event_kind,
+            category: e.category ?? null,
+            title: scrubLivingNames(e.title, livingNamePattern),
+            date: e.display_date || e.edtf_date || null,
+          });
+          if (events.length >= 30) break;
+        }
+      }
       return {
         found: true,
         payload: {
@@ -1076,11 +1231,9 @@ export async function executeMcpTool(
       const memo = getMemo();
       const livingIds = memo.getLivingIds();
       const peopleById = memo.getPeopleById();
-      const from =
-        peopleById.get(parsed.data.from_person) ??
-        bundle.people.find((p) => p.slug === parsed.data.from_person);
-      const to =
-        peopleById.get(parsed.data.to_person) ?? bundle.people.find((p) => p.slug === parsed.data.to_person);
+      const peopleBySlug = memo.getPeopleBySlug();
+      const from = peopleById.get(parsed.data.from_person) ?? peopleBySlug.get(parsed.data.from_person);
+      const to = peopleById.get(parsed.data.to_person) ?? peopleBySlug.get(parsed.data.to_person);
       if (!from || !to || livingIds.has(from.id) || livingIds.has(to.id)) {
         return { found: true, isError: true, payload: { error: 'Person not found or redacted.' } };
       }
@@ -1114,35 +1267,61 @@ export async function executeMcpTool(
         return { found: true, isError: true, payload: { error: 'Invalid search_events arguments.' } };
       }
       const memo = getMemo();
-      const livingNamePattern = memo.getLivingNamePattern();
       const needle = parsed.data.query?.toLowerCase();
-      const matched = memo
-        .getVisibleEvents()
-        .filter((e) => {
-          if (
-            parsed.data.event_type &&
-            e.category !== parsed.data.event_type &&
-            e.event_kind !== parsed.data.event_type
-          ) {
-            return false;
+      const eventType = parsed.data.event_type;
+      const personId = parsed.data.person_id;
+      const placeId = parsed.data.place_id;
+      const limit = parsed.data.limit ?? 20;
+
+      if (needle || memo.peekSearchableEvents() !== undefined) {
+        const matched: SearchableMcpEvent[] = [];
+        for (const entry of memo.getSearchableEvents()) {
+          const e = entry.event;
+          if (eventType && e.category !== eventType && e.event_kind !== eventType) {
+            continue;
           }
-          if (
-            parsed.data.person_id &&
-            !e.participants.some((part) => part.person_id === parsed.data.person_id)
-          ) {
-            return false;
+          if (placeId && e.place_id !== placeId) {
+            continue;
           }
-          if (parsed.data.place_id && e.place_id !== parsed.data.place_id) return false;
-          if (needle) {
-            const scrubbedTitle = scrubLivingNames(e.title, livingNamePattern);
-            const scrubbedSummary = scrubLivingNames(e.summary, livingNamePattern);
-            const hay =
-              `${scrubbedTitle} ${scrubbedSummary} ${e.category ?? ''} ${e.event_kind}`.toLowerCase();
-            if (!hay.includes(needle)) return false;
+          if (personId && !entry.participantIds.includes(personId)) {
+            continue;
           }
-          return true;
-        })
-        .map((e) => ({
+          if (needle && !entry.searchHaystack.includes(needle)) {
+            continue;
+          }
+          matched.push(entry);
+        }
+        return {
+          found: true,
+          payload: paginateAndMap(matched, parsed.data.cursor, limit, (entry) => ({
+            id: entry.event.id,
+            event_kind: entry.event.event_kind,
+            category: entry.event.category ?? null,
+            title: entry.scrubbedTitle,
+            date: entry.event.display_date || entry.event.edtf_date || null,
+            place_id: entry.event.place_id ?? null,
+            person_ids: [...entry.participantIds],
+          })),
+        };
+      }
+
+      const livingNamePattern = memo.getLivingNamePattern();
+      const matched: ArchiveEvent[] = [];
+      for (const e of memo.getVisibleEvents()) {
+        if (eventType && e.category !== eventType && e.event_kind !== eventType) {
+          continue;
+        }
+        if (placeId && e.place_id !== placeId) {
+          continue;
+        }
+        if (personId && !e.participants.some((part) => part.person_id === personId)) {
+          continue;
+        }
+        matched.push(e);
+      }
+      return {
+        found: true,
+        payload: paginateAndMap(matched, parsed.data.cursor, limit, (e) => ({
           id: e.id,
           event_kind: e.event_kind,
           category: e.category ?? null,
@@ -1150,10 +1329,7 @@ export async function executeMcpTool(
           date: e.display_date || e.edtf_date || null,
           place_id: e.place_id ?? null,
           person_ids: e.participants.map((part) => part.person_id),
-        }));
-      return {
-        found: true,
-        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+        })),
       };
     }
 
@@ -1163,9 +1339,8 @@ export async function executeMcpTool(
         return { found: true, isError: true, payload: { error: 'Invalid get_event arguments.' } };
       }
       const memo = getMemo();
-      const livingIds = memo.getLivingIds();
-      const ev = bundle.events.find((e) => e.id === parsed.data.id);
-      if (!ev || eventReferencesLivingPerson(ev, livingIds)) {
+      const ev = memo.getVisibleEventsById().get(parsed.data.id);
+      if (!ev) {
         return { found: true, isError: true, payload: { error: 'Event not found or redacted.' } };
       }
       const livingNamePattern = memo.getLivingNamePattern();
@@ -1194,26 +1369,24 @@ export async function executeMcpTool(
         return { found: true, isError: true, payload: { error: 'Invalid search_places arguments.' } };
       }
       const memo = getMemo();
-      const livingNamePattern = memo.getLivingNamePattern();
-      const visiblePlaces = memo.getVisiblePlaces();
       const visibleEventCountByPlaceId = memo.getVisibleEventCountByPlaceId();
       const needle = parsed.data.query.toLowerCase();
-      const matched = visiblePlaces
-        .filter((p) => {
-          const scrubbedSummary = p.summary ? scrubLivingNames(p.summary, livingNamePattern) : '';
-          return `${p.name} ${p.full_name} ${p.slug} ${scrubbedSummary}`.toLowerCase().includes(needle);
-        })
-        .map((p) => ({
+      const matched: Place[] = [];
+      for (const entry of memo.getSearchablePlaces()) {
+        if (entry.searchHaystack.includes(needle)) {
+          matched.push(entry.place);
+        }
+      }
+      return {
+        found: true,
+        payload: paginateAndMap(matched, parsed.data.cursor, parsed.data.limit ?? 20, (p) => ({
           id: p.id,
           slug: p.slug,
           name: p.name,
           full_name: p.full_name,
           place_type: p.place_type,
           event_count: visibleEventCountByPlaceId.get(p.id) ?? 0,
-        }));
-      return {
-        found: true,
-        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+        })),
       };
     }
 
@@ -1222,21 +1395,22 @@ export async function executeMcpTool(
       if (!parsed.success) {
         return { found: true, isError: true, payload: { error: 'Invalid search_sources arguments.' } };
       }
-      const livingNamePattern = getMemo().getLivingNamePattern();
       const needle = parsed.data.query.toLowerCase();
-      const matched = bundle.sources
-        .map((s) => redactSingleSource(s, livingNamePattern, 'public', { clone: true }))
-        .filter((s) => `${s.citation} ${s.author ?? ''} ${s.repository ?? ''}`.toLowerCase().includes(needle))
-        .map((s) => ({
+      const matched: SourceRecord[] = [];
+      for (const entry of getMemo().getSearchableSources()) {
+        if (entry.searchHaystack.includes(needle)) {
+          matched.push(entry.source);
+        }
+      }
+      return {
+        found: true,
+        payload: paginateAndMap(matched, parsed.data.cursor, parsed.data.limit ?? 20, (s) => ({
           id: s.id,
           source_type: s.source_type,
           repository: s.repository ?? null,
           citation: frameUntrustedArchivalText(s.citation, 1024),
           resource_uri: `kinloom://source/${s.id}`,
-        }));
-      return {
-        found: true,
-        payload: paginate(matched, parsed.data.cursor, parsed.data.limit ?? 20),
+        })),
       };
     }
 
@@ -1330,16 +1504,17 @@ export async function executeMcpTool(
         };
       }
       const limit = parsed.data.limit ?? 20;
-      const gaps = getMemo()
-        .getDeceasedPeople()
-        .filter((p) => !p.has_primary_source)
-        .slice(0, limit)
-        .map((p) => ({
+      const gaps: { id: string; slug: string; full_name: string; reason: 'missing_primary_source' }[] = [];
+      for (const p of getMemo().getDeceasedPeople()) {
+        if (p.has_primary_source) continue;
+        gaps.push({
           id: p.id,
           slug: p.slug,
           full_name: p.full_name,
           reason: 'missing_primary_source',
-        }));
+        });
+        if (gaps.length >= limit) break;
+      }
       return { found: true, payload: { gaps, count: gaps.length } };
     }
 

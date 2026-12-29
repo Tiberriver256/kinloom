@@ -11,6 +11,10 @@ export interface AuditCommandOptions {
   json?: boolean | undefined;
   plugins?: readonly KinloomCliPlugin[] | undefined;
   preloadedRepo?: LoadedLocalArchiveRepo | undefined;
+  parsedPatchCache?: Map<string, Record<string, unknown>> | undefined;
+  preloadedDiscoveredPlugins?:
+    | { readonly plugins: readonly KinloomCliPlugin[]; readonly warnings: readonly string[] }
+    | undefined;
 }
 
 export type ParsedAuditEdtf = ParsedEdtfInterval;

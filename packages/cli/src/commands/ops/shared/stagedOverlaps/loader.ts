@@ -43,8 +43,12 @@ function isKinshipRelation(value: unknown): value is KinshipEdge['relation'] {
   return value === 'parent' || value === 'child' || value === 'spouse';
 }
 
-export function loadStagedPackage(personId: string, packageDir: string): ParsedPackage {
-  const patch = readPatchObject(path.join(packageDir, 'patch.json'));
+export function loadStagedPackage(
+  personId: string,
+  packageDir: string,
+  preparsedPatch?: Record<string, unknown>
+): ParsedPackage {
+  const patch = preparsedPatch ?? readPatchObject(path.join(packageDir, 'patch.json'));
   const media = readStagedMediaRefs(patch['media']);
 
   const sources: StagedSourceRef[] = [];

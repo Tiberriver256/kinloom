@@ -1,8 +1,10 @@
+import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { CliValidationError } from '../../errors.js';
-import type { KinloomCliPlugin } from '../../plugins.js';
+import { discoverSiteCliPlugins, type KinloomCliPlugin } from '../../plugins.js';
 import { type LoadedLocalArchiveRepo, loadLocalArchiveRepo } from '../dataFiles.js';
+import { runWithConcurrency } from '../records/runtime/primitives.js';
 import { runAuditCommand } from './audit.js';
 import { formatAuditBatchTextReport } from './auditOverlaps/report.js';
 import type { AuditBatchPerson, AuditBatchResult } from './auditOverlaps/types.js';
@@ -107,21 +109,37 @@ export async function runAuditBatchCommand(options: {
     seen.add(personId);
   }
 
-  const preloadedRepo = personIds.length > 1 ? await tryPreloadBatchArchive(repoDir) : undefined;
-  const people: AuditBatchPerson[] = [];
-  for (const personId of personIds) {
-    const result = await runAuditCommand({
-      repoDir,
-      personId,
-      json: false,
-      preloadedRepo,
-      ...(options.plugins !== undefined ? { plugins: options.plugins } : {}),
-    });
-    const { rendered: _rendered, ...person } = result;
-    people.push(person);
-  }
+  const [preloadedRepo, preloadedDiscoveredPlugins] =
+    personIds.length > 1
+      ? await Promise.all([
+          tryPreloadBatchArchive(repoDir),
+          options.plugins === undefined ? discoverSiteCliPlugins(repoDir) : Promise.resolve(undefined),
+        ])
+      : [undefined, undefined];
+  const parsedPatchCache = new Map<string, Record<string, unknown>>();
+  const concurrency = Math.min(4, Math.max(1, os.availableParallelism()));
+  const people = await runWithConcurrency(
+    personIds,
+    concurrency,
+    async (personId): Promise<AuditBatchPerson> => {
+      const result = await runAuditCommand({
+        repoDir,
+        personId,
+        json: false,
+        preloadedRepo,
+        parsedPatchCache,
+        ...(preloadedDiscoveredPlugins !== undefined ? { preloadedDiscoveredPlugins } : {}),
+        ...(options.plugins !== undefined ? { plugins: options.plugins } : {}),
+      });
+      const { rendered: _rendered, ...person } = result;
+      return person;
+    }
+  );
 
-  const analysis = analyzeStagedOverlaps(repoDir, personIds);
+  const analysis = analyzeStagedOverlaps(repoDir, personIds, {
+    preparsedPatches: parsedPatchCache,
+    liveMedia: preloadedRepo?.media,
+  });
   const overlaps = analysis.overlaps;
   const summary = summarizeBatch(people, overlaps);
   const report: Omit<AuditBatchResult, 'rendered'> = {
