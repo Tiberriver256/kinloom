@@ -17,8 +17,9 @@ describe('PluginSettingsService optimizations and strict validation parity', () 
     );
 
     const instrumentedStore: PluginSettingsStore = {
-      ...ports.pluginSettingsStore,
+      adapterKind: ports.pluginSettingsStore.adapterKind,
       getSettings: getSettingsSpy,
+      savePluginSettings: (input) => ports.pluginSettingsStore.savePluginSettings(input),
       getSecretMetadata: getSecretMetadataSpy,
     };
     const scopedPorts = {

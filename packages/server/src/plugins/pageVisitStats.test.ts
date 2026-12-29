@@ -1493,17 +1493,18 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
           untilDayUtc: '2026-11-27',
         })
       );
-      expect(summary.topAll).toEqual(await store.getTopPages({ sinceDayUtc: windowSince, limit: 10 }));
+      const windowFilter = windowSince ? { sinceDayUtc: windowSince } : {};
+      expect(summary.topAll).toEqual(await store.getTopPages({ ...windowFilter, limit: 10 }));
       expect(summary.topPeople).toEqual(
-        await store.getTopPages({ sinceDayUtc: windowSince, entityKinds: ['person'], limit: 10 })
+        await store.getTopPages({ ...windowFilter, entityKinds: ['person'], limit: 10 })
       );
       expect(summary.topPlaces).toEqual(
-        await store.getTopPages({ sinceDayUtc: windowSince, entityKinds: ['place'], limit: 10 })
+        await store.getTopPages({ ...windowFilter, entityKinds: ['place'], limit: 10 })
       );
       expect(summary.topNarratives).toEqual(
-        await store.getTopPages({ sinceDayUtc: windowSince, entityKinds: ['narrative'], limit: 10 })
+        await store.getTopPages({ ...windowFilter, entityKinds: ['narrative'], limit: 10 })
       );
-      expect(summary.cacheTotals).toEqual(await store.getCacheTotals({ sinceDayUtc: windowSince }));
+      expect(summary.cacheTotals).toEqual(await store.getCacheTotals(windowFilter));
     }
   });
 
