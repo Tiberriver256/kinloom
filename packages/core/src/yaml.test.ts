@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseKinloomConfig } from './schemas/config.js';
 import type { MediaItem, Narrative, Place, RawEvent, RawPerson, SourceRecord } from './schemas/entities.js';
 import {
+  isCanonicalVerifiedCollection,
   parseEventsYaml,
   parseKinloomConfigYaml,
   parseMediaYaml,
@@ -504,5 +505,58 @@ theme:
     expect(largeYaml.indexOf('field_01:')).toBeLessThan(largeYaml.indexOf('field_33:'));
     expect(largeYaml.indexOf('field_33:')).toBeLessThan(largeYaml.indexOf('extra_a:'));
     expect(largeYaml.indexOf('extra_a:')).toBeLessThan(largeYaml.indexOf('extra_z:'));
+  });
+
+  it('marks canonical fast-parsed collections as schema-key verified and leaves fallback arrays unmarked', () => {
+    const events: RawEvent[] = [
+      {
+        id: 'evt_canon_1',
+        title: 'Birth of Sidney Jones',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'birth',
+        edtf_date: '1850-05-01',
+        place_id: 'plc_oak',
+        summary: 'Born in Oak Town.',
+        participants: [{ person_id: 'per_sidney', role: 'principal' }],
+        sources: [{ source_id: 'src_1', confidence: 'high', citation_detail: 'Page 4' }],
+        has_primary_source: true,
+      },
+      {
+        id: 'evt_canon_2',
+        title: 'Census of Sidney Jones',
+        scope: 'family',
+        event_kind: 'residence_anchor',
+        category: 'census',
+        edtf_date: '1870-06-01',
+        place_id: 'plc_oak',
+        summary: 'Enumerated in Oak Town.',
+        participants: [{ person_id: 'per_sidney', role: 'head' }],
+        sources: [{ source_id: 'src_1', confidence: 'high' }],
+        has_primary_source: true,
+      },
+    ];
+    const canonicalYaml = serializeEventsYaml(events, { sortById: true });
+    let capturedCanonical: unknown;
+    const parsedCanonical = parseEventsYaml(canonicalYaml, {
+      allowAliasedRaw: true,
+      onRawParsed: (raw) => {
+        capturedCanonical = raw;
+      },
+    });
+    expect(parsedCanonical).toEqual(events);
+    expect(isCanonicalVerifiedCollection(parsedCanonical)).toBe(true);
+    expect(isCanonicalVerifiedCollection(capturedCanonical)).toBe(true);
+
+    const yamlWithUnknownKey = `${canonicalYaml.trimEnd()}\n  legacy_extra_field: unexpected\n`;
+    let capturedFallback: unknown;
+    const parsedFallback = parseEventsYaml(yamlWithUnknownKey, {
+      allowAliasedRaw: true,
+      onRawParsed: (raw) => {
+        capturedFallback = raw;
+      },
+    });
+    expect(isCanonicalVerifiedCollection(parsedFallback)).toBe(false);
+    expect(isCanonicalVerifiedCollection(capturedFallback)).toBe(false);
   });
 });

@@ -5,9 +5,10 @@ import {
   getLexiconLowerIndexMeta,
   hasPronunciationEntryContent,
   isSingleLetterInitial,
+  type LexiconLowerIndexMeta,
+  lookupCompatiblePersonEntryInMeta,
   lookupCompatiblePersonLexiconEntry,
   lookupCompatiblePersonLexiconMatch,
-  lookupLexiconEntry,
   mergePronunciationEntry,
   PERSON_NAME_DECORATION_RE,
   stripIpaDelimiters,
@@ -34,13 +35,15 @@ interface ComposedTokenPart {
 function resolveCompositionalPersonPronunciation(
   tokens: readonly string[],
   lexicon: Readonly<Record<string, Pronunciation>>,
-  fullNameLower: string
+  fullNameLower: string,
+  metaInput?: LexiconLowerIndexMeta
 ): { readonly resolved: ResolvedPersonPronunciation | null; readonly missingParts: readonly string[] } {
   if (tokens.length === 0) {
     return { resolved: null, missingParts: [] };
   }
 
-  const { maxWordSpan } = getLexiconLowerIndexMeta(lexicon);
+  const meta = metaInput ?? getLexiconLowerIndexMeta(lexicon);
+  const { maxWordSpan } = meta;
   const parts: ComposedTokenPart[] = [];
   const resolvedEntries: Pronunciation[] = [];
   const missingParts: string[] = [];
@@ -55,7 +58,7 @@ function resolveCompositionalPersonPronunciation(
 
     for (let span = maxSpan; span >= 1; span -= 1) {
       const phrase = span === 1 ? (tokens[idx] ?? '') : tokens.slice(idx, idx + span).join(' ');
-      const candidate = lookupCompatiblePersonLexiconEntry(lexicon, phrase, fullNameLower);
+      const candidate = lookupCompatiblePersonEntryInMeta(lexicon, meta, phrase, fullNameLower);
       if (candidate) {
         matchedSpan = span;
         matchedEntry = candidate;
@@ -86,7 +89,7 @@ function resolveCompositionalPersonPronunciation(
         const subEntries: Pronunciation[] = [];
         let allSubMatched = true;
         for (const sub of subTokens) {
-          const subEntry = lookupCompatiblePersonLexiconEntry(lexicon, sub, fullNameLower);
+          const subEntry = lookupCompatiblePersonEntryInMeta(lexicon, meta, sub, fullNameLower);
           if (!subEntry) {
             allSubMatched = false;
             missingParts.push(sub);
@@ -435,11 +438,18 @@ export function resolvePersonPronunciation(
 
   const fullNameTrimmed = person.full_name?.trim() ?? '';
   const idKey = person.id?.trim() ?? '';
-  const exactIdEntry = lexicon && idKey ? lookupLexiconEntry(lexicon, idKey) : undefined;
+  const meta = lexicon ? getLexiconLowerIndexMeta(lexicon) : null;
+  const exactIdEntry =
+    lexicon && meta && idKey
+      ? Object.hasOwn(lexicon, idKey)
+        ? lexicon[idKey]
+        : meta.hasUnderscoreKey || !idKey.includes('_')
+          ? meta.byLower.get(idKey.toLowerCase())?.entry
+          : undefined
+      : undefined;
   const own = person.pronunciation ?? undefined;
 
-  if (!own && !exactIdEntry && lexicon && fullNameTrimmed) {
-    const meta = getLexiconLowerIndexMeta(lexicon);
+  if (!own && !exactIdEntry && lexicon && meta && fullNameTrimmed) {
     if (!meta.hasMatchContainsRule && meta.resolvedPersonCache.size < 8192) {
       const surnameTrimmed = person.surname?.trim() ?? '';
       const cacheKey = `${fullNameTrimmed}\0${surnameTrimmed}`;
@@ -447,8 +457,11 @@ export function resolvePersonPronunciation(
       if (hit !== undefined || meta.resolvedPersonCache.has(cacheKey)) {
         return hit ? { ...hit } : null;
       }
-      const fullNameLower = fullNameTrimmed.toLowerCase();
-      const exactFullNameEntry = lookupCompatiblePersonLexiconEntry(lexicon, fullNameTrimmed, fullNameLower);
+      const fullNameLower = meta.hasSpaceKey ? fullNameTrimmed.toLowerCase() : '';
+      const exactFullNameEntry =
+        Object.hasOwn(lexicon, fullNameTrimmed) || meta.hasSpaceKey || !fullNameTrimmed.includes(' ')
+          ? lookupCompatiblePersonEntryInMeta(lexicon, meta, fullNameTrimmed, fullNameLower)
+          : undefined;
       let computed: ResolvedPersonPronunciation | null = null;
       if (exactFullNameEntry) {
         computed = {
@@ -461,12 +474,18 @@ export function resolvePersonPronunciation(
         const { resolved: composed, missingParts } = resolveCompositionalPersonPronunciation(
           tokens,
           lexicon,
-          fullNameLower
+          fullNameLower,
+          meta
         );
         if (composed) {
           computed = composed;
         } else if (surnameTrimmed) {
-          const surnameEntry = lookupCompatiblePersonLexiconEntry(lexicon, surnameTrimmed, fullNameLower);
+          const surnameEntry = lookupCompatiblePersonEntryInMeta(
+            lexicon,
+            meta,
+            surnameTrimmed,
+            fullNameLower
+          );
           if (surnameEntry) {
             computed = {
               ...surnameEntry,

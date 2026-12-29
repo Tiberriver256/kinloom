@@ -413,6 +413,75 @@ export async function verifyMediaFilesOnDiskAsync(
   if (diskWorkItems.length > 0) {
     await runWithConcurrency(diskWorkItems, MEDIA_CHECK_CONCURRENCY, async (work): Promise<void> => {
       const { index, id, fileUrl, expectedPath } = work;
+      const declaredFormat = rasterFormatForExtension(path.extname(expectedPath));
+
+      // Single-open fast path for raster images when not running as root:
+      // open -> fstat -> read header avoids a separate path-lookup stat() syscall per file.
+      if (declaredFormat !== null && !RUNNING_AS_ROOT) {
+        let handle: fs.promises.FileHandle;
+        try {
+          handle = await fs.promises.open(expectedPath, 'r');
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException | null)?.code;
+          if (code === 'ENOENT' || code === 'ENOTDIR') {
+            outcomes[index] = {
+              checked: true,
+              missing: { id, file: fileUrl, expectedPath, reason: 'file not found on disk' },
+            };
+            return;
+          }
+          if (code === 'EISDIR') {
+            outcomes[index] = {
+              checked: true,
+              missing: { id, file: fileUrl, expectedPath, reason: 'path is not a regular file' },
+            };
+            return;
+          }
+          const fallbackStat = await statIfExists(expectedPath);
+          const statCheck = validateMediaStat(fallbackStat, id, fileUrl, expectedPath);
+          outcomes[index] = {
+            checked: true,
+            missing: statCheck.ok
+              ? { id, file: fileUrl, expectedPath, reason: 'file is not readable' }
+              : statCheck.missing,
+          };
+          return;
+        }
+
+        let stat: fs.Stats;
+        let headerBytes: Uint8Array;
+        try {
+          stat = await handle.stat();
+          const statCheck = validateMediaStat(stat, id, fileUrl, expectedPath);
+          if (!statCheck.ok) {
+            outcomes[index] = { checked: true, missing: statCheck.missing };
+            return;
+          }
+          const buf = Buffer.allocUnsafe(12);
+          const { bytesRead } = await handle.read(buf, 0, 12, 0);
+          headerBytes = new Uint8Array(buf.buffer, buf.byteOffset, bytesRead);
+        } catch {
+          outcomes[index] = {
+            checked: true,
+            missing: { id, file: fileUrl, expectedPath, reason: 'file is not readable' },
+          };
+          return;
+        } finally {
+          await handle.close();
+        }
+
+        const formatMismatch = detectFormatMismatch(headerBytes, declaredFormat, id, fileUrl, expectedPath);
+        outcomes[index] = {
+          checked: true,
+          ...(formatMismatch !== undefined ? { formatMismatch } : {}),
+          sizeEntry: {
+            byteSize: stat.size,
+            entry: { id, fileUrl, expectedPath },
+          },
+        };
+        return;
+      }
+
       const stat = await statIfExists(expectedPath);
       const statCheck = validateMediaStat(stat, id, fileUrl, expectedPath);
       if (!statCheck.ok) {
@@ -420,7 +489,6 @@ export async function verifyMediaFilesOnDiskAsync(
         return;
       }
 
-      const declaredFormat = rasterFormatForExtension(path.extname(expectedPath));
       let formatMismatch: VerifyMediaFormatMismatch | undefined;
       if (declaredFormat === null || RUNNING_AS_ROOT) {
         try {

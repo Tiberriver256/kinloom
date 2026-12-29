@@ -1,4 +1,4 @@
-interface WordTokenPrefilter {
+export interface WordTokenPrefilter {
   readonly minLen: number;
   readonly regex: RegExp;
 }
@@ -82,13 +82,12 @@ function buildAsciiWordTrieRegex(words: readonly string[], caseInsensitive: bool
  * must satisfy an ASCII `\b` boundary around its first word (accounting for U+017F/U+212A under
  * case-insensitive matching).
  */
-export function registerPatternPrefilter(
-  pattern: RegExp,
+export function buildPatternPrefilter(
   names: readonly string[],
   caseInsensitive: boolean
-): void {
+): WordTokenPrefilter | null {
   if (names.length === 0) {
-    return;
+    return null;
   }
 
   let minLen = Infinity;
@@ -97,18 +96,18 @@ export function registerPatternPrefilter(
   for (let nIdx = 0; nIdx < names.length; nIdx += 1) {
     const s = names[nIdx];
     if (!s || s.length < 2) {
-      return;
+      return null;
     }
     const c0 = s.charCodeAt(0);
     if (!isAsciiWordCode(c0)) {
-      return;
+      return null;
     }
     let wEnd = 1;
     while (wEnd < s.length && isAsciiWordCode(s.charCodeAt(wEnd))) {
       wEnd += 1;
     }
     if (wEnd < 2 || (wEnd < s.length && s.charCodeAt(wEnd) >= 128)) {
-      return;
+      return null;
     }
     if (s.length < minLen) {
       minLen = s.length;
@@ -116,19 +115,40 @@ export function registerPatternPrefilter(
     const firstWord = s.slice(0, wEnd);
     firstWords.add(caseInsensitive ? firstWord.toLowerCase() : firstWord);
     if (firstWords.size > MAX_PREFILTER_FIRST_WORDS) {
-      return;
+      return null;
     }
   }
 
   if (firstWords.size === 0) {
-    return;
+    return null;
   }
 
   const sortedWords = [...firstWords].sort();
-  prefilters.set(pattern, {
+  return {
     minLen,
     regex: buildAsciiWordTrieRegex(sortedWords, caseInsensitive),
-  });
+  };
+}
+
+export function registerPatternPrefilter(
+  pattern: RegExp,
+  names: readonly string[],
+  caseInsensitive: boolean
+): void {
+  const pf = buildPatternPrefilter(names, caseInsensitive);
+  if (pf) {
+    prefilters.set(pattern, pf);
+  }
+}
+
+export function mayMatchPrefilter(pf: WordTokenPrefilter | null, text: string): boolean {
+  if (!pf) {
+    return true;
+  }
+  if (text.length < pf.minLen) {
+    return false;
+  }
+  return pf.regex.test(text);
 }
 
 /**

@@ -33,15 +33,23 @@ function tryFastParseSimplePronunciation(val: Record<string, unknown>): Pronunci
 
 export function loadArchivePronunciationLexicon(
   repoDir: string,
-  sitePronunciations?: Readonly<Record<string, Pronunciation>>
+  sitePronunciations?: Readonly<Record<string, Pronunciation>>,
+  preloadedYamlText?: string | null
 ): Record<string, Pronunciation> {
   const merged: Record<string, Pronunciation> = { ...(sitePronunciations ?? {}) };
-  const dataLexiconPath = path.join(repoDir, 'data', 'pronunciations.yaml');
   let rawText: string;
-  try {
-    rawText = fs.readFileSync(dataLexiconPath, 'utf8');
-  } catch {
-    return merged;
+  if (preloadedYamlText !== undefined) {
+    if (preloadedYamlText === null) {
+      return merged;
+    }
+    rawText = preloadedYamlText;
+  } else {
+    const dataLexiconPath = path.join(repoDir, 'data', 'pronunciations.yaml');
+    try {
+      rawText = fs.readFileSync(dataLexiconPath, 'utf8');
+    } catch {
+      return merged;
+    }
   }
   try {
     const parsed = parseYaml(rawText);

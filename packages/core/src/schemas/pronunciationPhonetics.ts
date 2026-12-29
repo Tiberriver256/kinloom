@@ -6,10 +6,19 @@ const IPA_SLASH_WRAP_RE = /\/[^\s/](?:[^/]*[^\s/])?\//;
 export const SINGLE_LETTER_INITIAL_RE = /^[\p{L}]\.?$/u;
 export const PERSON_NAME_DECORATION_RE = /^(?:jr\.?|sr\.?|ii|iii|iv|v|vi)$/i;
 
+export interface LexiconIndexedEntry {
+  readonly key: string;
+  readonly entry: Pronunciation;
+  readonly hasContent: boolean;
+}
+
 export interface LexiconLowerIndexMeta {
-  readonly byLower: Map<string, { readonly key: string; readonly entry: Pronunciation }>;
+  readonly byExact: Map<string, LexiconIndexedEntry>;
+  readonly byLower: Map<string, LexiconIndexedEntry>;
   readonly maxWordSpan: number;
   readonly hasMatchContainsRule: boolean;
+  readonly hasUnderscoreKey: boolean;
+  readonly hasSpaceKey: boolean;
   readonly resolvedPersonCache: Map<string, ResolvedPersonPronunciation | null>;
 }
 
@@ -35,29 +44,49 @@ export function getLexiconLowerIndexMeta(
 ): LexiconLowerIndexMeta {
   let cached = lexiconLowerIndexCache.get(lexicon);
   if (!cached) {
-    const byLower = new Map<string, { readonly key: string; readonly entry: Pronunciation }>();
+    const byExact = new Map<string, LexiconIndexedEntry>();
+    const byLower = new Map<string, LexiconIndexedEntry>();
     let maxWords = 1;
     let hasMatchContainsRule = false;
+    let hasUnderscoreKey = false;
+    let hasSpaceKey = false;
     for (const [key, entry] of Object.entries(lexicon)) {
       const trimmed = key.trim();
       const lower = trimmed.toLowerCase();
+      const indexed: LexiconIndexedEntry = {
+        key,
+        entry,
+        hasContent: hasPronunciationEntryContent(entry),
+      };
+      if (!byExact.has(trimmed)) {
+        byExact.set(trimmed, indexed);
+      }
       if (!byLower.has(lower)) {
-        byLower.set(lower, { key, entry });
+        byLower.set(lower, indexed);
       }
       if (entry.match_full_name_contains !== undefined) {
         hasMatchContainsRule = true;
       }
-      if (maxWords < 4 && trimmed.includes(' ')) {
-        const wc = countWhitespaceSeparatedWords(trimmed);
-        if (wc > maxWords) {
-          maxWords = Math.min(4, wc);
+      if (!hasUnderscoreKey && trimmed.includes('_')) {
+        hasUnderscoreKey = true;
+      }
+      if (trimmed.includes(' ')) {
+        hasSpaceKey = true;
+        if (maxWords < 4) {
+          const wc = countWhitespaceSeparatedWords(trimmed);
+          if (wc > maxWords) {
+            maxWords = Math.min(4, wc);
+          }
         }
       }
     }
     cached = {
+      byExact,
       byLower,
       maxWordSpan: maxWords,
       hasMatchContainsRule,
+      hasUnderscoreKey,
+      hasSpaceKey,
       resolvedPersonCache: new Map(),
     };
     lexiconLowerIndexCache.set(lexicon, cached);
@@ -141,6 +170,39 @@ export function hasPronunciationEntryContent(entry?: Pronunciation | null): bool
         Boolean(v.note?.trim())
     )
   );
+}
+
+export function lookupCompatiblePersonEntryInMeta(
+  lexicon: Readonly<Record<string, Pronunciation>>,
+  meta: LexiconLowerIndexMeta,
+  key: string,
+  fullNameLower: string
+): Pronunciation | undefined {
+  let entry: Pronunciation | undefined;
+  let hasContent: boolean;
+  if (Object.hasOwn(lexicon, key)) {
+    entry = lexicon[key];
+    if (entry === undefined) {
+      return undefined;
+    }
+    const indexed = meta.byExact.get(key);
+    hasContent =
+      indexed && indexed.entry === entry ? indexed.hasContent : hasPronunciationEntryContent(entry);
+  } else {
+    const match = meta.byLower.get(key.toLowerCase());
+    if (!match) {
+      return undefined;
+    }
+    entry = match.entry;
+    hasContent = match.hasContent;
+  }
+  if (!hasContent) {
+    return undefined;
+  }
+  if (meta.hasMatchContainsRule && !isLexiconEntryCompatibleWithPerson(entry, fullNameLower)) {
+    return undefined;
+  }
+  return entry;
 }
 
 export function lookupLexiconMatch(

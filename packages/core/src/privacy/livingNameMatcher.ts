@@ -1,6 +1,12 @@
 import { edtfYearBounds } from '../edtf.js';
 import { escapeLivingNameRegExp, UNICODE_LIVING_BOUNDARY_PREFIX } from './policy.js';
-import { mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
+import {
+  buildPatternPrefilter,
+  mayMatchPattern,
+  mayMatchPrefilter,
+  registerPatternPrefilter,
+  type WordTokenPrefilter,
+} from './prefilter.js';
 
 export interface LivingNamePerson {
   full_name?: unknown;
@@ -57,7 +63,7 @@ export interface SourceCitingEventLike {
 
 const MAX_LIVING_NAME_HITS = 50;
 const UNICODE_WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
-const matcherCombinedPrefilter = new WeakMap<CompiledLivingNameMatcher, RegExp>();
+const matcherCombinedPrefilter = new WeakMap<CompiledLivingNameMatcher, WordTokenPrefilter>();
 
 export function extractLatestEdtfYear(raw: unknown): number | null {
   if (typeof raw !== 'string') {
@@ -374,19 +380,38 @@ function containsWordBoundedSubstring(haystackLower: string, needleLower: string
 
 function collectDeceasedSupersetNames(
   livingLabels: readonly string[],
-  deceasedPeople: readonly LivingNamePerson[]
+  deceasedPeople: readonly LivingNamePerson[],
+  livingPrefilter: WordTokenPrefilter | null
 ): string[] {
   if (livingLabels.length === 0 || deceasedPeople.length === 0) {
     return [];
   }
-  const livingLowers = [...new Set(livingLabels.map((label) => label.toLowerCase()))];
   const candidateDeceased = new Set<string>();
-  for (const deceased of deceasedPeople) {
-    addStoredMultiwordNames(deceased, candidateDeceased);
+  for (let i = 0; i < deceasedPeople.length; i += 1) {
+    const deceased = deceasedPeople[i];
+    if (!deceased) continue;
+    if (typeof deceased.full_name === 'string') {
+      const cleaned = deceased.full_name.trim();
+      if (cleaned.length >= 6 && cleaned.includes(' ') && mayMatchPrefilter(livingPrefilter, cleaned)) {
+        candidateDeceased.add(cleaned);
+      }
+    }
+    if (Array.isArray(deceased.alt_names)) {
+      for (let j = 0; j < deceased.alt_names.length; j += 1) {
+        const raw = deceased.alt_names[j];
+        if (typeof raw === 'string') {
+          const cleaned = raw.trim();
+          if (cleaned.length >= 6 && cleaned.includes(' ') && mayMatchPrefilter(livingPrefilter, cleaned)) {
+            candidateDeceased.add(cleaned);
+          }
+        }
+      }
+    }
   }
   if (candidateDeceased.size === 0) {
     return [];
   }
+  const livingLowers = [...new Set(livingLabels.map((label) => label.toLowerCase()))];
   const supersets: string[] = [];
   for (const deceasedName of candidateDeceased) {
     const deceasedLower = deceasedName.toLowerCase();
@@ -510,8 +535,11 @@ export function compileLivingNameMatcher(
     }
   }
 
+  const combinedPrefilter =
+    allCombinedLabels.length > 0 ? buildPatternPrefilter(allCombinedLabels, true) : null;
+
   const deceasedSupersetPattern = buildUnicodeAlternationRegex(
-    collectDeceasedSupersetNames(allCombinedLabels, deceasedPeople)
+    collectDeceasedSupersetNames(allCombinedLabels, deceasedPeople, combinedPrefilter)
   );
 
   const matcher: CompiledLivingNameMatcher = {
@@ -519,10 +547,8 @@ export function compileLivingNameMatcher(
     derivedRules,
     deceasedSupersetPattern,
   };
-  if (allCombinedLabels.length > 0 && (matcher.exactPattern ? 1 : 0) + derivedRules.length > 1) {
-    const prefilterKey = /./;
-    registerPatternPrefilter(prefilterKey, allCombinedLabels, true);
-    matcherCombinedPrefilter.set(matcher, prefilterKey);
+  if (combinedPrefilter && (matcher.exactPattern ? 1 : 0) + derivedRules.length > 0) {
+    matcherCombinedPrefilter.set(matcher, combinedPrefilter);
   }
   return matcher;
 }
@@ -536,7 +562,7 @@ export function mayMatchLivingNameMatcher(matcher: CompiledLivingNameMatcher, te
   }
   const combined = matcherCombinedPrefilter.get(matcher);
   if (combined) {
-    return mayMatchPattern(combined, text);
+    return text.length >= combined.minLen && combined.regex.test(text);
   }
   if (matcher.exactPattern && mayMatchPattern(matcher.exactPattern, text)) {
     return true;
@@ -661,7 +687,7 @@ export function collectLivingNameHitsWithMatcher(
     if (!target.text) {
       continue;
     }
-    if (combined && !mayMatchPattern(combined, target.text)) {
+    if (combined && (target.text.length < combined.minLen || !combined.regex.test(target.text))) {
       continue;
     }
     let deceasedSpans: Array<[number, number]> | null = null;

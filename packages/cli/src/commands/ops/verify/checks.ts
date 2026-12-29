@@ -14,6 +14,7 @@ import {
   filterNarrativesForPrivacy,
   findDuplicateEntityIds,
   getCurrentReferenceYear,
+  isCanonicalVerifiedCollection,
   type LivingNameTarget,
   type MediaItem,
   MediaItemSchema,
@@ -202,6 +203,10 @@ export function checkUnknownYamlKeys(
     }
     filesChecked += 1;
     if (!Array.isArray(parsed)) {
+      continue;
+    }
+    if (isCanonicalVerifiedCollection(parsed)) {
+      entriesChecked += parsed.length;
       continue;
     }
     for (let i = 0; i < parsed.length; i += 1) {
@@ -650,13 +655,27 @@ export function scanPublicLivingNames(input: {
   }
 
   const targets: LivingNameTarget[] = [];
-  for (const narrative of sortByIdIfNeeded(publicNarratives)) {
+
+  const matchedNarratives: Array<{
+    readonly id: string;
+    readonly narrative: Narrative;
+    readonly titleHit: boolean;
+    readonly summaryHit: boolean;
+    readonly bodyHit: boolean;
+  }> = [];
+  for (let i = 0; i < publicNarratives.length; i += 1) {
+    const narrative = publicNarratives[i];
+    if (narrative === undefined) continue;
     const titleHit = Boolean(narrative.title && mayMatchLivingNameMatcher(matcher, narrative.title));
     const summaryHit = Boolean(narrative.summary && mayMatchLivingNameMatcher(matcher, narrative.summary));
     const bodyHit = Boolean(narrative.body_md && mayMatchLivingNameMatcher(matcher, narrative.body_md));
     if (!titleHit && !summaryHit && !bodyHit) {
       continue;
     }
+    matchedNarratives.push({ id: narrative.id, narrative, titleHit, summaryHit, bodyHit });
+  }
+  for (const entry of sortByIdIfNeeded(matchedNarratives)) {
+    const { narrative, titleHit, summaryHit, bodyHit } = entry;
     const narrativeMaxYear = resolveNarrativeMaxYear({
       subjectPersonId: narrative.subject_person_id,
       personIds: narrative.person_ids,
@@ -688,7 +707,18 @@ export function scanPublicLivingNames(input: {
     }
   }
 
-  for (const item of sortByIdIfNeeded(publicMedia)) {
+  const matchedMedia: Array<{
+    readonly id: string;
+    readonly item: MediaItem;
+    readonly capHit: boolean;
+    readonly provHit: boolean;
+    readonly transHit: boolean;
+    readonly translHit: boolean;
+    readonly calloutHits: NonNullable<MediaItem['callouts']>;
+  }> = [];
+  for (let i = 0; i < publicMedia.length; i += 1) {
+    const item = publicMedia[i];
+    if (item === undefined) continue;
     const capHit = Boolean(item.caption && mayMatchLivingNameMatcher(matcher, item.caption));
     const provHit = Boolean(item.provenance && mayMatchLivingNameMatcher(matcher, item.provenance));
     const transHit = Boolean(item.transcription && mayMatchLivingNameMatcher(matcher, item.transcription));
@@ -703,6 +733,10 @@ export function scanPublicLivingNames(input: {
     if (!capHit && !provHit && !transHit && !translHit && calloutHits.length === 0) {
       continue;
     }
+    matchedMedia.push({ id: item.id, item, capHit, provHit, transHit, translHit, calloutHits });
+  }
+  for (const entry of sortByIdIfNeeded(matchedMedia)) {
+    const { item, capHit, provHit, transHit, translHit, calloutHits } = entry;
     const mediaMaxYear =
       extractLatestEdtfYear(item.date_edtf) ??
       (item.event_id ? (ensureEventAndSourceYears().eventMaxYearById.get(item.event_id) ?? null) : null);
@@ -736,12 +770,24 @@ export function scanPublicLivingNames(input: {
     }
   }
 
-  for (const source of sortByIdIfNeeded(input.sources)) {
+  const matchedSources: Array<{
+    readonly id: string;
+    readonly source: SourceRecord;
+    readonly citationHit: boolean;
+    readonly repositoryHit: boolean;
+  }> = [];
+  for (let i = 0; i < input.sources.length; i += 1) {
+    const source = input.sources[i];
+    if (source === undefined) continue;
     const citationHit = Boolean(source.citation && mayMatchLivingNameMatcher(matcher, source.citation));
     const repositoryHit = Boolean(source.repository && mayMatchLivingNameMatcher(matcher, source.repository));
     if (!citationHit && !repositoryHit) {
       continue;
     }
+    matchedSources.push({ id: source.id, source, citationHit, repositoryHit });
+  }
+  for (const entry of sortByIdIfNeeded(matchedSources)) {
+    const { source, citationHit, repositoryHit } = entry;
     const sourceMaxYear = ensureEventAndSourceYears().sourceMaxYearById.get(source.id) ?? null;
     if (citationHit) {
       targets.push({
@@ -759,7 +805,15 @@ export function scanPublicLivingNames(input: {
     }
   }
 
-  for (const event of sortByIdIfNeeded(input.events)) {
+  const matchedEvents: Array<{
+    readonly id: string;
+    readonly event: RawEvent;
+    readonly titleHit: boolean;
+    readonly summaryHit: boolean;
+  }> = [];
+  for (let i = 0; i < input.events.length; i += 1) {
+    const event = input.events[i];
+    if (event === undefined) continue;
     let hasLivingParticipant = false;
     for (const pt of event.participants) {
       if (livingIds.has(pt.person_id)) {
@@ -775,6 +829,10 @@ export function scanPublicLivingNames(input: {
     if (!titleHit && !summaryHit) {
       continue;
     }
+    matchedEvents.push({ id: event.id, event, titleHit, summaryHit });
+  }
+  for (const entry of sortByIdIfNeeded(matchedEvents)) {
+    const { event, titleHit, summaryHit } = entry;
     const eventMaxYear = ensureEventAndSourceYears().eventMaxYearById.get(event.id) ?? null;
     if (titleHit) {
       targets.push({ location: `event:${event.id}:title`, text: event.title, maxYear: eventMaxYear });

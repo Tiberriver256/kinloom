@@ -121,12 +121,15 @@ export interface PronounceAuditPreloadedData {
   readonly siteConfig: KinloomSiteConfig;
   readonly people: readonly RawPerson[];
   readonly places: readonly Place[];
+  readonly pronunciationsYamlText?: string | null | undefined;
+  readonly livingIds?: ReadonlySet<string> | undefined;
 }
 
 export interface PronounceAuditOptions {
   repoDir?: string;
   json?: boolean;
   strict?: boolean;
+  skipRender?: boolean;
   preloaded?: PronounceAuditPreloadedData;
 }
 

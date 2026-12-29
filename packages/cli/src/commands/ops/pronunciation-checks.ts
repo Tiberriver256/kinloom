@@ -320,16 +320,29 @@ export function createPronunciationAuditCheck(): KinloomAuditCheck {
   };
 }
 
-export function runPronunciationVerifyCheck(ctx: KinloomVerifyCheckContext): KinloomCheckResult {
+export interface PronunciationVerifyCheckPreloadedHints {
+  readonly pronunciationsYamlText?: string | null | undefined;
+  readonly livingIds?: ReadonlySet<string> | undefined;
+}
+
+export function runPronunciationVerifyCheck(
+  ctx: KinloomVerifyCheckContext,
+  hints?: PronunciationVerifyCheckPreloadedHints
+): KinloomCheckResult {
   const hasPreloadedEntities = ctx.people.length > 0 || ctx.places.length > 0;
   const audit = runPronounceAuditCommand({
     repoDir: ctx.repoDir,
+    skipRender: true,
     ...(hasPreloadedEntities
       ? {
           preloaded: {
             siteConfig: ctx.siteConfig,
             people: ctx.people,
             places: ctx.places,
+            ...(hints?.pronunciationsYamlText !== undefined
+              ? { pronunciationsYamlText: hints.pronunciationsYamlText }
+              : {}),
+            ...(hints?.livingIds !== undefined ? { livingIds: hints.livingIds } : {}),
           },
         }
       : {}),
@@ -381,10 +394,12 @@ export function runPronunciationVerifyCheck(ctx: KinloomVerifyCheckContext): Kin
   };
 }
 
-export function createPronunciationVerifyCheck(): KinloomVerifyCheck {
+export function createPronunciationVerifyCheck(
+  hints?: PronunciationVerifyCheckPreloadedHints
+): KinloomVerifyCheck {
   return {
     id: 'pronunciation',
     name: 'Pronunciation',
-    run: runPronunciationVerifyCheck,
+    run: (ctx) => runPronunciationVerifyCheck(ctx, hints),
   };
 }

@@ -81,7 +81,11 @@ export function runPronounceAuditCommand(options: PronounceAuditOptions): Pronou
     places = placesText ? parsePlacesYaml(placesText) : [];
   }
 
-  const lexicon = loadArchivePronunciationLexicon(repoDir, siteConfig.pronunciations);
+  const lexicon = loadArchivePronunciationLexicon(
+    repoDir,
+    siteConfig.pronunciations,
+    options.preloaded?.pronunciationsYamlText
+  );
   const lexiconKeys = Object.keys(lexicon);
   const lexiconLowerKeys = new Map<string, string>();
   for (let i = 0; i < lexiconKeys.length; i += 1) {
@@ -92,15 +96,17 @@ export function runPronounceAuditCommand(options: PronounceAuditOptions): Pronou
 
   const deceasedPeople: RawPerson[] = [];
   const livingPeople: Array<{ index: number; person: RawPerson }> = [];
+  const precomputedLivingIds = options.preloaded?.livingIds;
   const referenceYear = siteConfig.privacy.referenceYear ?? getCurrentReferenceYear();
   for (let i = 0; i < people.length; i += 1) {
     const person = people[i];
     if (person === undefined) continue;
-    if (
-      person.is_living ||
-      person.full_name.trim() === 'Living' ||
-      resolveEffectiveLiving(person, siteConfig.privacy, referenceYear)
-    ) {
+    const isLiving = precomputedLivingIds
+      ? precomputedLivingIds.has(person.id) || person.full_name.trim() === 'Living'
+      : person.is_living ||
+        person.full_name.trim() === 'Living' ||
+        resolveEffectiveLiving(person, siteConfig.privacy, referenceYear);
+    if (isLiving) {
       livingPeople.push({ index: i + 1, person });
       continue;
     }
@@ -324,6 +330,10 @@ export function runPronounceAuditCommand(options: PronounceAuditOptions): Pronou
     redundant_person_overrides: redundantPersonOverrides,
   };
 
-  const rendered = options.json ? JSON.stringify(resultBody, null, 2) : formatAuditText(resultBody);
+  const rendered = options.skipRender
+    ? ''
+    : options.json
+      ? JSON.stringify(resultBody, null, 2)
+      : formatAuditText(resultBody);
   return { ...resultBody, rendered };
 }

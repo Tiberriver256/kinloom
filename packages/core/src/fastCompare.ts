@@ -31,8 +31,9 @@ export function fastLocaleCompare(a: string, b: string): number {
       continue;
     }
     const bothLowerAlpha = ca >= 97 && ca <= 122 && cb >= 97 && cb <= 122;
+    const bothUpperAlpha = ca >= 65 && ca <= 90 && cb >= 65 && cb <= 90;
     const bothDigits = ca >= 48 && ca <= 57 && cb >= 48 && cb <= 57;
-    if (bothLowerAlpha || bothDigits) {
+    if (bothLowerAlpha || bothUpperAlpha || bothDigits) {
       const nextA = i + 1 < lenA ? a.charCodeAt(i + 1) : 0;
       const nextB = i + 1 < lenB ? b.charCodeAt(i + 1) : 0;
       if (nextA < 128 && nextB < 128) {

@@ -235,13 +235,24 @@ export function scanExternalMediaUrls(
     }
   }
 
-  // 8. Optional data/pronunciations.yaml lexicon
-  const pronunciationsYamlPath = path.join(archive.repoDir, 'data', 'pronunciations.yaml');
+  // 8. Optional data/pronunciations.yaml lexicon (reuse already-loaded yamlTexts when present)
   let rawPronunciationsYaml: string | null = null;
-  try {
-    rawPronunciationsYaml = fs.readFileSync(pronunciationsYamlPath, 'utf8');
-  } catch {
-    rawPronunciationsYaml = null;
+  let foundPronunciationsInYamlTexts = false;
+  for (let i = 0; i < archive.yamlTexts.length; i += 1) {
+    const entry = archive.yamlTexts[i];
+    if (entry && (entry.name === 'data/pronunciations.yaml' || entry.name === 'pronunciations.yaml')) {
+      rawPronunciationsYaml = entry.content;
+      foundPronunciationsInYamlTexts = true;
+      break;
+    }
+  }
+  if (!foundPronunciationsInYamlTexts) {
+    const pronunciationsYamlPath = path.join(archive.repoDir, 'data', 'pronunciations.yaml');
+    try {
+      rawPronunciationsYaml = fs.readFileSync(pronunciationsYamlPath, 'utf8');
+    } catch {
+      rawPronunciationsYaml = null;
+    }
   }
   if (rawPronunciationsYaml !== null) {
     try {
@@ -342,10 +353,162 @@ function parseTrackedBinaryMediaOutput(stdout: string): VerifyTrackedMediaResult
   };
 }
 
+function matchTrackedBinaryExtension(rawPath: string): VerifyTrackedBinaryExtension | null {
+  const len = rawPath.length;
+  if (len < 5 || rawPath.charCodeAt(len - 4) !== 46) {
+    return null;
+  }
+  const c1 = rawPath.charCodeAt(len - 3) | 32;
+  const c2 = rawPath.charCodeAt(len - 2) | 32;
+  const c3 = rawPath.charCodeAt(len - 1) | 32;
+  // .mp3 (m=109, p=112, '3'=51)
+  if (c1 === 109 && c2 === 112 && rawPath.charCodeAt(len - 1) === 51) {
+    return '.mp3';
+  }
+  // .mp4 (m=109, p=112, '4'=52)
+  if (c1 === 109 && c2 === 112 && rawPath.charCodeAt(len - 1) === 52) {
+    return '.mp4';
+  }
+  // .wav (w=119, a=97, v=118)
+  if (c1 === 119 && c2 === 97 && c3 === 118) {
+    return '.wav';
+  }
+  return null;
+}
+
+type GitRepoDetection = 'not-git' | 'root-git-dir' | 'fallback';
+
+function detectGitRepoContext(repoDir: string): GitRepoDetection {
+  if (process.env['GIT_DIR'] || process.env['GIT_WORK_TREE'] || process.env['GIT_CEILING_DIRECTORIES']) {
+    return 'fallback';
+  }
+  const resolved = path.resolve(repoDir);
+  const rootGitStat = fs.statSync(path.join(resolved, '.git'), { throwIfNoEntry: false });
+  if (rootGitStat) {
+    return rootGitStat.isDirectory() ? 'root-git-dir' : 'fallback';
+  }
+  let dir = path.dirname(resolved);
+  while (true) {
+    const stat = fs.statSync(path.join(dir, '.git'), { throwIfNoEntry: false });
+    if (stat) {
+      return 'fallback';
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return 'not-git';
+    }
+    dir = parent;
+  }
+}
+
+const KNOWN_SAFE_GIT_INDEX_EXTENSIONS = new Set(['TREE', 'REUC', 'UNTR', 'FSMN', 'EOIE', 'IEOT']);
+
+function tryParseGitIndexV2V3(buf: Buffer): VerifyTrackedMediaResult | null {
+  // Minimum v2/v3 index: 12-byte DIRC header + 20-byte SHA-1 trailer.
+  if (buf.length < 32) {
+    return null;
+  }
+  // Magic "DIRC" (0x44495243)
+  if (buf.readUInt32BE(0) !== 0x44495243) {
+    return null;
+  }
+  const version = buf.readUInt32BE(4);
+  if (version !== 2 && version !== 3) {
+    return null;
+  }
+  const entryCount = buf.readUInt32BE(8);
+  const files: VerifyTrackedMediaFile[] = [];
+  let offset = 12;
+  const maxContentEnd = buf.length - 20;
+
+  for (let i = 0; i < entryCount; i += 1) {
+    if (offset + 62 >= maxContentEnd) {
+      return null;
+    }
+    const mode = buf.readUInt32BE(offset + 24);
+    // Bail to git ls-files on submodules / gitlinks (mode 0160000).
+    if ((mode & 0o170000) === 0o160000) {
+      return null;
+    }
+    const flags = buf.readUInt16BE(offset + 60);
+    // Bail on non-zero merge stage or v3 extended flags (skip-worktree / intent-to-add).
+    if ((flags & 0x7000) !== 0) {
+      return null;
+    }
+    const pathStart = offset + 62;
+    const nulIdx = buf.indexOf(0, pathStart);
+    if (nulIdx === -1 || nulIdx >= maxContentEnd) {
+      return null;
+    }
+    const pathLen = nulIdx - pathStart;
+    const nameLenFlag = flags & 0x0fff;
+    if (nameLenFlag < 0x0fff && pathLen !== nameLenFlag) {
+      return null;
+    }
+    const rawPath = buf.toString('utf8', pathStart, nulIdx);
+    const ext = matchTrackedBinaryExtension(rawPath);
+    if (ext !== null) {
+      files.push({
+        path: rawPath.includes('\\') ? rawPath.replaceAll('\\', '/') : rawPath,
+        extension: ext,
+      });
+    }
+    const entryLen = nulIdx - offset;
+    const pad = 8 - (entryLen & 7);
+    offset = nulIdx + pad;
+  }
+
+  // Validate trailing extensions: bail to git ls-files on split-index ('link'), sparse ('sdir'),
+  // or any unrecognized extension so we remain fail-closed against non-standard index semantics.
+  while (offset + 8 <= maxContentEnd) {
+    const sig = buf.toString('ascii', offset, offset + 4);
+    const extSize = buf.readUInt32BE(offset + 4);
+    if (!KNOWN_SAFE_GIT_INDEX_EXTENSIONS.has(sig) || offset + 8 + extSize > maxContentEnd) {
+      return null;
+    }
+    offset += 8 + extSize;
+  }
+
+  const trailerLen = buf.length - offset;
+  if (trailerLen !== 20 && trailerLen !== 32) {
+    return null;
+  }
+
+  files.sort((a, b) => fastLocaleCompare(a.path, b.path));
+  return {
+    ok: files.length === 0,
+    isGitRepo: true,
+    trackedCount: entryCount,
+    files,
+  };
+}
+
 export function scanTrackedBinaryMedia(
   repoDir: string,
   options?: { execGitLsFiles?: (cwd: string) => string }
 ): VerifyTrackedMediaResult {
+  if (!options?.execGitLsFiles) {
+    const gitCtx = detectGitRepoContext(repoDir);
+    if (gitCtx === 'not-git') {
+      return {
+        ok: true,
+        isGitRepo: false,
+        trackedCount: 0,
+        files: [],
+      };
+    }
+    if (gitCtx === 'root-git-dir') {
+      try {
+        const indexBuf = fs.readFileSync(path.join(path.resolve(repoDir), '.git', 'index'));
+        const fast = tryParseGitIndexV2V3(indexBuf);
+        if (fast !== null) {
+          return fast;
+        }
+      } catch {
+        // Fall through to git ls-files (e.g. brand-new repo with no .git/index yet).
+      }
+    }
+  }
   const runner = options?.execGitLsFiles ?? defaultExecGitLsFiles;
   let stdout: string;
   try {
@@ -366,6 +529,28 @@ export async function scanTrackedBinaryMediaAsync(
   repoDir: string,
   options?: { execGitLsFiles?: (cwd: string) => Promise<string> | string }
 ): Promise<VerifyTrackedMediaResult> {
+  if (!options?.execGitLsFiles) {
+    const gitCtx = detectGitRepoContext(repoDir);
+    if (gitCtx === 'not-git') {
+      return {
+        ok: true,
+        isGitRepo: false,
+        trackedCount: 0,
+        files: [],
+      };
+    }
+    if (gitCtx === 'root-git-dir') {
+      try {
+        const indexBuf = await fs.promises.readFile(path.join(path.resolve(repoDir), '.git', 'index'));
+        const fast = tryParseGitIndexV2V3(indexBuf);
+        if (fast !== null) {
+          return fast;
+        }
+      } catch {
+        // Fall through to git ls-files (e.g. brand-new repo with no .git/index yet).
+      }
+    }
+  }
   const runner = options?.execGitLsFiles ?? defaultExecGitLsFilesAsync;
   let stdout: string;
   try {

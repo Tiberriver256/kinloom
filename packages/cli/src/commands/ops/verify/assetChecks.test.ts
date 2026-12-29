@@ -733,6 +733,54 @@ describe('scanTrackedBinaryMedia', () => {
     });
   });
 
+  it('matches git ls-files across empty repos, 8-byte index padding boundaries, and git subdirectories', async () => {
+    const gitRepo = await makeTempDir('kinloom-git-index-edge-');
+    execFileSync('git', ['init', '-q'], { cwd: gitRepo });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: gitRepo });
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: gitRepo });
+
+    // Brand-new git repo has no .git/index yet; fallback must still report isGitRepo: true.
+    expect(scanTrackedBinaryMedia(gitRepo)).toEqual({
+      ok: true,
+      isGitRepo: true,
+      trackedCount: 0,
+      files: [],
+    });
+    expect(await scanTrackedBinaryMediaAsync(gitRepo)).toEqual({
+      ok: true,
+      isGitRepo: true,
+      trackedCount: 0,
+      files: [],
+    });
+
+    // Stage files covering all 8 path-length remainders mod 8 plus a binary file in a subdirectory.
+    await mkdir(path.join(gitRepo, 'nested'), { recursive: true });
+    const names = ['a', 'ab', 'abc', 'abcd', 'abcde', 'abcdef', 'abcdefg', 'abcdefgh', 'nested/clip.mp4'];
+    for (const rel of names) {
+      await writeFile(path.join(gitRepo, rel), Buffer.from('x'));
+    }
+    execFileSync('git', ['add', ...names], { cwd: gitRepo });
+
+    const expectedRoot = {
+      ok: false,
+      isGitRepo: true,
+      trackedCount: names.length,
+      files: [{ path: 'nested/clip.mp4', extension: '.mp4' }],
+    };
+    expect(scanTrackedBinaryMedia(gitRepo)).toEqual(expectedRoot);
+    expect(await scanTrackedBinaryMediaAsync(gitRepo)).toEqual(expectedRoot);
+
+    // Subdirectory inside a git repo must fall back to git ls-files scoped to that subdir.
+    const expectedSubdir = {
+      ok: false,
+      isGitRepo: true,
+      trackedCount: 1,
+      files: [{ path: 'clip.mp4', extension: '.mp4' }],
+    };
+    expect(scanTrackedBinaryMedia(path.join(gitRepo, 'nested'))).toEqual(expectedSubdir);
+    expect(await scanTrackedBinaryMediaAsync(path.join(gitRepo, 'nested'))).toEqual(expectedSubdir);
+  });
+
   it('normalizes Windows-style separators from git output', () => {
     const result = scanTrackedBinaryMedia('/virtual/repo', {
       execGitLsFiles: () => 'data\\people.yaml\0media\\nested\\clip.MP4\0media\\voice.mp3\0',

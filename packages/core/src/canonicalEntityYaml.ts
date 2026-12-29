@@ -32,6 +32,21 @@ import {
  * `applyPrivacyFilter` or `compileArchive` before exposing data publicly.
  */
 
+const canonicalVerifiedCollections = new WeakSet<readonly unknown[]>();
+
+/**
+ * Returns `true` when `value` is an entity array produced directly by one of the fail-closed
+ * canonical YAML parsers, which already reject every unknown or duplicate top-level key.
+ */
+export function isCanonicalVerifiedCollection(value: unknown): boolean {
+  return Array.isArray(value) && canonicalVerifiedCollections.has(value);
+}
+
+function markCanonicalVerified<T>(items: T[]): T[] {
+  canonicalVerifiedCollections.add(items);
+  return items;
+}
+
 const FAST_REJECT_RE = /[\t\r]| #/;
 const NUMERIC_SCALAR_RE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0x[0-9a-fA-F]+|0o[0-7]+)$/;
 const CORE_KEYWORD_SET = new Set([
@@ -519,6 +534,234 @@ function parseSimplePronunciationBlock(
   return { value: out, nextPos: pos };
 }
 
+function parseEventParticipantsBlock(
+  st: ScanState,
+  startPos: number
+): { values: EventParticipant[]; nextPos: number } | null {
+  const text = st.text;
+  const len = st.len;
+  let pos = startPos;
+
+  // Fast path: canonical single participant (`    - person_id: ...\n      role: ...\n`).
+  if (pos + 17 < len && text.startsWith('    - person_id: ', pos)) {
+    const pNl = text.indexOf('\n', pos + 17);
+    if (pNl !== -1 && text.startsWith('      role: ', pNl + 1)) {
+      let rNl = text.indexOf('\n', pNl + 13);
+      if (rNl === -1) rNl = len;
+      const afterRole = rNl + 1;
+      if (!hasFourSpaces(text, afterRole, len)) {
+        const personId = readStrictString(st, pos + 17, pNl);
+        if (!personId) return null;
+        const role = readCommonRole(st, pNl + 13, rNl);
+        if (!role) return null;
+        return { values: [{ person_id: personId, role }], nextPos: afterRole };
+      }
+    }
+  }
+
+  const pArr: EventParticipant[] = [];
+  while (hasFourSpaces(text, pos, len)) {
+    if (text.charCodeAt(pos + 4) !== 45 || text.charCodeAt(pos + 5) !== 32) {
+      return null;
+    }
+    let personId = '';
+    let role = '';
+    let pMask = 0;
+    let fStart = pos + 6;
+    let firstField = true;
+    while (true) {
+      if (!firstField) {
+        if (!hasSixSpaces(text, pos, len)) {
+          break;
+        }
+        fStart = pos + 6;
+        if (text.charCodeAt(fStart) === 32 || text.charCodeAt(fStart) === 45) {
+          return null;
+        }
+      }
+      firstField = false;
+      let fnl = text.indexOf('\n', fStart);
+      if (fnl === -1) {
+        fnl = len;
+      }
+      const fc0 = text.charCodeAt(fStart);
+      if (fc0 === 112 && matchLit(text, fStart, fnl, 'person_id: ')) {
+        if (pMask & 1) return null;
+        pMask |= 1;
+        const v = readStrictString(st, fStart + 11, fnl);
+        if (!v) return null;
+        personId = v;
+      } else if (fc0 === 114 && matchLit(text, fStart, fnl, 'role: ')) {
+        if (pMask & 2) return null;
+        pMask |= 2;
+        const v = readCommonRole(st, fStart + 6, fnl);
+        if (!v) return null;
+        role = v;
+      } else {
+        return null;
+      }
+      pos = fnl + 1;
+    }
+    if (pMask !== 3) return null;
+    pArr.push({ person_id: personId, role });
+  }
+  if (pArr.length === 0) return null;
+  return { values: pArr, nextPos: pos };
+}
+
+function parseEventSourcesBlock(
+  st: ScanState,
+  startPos: number
+): { values: EventSourceRef[]; nextPos: number } | null {
+  const text = st.text;
+  const len = st.len;
+  let pos = startPos;
+
+  // Fast path: canonical single source emitted with alphabetical keys
+  // (`citation_detail`, `confidence`, `source_id`) or (`confidence`, `source_id`).
+  if (pos + 23 < len && text.startsWith('    - citation_detail: ', pos)) {
+    const cdNl = text.indexOf('\n', pos + 23);
+    if (cdNl !== -1 && text.startsWith('      confidence: ', cdNl + 1)) {
+      const cfNl = text.indexOf('\n', cdNl + 19);
+      if (cfNl !== -1 && text.startsWith('      source_id: ', cfNl + 1)) {
+        let siNl = text.indexOf('\n', cfNl + 18);
+        if (siNl === -1) siNl = len;
+        const afterSrc = siNl + 1;
+        if (!hasFourSpaces(text, afterSrc, len)) {
+          const citationDetail = readNullableStrictString(st, pos + 23, cdNl);
+          if (citationDetail === undefined) return null;
+          const confidence = readSourceConfidence(text, cdNl + 19, cfNl);
+          if (confidence === null) return null;
+          const sourceId = readStrictString(st, cfNl + 18, siNl);
+          if (!sourceId) return null;
+          return {
+            values: [{ source_id: sourceId, confidence, citation_detail: citationDetail }],
+            nextPos: afterSrc,
+          };
+        }
+      }
+    }
+  } else if (pos + 18 < len && text.startsWith('    - confidence: ', pos)) {
+    const cfNl = text.indexOf('\n', pos + 18);
+    if (cfNl !== -1 && text.startsWith('      source_id: ', cfNl + 1)) {
+      let siNl = text.indexOf('\n', cfNl + 18);
+      if (siNl === -1) siNl = len;
+      const afterSrc = siNl + 1;
+      if (!hasFourSpaces(text, afterSrc, len)) {
+        const confidence = readSourceConfidence(text, pos + 18, cfNl);
+        if (confidence === null) return null;
+        const sourceId = readStrictString(st, cfNl + 18, siNl);
+        if (!sourceId) return null;
+        return { values: [{ source_id: sourceId, confidence }], nextPos: afterSrc };
+      }
+    }
+  }
+
+  const sArr: EventSourceRef[] = [];
+  while (hasFourSpaces(text, pos, len)) {
+    if (text.charCodeAt(pos + 4) !== 45 || text.charCodeAt(pos + 5) !== 32) {
+      return null;
+    }
+    let sourceId = '';
+    let confidence: SourceConfidence | undefined;
+    let citationDetail: string | null | undefined;
+    let claimedDate: string | null | undefined;
+    let scanUrl: string | null | undefined;
+    let scanTitle: string | null | undefined;
+    let sMask = 0;
+    let fStart = pos + 6;
+    let firstField = true;
+    while (true) {
+      if (!firstField) {
+        if (!hasSixSpaces(text, pos, len)) {
+          break;
+        }
+        fStart = pos + 6;
+        if (text.charCodeAt(fStart) === 32 || text.charCodeAt(fStart) === 45) {
+          return null;
+        }
+      }
+      firstField = false;
+      let fnl = text.indexOf('\n', fStart);
+      if (fnl === -1) {
+        fnl = len;
+      }
+      const fc0 = text.charCodeAt(fStart);
+      if (fc0 === 115 && matchLit(text, fStart, fnl, 'source_id: ')) {
+        if (sMask & 1) return null;
+        sMask |= 1;
+        const v = readStrictString(st, fStart + 11, fnl);
+        if (!v) return null;
+        sourceId = v;
+      } else if (
+        fc0 === 99 &&
+        text.charCodeAt(fStart + 1) === 111 &&
+        matchLit(text, fStart, fnl, 'confidence: ')
+      ) {
+        if (sMask & 2) return null;
+        sMask |= 2;
+        const v = readSourceConfidence(text, fStart + 12, fnl);
+        if (v === null) return null;
+        confidence = v;
+      } else if (
+        fc0 === 99 &&
+        text.charCodeAt(fStart + 1) === 105 &&
+        matchLit(text, fStart, fnl, 'citation_detail: ')
+      ) {
+        if (sMask & 4) return null;
+        sMask |= 4;
+        const v = readNullableStrictString(st, fStart + 17, fnl);
+        if (v === undefined) return null;
+        citationDetail = v;
+      } else if (
+        fc0 === 99 &&
+        text.charCodeAt(fStart + 1) === 108 &&
+        matchLit(text, fStart, fnl, 'claimed_date: ')
+      ) {
+        if (sMask & 8) return null;
+        sMask |= 8;
+        const v = readNullableStrictString(st, fStart + 14, fnl);
+        if (v === undefined) return null;
+        claimedDate = v;
+      } else if (fc0 === 115 && matchLit(text, fStart, fnl, 'scan_url: ')) {
+        if (sMask & 16) return null;
+        sMask |= 16;
+        const v = readNullableStrictString(st, fStart + 10, fnl);
+        if (v === undefined) return null;
+        scanUrl = v;
+      } else if (fc0 === 115 && matchLit(text, fStart, fnl, 'scan_title: ')) {
+        if (sMask & 32) return null;
+        sMask |= 32;
+        const v = readNullableStrictString(st, fStart + 12, fnl);
+        if (v === undefined) return null;
+        scanTitle = v;
+      } else {
+        return null;
+      }
+      pos = fnl + 1;
+    }
+    if ((sMask & 3) !== 3 || confidence === undefined) {
+      return null;
+    }
+    const sItem: EventSourceRef =
+      citationDetail !== undefined &&
+      claimedDate === undefined &&
+      scanUrl === undefined &&
+      scanTitle === undefined
+        ? { source_id: sourceId, confidence, citation_detail: citationDetail }
+        : { source_id: sourceId, confidence };
+    if (claimedDate !== undefined) sItem.claimed_date = claimedDate;
+    if (citationDetail !== undefined && sItem.citation_detail === undefined) {
+      sItem.citation_detail = citationDetail;
+    }
+    if (scanUrl !== undefined) sItem.scan_url = scanUrl;
+    if (scanTitle !== undefined) sItem.scan_title = scanTitle;
+    sArr.push(sItem);
+  }
+  if (sArr.length === 0) return null;
+  return { values: sArr, nextPos: pos };
+}
+
 export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null {
   const st = initCanonicalScan(rawText);
   if (!st) {
@@ -605,110 +848,10 @@ export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null 
           if (seen & 16) return null;
           seen |= 16;
           if (kStart + 8 === nl) {
-            pos = nl + 1;
-            const sArr: EventSourceRef[] = [];
-            while (hasFourSpaces(text, pos, len)) {
-              if (text.charCodeAt(pos + 4) !== 45 || text.charCodeAt(pos + 5) !== 32) {
-                return null;
-              }
-              let sourceId = '';
-              let confidence: SourceConfidence | undefined;
-              let citationDetail: string | null | undefined;
-              let claimedDate: string | null | undefined;
-              let scanUrl: string | null | undefined;
-              let scanTitle: string | null | undefined;
-              let sMask = 0;
-              let fStart = pos + 6;
-              let firstField = true;
-              while (true) {
-                if (!firstField) {
-                  if (!hasSixSpaces(text, pos, len)) {
-                    break;
-                  }
-                  fStart = pos + 6;
-                  if (text.charCodeAt(fStart) === 32 || text.charCodeAt(fStart) === 45) {
-                    return null;
-                  }
-                }
-                firstField = false;
-                let fnl = text.indexOf('\n', fStart);
-                if (fnl === -1) {
-                  fnl = len;
-                }
-                const fc0 = text.charCodeAt(fStart);
-                if (fc0 === 115 && matchLit(text, fStart, fnl, 'source_id: ')) {
-                  if (sMask & 1) return null;
-                  sMask |= 1;
-                  const v = readStrictString(st, fStart + 11, fnl);
-                  if (!v) return null;
-                  sourceId = v;
-                } else if (
-                  fc0 === 99 &&
-                  text.charCodeAt(fStart + 1) === 111 &&
-                  matchLit(text, fStart, fnl, 'confidence: ')
-                ) {
-                  if (sMask & 2) return null;
-                  sMask |= 2;
-                  const v = readSourceConfidence(text, fStart + 12, fnl);
-                  if (v === null) return null;
-                  confidence = v;
-                } else if (
-                  fc0 === 99 &&
-                  text.charCodeAt(fStart + 1) === 105 &&
-                  matchLit(text, fStart, fnl, 'citation_detail: ')
-                ) {
-                  if (sMask & 4) return null;
-                  sMask |= 4;
-                  const v = readNullableStrictString(st, fStart + 17, fnl);
-                  if (v === undefined) return null;
-                  citationDetail = v;
-                } else if (
-                  fc0 === 99 &&
-                  text.charCodeAt(fStart + 1) === 108 &&
-                  matchLit(text, fStart, fnl, 'claimed_date: ')
-                ) {
-                  if (sMask & 8) return null;
-                  sMask |= 8;
-                  const v = readNullableStrictString(st, fStart + 14, fnl);
-                  if (v === undefined) return null;
-                  claimedDate = v;
-                } else if (fc0 === 115 && matchLit(text, fStart, fnl, 'scan_url: ')) {
-                  if (sMask & 16) return null;
-                  sMask |= 16;
-                  const v = readNullableStrictString(st, fStart + 10, fnl);
-                  if (v === undefined) return null;
-                  scanUrl = v;
-                } else if (fc0 === 115 && matchLit(text, fStart, fnl, 'scan_title: ')) {
-                  if (sMask & 32) return null;
-                  sMask |= 32;
-                  const v = readNullableStrictString(st, fStart + 12, fnl);
-                  if (v === undefined) return null;
-                  scanTitle = v;
-                } else {
-                  return null;
-                }
-                pos = fnl + 1;
-              }
-              if ((sMask & 3) !== 3 || confidence === undefined) {
-                return null;
-              }
-              const sItem: EventSourceRef =
-                citationDetail !== undefined &&
-                claimedDate === undefined &&
-                scanUrl === undefined &&
-                scanTitle === undefined
-                  ? { source_id: sourceId, confidence, citation_detail: citationDetail }
-                  : { source_id: sourceId, confidence };
-              if (claimedDate !== undefined) sItem.claimed_date = claimedDate;
-              if (citationDetail !== undefined && sItem.citation_detail === undefined) {
-                sItem.citation_detail = citationDetail;
-              }
-              if (scanUrl !== undefined) sItem.scan_url = scanUrl;
-              if (scanTitle !== undefined) sItem.scan_title = scanTitle;
-              sArr.push(sItem);
-            }
-            if (sArr.length === 0) return null;
-            sources = sArr;
+            const parsedSources = parseEventSourcesBlock(st, nl + 1);
+            if (!parsedSources) return null;
+            sources = parsedSources.values;
+            pos = parsedSources.nextPos;
           } else if (matchExact(text, kStart, nl, 'sources: []')) {
             sources = [];
             pos = nl + 1;
@@ -768,55 +911,10 @@ export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null 
           if (seen & 512) return null;
           seen |= 512;
           if (kStart + 13 === nl) {
-            pos = nl + 1;
-            const pArr: EventParticipant[] = [];
-            while (hasFourSpaces(text, pos, len)) {
-              if (text.charCodeAt(pos + 4) !== 45 || text.charCodeAt(pos + 5) !== 32) {
-                return null;
-              }
-              let personId = '';
-              let role = '';
-              let pMask = 0;
-              let fStart = pos + 6;
-              let firstField = true;
-              while (true) {
-                if (!firstField) {
-                  if (!hasSixSpaces(text, pos, len)) {
-                    break;
-                  }
-                  fStart = pos + 6;
-                  if (text.charCodeAt(fStart) === 32 || text.charCodeAt(fStart) === 45) {
-                    return null;
-                  }
-                }
-                firstField = false;
-                let fnl = text.indexOf('\n', fStart);
-                if (fnl === -1) {
-                  fnl = len;
-                }
-                const fc0 = text.charCodeAt(fStart);
-                if (fc0 === 112 && matchLit(text, fStart, fnl, 'person_id: ')) {
-                  if (pMask & 1) return null;
-                  pMask |= 1;
-                  const v = readStrictString(st, fStart + 11, fnl);
-                  if (!v) return null;
-                  personId = v;
-                } else if (fc0 === 114 && matchLit(text, fStart, fnl, 'role: ')) {
-                  if (pMask & 2) return null;
-                  pMask |= 2;
-                  const v = readCommonRole(st, fStart + 6, fnl);
-                  if (!v) return null;
-                  role = v;
-                } else {
-                  return null;
-                }
-                pos = fnl + 1;
-              }
-              if (pMask !== 3) return null;
-              pArr.push({ person_id: personId, role });
-            }
-            if (pArr.length === 0) return null;
-            participants = pArr;
+            const parsedParticipants = parseEventParticipantsBlock(st, nl + 1);
+            if (!parsedParticipants) return null;
+            participants = parsedParticipants.values;
+            pos = parsedParticipants.nextPos;
           } else if (matchExact(text, kStart, nl, 'participants: []')) {
             participants = [];
             pos = nl + 1;
@@ -922,6 +1020,47 @@ export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null 
       return null;
     }
 
+    if (
+      category !== undefined &&
+      hasPrimarySource !== undefined &&
+      placePrecision === undefined &&
+      sourceUrl === undefined &&
+      photoUrl === undefined &&
+      photoPlaceholderCaption === undefined
+    ) {
+      if (alternateDates === undefined) {
+        out.push({
+          id,
+          title,
+          scope,
+          event_kind: eventKind,
+          edtf_date: edtfDate,
+          place_id: placeId,
+          summary,
+          participants,
+          sources,
+          category,
+          has_primary_source: hasPrimarySource,
+        });
+      } else {
+        out.push({
+          id,
+          title,
+          scope,
+          event_kind: eventKind,
+          edtf_date: edtfDate,
+          place_id: placeId,
+          summary,
+          participants,
+          sources,
+          category,
+          alternate_dates: alternateDates,
+          has_primary_source: hasPrimarySource,
+        });
+      }
+      continue;
+    }
+
     const ev: RawEvent = {
       id,
       title,
@@ -943,7 +1082,7 @@ export function tryParseCanonicalEventsYaml(rawText: string): RawEvent[] | null 
     out.push(ev);
   }
 
-  return out;
+  return markCanonicalVerified(out);
 }
 
 export function tryParseCanonicalPeopleYaml(rawText: string): RawPerson[] | null {
@@ -1164,6 +1303,51 @@ export function tryParseCanonicalPeopleYaml(rawText: string): RawPerson[] | null
       return null;
     }
 
+    if (
+      branch !== undefined &&
+      hasPrimarySource !== undefined &&
+      gedcomXref === undefined &&
+      thumbUrl === undefined
+    ) {
+      if (pronunciation === undefined) {
+        out.push({
+          id,
+          slug,
+          full_name: fullName,
+          given_name: givenName,
+          surname,
+          alt_names: altNames,
+          sex,
+          is_living: isLiving,
+          lineage_group: lineageGroup,
+          birth_edtf: birthEdtf,
+          death_edtf: deathEdtf,
+          portrait_url: portraitUrl,
+          branch,
+          has_primary_source: hasPrimarySource,
+        });
+      } else {
+        out.push({
+          id,
+          slug,
+          full_name: fullName,
+          given_name: givenName,
+          surname,
+          alt_names: altNames,
+          sex,
+          is_living: isLiving,
+          lineage_group: lineageGroup,
+          birth_edtf: birthEdtf,
+          death_edtf: deathEdtf,
+          portrait_url: portraitUrl,
+          branch,
+          pronunciation,
+          has_primary_source: hasPrimarySource,
+        });
+      }
+      continue;
+    }
+
     const person: RawPerson = {
       id,
       slug,
@@ -1186,7 +1370,7 @@ export function tryParseCanonicalPeopleYaml(rawText: string): RawPerson[] | null
     out.push(person);
   }
 
-  return out;
+  return markCanonicalVerified(out);
 }
 
 export function tryParseCanonicalPlacesYaml(rawText: string): Place[] | null {
@@ -1369,7 +1553,7 @@ export function tryParseCanonicalPlacesYaml(rawText: string): Place[] | null {
     out.push(pl);
   }
 
-  return out;
+  return markCanonicalVerified(out);
 }
 
 export function tryParseCanonicalSourcesYaml(rawText: string): SourceRecord[] | null {
@@ -1491,7 +1675,7 @@ export function tryParseCanonicalSourcesYaml(rawText: string): SourceRecord[] | 
     out.push(src);
   }
 
-  return out;
+  return markCanonicalVerified(out);
 }
 
 export function tryParseCanonicalKinshipYaml(rawText: string): KinshipEdge[] | null {
@@ -1564,7 +1748,7 @@ export function tryParseCanonicalKinshipYaml(rawText: string): KinshipEdge[] | n
     out.push(edge);
   }
 
-  return out;
+  return markCanonicalVerified(out);
 }
 
 export function tryParseCanonicalMediaYaml(rawText: string): MediaItem[] | null {
@@ -1800,7 +1984,7 @@ export function tryParseCanonicalMediaYaml(rawText: string): MediaItem[] | null 
     out.push(item);
   }
 
-  return out;
+  return markCanonicalVerified(out);
 }
 
 export function tryParseCanonicalNarrativesYaml(rawText: string): Narrative[] | null {
@@ -2003,5 +2187,5 @@ export function tryParseCanonicalNarrativesYaml(rawText: string): Narrative[] | 
     out.push(nar);
   }
 
-  return out;
+  return markCanonicalVerified(out);
 }

@@ -66,15 +66,27 @@ export function findDuplicateEntityIds(input: DuplicateEntityIdInput): Duplicate
     if (!items || items.length < 2) {
       continue;
     }
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      counts.set(item.id, (counts.get(item.id) ?? 0) + 1);
+    const seen = new Set<string>();
+    let dupCounts: Map<string, number> | null = null;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item === undefined) continue;
+      const id = item.id;
+      const prevSize = seen.size;
+      seen.add(id);
+      if (seen.size === prevSize) {
+        if (!dupCounts) {
+          dupCounts = new Map<string, number>();
+        }
+        dupCounts.set(id, (dupCounts.get(id) ?? 1) + 1);
+      }
+    }
+    if (!dupCounts) {
+      continue;
     }
     const collectionDuplicates: DuplicateEntityIdEntry[] = [];
-    for (const [id, count] of counts.entries()) {
-      if (count > 1) {
-        collectionDuplicates.push({ collection, file, id, count });
-      }
+    for (const [id, count] of dupCounts.entries()) {
+      collectionDuplicates.push({ collection, file, id, count });
     }
     collectionDuplicates.sort((a, b) => fastLocaleCompare(a.id, b.id));
     duplicates.push(...collectionDuplicates);

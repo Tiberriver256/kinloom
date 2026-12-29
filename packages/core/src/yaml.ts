@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  isCanonicalVerifiedCollection,
   tryParseCanonicalEventsYaml,
   tryParseCanonicalKinshipYaml,
   tryParseCanonicalMediaYaml,
@@ -8,6 +9,9 @@ import {
   tryParseCanonicalPlacesYaml,
   tryParseCanonicalSourcesYaml,
 } from './canonicalEntityYaml.js';
+
+export { isCanonicalVerifiedCollection };
+
 import { fastLocaleCompare } from './fastCompare.js';
 import { type KinloomSiteConfig, KinloomSiteConfigSchema } from './schemas/config.js';
 import {

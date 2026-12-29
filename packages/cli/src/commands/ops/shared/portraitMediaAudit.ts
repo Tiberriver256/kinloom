@@ -377,7 +377,7 @@ export function analyzePortraitMediaHygiene(input: PortraitMediaAuditInput): Por
   const warnings: PortraitMediaFinding[] = [];
   const advisories: PortraitMediaFinding[] = [];
 
-  // Pass 1: Audit media.yaml entries and build normalized file + real-portrait indices.
+  // Pass 1: Audit media.yaml entries and build normalized file + real-portrait indices in a single pass.
   for (const item of input.media) {
     const normalizedFile = normalizeMediaFilePath(item.file);
     if (normalizedFile) {
@@ -404,6 +404,7 @@ export function analyzePortraitMediaHygiene(input: PortraitMediaAuditInput): Por
       });
     }
 
+    let isNonPersonSubject = false;
     if (item.kind === 'family_photo' || item.kind === 'portrait') {
       const subjectMatch = classifyNonPersonMediaSubject({
         file: item.file,
@@ -411,6 +412,7 @@ export function analyzePortraitMediaHygiene(input: PortraitMediaAuditInput): Por
         includeHeadstones: true,
       });
       if (subjectMatch !== null) {
+        isNonPersonSubject = true;
         nonPersonMediaIds.add(item.id);
         const suggestedKind =
           subjectMatch.subjectKind === 'gravestone_or_headstone'
@@ -430,20 +432,16 @@ export function analyzePortraitMediaHygiene(input: PortraitMediaAuditInput): Por
         });
       }
     }
-  }
 
-  // Index genuine kind: portrait items per person for headstone upgrade checks.
-  for (const item of input.media) {
-    if (item.kind !== 'portrait' || nonPersonMediaIds.has(item.id)) {
-      continue;
-    }
-    for (const personId of getMediaPersonIds(item)) {
-      let list = realPortraitMediaByPersonId.get(personId);
-      if (!list) {
-        list = [];
-        realPortraitMediaByPersonId.set(personId, list);
+    if (item.kind === 'portrait' && !isNonPersonSubject) {
+      for (const personId of linkedPersonIds) {
+        let list = realPortraitMediaByPersonId.get(personId);
+        if (!list) {
+          list = [];
+          realPortraitMediaByPersonId.set(personId, list);
+        }
+        list.push(item);
       }
-      list.push(item);
     }
   }
 
@@ -602,11 +600,11 @@ export function analyzePortraitMediaHygiene(input: PortraitMediaAuditInput): Por
   }
 
   // Pass 3: Advisory obituary descendant coverage audit for modern decedents (died >= 1980).
-  const sourceById = new Map<string, SourceRecord>();
+  const obituarySourceById = new Map<string, SourceRecord>();
   const obituarySources: SourceRecord[] = [];
   for (const src of input.sources) {
-    sourceById.set(src.id, src);
     if (isObituarySourceRecord(src)) {
+      obituarySourceById.set(src.id, src);
       obituarySources.push(src);
     }
   }
@@ -629,17 +627,31 @@ export function analyzePortraitMediaHygiene(input: PortraitMediaAuditInput): Por
     }
   };
 
+  let allSourcesById: Map<string, SourceRecord> | null = null;
+  const getSourceById = (sourceId: string): SourceRecord | undefined => {
+    if (allSourcesById === null) {
+      allSourcesById = new Map<string, SourceRecord>();
+      for (const src of input.sources) {
+        allSourcesById.set(src.id, src);
+      }
+    }
+    return allSourcesById.get(sourceId);
+  };
+
+  const hasAnyObituarySource = obituarySourceById.size > 0;
+
   for (const event of input.events ?? []) {
     if (event.participants.length === 0 || event.sources.length === 0) {
       continue;
     }
     for (const ref of event.sources) {
-      const src = sourceById.get(ref.source_id);
+      const obitSrc = hasAnyObituarySource ? obituarySourceById.get(ref.source_id) : undefined;
       const detail = ref.citation_detail ?? '';
-      const isObit = (src ? isObituarySourceRecord(src) : false) || OBITUARY_TEXT_RE.test(detail);
+      const isObit = obitSrc !== undefined || (detail.length >= 7 && OBITUARY_TEXT_RE.test(detail));
       if (!isObit) {
         continue;
       }
+      const src = obitSrc ?? getSourceById(ref.source_id);
       const combinedText = src ? `${src.citation}\n${detail}` : detail;
       for (const participant of event.participants) {
         recordObituaryForPerson(participant.person_id, ref.source_id, combinedText);
@@ -647,87 +659,91 @@ export function analyzePortraitMediaHygiene(input: PortraitMediaAuditInput): Por
     }
   }
 
-  for (const item of input.media) {
-    if (!item.source_id) {
-      continue;
-    }
-    const src = sourceById.get(item.source_id);
-    if (!src || !isObituarySourceRecord(src)) {
-      continue;
-    }
-    const combinedText = `${src.citation}\n${item.caption}`;
-    for (const personId of getMediaPersonIds(item)) {
-      recordObituaryForPerson(personId, src.id, combinedText);
-    }
-  }
-
-  for (const narrative of input.narratives ?? []) {
-    const targetPersonId =
-      narrative.subject_person_id ??
-      (narrative.person_ids.length === 1 ? narrative.person_ids[0] : undefined);
-    if (!targetPersonId || narrative.source_ids.length === 0) {
-      continue;
-    }
-    for (const sourceId of narrative.source_ids) {
-      const src = sourceById.get(sourceId);
-      if (src && isObituarySourceRecord(src)) {
-        recordObituaryForPerson(targetPersonId, src.id, src.citation);
+  if (hasAnyObituarySource) {
+    for (const item of input.media) {
+      if (!item.source_id) {
+        continue;
+      }
+      const src = obituarySourceById.get(item.source_id);
+      if (!src) {
+        continue;
+      }
+      const combinedText = `${src.citation}\n${item.caption}`;
+      for (const personId of getMediaPersonIds(item)) {
+        recordObituaryForPerson(personId, src.id, combinedText);
       }
     }
-  }
 
-  const childrenByParent = buildChildrenByParentMap(input.kinship);
-
-  for (const person of input.people) {
-    if (effectiveLivingIds.has(person.id)) {
-      continue;
-    }
-    const deathYear = extractLatestEdtfYear(person.death_edtf);
-    if (deathYear === null || deathYear < OBITUARY_AUDIT_MIN_DEATH_YEAR) {
-      continue;
-    }
-
-    // Fallback: match unlinked obituary sources that explicitly name this modern decedent.
-    if (obituarySources.length > 0 && person.full_name.trim().length > 0) {
-      const namePattern = new RegExp(`\\b${escapeRegexLiteral(person.full_name.trim())}\\b`, 'i');
-      for (const src of obituarySources) {
-        if (namePattern.test(src.citation)) {
-          recordObituaryForPerson(person.id, src.id, src.citation);
+    for (const narrative of input.narratives ?? []) {
+      const targetPersonId =
+        narrative.subject_person_id ??
+        (narrative.person_ids.length === 1 ? narrative.person_ids[0] : undefined);
+      if (!targetPersonId || narrative.source_ids.length === 0) {
+        continue;
+      }
+      for (const sourceId of narrative.source_ids) {
+        const src = obituarySourceById.get(sourceId);
+        if (src) {
+          recordObituaryForPerson(targetPersonId, src.id, src.citation);
         }
       }
     }
+  }
 
-    const evidence = obituaryEvidenceByPersonId.get(person.id);
-    if (!evidence || evidence.sourceIds.size === 0) {
-      continue;
-    }
+  if (obituaryEvidenceByPersonId.size > 0 || obituarySources.length > 0) {
+    const childrenByParent = buildChildrenByParentMap(input.kinship);
 
-    const recordedChildrenCount = childrenByParent.get(person.id)?.size ?? 0;
-    if (!evidence.omitsLiving && recordedChildrenCount > 0) {
-      continue;
-    }
+    for (const person of input.people) {
+      if (effectiveLivingIds.has(person.id)) {
+        continue;
+      }
+      const deathYear = extractLatestEdtfYear(person.death_edtf);
+      if (deathYear === null || deathYear < OBITUARY_AUDIT_MIN_DEATH_YEAR) {
+        continue;
+      }
 
-    const sourceIds = [...evidence.sourceIds].toSorted(fastLocaleCompare);
-    const reasons: string[] = [];
-    if (evidence.omitsLiving) {
-      reasons.push('obituary citation notes omitted/withheld living survivors');
+      // Fallback: match unlinked obituary sources that explicitly name this modern decedent.
+      if (obituarySources.length > 0 && person.full_name.trim().length > 0) {
+        const namePattern = new RegExp(`\\b${escapeRegexLiteral(person.full_name.trim())}\\b`, 'i');
+        for (const src of obituarySources) {
+          if (namePattern.test(src.citation)) {
+            recordObituaryForPerson(person.id, src.id, src.citation);
+          }
+        }
+      }
+
+      const evidence = obituaryEvidenceByPersonId.get(person.id);
+      if (!evidence || evidence.sourceIds.size === 0) {
+        continue;
+      }
+
+      const recordedChildrenCount = childrenByParent.get(person.id)?.size ?? 0;
+      if (!evidence.omitsLiving && recordedChildrenCount > 0) {
+        continue;
+      }
+
+      const sourceIds = [...evidence.sourceIds].toSorted(fastLocaleCompare);
+      const reasons: string[] = [];
+      if (evidence.omitsLiving) {
+        reasons.push('obituary citation notes omitted/withheld living survivors');
+      }
+      if (recordedChildrenCount === 0) {
+        reasons.push('0 recorded children in data/kinship.yaml');
+      }
+      const detail = reasons.join('; ');
+      advisories.push({
+        category: 'obituary_descendant_gap',
+        severity: 'info',
+        entityType: 'person',
+        entityId: person.id,
+        personId: person.id,
+        sourceIds,
+        recordedChildrenCount,
+        deathYear,
+        detail,
+        message: `person '${person.id}' (${person.full_name}, died ${deathYear}) has obituary source(s) [${sourceIds.join(', ')}] with ${detail}; review for living-family coverage.`,
+      });
     }
-    if (recordedChildrenCount === 0) {
-      reasons.push('0 recorded children in data/kinship.yaml');
-    }
-    const detail = reasons.join('; ');
-    advisories.push({
-      category: 'obituary_descendant_gap',
-      severity: 'info',
-      entityType: 'person',
-      entityId: person.id,
-      personId: person.id,
-      sourceIds,
-      recordedChildrenCount,
-      deathYear,
-      detail,
-      message: `person '${person.id}' (${person.full_name}, died ${deathYear}) has obituary source(s) [${sourceIds.join(', ')}] with ${detail}; review for living-family coverage.`,
-    });
   }
 
   errors.sort(compareFindings);

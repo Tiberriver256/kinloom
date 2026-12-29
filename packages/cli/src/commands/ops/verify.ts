@@ -254,9 +254,20 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
       strictHygiene,
       strictPronunciation,
     };
+    let pronunciationsYamlText: string | null = null;
+    for (let i = 0; i < archive.yamlTexts.length; i += 1) {
+      const entry = archive.yamlTexts[i];
+      if (entry && (entry.name === 'data/pronunciations.yaml' || entry.name === 'pronunciations.yaml')) {
+        pronunciationsYamlText = entry.content;
+        break;
+      }
+    }
     const pronunciationCheckPromise = runRegisteredCheck(
       'builtin',
-      createPronunciationVerifyCheck(),
+      createPronunciationVerifyCheck({
+        pronunciationsYamlText,
+        livingIds: publicLivingIds,
+      }),
       verifyCheckCtx
     );
 

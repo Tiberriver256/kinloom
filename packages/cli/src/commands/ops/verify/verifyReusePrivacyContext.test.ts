@@ -176,10 +176,9 @@ describe('runVerifyCommand privacy context and LivingNameMatcher reuse', () => {
 
     const result = await runVerifyCommand({ repoDir, json: true, plugins: [] });
 
-    // CLI verify must not rebuild CompiledLivingNameMatcher or re-run resolveEffectiveLiving across all people in scanPublicLivingNames.
+    // CLI verify must not rebuild CompiledLivingNameMatcher or re-run resolveEffectiveLiving across all people in scanPublicLivingNames or pronunciation-checks.
     expect(compileLivingNameMatcherSpy).not.toHaveBeenCalled();
-    // Only pronunciation-checks.ts inspects non-living people (`per_dec`); scanPublicLivingNames skips all 3 people.
-    expect(resolveEffectiveLivingSpy).toHaveBeenCalledTimes(1);
+    expect(resolveEffectiveLivingSpy).not.toHaveBeenCalled();
 
     // Still catches both ASCII derived First Surname and Unicode derived First Surname leaks.
     expect(result.checks.livingNames.ok).toBe(false);
