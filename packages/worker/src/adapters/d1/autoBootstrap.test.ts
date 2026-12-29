@@ -46,15 +46,67 @@ describe('ensureD1SchemaBootstrapped (Miniflare D1)', () => {
     const db = (await mf.getD1Database('FRESH_DB')) as unknown as D1Database;
     expect(await probeD1SchemaMigrationLevel(db)).toBeNull();
 
-    const first = await ensureD1SchemaBootstrapped(db);
+    const wrapCountedDb = (inner: D1Database): { counted: D1Database; getRoundtrips: () => number } => {
+      let roundtrips = 0;
+      const wrapStmt = (stmt: ReturnType<D1Database['prepare']>): ReturnType<D1Database['prepare']> => {
+        const wrapped = {
+          bind(...args: unknown[]) {
+            return wrapStmt(stmt.bind(...args));
+          },
+          async first<T>(colName?: string): Promise<T | null> {
+            roundtrips += 1;
+            return colName !== undefined ? stmt.first<T>(colName) : stmt.first<T>();
+          },
+          async run<T>() {
+            roundtrips += 1;
+            return stmt.run<T>();
+          },
+          async all<T>() {
+            roundtrips += 1;
+            return stmt.all<T>();
+          },
+          __raw: stmt,
+        };
+        return wrapped as unknown as ReturnType<D1Database['prepare']>;
+      };
+      const counted: D1Database = {
+        prepare(sql: string) {
+          return wrapStmt(inner.prepare(sql));
+        },
+        async batch<T>(stmts: ReturnType<D1Database['prepare']>[]) {
+          roundtrips += 1;
+          return inner.batch<T>(
+            stmts.map((s) => (s as unknown as { __raw?: ReturnType<D1Database['prepare']> }).__raw ?? s)
+          );
+        },
+        async exec(sql: string) {
+          roundtrips += 1;
+          return inner.exec(sql);
+        },
+      };
+      return { counted, getRoundtrips: () => roundtrips };
+    };
+
+    const coldHandle = wrapCountedDb(db);
+    const first = await ensureD1SchemaBootstrapped(coldHandle.counted);
     expect(first.bootstrapped).toBe(true);
     expect(first.statementsExecuted).toBe(CORE_BOOTSTRAP_STATEMENTS.length);
+    expect(coldHandle.getRoundtrips()).toBeLessThanOrEqual(2);
     expect(await probeD1SchemaMigrationLevel(db)).toBe('0012_magic_link_next_path.sql');
 
-    // Second call fast-paths with 0 statements executed
-    const second = await ensureD1SchemaBootstrapped(db);
+    // Warm isolate call fast-paths with 0 statements executed and at most 1 roundtrip
+    const tripsBeforeWarm = coldHandle.getRoundtrips();
+    const second = await ensureD1SchemaBootstrapped(coldHandle.counted);
     expect(second.bootstrapped).toBe(false);
     expect(second.statementsExecuted).toBe(0);
+    expect(coldHandle.getRoundtrips() - tripsBeforeWarm).toBeLessThanOrEqual(1);
+
+    // Cold isolate against an already-provisioned DB completes in at most 2 batched roundtrips
+    const coldProvisionedHandle = wrapCountedDb(db);
+    const coldProvisioned = await ensureD1SchemaBootstrapped(coldProvisionedHandle.counted);
+    expect(coldProvisioned.bootstrapped).toBe(false);
+    expect(coldProvisioned.statementsExecuted).toBe(0);
+    expect(coldProvisionedHandle.getRoundtrips()).toBeLessThanOrEqual(2);
   });
 
   it('matches canonical 0001-0011 schemas so D1UserOnboardingStore, D1EntityReadStore.listRevisions, and runD1PluginMigrations succeed', async () => {

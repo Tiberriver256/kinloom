@@ -99,7 +99,7 @@ export function patchCompiledBundle(
 
   const livingRedactedCount = state.getLivingRedactedCount();
   const sortedUncitedKeys = state.hasUncitedChanges()
-    ? [...state.uncitedKeys].toSorted()
+    ? [...state.getUncitedKeys()].toSorted()
     : previousBundle.meta.uncited_entity_keys;
 
   const collections = state.getFinalCollections();

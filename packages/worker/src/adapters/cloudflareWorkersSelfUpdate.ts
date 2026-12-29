@@ -655,31 +655,53 @@ export class CloudflareWorkersSelfUpdateAdapter implements D1SiteUpdateApplyHook
         };
       }
 
-      for (const stmt of validated.statements) {
+      const ledgerStmt = hasD1MigrationsLedger
+        ? this.db
+            .prepare(
+              'INSERT OR IGNORE INTO d1_migrations (name, applied_at) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM d1_migrations WHERE name = ?)'
+            )
+            .bind(migrationName, this.clock.now().toISOString(), migrationName)
+        : null;
+
+      let appliedViaBatch = false;
+      if (typeof this.db.batch === 'function' && (validated.statements.length > 1 || ledgerStmt !== null)) {
+        const batchStmts = validated.statements.map((stmt) => this.db.prepare(stmt));
+        if (ledgerStmt !== null) {
+          batchStmts.push(ledgerStmt);
+        }
         try {
-          await this.db.prepare(stmt).run();
+          await this.db.batch(batchStmts);
+          appliedViaBatch = true;
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          if (/^ALTER\s+TABLE\s+/i.test(stmt) && msg.toLowerCase().includes('duplicate column name')) {
-            continue;
+          const hasAlterStmt = validated.statements.some((stmt) => /^ALTER\s+TABLE\s+/i.test(stmt));
+          if (!hasAlterStmt || !msg.toLowerCase().includes('duplicate column name')) {
+            return {
+              ok: false,
+              detail: `Failed applying migration "${migrationName}": ${msg}`,
+            };
           }
-          return {
-            ok: false,
-            detail: `Failed applying migration "${migrationName}": ${msg}`,
-          };
         }
       }
 
-      if (hasD1MigrationsLedger) {
-        const existingLedgerRow = await this.db
-          .prepare('SELECT name FROM d1_migrations WHERE name = ? LIMIT 1')
-          .bind(migrationName)
-          .first<{ name?: unknown }>();
-        if (!existingLedgerRow) {
-          await this.db
-            .prepare('INSERT OR IGNORE INTO d1_migrations (name, applied_at) VALUES (?, ?)')
-            .bind(migrationName, this.clock.now().toISOString())
-            .run();
+      if (!appliedViaBatch) {
+        for (const stmt of validated.statements) {
+          try {
+            await this.db.prepare(stmt).run();
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            if (/^ALTER\s+TABLE\s+/i.test(stmt) && msg.toLowerCase().includes('duplicate column name')) {
+              continue;
+            }
+            return {
+              ok: false,
+              detail: `Failed applying migration "${migrationName}": ${msg}`,
+            };
+          }
+        }
+
+        if (ledgerStmt !== null) {
+          await ledgerStmt.run();
         }
       }
     }

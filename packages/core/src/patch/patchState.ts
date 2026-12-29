@@ -42,6 +42,14 @@ export interface PatchCompiledBundleOptions {
   livingNames?: readonly string[] | undefined;
 }
 
+const COW_INDEX_COMPACT_THRESHOLD = 256;
+const COW_DELETED = -1;
+
+export interface CowIndex {
+  readonly base: Map<string, number>;
+  readonly delta: Map<string, number> | null;
+}
+
 export interface BundleIndexMemo {
   peopleIdxById: Map<string, number> | null;
   livingIds: Set<string> | null;
@@ -50,7 +58,7 @@ export interface BundleIndexMemo {
   placesById: Map<string, Place> | null;
   placesIdxById: Map<string, number> | null;
   sourcesIdxById: Map<string, number> | null;
-  kinshipIdxById: Map<string, number> | null;
+  kinshipIdxById: CowIndex | null;
   mediaIdxById: Map<string, number> | null;
   narrativesIdxById: Map<string, number> | null;
   publicLivingPatternComputed: boolean;
@@ -137,7 +145,7 @@ export interface PatchWorkingState {
   };
   placeAncestors: Record<string, string[]>;
   residenceSpans: ResidenceSpan[];
-  readonly uncitedKeys: Set<string>;
+  getUncitedKeys(): Set<string>;
   readonly hasUncitedChanges: () => boolean;
   markUncitedChanged(): void;
 
@@ -182,7 +190,9 @@ export interface PatchWorkingState {
   ensurePlacesById(forMutation?: boolean): Map<string, Place>;
   ensurePlacesIndex(forMutation?: boolean): Map<string, number>;
   ensureSourcesIndex(forMutation?: boolean): Map<string, number>;
-  ensureKinshipIndex(forMutation?: boolean): Map<string, number>;
+  getKinshipIndex(edgeId: string): number | undefined;
+  setKinshipIndex(edgeId: string, idx: number): void;
+  deleteKinshipIndex(edgeId: string): void;
   ensureMediaIndex(forMutation?: boolean): Map<string, number>;
   invalidateMediaIndex(): void;
   invalidateNarrativesIndex(): void;
@@ -307,9 +317,29 @@ export function createPatchWorkingState(
   let sourcesIndexCloned = false;
   let sourcesStructurallyMutated = false;
 
-  let kinshipIdxById: Map<string, number> | null = baseMemo.kinshipIdxById;
-  let kinshipIndexCloned = false;
+  let kinshipBase: Map<string, number> | null = baseMemo.kinshipIdxById?.base ?? null;
+  let kinshipDelta: Map<string, number> | null = baseMemo.kinshipIdxById?.delta ?? null;
+  let kinshipDeltaCloned = false;
   let kinshipStructurallyMutated = false;
+
+  const ensureKinshipBase = (): Map<string, number> => {
+    if (kinshipBase === null) {
+      const idxMap = new Map<string, number>();
+      for (let i = 0; i < kinship.length; i += 1) {
+        const edge = kinship[i];
+        if (edge !== undefined) {
+          idxMap.set(deriveKinshipEdgeId(edge), i);
+        }
+      }
+      kinshipBase = idxMap;
+      kinshipDelta = null;
+      kinshipDeltaCloned = false;
+      if (!kinshipStructurallyMutated && !kinshipCloned) {
+        baseMemo.kinshipIdxById = { base: kinshipBase, delta: null };
+      }
+    }
+    return kinshipBase;
+  };
 
   let mediaIdxById: Map<string, number> | null = baseMemo.mediaIdxById;
   let mediaIndexCloned = false;
@@ -364,15 +394,6 @@ export function createPatchWorkingState(
     }
     return uncitedSet;
   };
-
-  // Lazy Set proxy that avoids cloning uncited_entity_keys unless actually touched or changed.
-  const lazyUncitedKeys = new Proxy(new Set<string>(), {
-    get(_target, prop) {
-      const s = ensureUncitedSet();
-      const val = Reflect.get(s, prop, s);
-      return typeof val === 'function' ? val.bind(s) : val;
-    },
-  });
 
   return {
     previousBundle,
@@ -461,7 +482,7 @@ export function createPatchWorkingState(
     },
     placeAncestors: previousBundle.place_ancestors,
     residenceSpans: previousBundle.residence_spans,
-    uncitedKeys: lazyUncitedKeys,
+    getUncitedKeys: ensureUncitedSet,
     hasUncitedChanges: () => uncitedChanged,
     markUncitedChanged() {
       uncitedChanged = true;
@@ -838,31 +859,38 @@ export function createPatchWorkingState(
       return sourcesIdxById;
     },
 
-    ensureKinshipIndex(forMutation = false) {
-      if (kinshipIdxById === null) {
-        const idxMap = new Map<string, number>();
-        for (let i = 0; i < kinship.length; i += 1) {
-          const edge = kinship[i];
-          if (edge !== undefined) {
-            idxMap.set(deriveKinshipEdgeId(edge), i);
-          }
-        }
-        kinshipIdxById = idxMap;
-        if (!kinshipStructurallyMutated) {
-          baseMemo.kinshipIdxById = kinshipIdxById;
-          kinshipIndexCloned = false;
-        } else {
-          kinshipIndexCloned = true;
+    getKinshipIndex(edgeId: string): number | undefined {
+      if (kinshipDelta !== null) {
+        const d = kinshipDelta.get(edgeId);
+        if (d !== undefined) {
+          return d === COW_DELETED ? undefined : d;
         }
       }
-      if (forMutation) {
-        kinshipStructurallyMutated = true;
-        if (!kinshipIndexCloned) {
-          kinshipIdxById = new Map(kinshipIdxById);
-          kinshipIndexCloned = true;
-        }
+      return ensureKinshipBase().get(edgeId);
+    },
+
+    setKinshipIndex(edgeId: string, idx: number): void {
+      ensureKinshipBase();
+      if (!kinshipDeltaCloned || kinshipDelta === null) {
+        kinshipDelta = kinshipDelta !== null ? new Map(kinshipDelta) : new Map();
+        kinshipDeltaCloned = true;
       }
-      return kinshipIdxById;
+      kinshipStructurallyMutated = true;
+      kinshipDelta.set(edgeId, idx);
+    },
+
+    deleteKinshipIndex(edgeId: string): void {
+      const base = ensureKinshipBase();
+      if (!kinshipDeltaCloned || kinshipDelta === null) {
+        kinshipDelta = kinshipDelta !== null ? new Map(kinshipDelta) : new Map();
+        kinshipDeltaCloned = true;
+      }
+      kinshipStructurallyMutated = true;
+      if (base.has(edgeId)) {
+        kinshipDelta.set(edgeId, COW_DELETED);
+      } else {
+        kinshipDelta.delete(edgeId);
+      }
     },
 
     ensureMediaIndex(forMutation = false) {
@@ -1053,8 +1081,9 @@ export function createPatchWorkingState(
       if (this.kinshipHasDeletions) {
         compactInPlace(kinship);
         this.kinshipHasDeletions = false;
-        kinshipIdxById = null;
-        kinshipIndexCloned = false;
+        kinshipBase = null;
+        kinshipDelta = null;
+        kinshipDeltaCloned = false;
         kinshipStructurallyMutated = true;
       }
       if (this.mediaHasDeletions) {
@@ -1141,6 +1170,22 @@ export function createPatchWorkingState(
         mode === 'public' &&
         extraLivingNames.length === 0 &&
         newlyLivingNamesById.size === 0;
+      let derivedKinshipIdx: CowIndex | null = null;
+      if (kinshipBase !== null) {
+        if (kinshipDelta !== null && kinshipDelta.size >= COW_INDEX_COMPACT_THRESHOLD) {
+          const merged = new Map(kinshipBase);
+          for (const [k, v] of kinshipDelta) {
+            if (v === COW_DELETED) {
+              merged.delete(k);
+            } else {
+              merged.set(k, v);
+            }
+          }
+          derivedKinshipIdx = { base: merged, delta: null };
+        } else {
+          derivedKinshipIdx = { base: kinshipBase, delta: kinshipDelta };
+        }
+      }
       return {
         peopleIdxById,
         livingIds,
@@ -1149,7 +1194,7 @@ export function createPatchWorkingState(
         placesById,
         placesIdxById,
         sourcesIdxById,
-        kinshipIdxById,
+        kinshipIdxById: derivedKinshipIdx,
         mediaIdxById,
         narrativesIdxById,
         publicLivingPatternComputed: canCachePattern,
@@ -1178,34 +1223,32 @@ export function arraysEqualStrings(
 }
 
 export function updateUncitedKey(
-  uncitedKeys: Set<string>,
+  state: Pick<
+    PatchWorkingState,
+    'previousBundle' | 'getUncitedKeys' | 'markUncitedChanged' | 'hasUncitedChanges'
+  >,
   entityType: EntityType,
   entityId: string,
   hasPrimarySource: boolean | undefined,
-  deleted: boolean,
-  state?: Pick<PatchWorkingState, 'previousBundle' | 'markUncitedChanged' | 'hasUncitedChanges'>
+  deleted: boolean
 ): void {
   if (entityType === 'kinship_edge') {
     return;
   }
   const shouldBeUncited = !deleted && hasPrimarySource === false;
   // Fast short-circuit when the previous bundle had zero uncited entities, none were added in this batch, and this mutation is cited!
-  if (
-    !shouldBeUncited &&
-    state &&
-    !state.previousBundle.meta.uncited_entity_keys &&
-    !state.hasUncitedChanges()
-  ) {
+  if (!shouldBeUncited && !state.previousBundle.meta.uncited_entity_keys && !state.hasUncitedChanges()) {
     return;
   }
+  const uncitedKeys = state.getUncitedKeys();
   const key = `${entityType}:${entityId}`;
   if (!shouldBeUncited) {
     if (uncitedKeys.delete(key)) {
-      state?.markUncitedChanged();
+      state.markUncitedChanged();
     }
   } else if (!uncitedKeys.has(key)) {
     uncitedKeys.add(key);
-    state?.markUncitedChanged();
+    state.markUncitedChanged();
   }
 }
 

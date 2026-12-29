@@ -5,6 +5,7 @@ import {
   asRevisionId,
   type BuildMode,
   type BundleCache,
+  type CachedBundleMetadata,
   type CachedBundleObject,
   type Clock,
   compileArchive,
@@ -26,6 +27,7 @@ const DEFAULT_MAX_DELTA_MUTATIONS = 2_000;
 const DEFAULT_MAX_DELTA_BYTES = 2_097_152;
 const MAX_R2_STORE_ATTEMPTS = 5;
 const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder();
 
 export interface R2IncrementalPatchBundleCacheOptions {
   bucket: R2Bucket;
@@ -80,11 +82,6 @@ const RevisionRecordArraySchema = RevisionRecordSchema.array();
 const MAX_MEMOS_PER_BUCKET = 8;
 const storedBundleMemos = new WeakMap<R2Bucket, Map<string, StoredBundleMemo>>();
 
-interface SerializedElementEntry {
-  readonly json: string;
-  byteLength: number | null;
-}
-
 interface CollectionBlock {
   readonly items: readonly unknown[];
   readonly bytes: Uint8Array;
@@ -96,10 +93,8 @@ interface SerializedCollectionBlocks {
 }
 
 interface SerializedCollectionEntry {
-  json: string | null;
   bytes: Uint8Array | null;
   blocks: SerializedCollectionBlocks | null;
-  byteLength: number | null;
 }
 
 const OPEN_BRACE_BYTES = new Uint8Array([0x7b]);
@@ -108,19 +103,18 @@ const OPEN_BRACKET_BYTES = new Uint8Array([0x5b]);
 const CLOSE_BRACKET_BYTES = new Uint8Array([0x5d]);
 const COMMA_BYTES = new Uint8Array([0x2c]);
 const EMPTY_ARRAY_BYTES = new Uint8Array([0x5b, 0x5d]);
-const COLLECTION_BLOCK_SIZE = 64;
-const MIN_REUSABLE_BLOCK_SIZE = 16;
+const COLLECTION_BLOCK_SIZE = 32;
+const MIN_REUSABLE_BLOCK_SIZE = 8;
 const EMPTY_COLLECTION_BLOCKS: SerializedCollectionBlocks = {
   blocks: [],
   byteLength: 2,
 };
 const keyPrefixBytesCache = new Map<string, Uint8Array>();
 
-// WeakMap caches for copy-on-write per-element and per-collection JSON + UTF-8 block serialization.
-// Untouched collections reuse cached JSON/block entries in O(1); mutated arrays reuse
-// cached per-element JSON strings and unchanged UTF-8 block chunks without copying.
-const elementJsonCache = new WeakMap<object, SerializedElementEntry>();
-const collectionJsonCache = new WeakMap<object, SerializedCollectionEntry>();
+// WeakMap cache for copy-on-write per-collection UTF-8 blocks (arrays) or UTF-8 bytes (objects).
+// Untouched collections reuse cached UTF-8 entries in O(1); mutated arrays reuse unchanged
+// 64-item UTF-8 block chunks without retaining redundant per-element or monolithic UTF-16 strings.
+const collectionBytesCache = new WeakMap<object, SerializedCollectionEntry>();
 
 function getKeyPrefixBytes(key: string): Uint8Array {
   let cached = keyPrefixBytesCache.get(key);
@@ -132,37 +126,12 @@ function getKeyPrefixBytes(key: string): Uint8Array {
 }
 
 function getOrCreateCollectionEntry(val: object): SerializedCollectionEntry {
-  let entry = collectionJsonCache.get(val);
+  let entry = collectionBytesCache.get(val);
   if (entry === undefined) {
-    entry = { json: null, bytes: null, blocks: null, byteLength: null };
-    collectionJsonCache.set(val, entry);
+    entry = { bytes: null, blocks: null };
+    collectionBytesCache.set(val, entry);
   }
   return entry;
-}
-
-function getOrSerializeElement(item: unknown): SerializedElementEntry {
-  if (item !== null && typeof item === 'object') {
-    let entry = elementJsonCache.get(item);
-    if (entry === undefined) {
-      entry = {
-        json: JSON.stringify(item) ?? 'null',
-        byteLength: null,
-      };
-      elementJsonCache.set(item, entry);
-    }
-    return entry;
-  }
-  return {
-    json: JSON.stringify(item) ?? 'null',
-    byteLength: null,
-  };
-}
-
-function ensureElementByteLength(entry: SerializedElementEntry): number {
-  if (entry.byteLength === null) {
-    entry.byteLength = utf8ByteLengthFast(entry.json);
-  }
-  return entry.byteLength;
 }
 
 export function utf8ByteLengthFast(str: string): number {
@@ -191,11 +160,15 @@ export function utf8ByteLengthFast(str: string): number {
 }
 
 function createBytesStream(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  let idx = 0;
   return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) {
-        if (chunk.byteLength > 0) {
+    pull(controller) {
+      while (idx < chunks.length) {
+        const chunk = chunks[idx];
+        idx += 1;
+        if (chunk && chunk.byteLength > 0) {
           controller.enqueue(chunk);
+          return;
         }
       }
       controller.close();
@@ -203,84 +176,24 @@ function createBytesStream(chunks: readonly Uint8Array[]): ReadableStream<Uint8A
   });
 }
 
-function serializeCollectionJson(val: object): string {
-  const cached = getOrCreateCollectionEntry(val);
-  if (cached.json !== null) {
-    return cached.json;
+function concatEncodedChunks(encoded: EncodedBundlePayload): Uint8Array {
+  const out = new Uint8Array(encoded.byteLength);
+  let offset = 0;
+  for (const chunk of encoded.chunks) {
+    if (chunk.byteLength > 0) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
   }
-  if (Array.isArray(val)) {
-    const len = val.length;
-    if (len === 0) {
-      cached.json = '[]';
-      cached.blocks = EMPTY_COLLECTION_BLOCKS;
-      cached.byteLength = 2;
-      return '[]';
-    }
-    const parts = new Array<string>(len);
-    for (let i = 0; i < len; i += 1) {
-      parts[i] = getOrSerializeElement(val[i]).json;
-    }
-    const json = `[${parts.join(',')}]`;
-    cached.json = json;
-    return json;
-  }
-  const json = JSON.stringify(val);
-  cached.json = json;
-  return json;
-}
-
-function serializeCollectionWithBytes(val: object): SerializedWithBytes {
-  const cached = getOrCreateCollectionEntry(val);
-  if (cached.json !== null) {
-    if (cached.byteLength === null) {
-      cached.byteLength =
-        cached.blocks !== null
-          ? cached.blocks.byteLength
-          : cached.bytes !== null
-            ? cached.bytes.byteLength
-            : utf8ByteLengthFast(cached.json);
-    }
-    return { json: cached.json, bytes: cached.byteLength };
-  }
-  if (Array.isArray(val)) {
-    const len = val.length;
-    if (len === 0) {
-      cached.json = '[]';
-      cached.blocks = EMPTY_COLLECTION_BLOCKS;
-      cached.byteLength = 2;
-      return { json: '[]', bytes: 2 };
-    }
-    const parts = new Array<string>(len);
-    let byteLength = 2 + (len - 1);
-    for (let i = 0; i < len; i += 1) {
-      const entry = getOrSerializeElement(val[i]);
-      parts[i] = entry.json;
-      byteLength += ensureElementByteLength(entry);
-    }
-    const json = `[${parts.join(',')}]`;
-    cached.json = json;
-    cached.byteLength = byteLength;
-    return { json, bytes: byteLength };
-  }
-  const json = JSON.stringify(val);
-  const byteLength = cached.bytes !== null ? cached.bytes.byteLength : utf8ByteLengthFast(json);
-  cached.json = json;
-  cached.byteLength = byteLength;
-  return { json, bytes: byteLength };
+  return out;
 }
 
 function encodeBlockSlice(arr: readonly unknown[], start: number, end: number): CollectionBlock {
-  const count = end - start;
-  const items = new Array<unknown>(count);
-  const parts = new Array<string>(count);
-  for (let i = 0; i < count; i += 1) {
-    const item = arr[start + i];
-    items[i] = item;
-    parts[i] = getOrSerializeElement(item).json;
-  }
+  const items = arr.slice(start, end);
+  const encodedArrayJson = JSON.stringify(items);
   return {
     items,
-    bytes: UTF8_ENCODER.encode(parts.join(',')),
+    bytes: UTF8_ENCODER.encode(encodedArrayJson.slice(1, -1)),
   };
 }
 
@@ -427,11 +340,7 @@ function serializeCollectionBlocks(
     return cached.blocks;
   }
   const built = buildCollectionBlocks(val, prior);
-  if (val.length === 0) {
-    cached.json = '[]';
-  }
   cached.blocks = built;
-  cached.byteLength = built.byteLength;
   return built;
 }
 
@@ -440,11 +349,8 @@ function serializeNonArrayCollectionBytes(val: object): Uint8Array {
   if (cached.bytes !== null) {
     return cached.bytes;
   }
-  const json = cached.json ?? JSON.stringify(val);
-  const out = UTF8_ENCODER.encode(json);
-  cached.json = json;
+  const out = UTF8_ENCODER.encode(JSON.stringify(val));
   cached.bytes = out;
-  cached.byteLength = out.byteLength;
   return out;
 }
 
@@ -457,7 +363,7 @@ function collectPriorCollectionBlocks(
     if (k === 'meta' || !Array.isArray(val)) {
       continue;
     }
-    const cached = collectionJsonCache.get(val);
+    const cached = collectionBytesCache.get(val);
     const blocks = cached?.blocks ?? fallback?.get(k) ?? null;
     if (blocks !== null && blocks.blocks.length > 0) {
       if (result === null) {
@@ -532,55 +438,12 @@ function encodeArchiveBundleChunks(
 }
 
 export function stringifyArchiveBundleJson(bundle: ArchiveBundle): string {
-  const entries = Object.entries(bundle);
-  const topParts: string[] = [];
-
-  for (const [k, val] of entries) {
-    if (val === undefined) {
-      continue;
-    }
-    let valJson: string;
-    if (k === 'meta') {
-      valJson = JSON.stringify(val);
-    } else if (val !== null && typeof val === 'object') {
-      valJson = serializeCollectionJson(val);
-    } else {
-      valJson = JSON.stringify(val);
-    }
-    topParts.push(`${JSON.stringify(k)}:${valJson}`);
-  }
-
-  return `{${topParts.join(',')}}`;
+  return JSON.stringify(bundle);
 }
 
 export function stringifyArchiveBundleWithBytes(bundle: ArchiveBundle): SerializedWithBytes {
-  const entries = Object.entries(bundle);
-  const topParts: string[] = [];
-  let totalBytes = 2; // '{' + '}'
-
-  for (const [k, val] of entries) {
-    if (val === undefined) {
-      continue;
-    }
-    let valEntry: SerializedWithBytes;
-    if (k === 'meta') {
-      const json = JSON.stringify(val);
-      valEntry = { json, bytes: utf8ByteLengthFast(json) };
-    } else if (val !== null && typeof val === 'object') {
-      valEntry = serializeCollectionWithBytes(val);
-    } else {
-      const json = JSON.stringify(val);
-      valEntry = { json, bytes: utf8ByteLengthFast(json) };
-    }
-    const keyPrefix = `${JSON.stringify(k)}:`;
-    if (topParts.length > 0) {
-      totalBytes += 1; // ','
-    }
-    totalBytes += utf8ByteLengthFast(keyPrefix) + valEntry.bytes;
-    topParts.push(`${keyPrefix}${valEntry.json}`);
-  }
-
-  return { json: `{${topParts.join(',')}}`, bytes: totalBytes };
+  const json = JSON.stringify(bundle);
+  return { json, bytes: utf8ByteLengthFast(json) };
 }
 
 export function stringifyArchiveBundleFast(bundle: ArchiveBundle): string {
@@ -799,6 +662,32 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     return storedBundleMemos.get(this.bucket)?.has(this.memoKey) === true;
   }
 
+  /**
+   * Metadata-only R2 cache check backed by `bucket.head(this.key)`.
+   * Never downloads, parses, replays, or encodes the compiled bundle payload.
+   */
+  async headCached(): Promise<{ status: 'hit'; metadata: CachedBundleMetadata } | { status: 'miss' }> {
+    const headObj = await this.bucket.head(this.key);
+    if (!headObj) {
+      return { status: 'miss' };
+    }
+    const headRev = parseRevisionMetadata(headObj.customMetadata?.['revision']);
+    if (headRev === null || !this.matchesCacheMetadata(headObj.customMetadata)) {
+      return { status: 'miss' };
+    }
+    const etag = headObj.customMetadata?.['etag'] ?? `"r${headRev}-${this.configHash}"`;
+    const generatedAt = headObj.customMetadata?.['generated_at'] ?? headObj.uploaded.toISOString();
+    return {
+      status: 'hit',
+      metadata: {
+        etag,
+        revision_id: headRev,
+        byteLength: headObj.size,
+        generated_at: generatedAt,
+      },
+    };
+  }
+
   getCachedFromMemo(
     ifNoneMatch: string | null,
     expectedRevisionId: RevisionId
@@ -989,9 +878,9 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           base_etag: priorMemo.deltaState.baseR2Etag,
           mutations: nextMutations,
         };
-        const deltaBody = JSON.stringify(deltaPayload);
-        if (deltaBody.length <= this.maxDeltaBytes) {
-          const putResult = await this.bucket.put(this.key, deltaBody, {
+        const deltaBytes = UTF8_ENCODER.encode(JSON.stringify(deltaPayload));
+        if (deltaBytes.byteLength <= this.maxDeltaBytes) {
+          const putResult = await this.bucket.put(this.key, deltaBytes, {
             onlyIf: { etagMatches: priorMemo.r2Etag },
             httpMetadata: {
               contentType: 'application/json; charset=utf-8',
@@ -1047,13 +936,15 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       return this.storeBundle(patched, headRevisionId, generatedAt);
     }
 
-    const computed = stringifyArchiveBundleWithBytes(patched);
-    if (computed.bytes >= this.deltaThresholdBytes) {
+    const priorBlocks = collectPriorCollectionBlocks(priorMemo.bundle, priorMemo.priorCollectionBlocks);
+    const encoded = encodeArchiveBundleChunks(patched, priorBlocks);
+    if (encoded.byteLength >= this.deltaThresholdBytes) {
       this.incrementalPatchCount += 1;
-      return this.storeBundle(patched, headRevisionId, generatedAt, computed.json, computed.bytes);
+      return this.storeBundle(patched, headRevisionId, generatedAt, encoded);
     }
 
-    const putResult = await this.bucket.put(this.key, computed.json, {
+    const flatBytes = concatEncodedChunks(encoded);
+    const putResult = await this.bucket.put(this.key, flatBytes, {
       onlyIf: { etagMatches: priorMemo.r2Etag },
       httpMetadata: {
         contentType: 'application/json; charset=utf-8',
@@ -1079,15 +970,15 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       r2Etag: putResult.etag,
       generatedAt,
       bundle: patched,
-      encoded: null,
-      priorCollectionBlocks: collectPriorCollectionBlocks(priorMemo.bundle, priorMemo.priorCollectionBlocks),
+      encoded,
+      priorCollectionBlocks: null,
       deltaState: null,
     });
 
     return {
       etag,
       revision_id: headRevisionId,
-      body: computed.json,
+      body: UTF8_DECODER.decode(flatBytes),
       byteLength: putResult.size,
       generated_at: generatedAt,
       parsedBundle: patched,
@@ -1130,22 +1021,19 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     bundle: ArchiveBundle,
     headRevisionId: RevisionId,
     generatedAt: string,
-    preSerialized?: string,
-    preByteLength?: number
+    preEncoded?: EncodedBundlePayload
   ): Promise<CachedBundleObject> {
-    let serialized: string;
-    let byteLength: number;
-    if (preSerialized !== undefined && preByteLength !== undefined) {
-      serialized = preSerialized;
-      byteLength = preByteLength;
-    } else {
-      const computed = stringifyArchiveBundleWithBytes(bundle);
-      serialized = computed.json;
-      byteLength = computed.bytes;
-    }
+    const priorMemo = storedBundleMemos.get(this.bucket)?.get(this.memoKey);
+    const encoded =
+      preEncoded ??
+      encodeArchiveBundleChunks(
+        bundle,
+        priorMemo ? collectPriorCollectionBlocks(priorMemo.bundle, priorMemo.priorCollectionBlocks) : null
+      );
+    const byteLength = encoded.byteLength;
+    const isDeltaEligible = byteLength >= this.deltaThresholdBytes;
 
     const etag = `"r${headRevisionId}-${this.configHash}"`;
-    const priorMemo = storedBundleMemos.get(this.bucket)?.get(this.memoKey);
 
     // Check R2 head before writing .base so a stale isolate losing a race never clobbers an active fresher .base.
     let initialHead = await this.bucket.head(this.key);
@@ -1163,8 +1051,16 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       }
     }
 
+    let flatBytes: Uint8Array | null = null;
+    const getFlatBytes = (): Uint8Array => {
+      if (flatBytes === null) {
+        flatBytes = concatEncodedChunks(encoded);
+      }
+      return flatBytes;
+    };
+
     let deltaBasePutEtag: string | null = null;
-    let payloadToPut = serialized;
+    let payloadToPut: Uint8Array | null = null;
     let customMetadata: Record<string, string> = {
       revision: String(headRevisionId),
       config_hash: this.configHash,
@@ -1173,7 +1069,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       generated_at: generatedAt,
     };
 
-    if (byteLength >= this.deltaThresholdBytes) {
+    if (isDeltaEligible) {
       const existingBase = await this.bucket.head(this.baseKey);
       if (existingBase) {
         const existingBaseRev = parseRevisionMetadata(existingBase.customMetadata?.['revision']);
@@ -1185,7 +1081,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           }
         }
       }
-      const basePut = await this.bucket.put(this.baseKey, serialized, {
+      const basePut = await this.bucket.put(this.baseKey, getFlatBytes(), {
         onlyIf: existingBase ? { etagMatches: existingBase.etag } : { etagDoesNotMatch: '*' },
         httpMetadata: {
           contentType: 'application/json; charset=utf-8',
@@ -1204,7 +1100,9 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           base_etag: basePut.etag,
           mutations: [],
         };
-        payloadToPut = JSON.stringify(initDelta);
+        payloadToPut = UTF8_ENCODER.encode(JSON.stringify(initDelta));
+        // Release temporary flat buffer immediately after uploading .base so it does not stay live across retries.
+        flatBytes = null;
         customMetadata = {
           ...customMetadata,
           format: DELTA_FORMAT_V1,
@@ -1217,6 +1115,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         }
       }
     }
+
+    const finalPayload = payloadToPut ?? getFlatBytes();
 
     for (let attempt = 0; attempt < MAX_R2_STORE_ATTEMPTS; attempt += 1) {
       let matchR2Etag: string | null = null;
@@ -1240,7 +1140,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         }
       }
 
-      const putResult = await this.bucket.put(this.key, payloadToPut, {
+      const putResult = await this.bucket.put(this.key, finalPayload, {
         onlyIf: matchR2Etag !== null ? { etagMatches: matchR2Etag } : { etagDoesNotMatch: '*' },
         httpMetadata: {
           contentType: 'application/json; charset=utf-8',
@@ -1255,10 +1155,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           r2Etag: putResult.etag,
           generatedAt,
           bundle,
-          encoded: null,
-          priorCollectionBlocks: priorMemo
-            ? collectPriorCollectionBlocks(priorMemo.bundle, priorMemo.priorCollectionBlocks)
-            : null,
+          encoded,
+          priorCollectionBlocks: null,
           deltaState:
             deltaBasePutEtag !== null
               ? {
@@ -1272,7 +1170,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         return {
           etag,
           revision_id: headRevisionId,
-          body: serialized,
+          body: isDeltaEligible ? createBytesStream(encoded.chunks) : UTF8_DECODER.decode(finalPayload),
           byteLength,
           generated_at: generatedAt,
           parsedBundle: bundle,
@@ -1288,7 +1186,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     return {
       etag,
       revision_id: headRevisionId,
-      body: serialized,
+      body: isDeltaEligible ? createBytesStream(encoded.chunks) : UTF8_DECODER.decode(finalPayload),
       byteLength,
       generated_at: generatedAt,
       parsedBundle: bundle,

@@ -53,7 +53,7 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
     if (!redacted) {
       state.ensureMutableEvents().splice(i, 1);
       state.syncEventInPersonIndex(ev, null, false);
-      updateUncitedKey(state.uncitedKeys, 'event', ev.id, undefined, true, state);
+      updateUncitedKey(state, 'event', ev.id, undefined, true);
       state.invalidateEventsIndex();
     } else {
       state.ensureMutableEvents()[i] = redacted;
@@ -77,7 +77,7 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
         state.ensureNarrativesIndex(true).delete(nar.id);
         setTombstone(state.ensureMutableNarratives(), i);
         state.narrativesHasDeletions = true;
-        updateUncitedKey(state.uncitedKeys, 'narrative', nar.id, undefined, true, state);
+        updateUncitedKey(state, 'narrative', nar.id, undefined, true);
         continue;
       }
       state.ensureMutableNarratives()[i] = redactSingleNarrative(nar, living, livingPattern, state.mode, {
@@ -167,7 +167,7 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
       state.ensureMutableMedia().splice(i, 1);
       state.invalidateMediaIndex();
       state.mediaMutated = true;
-      updateUncitedKey(state.uncitedKeys, 'media', item.id, undefined, true, state);
+      updateUncitedKey(state, 'media', item.id, undefined, true);
       for (const pid of linkedPids) {
         state.affectedMediaPersonIds.add(pid);
         if (item.kind === 'portrait') {

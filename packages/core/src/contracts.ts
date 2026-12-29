@@ -353,6 +353,13 @@ export interface ArchiveRepository
   readonly adapterKind?: string;
 }
 
+export interface CachedBundleMetadata {
+  readonly etag: string;
+  readonly revision_id: RevisionId;
+  readonly byteLength: number;
+  readonly generated_at: string;
+}
+
 export interface CachedBundleObject {
   etag: string;
   revision_id: RevisionId;
@@ -365,6 +372,7 @@ export interface CachedBundleObject {
 export interface BundleCache {
   readonly adapterKind?: string;
   hasWarmMemo?(): boolean;
+  headCached?(): Promise<{ status: 'hit'; metadata: CachedBundleMetadata } | { status: 'miss' }>;
   getCachedFromMemo?(
     ifNoneMatch: string | null,
     expectedRevisionId: RevisionId

@@ -1758,5 +1758,32 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     });
     expect(publicCacheSameBucket.hasWarmMemo()).toBe(false);
     expect(publicCacheSameBucket.getCachedFromMemo(null, asRevisionId(11))).toEqual({ status: 'miss' });
+
+    // 8. Metadata-only headCached() verifies R2 object via bucket.head() with zero bucket.get() calls
+    headSpy.mockClear();
+    getSpy.mockClear();
+    const headHit = await cache.headCached();
+    expect(headHit.status).toBe('hit');
+    if (headHit.status === 'hit') {
+      expect(headHit.metadata.revision_id).toBe(11);
+      expect(headHit.metadata.etag).toBe(peerStored.etag);
+      expect(headHit.metadata.byteLength).toBeGreaterThan(0);
+    }
+    expect(headSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).not.toHaveBeenCalled();
+
+    // Cross-mode headCached() misses cleanly without downloading body
+    expect(await publicCacheSameBucket.headCached()).toEqual({ status: 'miss' });
+    expect(getSpy).not.toHaveBeenCalled();
+
+    // Empty bucket headCached() misses cleanly
+    const emptyMem = createMemoryR2Bucket();
+    const emptyCache = new R2IncrementalPatchBundleCache({
+      bucket: emptyMem.bucket,
+      siteConfig,
+      clock,
+      mode: 'private',
+    });
+    expect(await emptyCache.headCached()).toEqual({ status: 'miss' });
   });
 });

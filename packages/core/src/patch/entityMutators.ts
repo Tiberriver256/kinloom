@@ -1,11 +1,4 @@
-import {
-  cloneEvent,
-  cloneKinship,
-  cloneMedia,
-  clonePerson,
-  clonePlace,
-  cloneSource,
-} from '../compile/snapshot.js';
+import { cloneEvent, cloneMedia, clonePerson, clonePlace, cloneSource } from '../compile/snapshot.js';
 import {
   ALLOWED_MANUAL_MEDIA_KINDS,
   buildTimedEvent,
@@ -65,7 +58,7 @@ function applySourceMutation(state: PatchWorkingState, mutation: BundlePatchMuta
       setTombstone(state.ensureMutableSources(), existingIdx);
       state.sourcesHasDeletions = true;
     }
-    updateUncitedKey(state.uncitedKeys, 'source', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'source', entity_id, undefined, true);
     return;
   }
   const parsed = cloneSource(parseEntityPayload('source', after_json));
@@ -86,7 +79,7 @@ function applySourceMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     mutableSources.push(cleaned);
   }
   const effectiveHasPrimary = resolveEffectivePrimarySource(cleaned, mutation.has_primary_source);
-  updateUncitedKey(state.uncitedKeys, 'source', entity_id, effectiveHasPrimary, false, state);
+  updateUncitedKey(state, 'source', entity_id, effectiveHasPrimary, false);
 }
 
 function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchMutation): void {
@@ -100,7 +93,7 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
         state.narrativesHasDeletions = true;
       }
     }
-    updateUncitedKey(state.uncitedKeys, 'narrative', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'narrative', entity_id, undefined, true);
     return;
   }
   const { living } = state.ensurePeopleIndex();
@@ -116,7 +109,7 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
     } else {
       state.ensureMutableNarratives();
     }
-    updateUncitedKey(state.uncitedKeys, 'narrative', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'narrative', entity_id, undefined, true);
     return;
   }
   const parsed = redactSingleNarrative(
@@ -138,38 +131,36 @@ function applyNarrativeMutation(state: PatchWorkingState, mutation: BundlePatchM
     mutableNarratives.push(parsed);
   }
   const effectiveHasPrimary = resolveEffectivePrimarySource(parsed, mutation.has_primary_source);
-  updateUncitedKey(state.uncitedKeys, 'narrative', entity_id, effectiveHasPrimary, false, state);
+  updateUncitedKey(state, 'narrative', entity_id, effectiveHasPrimary, false);
 }
 
 function applyKinshipMutation(state: PatchWorkingState, mutation: BundlePatchMutation): void {
   const { entity_id, after_json } = mutation;
-  const roKinshipIdx = state.ensureKinshipIndex(false);
-  const existingIdx = roKinshipIdx.get(entity_id);
+  const existingIdx = state.getKinshipIndex(entity_id);
   if (after_json === null) {
     if (existingIdx !== undefined) {
-      state.ensureKinshipIndex(true).delete(entity_id);
+      state.deleteKinshipIndex(entity_id);
       setTombstone(state.ensureMutableKinship(), existingIdx);
       state.kinshipHasDeletions = true;
     }
     return;
   }
-  const parsed: KinshipEdge = cloneKinship(parseEntityPayload('kinship_edge', after_json));
+  const parsed: KinshipEdge = parseEntityPayload('kinship_edge', after_json);
   const parsedId = deriveKinshipEdgeId(parsed);
   const mutableKinship = state.ensureMutableKinship();
   if (existingIdx !== undefined) {
     mutableKinship[existingIdx] = parsed;
     if (parsedId !== entity_id) {
-      const kinshipIdx = state.ensureKinshipIndex(true);
-      kinshipIdx.delete(entity_id);
-      kinshipIdx.set(parsedId, existingIdx);
+      state.deleteKinshipIndex(entity_id);
+      state.setKinshipIndex(parsedId, existingIdx);
     }
     return;
   }
-  const parsedIdx = roKinshipIdx.get(parsedId);
+  const parsedIdx = parsedId === entity_id ? undefined : state.getKinshipIndex(parsedId);
   if (parsedIdx !== undefined) {
     mutableKinship[parsedIdx] = parsed;
   } else {
-    state.ensureKinshipIndex(true).set(parsedId, mutableKinship.length);
+    state.setKinshipIndex(parsedId, mutableKinship.length);
     mutableKinship.push(parsed);
   }
 }
@@ -191,7 +182,7 @@ function applyPlaceMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       state.placesHasDeletions = true;
     }
     pMap.delete(entity_id);
-    updateUncitedKey(state.uncitedKeys, 'place', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'place', entity_id, undefined, true);
     return;
   }
   const parsed: Place = clonePlace(parseEntityPayload('place', after_json));
@@ -204,7 +195,7 @@ function applyPlaceMutation(state: PatchWorkingState, mutation: BundlePatchMutat
   }
   pMap.set(parsed.id, parsed);
   const effectiveHasPrimary = resolveEffectivePrimarySource(parsed, mutation.has_primary_source);
-  updateUncitedKey(state.uncitedKeys, 'place', entity_id, effectiveHasPrimary, false, state);
+  updateUncitedKey(state, 'place', entity_id, effectiveHasPrimary, false);
 }
 
 function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMutation): void {
@@ -224,7 +215,7 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     state.markLivingPatternDirty();
     state.deletedPersonIds.add(entity_id);
     state.affectedSpanPersonIds.add(entity_id);
-    updateUncitedKey(state.uncitedKeys, 'person', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'person', entity_id, undefined, true);
     return;
   }
 
@@ -331,7 +322,7 @@ function applyPersonMutation(state: PatchWorkingState, mutation: BundlePatchMuta
     state.renamedPersonIds.add(compiledPerson.id);
   }
 
-  updateUncitedKey(state.uncitedKeys, 'person', entity_id, effectiveHasPrimary, false, state);
+  updateUncitedKey(state, 'person', entity_id, effectiveHasPrimary, false);
 }
 
 function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutation): void {
@@ -360,7 +351,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       state.eventsHasDeletions = true;
     }
     state.dirtyOrderEventIds.delete(entity_id);
-    updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'event', entity_id, undefined, true);
     return;
   }
 
@@ -395,7 +386,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       state.eventsHasDeletions = true;
     }
     state.dirtyOrderEventIds.delete(entity_id);
-    updateUncitedKey(state.uncitedKeys, 'event', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'event', entity_id, undefined, true);
     return;
   }
 
@@ -476,7 +467,7 @@ function applyEventMutation(state: PatchWorkingState, mutation: BundlePatchMutat
     mutableEvents.push(redacted);
     state.dirtyOrderEventIds.add(redacted.id);
   }
-  updateUncitedKey(state.uncitedKeys, 'event', entity_id, effectiveHasPrimary, false, state);
+  updateUncitedKey(state, 'event', entity_id, effectiveHasPrimary, false);
 }
 
 function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutation): void {
@@ -507,7 +498,7 @@ function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       setTombstone(state.ensureMutableMedia(), existingIdx);
       state.mediaHasDeletions = true;
     }
-    updateUncitedKey(state.uncitedKeys, 'media', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'media', entity_id, undefined, true);
     return;
   }
 
@@ -520,7 +511,7 @@ function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       setTombstone(state.ensureMutableMedia(), existingIdx);
       state.mediaHasDeletions = true;
     }
-    updateUncitedKey(state.uncitedKeys, 'media', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'media', entity_id, undefined, true);
     return;
   }
 
@@ -560,7 +551,7 @@ function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutat
       setTombstone(state.ensureMutableMedia(), existingIdx);
       state.mediaHasDeletions = true;
     }
-    updateUncitedKey(state.uncitedKeys, 'media', entity_id, undefined, true, state);
+    updateUncitedKey(state, 'media', entity_id, undefined, true);
     return;
   }
 
@@ -577,7 +568,7 @@ function applyMediaMutation(state: PatchWorkingState, mutation: BundlePatchMutat
   if (filtered.event_id && EVENT_HERO_MEDIA_KINDS.has(filtered.kind)) {
     state.affectedMediaEventIds.add(filtered.event_id);
   }
-  updateUncitedKey(state.uncitedKeys, 'media', entity_id, effectiveHasPrimary, false, state);
+  updateUncitedKey(state, 'media', entity_id, effectiveHasPrimary, false);
 }
 
 const ENTITY_MUTATORS: {

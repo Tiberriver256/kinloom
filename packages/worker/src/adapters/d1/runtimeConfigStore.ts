@@ -43,6 +43,14 @@ interface RawWorkerRuntimeOptions {
 
 const verifiedCheckpointColumnDbs = new WeakSet<D1Database>();
 
+export function isSiteUpdateCheckpointsWorkerVersionColumnVerified(db: D1Database): boolean {
+  return verifiedCheckpointColumnDbs.has(db);
+}
+
+export function markSiteUpdateCheckpointsWorkerVersionColumnVerified(db: D1Database): void {
+  verifiedCheckpointColumnDbs.add(db);
+}
+
 function isRawOptionsObject(value: unknown): value is RawWorkerRuntimeOptions {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
