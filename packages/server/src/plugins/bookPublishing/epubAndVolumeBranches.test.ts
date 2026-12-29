@@ -9,6 +9,7 @@ import {
   type BookIrIndexTarget,
   type BookIrPersonDossier,
   type BookIrVolume,
+  escapeXml,
   type KinloomSiteConfig,
   type MediaItem,
   type Narrative,
@@ -23,6 +24,7 @@ import {
   buildFallbackEpubCoverPng,
   buildFallbackEpubCoverPngAsync,
   buildShelfCoverSvg,
+  computeEpubCrc32,
   type EpubResolvedMediaAsset,
   emitEpubFromBookIr,
   emitEpubFromBookIrAsync,
@@ -2175,5 +2177,46 @@ describe('volumePlanner uncovered branch behaviors', () => {
     expect(plan.isMultiVolume).toBe(true);
     expect(plan.totalVolumes).toBeGreaterThanOrEqual(2);
     expect(plan.volumes.every((v) => v.title.startsWith('Volume '))).toBe(true);
+  });
+});
+
+describe('Slicing-by-8 CRC32 and fast-path escapeXml parity', () => {
+  it('matches IEEE 802.3 zlib.crc32 across empty, short, unaligned, and multi-kilobyte payloads', () => {
+    expect(computeEpubCrc32(new Uint8Array(0))).toBe(0x00000000);
+    expect(computeEpubCrc32(new TextEncoder().encode('123456789'))).toBe(0xcbf43926);
+
+    const backing = new Uint8Array(4096);
+    for (let i = 0; i < backing.length; i += 1) {
+      backing[i] = (i * 131 + 17) & 0xff;
+    }
+    for (const offset of [0, 1, 2, 3]) {
+      for (const len of [0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 23, 24, 31, 32, 33, 63, 64, 65, 257, 2049]) {
+        const slice = backing.subarray(offset, offset + len);
+        expect(computeEpubCrc32(slice)).toBe(zlib.crc32(slice) >>> 0);
+      }
+    }
+  });
+
+  it('escapes XML metacharacters identically to chained replaceAll while preserving clean strings', () => {
+    const clean = 'Sidney Alder · 1790–1858 (Cedar Valley District 1, Vermont)';
+    expect(escapeXml(clean)).toBe(clean);
+    expect(escapeXml('')).toBe('');
+
+    const samples = [
+      'A & B',
+      '<tag attr="val" single=\'x\'>body</tag>',
+      '&&<<>>""\'\'',
+      'Leading "quote" and trailing &',
+      "Unicode — “curly” & <plain> '98",
+    ];
+    for (const s of samples) {
+      const expected = s
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+      expect(escapeXml(s)).toBe(expected);
+    }
   });
 });

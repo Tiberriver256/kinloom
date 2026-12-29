@@ -1,4 +1,4 @@
-import { formatDeceasedLifespan, type MediaItem, type Person } from '@kinloom/core';
+import type { MediaItem, Person } from '@kinloom/core';
 import {
   cleanArchivalCaptionText,
   formatUniquePlateMeta,
@@ -45,6 +45,13 @@ import {
 const NON_SUBJECT_ROLES = new Set(['parent', 'spouse', 'child', 'sibling', 'household', 'witness']);
 const CITE_REF_OPEN_TAG = '<sup class="cite-ref">';
 const CITE_REF_CLOSE_TAG = '</sup>';
+const RE_BIRTH_TITLE = /\b(?:birth|born|baptis)/i;
+const RE_DEATH_TITLE = /\b(?:death|died|burial|assassination)/i;
+const RE_YEAR_4 = /(\d{4})/;
+const RE_CROPPED_PAREN = /\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi;
+const RE_MARRIAGE_TITLE = /\bmarri/i;
+const RE_MD_TABLE_LINE = /^\s*\|/;
+const RE_MD_HR_LINE = /^\s*---+$/;
 
 function isAsciiWordCode(code: number): boolean {
   return (
@@ -103,7 +110,7 @@ export function emitHtmlPersonDossier(
     dossierPageIndicesByPersonId,
     allDossierDisplayedMediaIds,
   } = ctx;
-  const { scopedPersonIds, placeById } = archive;
+  const { scopedPersonIds } = archive;
   const {
     eventsByPersonId,
     primaryMediaByPersonId: mediaByPersonId,
@@ -129,7 +136,7 @@ export function emitHtmlPersonDossier(
   ctx.globalDossierNum += 1;
   const dossierNum = ctx.globalDossierNum;
   const cleanName = ctx.getCleanDisplayName(person);
-  const lifespan = formatDeceasedLifespan(person);
+  const lifespan = ctx.getLifespan(person);
   const gen = generationalModel.displayGenerationByPersonId.get(person.id) ?? 1;
   const personEvents = eventsByPersonId.get(person.id) ?? [];
   const dedicatedNars = dedicatedNarrativesByPersonId.get(person.id);
@@ -169,26 +176,24 @@ export function emitHtmlPersonDossier(
   };
   const birthEv = personEvents.find(
     (e) =>
-      isPrimarySubject(e) &&
-      ((e.category ?? '').toLowerCase() === 'birth' || /\b(?:birth|born|baptis)/i.test(e.title))
+      isPrimarySubject(e) && ((e.category ?? '').toLowerCase() === 'birth' || RE_BIRTH_TITLE.test(e.title))
   );
   const deathEv = personEvents.find(
     (e) =>
-      isPrimarySubject(e) &&
-      ((e.category ?? '').toLowerCase() === 'death' || /\b(?:death|died|burial|assassination)/i.test(e.title))
+      isPrimarySubject(e) && ((e.category ?? '').toLowerCase() === 'death' || RE_DEATH_TITLE.test(e.title))
   );
-  const birthPlace = birthEv?.place_id ? placeById.get(birthEv.place_id)?.full_name : '';
-  const deathPlace = deathEv?.place_id ? placeById.get(deathEv.place_id)?.full_name : '';
+  const birthPlaceTypo = ctx.getTypographizedPlaceFullName(birthEv?.place_id);
+  const deathPlaceTypo = ctx.getTypographizedPlaceFullName(deathEv?.place_id);
 
   const firstPlaceId = personEvents.find((e) => e.place_id)?.place_id;
-  const primaryPlace = firstPlaceId ? (placeById.get(firstPlaceId)?.full_name ?? '') : '';
+  const primaryPlaceTypo = ctx.getTypographizedPlaceFullName(firstPlaceId);
 
-  const birthLine = [formatArchivalDate(person.birth_edtf), birthPlace ? typographize(birthPlace) : '']
-    .filter(Boolean)
-    .join(' · ');
-  const deathLine = [formatArchivalDate(person.death_edtf), deathPlace ? typographize(deathPlace) : '']
-    .filter(Boolean)
-    .join(' · ');
+  const birthDateFmt = formatArchivalDate(person.birth_edtf);
+  const deathDateFmt = formatArchivalDate(person.death_edtf);
+  const birthLine =
+    birthDateFmt && birthPlaceTypo ? `${birthDateFmt} · ${birthPlaceTypo}` : birthDateFmt || birthPlaceTypo;
+  const deathLine =
+    deathDateFmt && deathPlaceTypo ? `${deathDateFmt} · ${deathPlaceTypo}` : deathDateFmt || deathPlaceTypo;
 
   // Compute exact `.dossier-banner` height (accounting for 2-line flex wrap on narrow/long names)
   const nameFontPt = isNarrowPortraitTrim ? 16 : 19;
@@ -251,7 +256,7 @@ export function emitHtmlPersonDossier(
     const citeSup = citeNums.length > 0 ? citeNums.toSorted((a, b) => a - b).join(',') : undefined;
     const rawFilteredMd = primaryNar.body_md
       .split(/\r?\n/)
-      .filter((ln) => !/^\s*\|/.test(ln) && !/^\s*---+$/.test(ln))
+      .filter((ln) => !RE_MD_TABLE_LINE.test(ln) && !RE_MD_HR_LINE.test(ln))
       .join('\n');
     const unfusedMd = normalizeSingleNewlineMarkdownParagraphs(restoreNordicPlaceDiacritics(rawFilteredMd));
     const preparedMd = (() => {
@@ -279,11 +284,11 @@ export function emitHtmlPersonDossier(
 
   // Pre-filter, deduplicate, and pre-format ALL chronological life events up front so exact wrapped
   // row heights and Full-Fit Override budgets match the rendered DOM 1-to-1!
-  const birthYrMatch = person.birth_edtf ? /(\d{4})/.exec(person.birth_edtf) : null;
+  const birthYrMatch = person.birth_edtf ? RE_YEAR_4.exec(person.birth_edtf) : null;
   const personBirthYear = birthYrMatch ? Number(birthYrMatch[1]) : null;
   const ownTimelineEvents = personBirthYear
     ? personEvents.filter((ev) => {
-        const evStartMatch = ev.edtf_date ? /(\d{4})/.exec(ev.edtf_date) : null;
+        const evStartMatch = ev.edtf_date ? RE_YEAR_4.exec(ev.edtf_date) : null;
         const evStartYear = evStartMatch ? Number(evStartMatch[1]) : ev.year;
         if (typeof evStartYear === 'number' && evStartYear < personBirthYear - 1) return false;
         return true;
@@ -314,29 +319,36 @@ export function emitHtmlPersonDossier(
     const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
     const placeDisp = ctx.getEventPlaceDisplay(ev.place_id);
     const { placeName, cleanPlName, baseCounty } = placeDisp;
-    const evTitle = normalizeEventTitleProse(ev.title, {
+    const plainTitle = typographize(ev.title);
+    const evTitle = normalizeEventTitleProse(plainTitle, {
       cleanPlaceName: cleanPlName,
       baseCounty,
+      alreadyTypographized: true,
     });
     const evTitleLow = evTitle.toLowerCase();
     const showPlace =
       Boolean(cleanPlName) &&
       !evTitleLow.includes(placeDisp.cleanPlNameLow) &&
       !(baseCounty.length >= 4 && evTitleLow.includes(placeDisp.baseCountyLow));
-    const citeNums = ev.sources
-      .map((s) => registerSource(s.source_id))
-      .filter((n): n is number => n !== null);
+    const citeNums: number[] = [];
+    const evSources = ev.sources;
+    for (let si = 0; si < evSources.length; si += 1) {
+      const s = evSources[si];
+      if (!s) continue;
+      const num = registerSource(s.source_id);
+      if (num !== null) citeNums.push(num);
+    }
     const compactRefs = citeNums.length > 0 ? formatCompactNoteRefs(citeNums) : '';
-    const badge = formatConfidenceBadge(ev.sources[0]?.confidence);
+    const badge = formatConfidenceBadge(evSources[0]?.confidence);
     const html = `<div class="event-row">
           <span class="event-date">${escapeHtml(dateStr)}</span>
           <span class="event-desc">${escapeHtml(evTitle)}${showPlace ? ` — <span class="event-place">${escapeHtml(cleanPlName)}</span>` : ''}${compactRefs ? `<sup class="cite-ref">${compactRefs}</sup>` : ''}</span>
           <span class="conf-badge conf-${badge.tier}">${badge.label}</span>
         </div>`;
 
-    const plainTitle = typographize(ev.title);
+    const plainTitleLow = plainTitle === evTitle ? evTitleLow : plainTitle.toLowerCase();
     const plainSuffix =
-      placeName && !plainTitle.toLowerCase().includes(placeDisp.placeNameLow)
+      placeName && !plainTitleLow.includes(placeDisp.placeNameLow)
         ? ` — ${placeDisp.typographizedPlaceName}`
         : '';
     const plainLine = `• ${dateStr}: ${plainTitle}${plainSuffix}`;
@@ -504,9 +516,11 @@ export function emitHtmlPersonDossier(
   // Exact `.dossier-rail` point-height solver: portrait cameo + wrapped vitals + wrapped kinship + rail exhibit
   const parents = kinship.parentsOf.get(person.id) ?? [];
   const spouses = kinship.spousesOf.get(person.id) ?? [];
-  const children = (kinship.childrenOf.get(person.id) ?? []).toSorted((a, b) =>
-    comparePeopleChronologically(a, b)
-  );
+  const rawChildren = kinship.childrenOf.get(person.id) ?? [];
+  const children =
+    rawChildren.length <= 1
+      ? rawChildren
+      : rawChildren.toSorted((a, b) => comparePeopleChronologically(a, b));
 
   const maxCameoMetaChars = isNarrowPortraitTrim || isCompactLandscapeTrim ? 88 : 118;
   const maxCameoCapChars = isNarrowPortraitTrim || isCompactLandscapeTrim ? 138 : 176;
@@ -514,7 +528,7 @@ export function emitHtmlPersonDossier(
     ? trimTextToClauseBoundary(
         sanitizePortraitRailText(
           formatUniquePlateMeta(cameoMedia.caption, cameoMedia.date_edtf, cameoMedia.provenance).replace(
-            /\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi,
+            RE_CROPPED_PAREN,
             ''
           )
         ),
@@ -525,9 +539,7 @@ export function emitHtmlPersonDossier(
     : '';
   const cleanCameoCap = cameoMedia
     ? trimTextToClauseBoundary(
-        sanitizePortraitRailText(
-          cleanArchivalCaptionText(cameoMedia.caption).replace(/\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi, '')
-        ),
+        sanitizePortraitRailText(cleanArchivalCaptionText(cameoMedia.caption).replace(RE_CROPPED_PAREN, '')),
         maxCameoCapChars,
         false,
         { mode: 'basic' }
@@ -563,7 +575,7 @@ export function emitHtmlPersonDossier(
   if (birthLine) activeVitalStrings.push(birthLine);
   if (deathLine) activeVitalStrings.push(deathLine);
   if (!birthLine && !deathLine) activeVitalStrings.push(lifespan);
-  if (!birthLine && primaryPlace) activeVitalStrings.push(typographize(primaryPlace));
+  if (!birthLine && primaryPlaceTypo) activeVitalStrings.push(primaryPlaceTypo);
   const railVitalPt =
     railLabelPt +
     activeVitalStrings.reduce((acc, s) => acc + countWrappedTextLines(s, vitalCpl) * vitalLinePt + 4.2, 0);
@@ -576,7 +588,7 @@ export function emitHtmlPersonDossier(
 
   const estimateKinEntryPt = (rel: Person, prefix = ''): number => {
     const rName = ctx.getCleanDisplayName(rel);
-    const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
+    const rLife = ctx.getLifespan(rel).replace('Dates unknown', '');
     const pgSuffix = scopedPersonIds.has(rel.id) ? ' p.\u00A0999' : '';
     const plain = `${prefix ? `${prefix} ` : ''}${rName}${rLife ? ` (${rLife})` : ''}${pgSuffix}`;
     return countWrappedTextLines(plain, kinCpl) * kinLinePt + kinItemMarginPt;
@@ -592,7 +604,7 @@ export function emitHtmlPersonDossier(
   const spouseWithDates = spouses.map((s) => {
     const mEv = personEvents.find(
       (e) =>
-        ((e.category ?? '').toLowerCase() === 'marriage' || /\bmarri/i.test(e.title)) &&
+        ((e.category ?? '').toLowerCase() === 'marriage' || RE_MARRIAGE_TITLE.test(e.title)) &&
         (e.participants.some((pt) => pt.person_id === s.id) ||
           e.title.toLowerCase().includes(ctx.getCleanDisplayName(s).toLowerCase()))
     );
@@ -774,11 +786,14 @@ export function emitHtmlPersonDossier(
     }
   }
 
-  // Structured Kinship Block (with placeholder tokens `{{PG:personId}}` resolved after all chapters!)
+  // Structured Kinship Block (resolve already-emitted or out-of-scope folios eagerly; keep `{{PG:id}}` only for forward refs)
   const renderKinshipEntry = (rel: Person, prefix = ''): string => {
     const rName = ctx.getCleanDisplayName(rel);
-    const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
-    return `<p class="kinship-item">${prefix ? `<em>${prefix}</em> ` : ''}${escapeHtml(rName)}${rLife ? ` (${escapeHtml(rLife)})` : ''}<span class="kinship-pg">{{PG:${rel.id}}}</span></p>`;
+    const rLife = ctx.getLifespan(rel).replace('Dates unknown', '');
+    const knownPg = dossierBodyPageByPersonId.get(rel.id);
+    const pgHtml =
+      knownPg !== undefined ? `p.\u00A0${knownPg}` : scopedPersonIds.has(rel.id) ? `{{PG:${rel.id}}}` : '';
+    return `<p class="kinship-item">${prefix ? `<em>${prefix}</em> ` : ''}${escapeHtml(rName)}${rLife ? ` (${escapeHtml(rLife)})` : ''}<span class="kinship-pg">${pgHtml}</span></p>`;
   };
 
   const kinshipHtml = hasAnyKin
@@ -887,7 +902,7 @@ export function emitHtmlPersonDossier(
               ${birthLine ? `<tr><th>Born</th><td>${escapeHtml(birthLine)}</td></tr>` : ''}
               ${deathLine ? `<tr><th>Died</th><td>${escapeHtml(deathLine)}</td></tr>` : ''}
               ${!birthLine && !deathLine ? `<tr><th>Span</th><td>${escapeHtml(lifespan)}</td></tr>` : ''}
-              ${!birthLine && primaryPlace ? `<tr><th>Place</th><td>${escapeHtml(typographize(primaryPlace))}</td></tr>` : ''}
+              ${!birthLine && primaryPlaceTypo ? `<tr><th>Place</th><td>${escapeHtml(primaryPlaceTypo)}</td></tr>` : ''}
             </table>
           </div>
           ${kinshipHtml}
@@ -933,6 +948,11 @@ export function emitHtmlPersonDossier(
         </div>
       </div>`;
 
+  const sortedFootnotes =
+    pageFootnotes.length <= 1
+      ? pageFootnotes
+      : pageFootnotes.toSorted((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10)).slice(0, 5);
+
   const dossierPageIdx = pages.length;
   const dossierRef = pushPage({
     kind: 'biography',
@@ -941,7 +961,7 @@ export function emitHtmlPersonDossier(
     subtitle: lifespan,
     lines: [
       `Lifespan: ${lifespan}`,
-      ...(primaryPlace ? [`Primary Place: ${typographize(primaryPlace)}`] : []),
+      ...(primaryPlaceTypo ? [`Primary Place: ${primaryPlaceTypo}`] : []),
       ...(parents.length > 0
         ? [`Parents: ${parents.map((p) => ctx.getCleanDisplayName(p)).join(', ')}`]
         : []),
@@ -949,9 +969,7 @@ export function emitHtmlPersonDossier(
       ...plainNarrativeLines,
       ...(plainEventLines.length > 0 ? ['', 'Chronological Life Events:', ...plainEventLines] : []),
     ],
-    footnotes: [...pageFootnotes]
-      .toSorted((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10))
-      .slice(0, 5),
+    footnotes: sortedFootnotes,
     htmlContent: dossierHtml,
     imageDataUri: cameoMedia?.file,
     imageCaption: cameoMedia?.caption,

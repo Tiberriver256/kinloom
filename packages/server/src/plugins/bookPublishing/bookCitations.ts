@@ -35,6 +35,42 @@ const BOOK_IMPRINT_TITLE_RE =
   /(,\s+)([A-Z][^,;()<>]{5,89}?)(\s+\((?!negative\s+search)[^()]*?:[^()]*?\d{4}[^()]*?\))/g;
 
 const ORPHAN_SLASH_TRIGGER_RE = /[/(]|\s[,.;:]/;
+const RE_TRAILING_DOTS = /\.+$/;
+const RE_NUMERIC_EN_DASH = /(?<![/:A-Za-z0-9._-])(\d+)-(\d+)(?![/:A-Za-z0-9._-])/g;
+const RE_KY_IMPRINT = /,\s*KY:/g;
+const RE_FEDERAL_CENSUS_RG = /federal\s+census|united\s+states\s+census|\b1[789]\d0\s+u\.?s\.?\s+census/i;
+const RE_RECORD_GROUP_64 = /Record Group\s+64\b/gi;
+const RE_LIBRARY_OF_VIRGINIA_DUP = /(Library of Virginia)([^.]*?)[,;]\s*Library of Virginia/gi;
+const RE_NAID_IMG = /naid\s+(\d+)[^;.]*image\s+(\d+)/i;
+const RE_IA_LEAF = /\(([a-z0-9]{8,})\)/i;
+const RE_LEAF_NUM = /leaf\s+(n?\d+)/i;
+const RE_MULTI_WS = /\s+/g;
+
+/**
+ * Applies CMOS/Evidence Explained HTML italicization to an already-formatted
+ * plain citation string (used to avoid re-running full citation normalization
+ * when plain text was already cached).
+ */
+export function formatEvidenceExplainedHtmlFromText(text: string): string {
+  let html = escapeHtml(text);
+  if (TITLE_ITALIC_TRIGGER_RE.test(html)) {
+    for (const pat of TITLE_ITALIC_PATTERNS) {
+      html = html.replace(pat, (m) => `<em>${m}</em>`);
+    }
+  }
+  for (const title of TITLE_ITALIC_LITERALS) {
+    if (html.includes(title)) {
+      html = html.replaceAll(title, `<em>${title}</em>`);
+    }
+  }
+  // General CMOS book-title rule: italicize capitalized titles immediately preceding a parenthetical imprint "(City: Publisher, Year)"
+  if (html.includes('(') && html.includes(':')) {
+    html = html.replace(BOOK_IMPRINT_TITLE_RE, (_m, pre: string, title: string, imprint: string) =>
+      title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
+    );
+  }
+  return html;
+}
 
 function cleanOrphanedCitationSlashes(value: string): string {
   if (!ORPHAN_SLASH_TRIGGER_RE.test(value)) {
@@ -55,19 +91,30 @@ export function formatEvidenceExplainedSource(
   src: SourceRecord,
   asHtml = false
 ): { readonly text: string; readonly html: string } {
-  let rawCitation = cleanOrphanedCitationSlashes(
-    typographize(src.citation.trim()).replace(/\.+$/, '').replace(/”,/g, ',”')
-  );
+  let rawCitation = typographize(src.citation.trim());
+  if (rawCitation.endsWith('.')) {
+    rawCitation = rawCitation.replace(RE_TRAILING_DOTS, '');
+  }
+  if (rawCitation.includes('”,')) {
+    rawCitation = rawCitation.replaceAll('”,', ',”');
+  }
+  rawCitation = cleanOrphanedCitationSlashes(rawCitation);
   // Convert remaining ASCII numeric page/line/year ranges to proper en-dashes while preserving URLs/DOIs/ARKs
-  rawCitation = rawCitation.replace(/(?<![/:A-Za-z0-9._-])(\d+)-(\d+)(?![/:A-Za-z0-9._-])/g, '$1–$2');
+  if (rawCitation.includes('-')) {
+    rawCitation = rawCitation.replace(RE_NUMERIC_EN_DASH, '$1–$2');
+  }
   // Expand postal abbreviation in imprint (e.g., Shepherdsville, KY: -> Shepherdsville, Kentucky:)
-  rawCitation = rawCitation.replace(/,\s*KY:/g, ', Kentucky:');
+  if (rawCitation.includes('KY:')) {
+    rawCitation = rawCitation.replace(RE_KY_IMPRINT, ', Kentucky:');
+  }
   // Correct NARA Record Group 64 -> Record Group 29 on U.S. Federal Census citations
-  if (/federal\s+census|united\s+states\s+census|\b1[789]\d0\s+u\.?s\.?\s+census/i.test(rawCitation)) {
-    rawCitation = rawCitation.replace(/Record Group\s+64\b/gi, 'Record Group 29');
+  if (rawCitation.includes('64') && RE_FEDERAL_CENSUS_RG.test(rawCitation)) {
+    rawCitation = rawCitation.replace(RE_RECORD_GROUP_64, 'Record Group 29');
   }
   // Collapse accidental duplicate repository echoes inside raw citation strings (e.g. Library of Virginia)
-  rawCitation = rawCitation.replace(/(Library of Virginia)([^.]*?)[,;]\s*Library of Virginia/gi, '$1$2');
+  if (rawCitation.includes('Virginia') || rawCitation.includes('virginia')) {
+    rawCitation = rawCitation.replace(RE_LIBRARY_OF_VIRGINIA_DUP, '$1$2');
+  }
   const parts: string[] = [rawCitation];
 
   const lowerCit = rawCitation.toLowerCase();
@@ -227,26 +274,7 @@ export function formatEvidenceExplainedSource(
     return { text, html: text };
   }
 
-  // Italicize known book/newspaper titles in HTML output for CMOS fidelity
-  let html = escapeHtml(text);
-  if (TITLE_ITALIC_TRIGGER_RE.test(html)) {
-    for (const pat of TITLE_ITALIC_PATTERNS) {
-      html = html.replace(pat, (m) => `<em>${m}</em>`);
-    }
-  }
-  for (const title of TITLE_ITALIC_LITERALS) {
-    if (html.includes(title)) {
-      html = html.replaceAll(title, `<em>${title}</em>`);
-    }
-  }
-  // General CMOS book-title rule: italicize capitalized titles immediately preceding a parenthetical imprint "(City: Publisher, Year)"
-  if (html.includes('(') && html.includes(':')) {
-    html = html.replace(BOOK_IMPRINT_TITLE_RE, (_m, pre: string, title: string, imprint: string) =>
-      title.includes('<em>') ? `${pre}${title}${imprint}` : `${pre}<em>${title.trim()}</em>${imprint}`
-    );
-  }
-
-  return { text, html };
+  return { text, html: formatEvidenceExplainedHtmlFromText(text) };
 }
 
 const DRAFT_PLACEHOLDER_RE = /compiled demo tree|local research queue|pending primary verification/i;
@@ -297,15 +325,26 @@ export function createBookCitationRegistry(params: CreateBookCitationRegistryPar
   const citedSourcesOrdered: SourceRecord[] = [];
 
   const canonicalSourceKey = (src: SourceRecord): string => {
-    const formatted = getFormattedSource(src).text.toLowerCase().replace(/\s+/g, ' ').trim();
-    const naidImg = /naid\s+(\d+)[^;.]*image\s+(\d+)/i.exec(formatted);
-    if (naidImg?.[1] && naidImg[2]) {
-      return `naid:${naidImg[1]}:img:${naidImg[2]}`;
+    const rawFormatted = getFormattedSource(src).text.toLowerCase();
+    const formatted =
+      rawFormatted.includes('  ') ||
+      rawFormatted.includes('\n') ||
+      rawFormatted.includes('\t') ||
+      rawFormatted.includes('\u00a0')
+        ? rawFormatted.replace(RE_MULTI_WS, ' ').trim()
+        : rawFormatted.trim();
+    if (formatted.includes('naid')) {
+      const naidImg = RE_NAID_IMG.exec(formatted);
+      if (naidImg?.[1] && naidImg[2]) {
+        return `naid:${naidImg[1]}:img:${naidImg[2]}`;
+      }
     }
-    const iaLeaf = /\(([a-z0-9]{8,})\)/i.exec(formatted);
-    const leafNum = /leaf\s+(n?\d+)/i.exec(formatted);
-    if (iaLeaf?.[1] && leafNum?.[1]) {
-      return `ia:${iaLeaf[1]}:leaf:${leafNum[1]}`;
+    if (formatted.includes('leaf')) {
+      const iaLeaf = RE_IA_LEAF.exec(formatted);
+      const leafNum = RE_LEAF_NUM.exec(formatted);
+      if (iaLeaf?.[1] && leafNum?.[1]) {
+        return `ia:${iaLeaf[1]}:leaf:${leafNum[1]}`;
+      }
     }
     return formatted;
   };

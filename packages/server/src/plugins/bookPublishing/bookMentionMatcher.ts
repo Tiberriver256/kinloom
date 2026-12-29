@@ -214,11 +214,16 @@ export function createMentionMatcher(
   }
 
   const matchIds = Int32Array.from(nodeMatchId);
+  const firstOutput = new Int32Array(nodeCount);
+  for (let s = 0; s < nodeCount; s += 1) {
+    firstOutput[s] = (matchIds[s] as number) !== -1 ? s : (dictLink[s] as number);
+  }
 
-  // Flat ASCII root transition table + single-child flat arrays eliminate Map hashing on >90% of transitions.
+  // Flat ASCII root transition table + single-child flat arrays + dense ASCII tables for multi-child nodes
+  // eliminate Map hashing on >99% of transitions.
   // singleChar[s] >= 0: single outgoing edge with charCode singleChar[s] -> singleNext[s]
   // singleChar[s] === -2: leaf node (0 outgoing edges)
-  // singleChar[s] === -1: multi-child node (consult children[s])
+  // singleChar[s] === -1: multi-child node (dense ASCII slice at multiAsciiBase[s], non-ASCII fallback in children[s])
   const rootAscii = new Int32Array(128);
   if (rootEdges) {
     for (const [code, nextNode] of rootEdges) {
@@ -229,6 +234,7 @@ export function createMentionMatcher(
   }
   const singleChar = new Int32Array(nodeCount);
   const singleNext = new Int32Array(nodeCount);
+  let multiCount = 0;
   for (let s = 1; s < nodeCount; s += 1) {
     const edges = children[s];
     if (!edges || edges.size === 0) {
@@ -240,6 +246,24 @@ export function createMentionMatcher(
       }
     } else {
       singleChar[s] = -1;
+      multiCount += 1;
+    }
+  }
+  const multiAsciiBase = new Int32Array(nodeCount);
+  multiAsciiBase.fill(-1);
+  const multiAscii = new Int32Array(multiCount * 128);
+  let multiCursor = 0;
+  for (let s = 1; s < nodeCount; s += 1) {
+    if (singleChar[s] !== -1) continue;
+    const edges = children[s];
+    if (!edges) continue;
+    const base = multiCursor * 128;
+    multiAsciiBase[s] = base;
+    multiCursor += 1;
+    for (const [code, nxt] of edges) {
+      if (code < 128) {
+        multiAscii[base + code] = nxt;
+      }
     }
   }
 
@@ -258,6 +282,7 @@ export function createMentionMatcher(
           rawCode >= 65 && rawCode <= 90 ? rawCode + 32 : rawCode < 128 ? rawCode : foldCodeUnit(rawCode);
         if (state === 0) {
           state = code < 128 ? (rootAscii[code] as number) : (rootEdges?.get(code) ?? 0);
+          if (state === 0) continue;
         } else {
           for (;;) {
             const sc = singleChar[state] as number;
@@ -266,10 +291,18 @@ export function createMentionMatcher(
               break;
             }
             if (sc === -1) {
-              const next = children[state]?.get(code);
-              if (next !== undefined) {
-                state = next;
-                break;
+              if (code < 128) {
+                const next = multiAscii[(multiAsciiBase[state] as number) + code] as number;
+                if (next !== 0) {
+                  state = next;
+                  break;
+                }
+              } else {
+                const next = children[state]?.get(code);
+                if (next !== undefined) {
+                  state = next;
+                  break;
+                }
               }
             }
             state = fail[state] as number;
@@ -278,9 +311,10 @@ export function createMentionMatcher(
               break;
             }
           }
+          if (state === 0) continue;
         }
 
-        let outNode = (matchIds[state] as number) !== -1 ? state : (dictLink[state] as number);
+        let outNode = firstOutput[state] as number;
         while (outNode !== -1) {
           const patId = matchIds[outNode] as number;
           const patLen = patternLengths[patId] as number;

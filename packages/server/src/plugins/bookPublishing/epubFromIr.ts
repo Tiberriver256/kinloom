@@ -9,6 +9,7 @@ import {
   EPUB_COVER_WIDTH_PX,
   EPUB_KINDLE_HARD_CAP_BYTES,
   type EpubVolumeCrossRefTarget,
+  escapeXml as escapeXmlCore,
   formatVolumeRoman,
   renderKinloomMarkPaths,
 } from '@kinloom/core';
@@ -232,34 +233,78 @@ export function sha256HexSync(data: Uint8Array): string {
   return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
 }
 
-const CRC32_TABLE: Uint32Array = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    let c = i;
+const CRC32_SLICING_TABLES: Int32Array = (() => {
+  const tables = new Int32Array(2048);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
     for (let k = 0; k < 8; k += 1) {
       c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     }
-    table[i] = c >>> 0;
+    tables[n] = c;
   }
-  return table;
+  for (let slice = 1; slice < 8; slice += 1) {
+    const prevBase = (slice - 1) * 256;
+    const curBase = slice * 256;
+    for (let n = 0; n < 256; n += 1) {
+      const prev = tables[prevBase + n] ?? 0;
+      tables[curBase + n] = (tables[prev & 0xff] ?? 0) ^ (prev >>> 8);
+    }
+  }
+  return tables;
 })();
 
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) {
-    crc = (CRC32_TABLE[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+/**
+ * Pure-TS Slicing-by-8 IEEE 802.3 CRC-32 (zero `node:` imports; Worker-safe).
+ */
+export function computeEpubCrc32(bytes: Uint8Array): number {
+  const table = CRC32_SLICING_TABLES;
+  let crc = -1;
+  let i = 0;
+  const limit = bytes.byteLength;
+
+  if (IS_LITTLE_ENDIAN && limit >= 16) {
+    const alignLead = (4 - (bytes.byteOffset & 3)) & 3;
+    while (i < alignLead) {
+      crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+      i += 1;
+    }
+    const wordCount = (limit - i) >>> 2;
+    const words = new Int32Array(bytes.buffer, bytes.byteOffset + i, wordCount);
+    let w = 0;
+    const wEnd = wordCount - 1;
+    while (w < wEnd) {
+      const lo = crc ^ (words[w] ?? 0);
+      const hi = words[w + 1] ?? 0;
+      crc =
+        (table[1792 | (lo & 0xff)] ?? 0) ^
+        (table[1536 | ((lo >>> 8) & 0xff)] ?? 0) ^
+        (table[1280 | ((lo >>> 16) & 0xff)] ?? 0) ^
+        (table[1024 | ((lo >>> 24) & 0xff)] ?? 0) ^
+        (table[768 | (hi & 0xff)] ?? 0) ^
+        (table[512 | ((hi >>> 8) & 0xff)] ?? 0) ^
+        (table[256 | ((hi >>> 16) & 0xff)] ?? 0) ^
+        (table[hi >>> 24] ?? 0);
+      w += 2;
+    }
+    i += w << 2;
   }
-  return (crc ^ 0xffffffff) >>> 0;
+
+  while (i < limit) {
+    crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+    i += 1;
+  }
+  return ~crc >>> 0;
+}
+
+function crc32(bytes: Uint8Array): number {
+  return computeEpubCrc32(bytes);
 }
 
 function escapeXml(raw: string | null | undefined): string {
   if (!raw) return '';
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+  return escapeXmlCore(raw);
 }
 
 const HTML_ENTITY_DEC_MAP: Readonly<Record<string, string>> = {
@@ -273,6 +318,7 @@ const HTML_ENTITY_DEC_MAP: Readonly<Record<string, string>> = {
 };
 
 function unescapeHtml(raw: string): string {
+  if (raw.indexOf('&') === -1) return raw;
   return raw.replace(/&(?:nbsp|#160|amp|lt|gt|quot|#39);/g, (ent) => HTML_ENTITY_DEC_MAP[ent] ?? ent);
 }
 
@@ -301,6 +347,9 @@ function trimTrailingChars(raw: string, chars: string): string {
 }
 
 function stripHtmlTagsLinear(input: string): string {
+  if (input.indexOf('<') === -1) {
+    return input;
+  }
   let result = '';
   let pos = 0;
   while (pos < input.length) {
@@ -348,12 +397,26 @@ function slugify(raw: string): string {
 }
 
 function safeXmlId(prefix: string, raw: string): string {
+  const len = raw.length;
+  if (len > 0 && raw.charCodeAt(0) !== 95 && raw.charCodeAt(len - 1) !== 95) {
+    let allSafe = true;
+    for (let i = 0; i < len; i += 1) {
+      const c = raw.charCodeAt(i);
+      if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || c === 95 || c === 45)) {
+        allSafe = false;
+        break;
+      }
+    }
+    if (allSafe) {
+      return `${prefix}-${raw}`;
+    }
+  }
   const clean = trimEdgeChar(raw.replace(/[^A-Za-z0-9_-]/g, '_'), '_');
   if (clean === raw && clean.length > 0) {
     return `${prefix}-${clean}`;
   }
   let hash = 2166136261;
-  for (let i = 0; i < raw.length; i += 1) {
+  for (let i = 0; i < len; i += 1) {
     hash ^= raw.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
@@ -1168,8 +1231,13 @@ function wrapSvgSubtitleLines(subtitle: string, maxChars = 50, maxLines = 6): re
 const EPUB_PLATE_ITALIC_TITLES_RE =
   /(Evening Star|Chronicling America|New York Times|Illinois State Journal|Sangamo Journal|Chicago Tribune|History of the Town of Hingham|History of Fayette County)/g;
 
+const STYLE_CIRCA_RE = /\bc\.(?=(?:\s|&#160;|\u00A0)*\d)/g;
+
 function styleCircaXhtml(escapedXml: string): string {
-  return escapedXml.replace(/\bc\.(?=(?:\s|&#160;|\u00A0)*\d)/g, '<em>c.</em>');
+  if (escapedXml.indexOf('c.') === -1) {
+    return escapedXml;
+  }
+  return escapedXml.replace(STYLE_CIRCA_RE, '<em>c.</em>');
 }
 
 function renderStyledPlateTextXhtml(raw: string): string {
@@ -1328,20 +1396,32 @@ function renderCiteSuperscriptXhtml(
   dossierHref?: string,
   dossierLabel?: string
 ): string {
-  if (nums.length === 0) return '';
+  const len = nums.length;
+  if (len === 0) return '';
+  if (len === 1) {
+    const n = nums[0] as number;
+    if (endnoteIndexSet.size === 0 || !endnoteIndexSet.has(n)) {
+      return `<sup class="cite-ref">[${n}]</sup>`;
+    }
+    const refId = tracker?.allocateRefId(n, chapterHref, dossierHref, dossierLabel);
+    return `<sup class="cite-ref"><a${refId ? ` id="${escapeXml(refId)}"` : ''} epub:type="noteref" role="doc-noteref" href="endnotes.xhtml#endnote-${n}">[${n}]</a></sup>`;
+  }
   const sorted = [...new Set(nums)].sort((a, b) => a - b);
   if (endnoteIndexSet.size === 0) {
     return `<sup class="cite-ref">[${sorted.join(',')}]</sup>`;
   }
-  const links = sorted.map((n) => {
+  let linksOut = '';
+  for (let i = 0; i < sorted.length; i += 1) {
+    const n = sorted[i] as number;
+    if (i > 0) linksOut += '&#8203;';
     if (!endnoteIndexSet.has(n)) {
-      return `[${n}]`;
+      linksOut += `[${n}]`;
+    } else {
+      const refId = tracker?.allocateRefId(n, chapterHref, dossierHref, dossierLabel);
+      linksOut += `<a${refId ? ` id="${escapeXml(refId)}"` : ''} epub:type="noteref" role="doc-noteref" href="endnotes.xhtml#endnote-${n}">[${n}]</a>`;
     }
-    const refId = tracker?.allocateRefId(n, chapterHref, dossierHref, dossierLabel);
-    return `<a${refId ? ` id="${escapeXml(refId)}"` : ''} epub:type="noteref" role="doc-noteref" href="endnotes.xhtml#endnote-${n}">[${n}]</a>`;
-  });
-
-  return `<sup class="cite-ref">${links.join('&#8203;')}</sup>`;
+  }
+  return `<sup class="cite-ref">${linksOut}</sup>`;
 }
 
 function renderInlineRunsXhtml(
@@ -1687,6 +1767,7 @@ function buildEpubIrPackage(
   const personTargetById = new Map<
     string,
     {
+      readonly anchorId: string;
       readonly href: string;
       readonly displayName: string;
       readonly dossierNumber?: number | undefined;
@@ -1703,8 +1784,10 @@ function buildEpubIrPackage(
       preScanCounter += 1;
       const chHref = `ch-${String(preScanCounter).padStart(3, '0')}.xhtml`;
       for (const person of chapter.people) {
+        const anchorId = safeXmlId('person', person.id);
         personTargetById.set(person.id, {
-          href: `${chHref}#${safeXmlId('person', person.id)}`,
+          anchorId,
+          href: `${chHref}#${anchorId}`,
           displayName: person.displayName,
           dossierNumber: person.dossierNumber,
           registerNumber: person.registerNumber,
@@ -2005,25 +2088,33 @@ ${tierItems}
   }
 
   // 6. Lineage Chapters & Biographical Dossiers (with Chapter Roster + inline embedded photos!)
-  const renderStubSegmentsXhtml = (segs: readonly BookIrStubSegment[]): string =>
-    segs
-      .map((s) => {
-        if (s.middot) return ' · ';
-        let txt = escapeXml(s.text);
-        if (s.bold && s.italic) txt = `<strong><em>${txt}</em></strong>`;
-        else if (s.bold) txt = `<strong>${styleCircaXhtml(txt)}</strong>`;
-        else if (s.italic) txt = `<em>${txt}</em>`;
-        else txt = styleCircaXhtml(txt);
-        if (s.personRefId && s.personInScope) {
-          const target = personTargetById.get(s.personRefId);
-          if (target) {
-            return `<a href="${escapeXml(target.href)}">${txt}</a>`;
-          }
-          return formatCrossVolumeRefHtml(s.personRefId, txt);
+  const renderStubSegmentsXhtml = (segs: readonly BookIrStubSegment[]): string => {
+    let out = '';
+    for (let i = 0; i < segs.length; i += 1) {
+      const s = segs[i];
+      if (!s) continue;
+      if (s.middot) {
+        out += ' · ';
+        continue;
+      }
+      let txt = escapeXml(s.text);
+      if (s.bold && s.italic) txt = `<strong><em>${txt}</em></strong>`;
+      else if (s.bold) txt = `<strong>${styleCircaXhtml(txt)}</strong>`;
+      else if (s.italic) txt = `<em>${txt}</em>`;
+      else txt = styleCircaXhtml(txt);
+      if (s.personRefId && s.personInScope) {
+        const target = personTargetById.get(s.personRefId);
+        if (target) {
+          out += `<a href="${escapeXml(target.href)}">${txt}</a>`;
+        } else {
+          out += formatCrossVolumeRefHtml(s.personRefId, txt);
         }
-        return txt;
-      })
-      .join('');
+      } else {
+        out += txt;
+      }
+    }
+    return out;
+  };
 
   let chapterCounter = 0;
   for (const volume of ir.volumes) {
@@ -2033,7 +2124,7 @@ ${tierItems}
       const rosterItems = chapter.people
         .map(
           (p) =>
-            `    <li><a href="#${escapeXml(safeXmlId('person', p.id))}">${escapeXml(
+            `    <li><a href="#${escapeXml(personTargetById.get(p.id)?.anchorId ?? safeXmlId('person', p.id))}">${escapeXml(
               (p.registerNumber
                 ? `${formatDisplayRegisterNumber(p.registerNumber)} `
                 : p.dossierNumber
@@ -2067,7 +2158,7 @@ ${tierItems}
         );
       }
       for (const person of chapter.people) {
-        const anchorId = safeXmlId('person', person.id);
+        const anchorId = personTargetById.get(person.id)?.anchorId ?? safeXmlId('person', person.id);
         const displayReg = formatDisplayRegisterNumber(person.registerNumber ?? '');
 
         if (person.entryKind === 'living_minimal') {
@@ -2216,24 +2307,26 @@ ${tierItems}
 
         const kin = person.kinship;
         if (kin) {
-          const fmtKinList = (list: typeof kin.parents): string =>
-            list
-              .map((k) => {
-                const span = k.lifespan ? ` (${styleCircaXhtml(escapeXml(k.lifespan))})` : '';
-                const mar =
-                  !k.isLiving && k.marriageDateLabel
-                    ? ` <em>(m. ${escapeXml(k.marriageDateLabel)})</em>`
-                    : '';
-                const target = k.inScope && !k.isLiving ? personTargetById.get(k.personId) : undefined;
-                const nameHtml = target
-                  ? `<a href="${escapeXml(target.href)}">${escapeXml(k.displayName)}</a>`
-                  : k.inScope && !k.isLiving
-                    ? formatCrossVolumeRefHtml(k.personId, escapeXml(k.displayName), k.registerNumber)
-                    : escapeXml(k.displayName);
-                const coPar = k.coParentLabel ? ` <em>(${escapeXml(k.coParentLabel)})</em>` : '';
-                return `${k.numeral ? `<em>${escapeXml(k.numeral)}</em> ` : ''}${nameHtml}${span}${mar}${coPar}`;
-              })
-              .join('; ');
+          const fmtKinList = (list: typeof kin.parents): string => {
+            let out = '';
+            for (let i = 0; i < list.length; i += 1) {
+              const k = list[i];
+              if (!k) continue;
+              if (i > 0) out += '; ';
+              const span = k.lifespan ? ` (${styleCircaXhtml(escapeXml(k.lifespan))})` : '';
+              const mar =
+                !k.isLiving && k.marriageDateLabel ? ` <em>(m. ${escapeXml(k.marriageDateLabel)})</em>` : '';
+              const target = k.inScope && !k.isLiving ? personTargetById.get(k.personId) : undefined;
+              const nameHtml = target
+                ? `<a href="${escapeXml(target.href)}">${escapeXml(k.displayName)}</a>`
+                : k.inScope && !k.isLiving
+                  ? formatCrossVolumeRefHtml(k.personId, escapeXml(k.displayName), k.registerNumber)
+                  : escapeXml(k.displayName);
+              const coPar = k.coParentLabel ? ` <em>(${escapeXml(k.coParentLabel)})</em>` : '';
+              out += `${k.numeral ? `<em>${escapeXml(k.numeral)}</em> ` : ''}${nameHtml}${span}${mar}${coPar}`;
+            }
+            return out;
+          };
 
           const twoHop = person.lineageContext?.twoHopRelatives;
 
@@ -2543,23 +2636,13 @@ ${tierItems}
           p.stopNumber !== undefined ? `<span class="atlas-stop"${stopColAttr}>${p.stopNumber}</span> ` : '';
         const meta = [p.placeTypeLabel, p.coordinatesLabel].filter(Boolean).join(' · ');
         const thumbHref = registerRasterImage(p.thumbnailFile);
-        const linkedPeopleLinks = (p.linkedPersonIds ?? [])
-          .map((pid) => personTargetById.get(pid))
-          .filter(
-            (
-              t
-            ): t is {
-              readonly href: string;
-              readonly displayName: string;
-              readonly dossierNumber?: number | undefined;
-              readonly registerNumber?: string | undefined;
-            } => Boolean(t)
-          )
-          .map(
-            (t) =>
-              `<a href="${escapeXml(t.href)}">${t.dossierNumber ? `§${t.dossierNumber} ` : ''}${escapeXml(t.displayName)}</a>`
-          )
-          .join(', ');
+        let linkedPeopleLinks = '';
+        for (const pid of p.linkedPersonIds ?? []) {
+          const t = personTargetById.get(pid);
+          if (!t) continue;
+          if (linkedPeopleLinks.length > 0) linkedPeopleLinks += ', ';
+          linkedPeopleLinks += `<a href="${escapeXml(t.href)}">${t.dossierNumber ? `§${t.dossierNumber} ` : ''}${escapeXml(t.displayName)}</a>`;
+        }
         return `<li id="${escapeXml(safeXmlId('gaz', p.id))}">
   ${stopBadge}<strong>${escapeXml(p.fullName ?? p.name)}</strong>${meta ? ` <span class="mono">(${escapeXml(meta)})</span>` : ''}
   ${thumbHref ? `<figure class="gaz-thumb"><img src="${escapeXml(thumbHref)}" alt="${escapeXml(`Historical view of ${p.name}`)}"/>${p.thumbnailCaption ? `<figcaption>${escapeXml(p.thumbnailCaption)}</figcaption>` : ''}</figure>` : ''}
@@ -2779,11 +2862,10 @@ ${groupHtml}`
   const indexTargets = ir.indexEntries ?? [];
   if (indexTargets.length > 0) {
     const renderIndexCat = (cat: 'person' | 'place', title: string): string => {
-      const subset = indexTargets.filter((e) => e.category === cat);
-      if (subset.length === 0) return '';
       const groups: string[] = [];
       let curLetter = '';
       let curRows: string[] = [];
+      let hasAny = false;
       const flushGroup = (): void => {
         if (curRows.length > 0) {
           groups.push(
@@ -2792,84 +2874,111 @@ ${groupHtml}`
           curRows = [];
         }
       };
-      for (const e of subset) {
+      for (let ei = 0; ei < indexTargets.length; ei += 1) {
+        const e = indexTargets[ei];
+        if (!e || e.category !== cat) continue;
+        hasAny = true;
         if (e.letter !== curLetter) {
           flushGroup();
           curLetter = e.letter;
         }
-        const principalIds = [
-          ...new Set([
-            ...(e.principalPersonId ? [e.principalPersonId] : []),
-            ...(e.principalPersonIds ?? []),
-          ]),
-        ];
-        const principalPersonTargets = principalIds
-          .map((pid) => personTargetById.get(pid))
-          .filter(
-            (
-              t
-            ): t is {
+        const extraPrincipals = e.principalPersonIds;
+        let singlePrincipalId: string | undefined;
+        let principalSet: Set<string> | null = null;
+        let firstPrincipalTarget:
+          | {
+              readonly anchorId: string;
               readonly href: string;
               readonly displayName: string;
               readonly dossierNumber?: number | undefined;
               readonly registerNumber?: string | undefined;
-            } => Boolean(t)
-          );
-        const crossVolumePrincipals = principalIds
-          .filter((pid) => !personTargetById.has(pid))
-          .map((pid) => crossVolumeByPersonId.get(pid))
-          .filter((ref): ref is EpubVolumeCrossRefTarget =>
-            Boolean(ref && ref.volumeNumber !== volumeNumber)
-          );
+            }
+          | undefined;
+        let multiPrincipalHtml = '';
+        let firstCrossVolumePrincipal: EpubVolumeCrossRefTarget | undefined;
+
+        if (!extraPrincipals || extraPrincipals.length === 0) {
+          singlePrincipalId = e.principalPersonId;
+          if (singlePrincipalId) {
+            firstPrincipalTarget = personTargetById.get(singlePrincipalId);
+            if (!firstPrincipalTarget) {
+              const ref = crossVolumeByPersonId.get(singlePrincipalId);
+              if (ref && ref.volumeNumber !== volumeNumber) {
+                firstCrossVolumePrincipal = ref;
+              }
+            }
+          }
+        } else {
+          principalSet = new Set<string>();
+          if (e.principalPersonId) principalSet.add(e.principalPersonId);
+          for (let pi = 0; pi < extraPrincipals.length; pi += 1) {
+            const pid = extraPrincipals[pi];
+            if (pid) principalSet.add(pid);
+          }
+          let ptCount = 0;
+          for (const pid of principalSet) {
+            const t = personTargetById.get(pid);
+            if (t) {
+              if (ptCount === 0) {
+                firstPrincipalTarget = t;
+              } else {
+                if (ptCount === 1 && firstPrincipalTarget) {
+                  multiPrincipalHtml = `<a href="${escapeXml(firstPrincipalTarget.href)}"><strong>${firstPrincipalTarget.dossierNumber ? `§${firstPrincipalTarget.dossierNumber}` : 'dossier 1'}</strong></a>`;
+                }
+                multiPrincipalHtml += `, <a href="${escapeXml(t.href)}"><strong>${t.dossierNumber ? `§${t.dossierNumber}` : `dossier ${ptCount + 1}`}</strong></a>`;
+              }
+              ptCount += 1;
+            } else if (!firstCrossVolumePrincipal) {
+              const ref = crossVolumeByPersonId.get(pid);
+              if (ref && ref.volumeNumber !== volumeNumber) {
+                firstCrossVolumePrincipal = ref;
+              }
+            }
+          }
+        }
+
         const primaryHref =
-          principalPersonTargets[0]?.href ??
+          firstPrincipalTarget?.href ??
           (e.livingLedgerPersonId && hasLivingLedger && livingLedgerIds.has(e.livingLedgerPersonId)
             ? `living-connections.xhtml#${safeXmlId('living', e.livingLedgerPersonId)}`
             : e.principalPlaceId && hasGazetteer && gazetteerIds.has(e.principalPlaceId)
               ? `gazetteer.xhtml#${safeXmlId('gaz', e.principalPlaceId)}`
               : undefined);
-        const principalSet = new Set(principalIds);
-        const secondaryLinks = e.mentioningPersonIds
-          .filter((pid) => !principalSet.has(pid))
-          .map((pid) => personTargetById.get(pid))
-          .filter(
-            (
-              t
-            ): t is {
-              readonly href: string;
-              readonly displayName: string;
-              readonly dossierNumber?: number | undefined;
-              readonly registerNumber?: string | undefined;
-            } => Boolean(t)
-          );
 
-        const label =
-          principalPersonTargets.length > 1
-            ? `<strong>${escapeXml(e.term)}</strong> (${principalPersonTargets
-                .map(
-                  (t, idx) =>
-                    `<a href="${escapeXml(t.href)}"><strong>${t.dossierNumber ? `§${t.dossierNumber}` : `dossier ${idx + 1}`}</strong></a>`
-                )
-                .join(', ')})`
-            : primaryHref
-              ? `<a href="${escapeXml(primaryHref)}"><strong>${escapeXml(e.term)}</strong></a>`
-              : crossVolumePrincipals[0]
-                ? `<strong>${escapeXml(e.term)}</strong> <span class="vol-xref">${escapeXml(formatCrossVolumeLocatorText(crossVolumePrincipals[0]))}</span>`
-                : secondaryLinks[0]
-                  ? `<a href="${escapeXml(secondaryLinks[0].href)}">${escapeXml(e.term)}</a>`
-                  : escapeXml(e.term);
+        let firstSecondaryHref: string | undefined;
+        let secLinksHtml = '';
+        let secCount = 0;
+        const mentioning = e.mentioningPersonIds;
+        for (let mi = 0; mi < mentioning.length; mi += 1) {
+          const pid = mentioning[mi];
+          if (!pid) continue;
+          if (principalSet ? principalSet.has(pid) : pid === singlePrincipalId) continue;
+          const t = personTargetById.get(pid);
+          if (!t) continue;
+          if (secCount === 0) {
+            firstSecondaryHref = t.href;
+          } else {
+            secLinksHtml += ', ';
+          }
+          secCount += 1;
+          secLinksHtml += `<a href="${escapeXml(t.href)}">${t.dossierNumber ? `§${t.dossierNumber}` : `ref ${secCount}`}</a>`;
+        }
 
-        const secSuffix =
-          secondaryLinks.length > 0
-            ? ` <span class="idx-mentions">(also ${secondaryLinks
-                .map(
-                  (t, idx) =>
-                    `<a href="${escapeXml(t.href)}">${t.dossierNumber ? `§${t.dossierNumber}` : `ref ${idx + 1}`}</a>`
-                )
-                .join(', ')})</span>`
-            : '';
+        const escTerm = escapeXml(e.term);
+        const label = multiPrincipalHtml
+          ? `<strong>${escTerm}</strong> (${multiPrincipalHtml})`
+          : primaryHref
+            ? `<a href="${escapeXml(primaryHref)}"><strong>${escTerm}</strong></a>`
+            : firstCrossVolumePrincipal
+              ? `<strong>${escTerm}</strong> <span class="vol-xref">${escapeXml(formatCrossVolumeLocatorText(firstCrossVolumePrincipal))}</span>`
+              : firstSecondaryHref
+                ? `<a href="${escapeXml(firstSecondaryHref)}">${escTerm}</a>`
+                : escTerm;
+
+        const secSuffix = secCount > 0 ? ` <span class="idx-mentions">(also ${secLinksHtml})</span>` : '';
         curRows.push(`  <li>${label}${secSuffix}</li>`);
       }
+      if (!hasAny) return '';
       flushGroup();
       return `<h2>${escapeXml(title)}</h2>\n${groups.join('\n')}`;
     };
@@ -2923,7 +3032,7 @@ ${groupHtml}`
         dossierNavEntriesByHref.set(
           href,
           chapter.people.map((p) => ({
-            href: `${href}#${safeXmlId('person', p.id)}`,
+            href: personTargetById.get(p.id)?.href ?? `${href}#${safeXmlId('person', p.id)}`,
             label:
               (p.registerNumber
                 ? `${formatDisplayRegisterNumber(p.registerNumber)} `

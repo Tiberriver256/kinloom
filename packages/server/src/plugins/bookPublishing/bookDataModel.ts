@@ -1670,30 +1670,42 @@ function confidenceRank(sources?: readonly { readonly confidence?: string | unde
   return 1;
 }
 
+const RE_DEDUP_RESIDENCE_TITLE = /\bresided\b|\bcensus\b/i;
+
 export function deduplicateChronologicalEvents<
   T extends Pick<ArchiveEvent, 'edtf_date' | 'title' | 'category' | 'event_kind'> & {
     readonly sources?: readonly { readonly confidence?: string | undefined }[] | undefined;
   },
 >(events: readonly T[]): T[] {
-  const seenResidenceIdx = new Map<string, number>();
+  if (events.length <= 1) {
+    return events.length === 0 ? [] : [events[0] as T];
+  }
+  let seenResidenceIdx: Map<string, number> | null = null;
   const out: T[] = [];
-  for (const ev of events) {
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i] as T;
     const isRes =
       ev.category === 'residence' ||
       ev.event_kind === 'residence_anchor' ||
-      /\bresided\b|\bcensus\b/i.test(ev.title);
-    const yr = extractEdtfYear(ev.edtf_date);
-    if (isRes && yr !== null) {
-      const key = `${yr}::${ev.category ?? ev.event_kind ?? 'res'}`;
-      const prevIdx = seenResidenceIdx.get(key);
-      if (prevIdx !== undefined) {
-        const prev = out[prevIdx];
-        if (prev && confidenceRank(ev.sources) > confidenceRank(prev.sources)) {
-          out[prevIdx] = ev;
+      RE_DEDUP_RESIDENCE_TITLE.test(ev.title);
+    if (isRes) {
+      const yr = extractEdtfYear(ev.edtf_date);
+      if (yr !== null) {
+        const key = `${yr}::${ev.category ?? ev.event_kind ?? 'res'}`;
+        if (seenResidenceIdx === null) {
+          seenResidenceIdx = new Map<string, number>();
+        } else {
+          const prevIdx = seenResidenceIdx.get(key);
+          if (prevIdx !== undefined) {
+            const prev = out[prevIdx];
+            if (prev && confidenceRank(ev.sources) > confidenceRank(prev.sources)) {
+              out[prevIdx] = ev;
+            }
+            continue;
+          }
         }
-        continue;
+        seenResidenceIdx.set(key, out.length);
       }
-      seenResidenceIdx.set(key, out.length);
     }
     out.push(ev);
   }
@@ -4019,17 +4031,40 @@ export function collectPersonSiblings(params: {
   readonly safeFullChildrenOf: ReadonlyMap<string, readonly Person[]>;
   readonly sortYears?: ReadonlyMap<string, number> | undefined;
 }): Person[] {
+  if (params.parents.length === 0) {
+    return [];
+  }
   const siblingMap = new Map<string, Person>();
-  for (const par of params.parents) {
-    for (const sib of params.childrenOf.get(par.id) ?? []) {
-      if (sib.id !== params.personId) siblingMap.set(sib.id, sib);
+  for (let pi = 0; pi < params.parents.length; pi += 1) {
+    const par = params.parents[pi];
+    if (!par) continue;
+    const scopedKids = params.childrenOf.get(par.id);
+    if (scopedKids) {
+      for (let i = 0; i < scopedKids.length; i += 1) {
+        const sib = scopedKids[i];
+        if (sib && sib.id !== params.personId) siblingMap.set(sib.id, sib);
+      }
     }
-    for (const sib of params.safeFullChildrenOf.get(par.id) ?? []) {
-      if (sib.id !== params.personId && !siblingMap.has(sib.id)) siblingMap.set(sib.id, sib);
+    const fullKids = params.safeFullChildrenOf.get(par.id);
+    if (fullKids && fullKids !== scopedKids) {
+      for (let i = 0; i < fullKids.length; i += 1) {
+        const sib = fullKids[i];
+        if (sib && sib.id !== params.personId && !siblingMap.has(sib.id)) siblingMap.set(sib.id, sib);
+      }
     }
   }
-  return [...siblingMap.values()].toSorted((a, b) => comparePeopleChronologically(a, b, params.sortYears));
+  if (siblingMap.size === 0) {
+    return [];
+  }
+  const arr = [...siblingMap.values()];
+  if (arr.length <= 1) {
+    return arr;
+  }
+  arr.sort((a, b) => comparePeopleChronologically(a, b, params.sortYears));
+  return arr;
 }
+
+const RE_STRIP_USA_PLACE_SUFFIX = /,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i;
 
 /**
  * Normalizes a person's alternate names (excluding duplicates of `cleanName`)
@@ -4041,35 +4076,52 @@ export function collectNormalizedAltNamesAndPlaces(params: {
   readonly personEvents: readonly Pick<ArchiveEvent, 'place_id'>[];
   readonly placeById: ReadonlyMap<string, Pick<Place, 'full_name' | 'name'>>;
   readonly fallbackToPlaceName?: boolean | undefined;
+  readonly formatPlaceById?: ((placeId: string) => string) | undefined;
 }): {
   readonly altNamesClean: string[];
   readonly recordedPlaceIds: Set<string>;
   readonly recordedPlaces: string[];
 } {
-  const altNamesClean = (params.person.alt_names ?? [])
-    .map((a) => cleanPersonDisplayName(a))
-    .filter((a) => a.length > 0 && a.toLowerCase() !== params.cleanName.toLowerCase());
+  const rawAlts = params.person.alt_names;
+  let altNamesClean: string[];
+  if (!rawAlts || rawAlts.length === 0) {
+    altNamesClean = [];
+  } else {
+    const cleanNameLow = params.cleanName.toLowerCase();
+    altNamesClean = [];
+    for (let i = 0; i < rawAlts.length; i += 1) {
+      const cleaned = cleanPersonDisplayName(rawAlts[i] ?? '');
+      if (cleaned.length > 0 && cleaned.toLowerCase() !== cleanNameLow) {
+        altNamesClean.push(cleaned);
+      }
+    }
+  }
 
   const recordedPlaceIds = new Set<string>();
   if (params.person.primary_place_id) recordedPlaceIds.add(params.person.primary_place_id);
-  for (const ev of params.personEvents) {
-    if (ev.place_id) recordedPlaceIds.add(ev.place_id);
+  for (let i = 0; i < params.personEvents.length; i += 1) {
+    const pid = params.personEvents[i]?.place_id;
+    if (pid) recordedPlaceIds.add(pid);
   }
 
-  const recordedPlaces = [...recordedPlaceIds]
-    .map((pid) => {
+  const recordedPlaces: string[] = [];
+  for (const pid of recordedPlaceIds) {
+    let formatted: string;
+    if (params.formatPlaceById) {
+      formatted = params.formatPlaceById(pid);
+    } else {
       const place = params.placeById.get(pid);
-      if (params.fallbackToPlaceName) {
-        return place?.full_name ?? place?.name ?? '';
-      }
-      return place?.full_name ?? '';
-    })
-    .filter(Boolean)
-    .map((pl) =>
-      restoreNordicPlaceDiacritics(
-        typographize(pl.replace(/,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i, '').trim())
-      )
-    );
+      const rawPl = params.fallbackToPlaceName
+        ? (place?.full_name ?? place?.name ?? '')
+        : (place?.full_name ?? '');
+      formatted = rawPl
+        ? restoreNordicPlaceDiacritics(typographize(rawPl.replace(RE_STRIP_USA_PLACE_SUFFIX, '').trim()))
+        : '';
+    }
+    if (formatted) {
+      recordedPlaces.push(formatted);
+    }
+  }
 
   return { altNamesClean, recordedPlaceIds, recordedPlaces };
 }

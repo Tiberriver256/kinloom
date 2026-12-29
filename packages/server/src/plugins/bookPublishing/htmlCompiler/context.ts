@@ -1,5 +1,6 @@
 import {
   type ArchiveBundle,
+  formatDeceasedLifespan,
   type KinloomSiteConfig,
   type MediaItem,
   type Person,
@@ -7,9 +8,10 @@ import {
   resolveBrandSpec,
   type SourceRecord,
 } from '@kinloom/core';
-import { cleanPersonDisplayName } from '../bookArchivalText.js';
+import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from '../bookArchivalText.js';
 import {
   createBookCitationRegistry,
+  formatEvidenceExplainedHtmlFromText,
   formatEvidenceExplainedSource,
   isDraftPlaceholderSource,
 } from '../bookCitations.js';
@@ -276,6 +278,9 @@ export interface HtmlBookCompileContext {
   readonly citedSourcesOrdered: readonly SourceRecord[];
   readonly hasHomonym: (person: Person) => boolean;
   readonly getCleanDisplayName: (person: Person) => string;
+  readonly getLifespan: (person: Person) => string;
+  readonly getTypographizedPlaceFullName: (placeId: string | null | undefined) => string;
+  readonly getStubFormattedPlaceName: (placeId: string) => string;
   readonly getPersonIndexName: (person: Person, lifespan: string) => string;
   readonly collectPlaceHierarchyIds: (startPlaceId: string | null | undefined) => readonly string[];
   readonly getEventPlaceDisplay: (placeId: string | null | undefined) => {
@@ -420,14 +425,27 @@ export function createHtmlBookCompileContext(params: {
     src: SourceRecord,
     asHtml = false
   ): { readonly text: string; readonly html: string } => {
-    const cache = asHtml ? formattedSourceHtmlCache : formattedSourcePlainCache;
-    const cached = cache.get(src.id);
-    if (cached) return cached;
-    const computed = formatEvidenceExplainedSource(src, asHtml);
-    cache.set(src.id, computed);
-    if (asHtml && !formattedSourcePlainCache.has(src.id)) {
+    if (asHtml) {
+      const cachedHtml = formattedSourceHtmlCache.get(src.id);
+      if (cachedHtml) return cachedHtml;
+      const cachedPlain = formattedSourcePlainCache.get(src.id);
+      if (cachedPlain) {
+        const upgraded = {
+          text: cachedPlain.text,
+          html: formatEvidenceExplainedHtmlFromText(cachedPlain.text),
+        };
+        formattedSourceHtmlCache.set(src.id, upgraded);
+        return upgraded;
+      }
+      const computed = formatEvidenceExplainedSource(src, true);
+      formattedSourceHtmlCache.set(src.id, computed);
       formattedSourcePlainCache.set(src.id, { text: computed.text, html: computed.text });
+      return computed;
     }
+    const cachedPlain = formattedSourcePlainCache.get(src.id);
+    if (cachedPlain) return cachedPlain;
+    const computed = formatEvidenceExplainedSource(src, false);
+    formattedSourcePlainCache.set(src.id, computed);
     return computed;
   };
 
@@ -437,13 +455,46 @@ export function createHtmlBookCompileContext(params: {
     getFormattedSource,
   });
 
-  // Memoize clean person display names, homonym flags, and index names across dossiers & kinship links
+  // Memoize clean person display names, lifespans, formatted place names, homonym flags, and index names
   const cleanDisplayNameCache = new Map<string, string>();
   const getCleanDisplayName = (person: Person): string => {
     const cached = cleanDisplayNameCache.get(person.id);
     if (cached !== undefined) return cached;
     const computed = cleanPersonDisplayName(person.full_name);
     cleanDisplayNameCache.set(person.id, computed);
+    return computed;
+  };
+
+  const lifespanCache = new Map<string, string>();
+  const getLifespan = (person: Person): string => {
+    const cached = lifespanCache.get(person.id);
+    if (cached !== undefined) return cached;
+    const computed = formatDeceasedLifespan(person);
+    lifespanCache.set(person.id, computed);
+    return computed;
+  };
+
+  const typographizedPlaceFullNameCache = new Map<string, string>();
+  const getTypographizedPlaceFullName = (placeId: string | null | undefined): string => {
+    if (!placeId) return '';
+    const cached = typographizedPlaceFullNameCache.get(placeId);
+    if (cached !== undefined) return cached;
+    const fullName = archive.placeById.get(placeId)?.full_name ?? '';
+    const computed = fullName ? typographize(fullName) : '';
+    typographizedPlaceFullNameCache.set(placeId, computed);
+    return computed;
+  };
+
+  const RE_STRIP_USA_PLACE = /,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i;
+  const stubFormattedPlaceNameCache = new Map<string, string>();
+  const getStubFormattedPlaceName = (placeId: string): string => {
+    const cached = stubFormattedPlaceNameCache.get(placeId);
+    if (cached !== undefined) return cached;
+    const fullName = archive.placeById.get(placeId)?.full_name ?? '';
+    const computed = fullName
+      ? restoreNordicPlaceDiacritics(typographize(fullName.replace(RE_STRIP_USA_PLACE, '').trim()))
+      : '';
+    stubFormattedPlaceNameCache.set(placeId, computed);
     return computed;
   };
 
@@ -645,6 +696,8 @@ export function createHtmlBookCompileContext(params: {
   const pages: BookCompiledPage[] = [];
   let inFrontMatter = true;
   let bodyPageCounter = 0;
+  let lastRawSectionTitle = '';
+  let lastTypoSectionTitle = '';
 
   const pushPage = (input: PushPageInput): PushedPageRef => {
     const physicalPage = pages.length + 1;
@@ -657,10 +710,18 @@ export function createHtmlBookCompileContext(params: {
       bodyNum = bodyPageCounter;
       displayFolio = String(bodyPageCounter);
     }
+    let sectionTitle: string;
+    if (input.sectionTitle === lastRawSectionTitle) {
+      sectionTitle = lastTypoSectionTitle;
+    } else {
+      lastRawSectionTitle = input.sectionTitle;
+      sectionTitle = typographize(input.sectionTitle);
+      lastTypoSectionTitle = sectionTitle;
+    }
     pages.push({
       pageNumber: physicalPage,
       kind: input.kind,
-      sectionTitle: typographize(input.sectionTitle),
+      sectionTitle,
       heading: typographize(input.heading),
       subtitle: input.subtitle ? typographize(input.subtitle) : undefined,
       lines: input.lines,
@@ -831,6 +892,9 @@ export function createHtmlBookCompileContext(params: {
     citedSourcesOrdered,
     hasHomonym,
     getCleanDisplayName,
+    getLifespan,
+    getTypographizedPlaceFullName,
+    getStubFormattedPlaceName,
     getPersonIndexName,
     collectPlaceHierarchyIds,
     getEventPlaceDisplay,

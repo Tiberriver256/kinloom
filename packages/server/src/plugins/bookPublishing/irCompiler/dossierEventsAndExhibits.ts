@@ -4,7 +4,6 @@ import {
   type BookIrEventItem,
   type BookIrInlineExhibit,
   type BookIrNarrativeBlock,
-  formatDeceasedLifespan,
   type MediaItem,
   type Narrative,
   type Person,
@@ -51,6 +50,28 @@ import {
 const NON_SUBJECT_ROLES = new Set(['parent', 'spouse', 'child', 'sibling', 'household', 'witness']);
 const CITE_REF_OPEN_TAG = '<sup class="cite-ref">';
 const CITE_REF_CLOSE_TAG = '</sup>';
+const RE_CROPPED_PAREN = /\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi;
+const RE_BRADY_HANDY = /,\s*Brady-Handy collection\b/gi;
+const RE_NAID_TOKEN = /NAID\s+\d+/i;
+const RE_NARA_NAID_PAREN = /\s*\(NARA\s+NAID\s+\d+\)/gi;
+const RE_BIRTH_CAT = /\b(?:birth|born|bapti[sz])/i;
+const RE_DEATH_CAT = /\b(?:death|died|burial|assassination)/i;
+const RE_EXPLICIT_IN_PLACE =
+  /\bin\s+([A-Z][A-Za-z.'’() -]+(?:,\s*[A-Z][A-Za-z.'’ -]+){0,2}?)(?:\s*\((?:interred|buried|later\s+reinterred)|$)/;
+const RE_LONDON_EXACT = /^London$/i;
+const RE_STRIP_USA_SUFFIX = /,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i;
+const RE_BAPTIZ_TITLE = /\bbapti[sz]/i;
+const RE_BORN_BIRTH_TITLE = /\bborn\b|\bbirth\b/i;
+const RE_BURIAL_TITLE = /\bburial|buried|interred\b/i;
+const RE_DEATH_DIED_TITLE = /\bdeath\b|\bdied\b/i;
+const RE_MD_TABLE_LINE = /^\s*\|/;
+const RE_MD_HR_LINE = /^\s*---+$/;
+const RE_ESTATE_BURIAL = /\b(?:probate|estate|will|appraisement|burial|interment|reinterment|redeemed)\b/i;
+const RE_POSTHUMOUS_OR_ESTATE = /posthumous|estate/i;
+const RE_EXPLICIT_TITLE_LOC = /\b(?:in|at|near|from|to)\s+[A-Z][A-Za-z.'’() -]+,\s*[A-Z][A-Za-z.'’ -]+/;
+const RE_IN_LONDON = /\bin\s+London\b/i;
+const RE_BATTLE_IN = /\bBattle of\s+[A-Z][A-Za-z’' -]+\s+in\s+[A-Z]/;
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set<string>();
 
 function isAsciiWordCode(code: number): boolean {
   return (
@@ -129,7 +150,7 @@ export interface DossierPortraitAndVitalsResult {
   readonly vitalDeathLabel: 'DIED' | 'BURIED';
   readonly vitalBirthLine: string | undefined;
   readonly vitalDeathLine: string | undefined;
-  readonly vitalPlaceIdSet: ReadonlySet<string>;
+  readonly vitalPlaceIds: readonly string[];
 }
 
 export function extractDossierPortraitAndVitals(
@@ -181,7 +202,7 @@ export function extractDossierPortraitAndVitals(
             cameoMedia.caption ?? cleanName,
             cameoMedia.date_edtf,
             cameoMedia.provenance
-          ).replace(/\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi, '')
+          ).replace(RE_CROPPED_PAREN, '')
         ),
         118,
         false
@@ -190,15 +211,15 @@ export function extractDossierPortraitAndVitals(
   const portraitCaption = cameoMedia
     ? trimTextToClauseBoundary(
         sanitizePortraitRailText(
-          cleanArchivalCaptionText(cameoMedia.caption ?? cleanName)
-            .replace(/\s*\(\s*cropped(?:\s+[a-z]+)?\s*\)/gi, '')
-            .replace(/,\s*Brady-Handy collection\b/gi, '')
-            .replace(
-              portraitProvenance && /NAID\s+\d+/i.test(portraitProvenance)
-                ? /\s*\(NARA\s+NAID\s+\d+\)/gi
-                : /$^/,
-              ''
-            )
+          (() => {
+            let cap = cleanArchivalCaptionText(cameoMedia.caption ?? cleanName)
+              .replace(RE_CROPPED_PAREN, '')
+              .replace(RE_BRADY_HANDY, '');
+            if (portraitProvenance && RE_NAID_TOKEN.test(portraitProvenance)) {
+              cap = cap.replace(RE_NARA_NAID_PAREN, '');
+            }
+            return cap;
+          })()
         ),
         176,
         false
@@ -239,17 +260,14 @@ export function extractDossierPortraitAndVitals(
   const pDeathYear = extractEdtfYear(person.death_edtf);
   const birthEv = personEvents.find((e) => {
     if (!isPrimarySubject(e)) return false;
-    const isBirthCat =
-      (e.category ?? '').toLowerCase() === 'birth' || /\b(?:birth|born|bapti[sz])/i.test(e.title ?? '');
+    const isBirthCat = (e.category ?? '').toLowerCase() === 'birth' || RE_BIRTH_CAT.test(e.title ?? '');
     if (!isBirthCat) return false;
     const ey = extractEdtfYear(e.edtf_date) ?? e.year;
     return !(pBirthYear && typeof ey === 'number' && Math.abs(ey - pBirthYear) > 5);
   });
   const deathEv = personEvents.find((e) => {
     if (!isPrimarySubject(e)) return false;
-    const isDeathCat =
-      (e.category ?? '').toLowerCase() === 'death' ||
-      /\b(?:death|died|burial|assassination)/i.test(e.title ?? '');
+    const isDeathCat = (e.category ?? '').toLowerCase() === 'death' || RE_DEATH_CAT.test(e.title ?? '');
     if (!isDeathCat) return false;
     const ey = extractEdtfYear(e.edtf_date) ?? e.year;
     return !(pDeathYear && typeof ey === 'number' && Math.abs(ey - pDeathYear) > 5);
@@ -281,13 +299,10 @@ export function extractDossierPortraitAndVitals(
     const plObj = ev.place_id ? placeById.get(ev.place_id) : undefined;
     let full = resolveHistoricalPlaceDisplayName(plObj, evYear);
     const titleTxt = ev.title ?? '';
-    const explicitInMatch =
-      /\bin\s+([A-Z][A-Za-z.'’() -]+(?:,\s*[A-Z][A-Za-z.'’ -]+){0,2}?)(?:\s*\((?:interred|buried|later\s+reinterred)|$)/.exec(
-        titleTxt
-      );
+    const explicitInMatch = titleTxt.includes(' in ') ? RE_EXPLICIT_IN_PLACE.exec(titleTxt) : null;
     if (explicitInMatch?.[1]) {
       const loc = explicitInMatch[1].trim();
-      if (/^London$/i.test(loc)) {
+      if (RE_LONDON_EXACT.test(loc)) {
         full = 'London, England';
       } else if (loc.includes(',')) {
         const locLead = loc.split(',')[0]?.trim().toLowerCase() ?? '';
@@ -299,7 +314,7 @@ export function extractDossierPortraitAndVitals(
       }
     }
     if (full) {
-      full = full.replace(/,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i, '').trim();
+      full = full.replace(RE_STRIP_USA_SUFFIX, '').trim();
     }
     return full;
   };
@@ -325,22 +340,22 @@ export function extractDossierPortraitAndVitals(
   const firstPlaceId = person.primary_place_id ?? personEvents.find((e) => e.place_id)?.place_id;
   const primaryPlaceFull = firstPlaceId
     ? (placeById.get(firstPlaceId)?.full_name ?? placeById.get(firstPlaceId)?.name)?.replace(
-        /,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i,
+        RE_STRIP_USA_SUFFIX,
         ''
       )
     : undefined;
 
   const vitalBirthLabel: 'BORN' | 'BAPTIZED' =
     birthEv &&
-    /\bbapti[sz]/i.test(birthEv.title ?? '') &&
-    !/\bborn\b|\bbirth\b/i.test(birthEv.title ?? '') &&
+    RE_BAPTIZ_TITLE.test(birthEv.title ?? '') &&
+    !RE_BORN_BIRTH_TITLE.test(birthEv.title ?? '') &&
     (!person.birth_edtf || person.birth_edtf === birthEv.edtf_date)
       ? 'BAPTIZED'
       : 'BORN';
   const vitalDeathLabel: 'DIED' | 'BURIED' =
     deathEv &&
-    /\bburial|buried|interred\b/i.test(deathEv.title ?? '') &&
-    !/\bdeath\b|\bdied\b/i.test(deathEv.title ?? '') &&
+    RE_BURIAL_TITLE.test(deathEv.title ?? '') &&
+    !RE_DEATH_DIED_TITLE.test(deathEv.title ?? '') &&
     (!person.death_edtf || person.death_edtf === deathEv.edtf_date)
       ? 'BURIED'
       : 'DIED';
@@ -360,25 +375,48 @@ export function extractDossierPortraitAndVitals(
       ? `${deathDateLabel} · ${deathPlaceLabel}`
       : (deathDateLabel ?? deathPlaceLabel);
 
-  const vitalPlaceIdSet = new Set<string>();
-  for (const id of collectPlaceHierarchyIds(birthEv?.place_id)) vitalPlaceIdSet.add(id);
-  for (const id of collectPlaceHierarchyIds(deathEv?.place_id)) vitalPlaceIdSet.add(id);
-  for (const id of collectPlaceHierarchyIds(person.primary_place_id)) vitalPlaceIdSet.add(id);
+  const vitalPlaceIds: string[] = [];
+  const pushVitalPlaceId = (id: string): void => {
+    if (!vitalPlaceIds.includes(id)) vitalPlaceIds.push(id);
+  };
+  for (const id of collectPlaceHierarchyIds(birthEv?.place_id)) pushVitalPlaceId(id);
+  for (const id of collectPlaceHierarchyIds(deathEv?.place_id)) pushVitalPlaceId(id);
+  for (const id of collectPlaceHierarchyIds(person.primary_place_id)) pushVitalPlaceId(id);
   // Scan resolved vital lines (e.g. "Riverside, Illinois", "Saluda, Virginia") so state-level Gazetteer/Index entries capture uncataloged towns!
   if (placeMentionMatcher) {
-    for (const vLine of [vitalBirthLine, vitalDeathLine]) {
-      if (!vLine) continue;
-      for (const vm of placeMentionMatcher.findMatches(vLine)) {
-        for (const plId of searchablePlaceIdsByLowerName.get(vm.key) ?? []) {
-          for (const ancId of collectPlaceHierarchyIds(plId)) {
-            vitalPlaceIdSet.add(ancId);
+    if (vitalBirthLine) {
+      const matches = placeMentionMatcher.findMatches(vitalBirthLine);
+      for (let mi = 0; mi < matches.length; mi += 1) {
+        const vm = matches[mi];
+        if (!vm) continue;
+        const plIds = searchablePlaceIdsByLowerName.get(vm.key);
+        if (!plIds) continue;
+        for (let pi = 0; pi < plIds.length; pi += 1) {
+          const ancs = collectPlaceHierarchyIds(plIds[pi]);
+          for (let ai = 0; ai < ancs.length; ai += 1) {
+            pushVitalPlaceId(ancs[ai] as string);
+          }
+        }
+      }
+    }
+    if (vitalDeathLine) {
+      const matches = placeMentionMatcher.findMatches(vitalDeathLine);
+      for (let mi = 0; mi < matches.length; mi += 1) {
+        const vm = matches[mi];
+        if (!vm) continue;
+        const plIds = searchablePlaceIdsByLowerName.get(vm.key);
+        if (!plIds) continue;
+        for (let pi = 0; pi < plIds.length; pi += 1) {
+          const ancs = collectPlaceHierarchyIds(plIds[pi]);
+          for (let ai = 0; ai < ancs.length; ai += 1) {
+            pushVitalPlaceId(ancs[ai] as string);
           }
         }
       }
     }
   }
-  for (const vpid of vitalPlaceIdSet) {
-    recordPlacePersonLink(vpid, person.id);
+  for (let vi = 0; vi < vitalPlaceIds.length; vi += 1) {
+    recordPlacePersonLink(vitalPlaceIds[vi], person.id);
   }
 
   return {
@@ -406,7 +444,7 @@ export function extractDossierPortraitAndVitals(
     vitalDeathLabel,
     vitalBirthLine,
     vitalDeathLine,
-    vitalPlaceIdSet,
+    vitalPlaceIds,
   };
 }
 
@@ -429,7 +467,7 @@ export function compileDossierNarrativesAndExhibits(
     readonly cameoMedia: MediaItem | undefined;
     readonly pBirthYear: number | null;
     readonly pDeathYear: number | null;
-    readonly personCitations: Set<number>;
+    readonly personCitations: number[];
     readonly registerPersonSource: (sid: string) => number | null;
   }
 ): DossierNarrativesAndExhibitsResult {
@@ -461,6 +499,19 @@ export function compileDossierNarrativesAndExhibits(
     recordPersonIndexMention,
   } = ctx;
 
+  const bioSummaryText =
+    'bio_summary' in person && typeof person.bio_summary === 'string' ? person.bio_summary.trim() : '';
+
+  if (personNarratives.length === 0 && !bioSummaryText && primaryPersonMedia.length === 0) {
+    return {
+      biographyParagraphs: [],
+      narrativeLeadTitle: undefined,
+      narrativeBlocks: [],
+      inlineExhibits: [],
+      actuallyEmbeddedMediaIds: EMPTY_STRING_SET,
+    };
+  }
+
   const biographyParagraphs: string[] = [];
   for (const nar of personNarratives) {
     if (nar.title && personNarratives.length > 1) {
@@ -471,8 +522,6 @@ export function compileDossierNarrativesAndExhibits(
 
   const rawRenderedBlocks: RenderedNarrativeBlock[] = [];
   let usedDropCap = false;
-  const bioSummaryText =
-    'bio_summary' in person && typeof person.bio_summary === 'string' ? person.bio_summary.trim() : '';
   if (bioSummaryText) {
     const bioBlocks = renderMarkdownBlocksWithProofs(bioSummaryText, { dropCapFirst: true });
     rawRenderedBlocks.push(...bioBlocks);
@@ -482,9 +531,11 @@ export function compileDossierNarrativesAndExhibits(
     }
   }
 
-  const narrativeParticipantIds = new Set<string>();
-  for (const pn of personNarratives) {
-    for (const pid of pn.person_ids ?? []) narrativeParticipantIds.add(pid);
+  const narrativeParticipantIds = personNarratives.length > 0 ? new Set<string>() : EMPTY_STRING_SET;
+  if (personNarratives.length > 0) {
+    for (const pn of personNarratives) {
+      for (const pid of pn.person_ids ?? []) (narrativeParticipantIds as Set<string>).add(pid);
+    }
   }
   let narrativeLeadTitle: string | undefined;
   for (let ni = 0; ni < personNarratives.length; ni += 1) {
@@ -495,11 +546,7 @@ export function compileDossierNarrativesAndExhibits(
         if (pid !== person.id && scopedPersonIds.has(pid)) {
           const relP = personById.get(pid);
           if (relP) {
-            recordPersonIndexMention(
-              ctx.getPersonIndexName(relP, formatDeceasedLifespan(relP)),
-              person.id,
-              false
-            );
+            recordPersonIndexMention(ctx.getPersonIndexName(relP, ctx.getLifespan(relP)), person.id, false);
           }
         }
       }
@@ -513,7 +560,7 @@ export function compileDossierNarrativesAndExhibits(
     const citeSup = citeNums.length > 0 ? citeNums.toSorted((a, b) => a - b).join(',') : undefined;
     const rawFilteredMd = curNar.body_md
       .split(/\r?\n/)
-      .filter((ln) => !/^\s*\|/.test(ln) && !/^\s*---+$/.test(ln))
+      .filter((ln) => !RE_MD_TABLE_LINE.test(ln) && !RE_MD_HR_LINE.test(ln))
       .join('\n');
     const normalizedMd = normalizeSingleNewlineMarkdownParagraphs(
       restoreNordicPlaceDiacritics(rawFilteredMd)
@@ -530,7 +577,9 @@ export function compileDossierNarrativesAndExhibits(
     }
     for (const blk of narBlocks) {
       for (const pr of blk.proofRefs) {
-        if (pr.footnoteNum) personCitations.add(pr.footnoteNum);
+        if (pr.footnoteNum && !personCitations.includes(pr.footnoteNum)) {
+          personCitations.push(pr.footnoteNum);
+        }
       }
     }
     if (ni === 0) {
@@ -603,7 +652,10 @@ export function compileDossierNarrativesAndExhibits(
   }
 
   // Select & classify inline primary-source proof photos/scans/headstones linked to this biography!
-  const autoExcludeMediaIds = new Set<string>([...usedSharedInlineMediaIds, ...explicitStripMediaIds]);
+  const autoExcludeMediaIds =
+    explicitStripMediaIds.size === 0
+      ? usedSharedInlineMediaIds
+      : new Set<string>([...usedSharedInlineMediaIds, ...explicitStripMediaIds]);
   const proofSelection = selectInlineBiographyProofMedia({
     personId: person.id,
     isDedicatedNarrative: hasDedicatedNarratives,
@@ -612,7 +664,10 @@ export function compileDossierNarrativesAndExhibits(
     excludeSharedMediaIds: autoExcludeMediaIds,
     blocks: rawRenderedBlocks,
     openingBlockCount,
-    personMedia: primaryPersonMedia.filter((m) => !explicitStripMediaIds.has(m.id)),
+    personMedia:
+      explicitStripMediaIds.size === 0
+        ? primaryPersonMedia
+        : primaryPersonMedia.filter((m) => !explicitStripMediaIds.has(m.id)),
     mediaById,
     mediaBySourceId,
     cameoMediaId: cameoMedia?.id,
@@ -755,11 +810,13 @@ export function compileDossierNarrativesAndExhibits(
     }
   }
 
-  const actuallyEmbeddedMediaIds = new Set<string>();
-  for (const ex of inlineExhibits) {
-    actuallyEmbeddedMediaIds.add(ex.mediaId);
-    allDossierDisplayedMediaIds.add(ex.mediaId);
-    usedSharedInlineMediaIds.add(ex.mediaId);
+  const actuallyEmbeddedMediaIds = inlineExhibits.length > 0 ? new Set<string>() : EMPTY_STRING_SET;
+  if (inlineExhibits.length > 0) {
+    for (const ex of inlineExhibits) {
+      (actuallyEmbeddedMediaIds as Set<string>).add(ex.mediaId);
+      allDossierDisplayedMediaIds.add(ex.mediaId);
+      usedSharedInlineMediaIds.add(ex.mediaId);
+    }
   }
 
   let assignedDropCap = false;
@@ -769,29 +826,41 @@ export function compileDossierNarrativesAndExhibits(
     if (isFirstProse) {
       assignedDropCap = true;
     }
-    const blkPlaceIds = new Set<string>();
+    const blkPlaceIds: string[] = [];
     if (placeMentionMatcher && blk.plainText) {
-      for (const m of placeMentionMatcher.findMatches(blk.plainText)) {
-        for (const plId of searchablePlaceIdsByLowerName.get(m.key) ?? []) {
-          for (const ancId of collectPlaceHierarchyIds(plId)) {
-            blkPlaceIds.add(ancId);
+      const pMatches = placeMentionMatcher.findMatches(blk.plainText);
+      for (let mi = 0; mi < pMatches.length; mi += 1) {
+        const m = pMatches[mi];
+        if (!m) continue;
+        const plIds = searchablePlaceIdsByLowerName.get(m.key);
+        if (!plIds) continue;
+        for (let pi = 0; pi < plIds.length; pi += 1) {
+          const ancs = collectPlaceHierarchyIds(plIds[pi]);
+          for (let ai = 0; ai < ancs.length; ai += 1) {
+            const ancId = ancs[ai] as string;
+            if (!blkPlaceIds.includes(ancId)) blkPlaceIds.push(ancId);
           }
         }
       }
     }
-    const blkPersonIds = new Set<string>();
+    const blkPersonIds: string[] = [];
     if (personMentionMatcher && blk.plainText) {
-      for (const m of personMentionMatcher.findMatches(blk.plainText)) {
-        const cands = searchablePersonIdsByLowerName.get(m.key) ?? [];
-        const resolvedCands =
-          cands.length <= 1 ? cands : cands.filter((cid) => narrativeParticipantIds.has(cid));
-        for (const pid of resolvedCands) {
+      const perMatches = personMentionMatcher.findMatches(blk.plainText);
+      for (let mi = 0; mi < perMatches.length; mi += 1) {
+        const m = perMatches[mi];
+        if (!m) continue;
+        const cands = searchablePersonIdsByLowerName.get(m.key);
+        if (!cands || cands.length === 0) continue;
+        const multiCand = cands.length > 1;
+        for (let ci = 0; ci < cands.length; ci += 1) {
+          const pid = cands[ci] as string;
+          if (multiCand && !narrativeParticipantIds.has(pid)) continue;
           if (pid !== person.id && scopedPersonIds.has(pid)) {
-            blkPersonIds.add(pid);
+            if (!blkPersonIds.includes(pid)) blkPersonIds.push(pid);
             const relObj = personById.get(pid);
             if (relObj) {
               recordPersonIndexMention(
-                ctx.getPersonIndexName(relObj, formatDeceasedLifespan(relObj)),
+                ctx.getPersonIndexName(relObj, ctx.getLifespan(relObj)),
                 person.id,
                 false
               );
@@ -805,8 +874,8 @@ export function compileDossierNarrativesAndExhibits(
       plainText: blk.plainText,
       runs: parseHtmlInlineRuns(htmlWithCallouts),
       ...(isFirstProse ? { dropCap: true } : {}),
-      ...(blkPlaceIds.size > 0 ? { mentionedPlaceIds: [...blkPlaceIds] } : {}),
-      ...(blkPersonIds.size > 0 ? { mentionedPersonIds: [...blkPersonIds] } : {}),
+      ...(blkPlaceIds.length > 0 ? { mentionedPlaceIds: blkPlaceIds } : {}),
+      ...(blkPersonIds.length > 0 ? { mentionedPersonIds: blkPersonIds } : {}),
     };
   });
 
@@ -851,10 +920,7 @@ export function compileDossierChronologicalEvents(
       const myRole = (ev.participants ?? []).find((pt) => pt.person_id === person.id)?.role ?? '';
       const isEstateOrBurial =
         myRole === 'estate' ||
-        (isPrimarySubject(ev) &&
-          /\b(?:probate|estate|will|appraisement|burial|interment|reinterment|redeemed)\b/i.test(
-            `${ev.title ?? ''} ${ev.summary ?? ''}`
-          ));
+        (isPrimarySubject(ev) && RE_ESTATE_BURIAL.test(`${ev.title ?? ''} ${ev.summary ?? ''}`));
       return isEstateOrBurial;
     }
     return true;
@@ -864,16 +930,8 @@ export function compileDossierChronologicalEvents(
   const irEvents: BookIrEventItem[] = dedupedEvents.map((ev) => {
     const dateStr = formatArchivalDate(ev.edtf_date) || 'Undated';
     const placeDisp = ctx.getEventPlaceDisplay(ev.place_id);
-    const rawPlaceName = placeDisp.rawPlaceName;
-    const cleanPlName = placeDisp.cleanPlName ? restoreNordicPlaceDiacritics(placeDisp.cleanPlName) : '';
-    const baseCounty =
-      cleanPlName === placeDisp.cleanPlName
-        ? placeDisp.baseCounty
-        : cleanPlName.replace(/\s+County$/i, '').trim();
-    const baseCity =
-      cleanPlName === placeDisp.cleanPlName
-        ? placeDisp.baseCity
-        : cleanPlName.replace(/,\s*D\.C\.$/i, '').trim();
+    const { rawPlaceName, cleanPlName, cleanPlNameLow, baseCounty, baseCountyLow, baseCity, baseCityLow } =
+      placeDisp;
 
     let evTitle = normalizeEventTitleProse(ev.title ?? ev.summary ?? ev.category ?? 'Recorded event', {
       cleanPlaceName: cleanPlName,
@@ -881,19 +939,14 @@ export function compileDossierChronologicalEvents(
       restoreNordicDiacritics: true,
     });
     const evYr = extractEdtfYear(ev.edtf_date) ?? ev.year;
-    if (deathYr && typeof evYr === 'number' && evYr > deathYr + 1 && !/posthumous|estate/i.test(evTitle)) {
+    if (deathYr && typeof evYr === 'number' && evYr > deathYr + 1 && !RE_POSTHUMOUS_OR_ESTATE.test(evTitle)) {
       evTitle = `${evTitle} (posthumous estate record)`;
     }
     const hasExplicitTitleLocality =
-      /\b(?:in|at|near|from|to)\s+[A-Z][A-Za-z.'’() -]+,\s*[A-Z][A-Za-z.'’ -]+/.test(evTitle) ||
-      /\bin\s+London\b/i.test(evTitle) ||
-      /\bBattle of\s+[A-Z][A-Za-z’' -]+\s+in\s+[A-Z]/.test(evTitle);
+      (evTitle.includes(',') && RE_EXPLICIT_TITLE_LOC.test(evTitle)) ||
+      (evTitle.includes('London') && RE_IN_LONDON.test(evTitle)) ||
+      (evTitle.includes('Battle of') && RE_BATTLE_IN.test(evTitle));
     const evTitleLow = evTitle.toLowerCase();
-    const cleanPlNameLow =
-      cleanPlName === placeDisp.cleanPlName ? placeDisp.cleanPlNameLow : cleanPlName.toLowerCase();
-    const baseCountyLow =
-      baseCounty === placeDisp.baseCounty ? placeDisp.baseCountyLow : baseCounty.toLowerCase();
-    const baseCityLow = baseCity === placeDisp.baseCity ? placeDisp.baseCityLow : baseCity.toLowerCase();
     const showPlace =
       Boolean(cleanPlName) &&
       !hasExplicitTitleLocality &&
@@ -901,33 +954,46 @@ export function compileDossierChronologicalEvents(
       !(baseCounty.length >= 4 && evTitleLow.includes(baseCountyLow)) &&
       !(baseCity.length >= 5 && evTitleLow.includes(baseCityLow));
 
-    const evPlaceIdSet = new Set<string>();
+    const evPlaceIds: string[] = [];
     if (!hasExplicitTitleLocality) {
-      for (const id of collectPlaceHierarchyIds(ev.place_id)) {
-        evPlaceIdSet.add(id);
+      const hIds = collectPlaceHierarchyIds(ev.place_id);
+      for (let hi = 0; hi < hIds.length; hi += 1) {
+        const id = hIds[hi] as string;
+        if (!evPlaceIds.includes(id)) evPlaceIds.push(id);
       }
     }
     if (placeMentionMatcher) {
-      for (const em of placeMentionMatcher.findMatches(evTitle)) {
-        for (const plId of searchablePlaceIdsByLowerName.get(em.key) ?? []) {
-          for (const ancId of collectPlaceHierarchyIds(plId)) {
-            evPlaceIdSet.add(ancId);
+      const ems = placeMentionMatcher.findMatches(evTitle);
+      for (let ei = 0; ei < ems.length; ei += 1) {
+        const em = ems[ei];
+        if (!em) continue;
+        const plIds = searchablePlaceIdsByLowerName.get(em.key);
+        if (!plIds) continue;
+        for (let pi = 0; pi < plIds.length; pi += 1) {
+          const ancs = collectPlaceHierarchyIds(plIds[pi]);
+          for (let ai = 0; ai < ancs.length; ai += 1) {
+            const ancId = ancs[ai] as string;
+            if (!evPlaceIds.includes(ancId)) evPlaceIds.push(ancId);
           }
         }
       }
     }
-    for (const epId of evPlaceIdSet) {
-      recordPlacePersonLink(epId, person.id);
+    for (let pi = 0; pi < evPlaceIds.length; pi += 1) {
+      recordPlacePersonLink(evPlaceIds[pi], person.id);
     }
 
     const evCites: number[] = [];
-    for (const srcRef of ev.sources ?? []) {
-      const num = registerPersonSource(srcRef.source_id);
-      if (num !== null && !evCites.includes(num)) {
-        evCites.push(num);
+    const evSources = ev.sources;
+    if (evSources) {
+      for (let si = 0; si < evSources.length; si += 1) {
+        const srcRef = evSources[si];
+        if (!srcRef) continue;
+        const num = registerPersonSource(srcRef.source_id);
+        if (num !== null && !evCites.includes(num)) {
+          evCites.push(num);
+        }
       }
     }
-    const evPlaceIds = [...evPlaceIdSet];
     const evPartPids: string[] = [];
     const participants = ev.participants;
     if (participants && participants.length > 0) {
@@ -961,8 +1027,9 @@ export function compileDossierChronologicalEvents(
         }
         return false;
       };
-      for (const pt of participants) {
-        if (pt.person_id !== person.id && scopedPersonIds.has(pt.person_id)) {
+      for (let pi = 0; pi < participants.length; pi += 1) {
+        const pt = participants[pi];
+        if (pt && pt.person_id !== person.id && scopedPersonIds.has(pt.person_id)) {
           const relObj = personById.get(pt.person_id);
           if (relObj) {
             if (renderedRowLow === null) {
@@ -971,7 +1038,7 @@ export function compileDossierChronologicalEvents(
             if (isNamedInRenderedRow(relObj, renderedRowLow)) {
               evPartPids.push(pt.person_id);
               recordPersonIndexMention(
-                ctx.getPersonIndexName(relObj, formatDeceasedLifespan(relObj)),
+                ctx.getPersonIndexName(relObj, ctx.getLifespan(relObj)),
                 person.id,
                 false
               );
@@ -981,7 +1048,6 @@ export function compileDossierChronologicalEvents(
       }
     }
     let bestConfRank = 0;
-    const evSources = ev.sources;
     if (evSources) {
       for (let si = 0; si < evSources.length; si += 1) {
         const s = evSources[si];

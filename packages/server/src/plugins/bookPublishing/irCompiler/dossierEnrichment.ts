@@ -64,52 +64,72 @@ export function buildDossierKinshipAndSiblings(
 
   const parents = parentsOf.get(person.id) ?? [];
   const spouses = spousesOf.get(person.id) ?? [];
-  const children = (childrenOf.get(person.id) ?? []).toSorted((a, b) =>
-    comparePeopleChronologically(a, b, scopedSortYears)
-  );
+  const rawChildren = childrenOf.get(person.id) ?? [];
+  const children =
+    rawChildren.length <= 1
+      ? rawChildren
+      : rawChildren.toSorted((a, b) => comparePeopleChronologically(a, b, scopedSortYears));
 
   const toKinLink = buildMinimalKinLink;
 
-  const parentLinks = parents.map((p) =>
-    toKinLink(p, { isAdoptive: (p.lineage_group ?? '').toLowerCase().includes('adopt') })
-  );
-  const spouseLinks = spouses.map((s) => {
-    if (s.is_living) {
-      return toKinLink(s, { marriageDateLabel: undefined });
-    }
-    const sClean = ctx.getCleanDisplayName(s).toLowerCase();
-    const mEv = personEvents.find(
-      (e) =>
-        ((e.category ?? '').toLowerCase() === 'marriage' || /\bmarri/i.test(e.title ?? '')) &&
-        ((e.participants ?? []).some((pt) => pt.person_id === s.id) ||
-          (e.title ?? '').toLowerCase().includes(sClean))
-    );
-    const mDate = mEv?.edtf_date ? formatArchivalDate(mEv.edtf_date) : undefined;
-    return toKinLink(s, { marriageDateLabel: mDate || undefined });
-  });
-  const spouseIdSet = new Set(spouses.map((s) => s.id));
-  const childLinks = children.map((c, ci) => {
-    const cParents = (parentsOf.get(c.id) ?? safeFullParentsOf.get(c.id) ?? []).filter(
-      (cp) => cp.id !== person.id
-    );
-    const coParent = cParents[0];
-    let coParentLabel: string | undefined;
-    if (coParent && (spouses.length > 1 || !spouseIdSet.has(coParent.id))) {
-      coParentLabel = `with ${ctx.getCleanDisplayName(coParent)}`;
-    } else if (!coParent && spouses.length > 0) {
-      const anySpouseIsParent = spouses.some((sp) =>
-        (childrenOf.get(sp.id) ?? safeFullChildrenOf.get(sp.id) ?? []).some((sc) => sc.id === c.id)
-      );
-      if (!anySpouseIsParent) {
-        coParentLabel = 'by prior marriage';
-      }
-    }
-    return toKinLink(c, { numeral: `${toRomanLower(ci + 1)}.`, coParentLabel });
-  });
+  const parentLinks =
+    parents.length === 0
+      ? []
+      : parents.map((p) =>
+          toKinLink(p, { isAdoptive: (p.lineage_group ?? '').toLowerCase().includes('adopt') })
+        );
+  const spouseLinks =
+    spouses.length === 0
+      ? []
+      : spouses.map((s) => {
+          if (s.is_living) {
+            return toKinLink(s, { marriageDateLabel: undefined });
+          }
+          const sClean = ctx.getCleanDisplayName(s).toLowerCase();
+          const mEv = personEvents.find(
+            (e) =>
+              ((e.category ?? '').toLowerCase() === 'marriage' || /\bmarri/i.test(e.title ?? '')) &&
+              ((e.participants ?? []).some((pt) => pt.person_id === s.id) ||
+                (e.title ?? '').toLowerCase().includes(sClean))
+          );
+          const mDate = mEv?.edtf_date ? formatArchivalDate(mEv.edtf_date) : undefined;
+          return toKinLink(s, { marriageDateLabel: mDate || undefined });
+        });
+  const spouseIdSet = children.length > 0 && spouses.length > 1 ? new Set(spouses.map((s) => s.id)) : null;
+  const soleSpouseId = spouses.length === 1 ? spouses[0]?.id : undefined;
+  const childLinks =
+    children.length === 0
+      ? []
+      : children.map((c, ci) => {
+          const allCParents = parentsOf.get(c.id) ?? safeFullParentsOf.get(c.id) ?? [];
+          let coParent: Person | undefined;
+          for (let pi = 0; pi < allCParents.length; pi += 1) {
+            const cp = allCParents[pi];
+            if (cp && cp.id !== person.id) {
+              coParent = cp;
+              break;
+            }
+          }
+          let coParentLabel: string | undefined;
+          if (
+            coParent &&
+            (spouses.length > 1 ||
+              (spouseIdSet ? !spouseIdSet.has(coParent.id) : coParent.id !== soleSpouseId))
+          ) {
+            coParentLabel = `with ${ctx.getCleanDisplayName(coParent)}`;
+          } else if (!coParent && spouses.length > 0) {
+            const anySpouseIsParent = spouses.some((sp) =>
+              (childrenOf.get(sp.id) ?? safeFullChildrenOf.get(sp.id) ?? []).some((sc) => sc.id === c.id)
+            );
+            if (!anySpouseIsParent) {
+              coParentLabel = 'by prior marriage';
+            }
+          }
+          return toKinLink(c, { numeral: `${toRomanLower(ci + 1)}.`, coParentLabel });
+        });
 
   // Compute full vs half-siblings for all dossiers (feeds both EPUB vital-box parity & stub kinship ledgers)
   const fullParents = parents.length > 0 ? parents : (safeFullParentsOf.get(person.id) ?? []);
-  const myParentIdSet = new Set(fullParents.map((p) => p.id));
   const sortedAllSiblings = collectPersonSiblings({
     personId: person.id,
     parents: fullParents,
@@ -117,21 +137,47 @@ export function buildDossierKinshipAndSiblings(
     safeFullChildrenOf,
     sortYears: scopedSortYears,
   });
-  const isHalfSibling = (sib: Person): boolean => {
-    const sibParents = parentsOf.get(sib.id) ?? safeFullParentsOf.get(sib.id) ?? [];
-    const sharedCount = sibParents.filter((sp) => myParentIdSet.has(sp.id)).length;
-    if (myParentIdSet.size >= 2 && sibParents.length >= 2) {
-      return sharedCount < 2;
+  let sortedFullSiblings: Person[];
+  let sortedHalfSiblings: Person[];
+  if (sortedAllSiblings.length === 0) {
+    sortedFullSiblings = [];
+    sortedHalfSiblings = [];
+  } else {
+    const myParentIdSet = new Set<string>();
+    for (let pi = 0; pi < fullParents.length; pi += 1) {
+      const p = fullParents[pi];
+      if (p) myParentIdSet.add(p.id);
     }
-    if (sibParents.some((sp) => !myParentIdSet.has(sp.id)) && myParentIdSet.size >= 1) {
-      return myParentIdSet.size >= 2 || sibParents.length >= 2;
+    const myParentCount = myParentIdSet.size;
+    sortedFullSiblings = [];
+    sortedHalfSiblings = [];
+    for (let si = 0; si < sortedAllSiblings.length; si += 1) {
+      const sib = sortedAllSiblings[si] as Person;
+      const sibParents = parentsOf.get(sib.id) ?? safeFullParentsOf.get(sib.id) ?? [];
+      let sharedCount = 0;
+      let hasUnshared = false;
+      for (let pi = 0; pi < sibParents.length; pi += 1) {
+        const sp = sibParents[pi];
+        if (!sp) continue;
+        if (myParentIdSet.has(sp.id)) {
+          sharedCount += 1;
+        } else {
+          hasUnshared = true;
+        }
+      }
+      const isHalf =
+        myParentCount >= 2 && sibParents.length >= 2
+          ? sharedCount < 2
+          : hasUnshared && myParentCount >= 1 && (myParentCount >= 2 || sibParents.length >= 2);
+      if (isHalf) {
+        sortedHalfSiblings.push(sib);
+      } else {
+        sortedFullSiblings.push(sib);
+      }
     }
-    return false;
-  };
-  const sortedFullSiblings = sortedAllSiblings.filter((s) => !isHalfSibling(s));
-  const sortedHalfSiblings = sortedAllSiblings.filter((s) => isHalfSibling(s));
-  const siblingLinks = sortedFullSiblings.map((s) => toKinLink(s));
-  const halfSiblingLinks = sortedHalfSiblings.map((s) => toKinLink(s));
+  }
+  const siblingLinks = sortedFullSiblings.length === 0 ? [] : sortedFullSiblings.map((s) => toKinLink(s));
+  const halfSiblingLinks = sortedHalfSiblings.length === 0 ? [] : sortedHalfSiblings.map((s) => toKinLink(s));
 
   return {
     parents,
@@ -272,6 +318,7 @@ export function buildDossierStubContext(
     personEvents,
     placeById,
     fallbackToPlaceName: true,
+    formatPlaceById: ctx.getStubFormattedPlaceName,
   });
 
   const makePersonSeg = (rel: Person): BookIrStubSegment => {
@@ -451,13 +498,21 @@ export function buildDossierStubContext(
     rows.push({ label: 'Household', segments: hSegs });
   }
 
-  const allStubPlaceIds = [...new Set([...recordedPlaceIds].flatMap((pid) => collectPlaceHierarchyIds(pid)))];
+  const allStubPlaceIds: string[] = [];
+  for (const pid of recordedPlaceIds) {
+    const ancs = collectPlaceHierarchyIds(pid);
+    for (let ai = 0; ai < ancs.length; ai += 1) {
+      const anc = ancs[ai] as string;
+      if (!allStubPlaceIds.includes(anc)) allStubPlaceIds.push(anc);
+    }
+  }
   if (recordedPlaces.length > 0) {
     const locSegs: BookIrStubSegment[] = [];
-    recordedPlaces.slice(0, 3).forEach((pl, pi) => {
+    const maxLocs = Math.min(3, recordedPlaces.length);
+    for (let pi = 0; pi < maxLocs; pi += 1) {
       if (pi > 0) locSegs.push({ text: ' · ', middot: true });
-      locSegs.push({ text: pl });
-    });
+      locSegs.push({ text: recordedPlaces[pi] as string });
+    }
     rows.push({
       label: 'Localities',
       segments: locSegs,
@@ -465,17 +520,17 @@ export function buildDossierStubContext(
     });
   }
 
+  const nonPortraitScans =
+    allLinkedPersonMedia.length === 0
+      ? []
+      : allLinkedPersonMedia.filter((m) => m.id !== cameoMedia?.id && m.kind !== 'portrait');
+
   const vitalCoverageNote = formatVitalCoverageNote(person);
   const statusParts = [
     pluralize(irEvents.length, 'chronological life event'),
     pluralize(stubSourceIds.length, 'cited archival source'),
-    ...(allLinkedPersonMedia.filter((m) => m.id !== cameoMedia?.id && m.kind !== 'portrait').length > 0
-      ? [
-          pluralize(
-            allLinkedPersonMedia.filter((m) => m.id !== cameoMedia?.id && m.kind !== 'portrait').length,
-            'linked documentary record scan'
-          ),
-        ]
+    ...(nonPortraitScans.length > 0
+      ? [pluralize(nonPortraitScans.length, 'linked documentary record scan')]
       : []),
   ];
   rows.push({
@@ -483,42 +538,58 @@ export function buildDossierStubContext(
     segments: [{ text: `${statusParts.join(' · ')}. ` }, { text: vitalCoverageNote, italic: true }],
   });
 
-  const citedSources = stubSourceIds.slice(0, 4).flatMap((sid) => {
+  const citedSources: Array<{
+    readonly citationNum: number | null;
+    readonly formattedText: string;
+    readonly formattedHtml: string;
+  }> = [];
+  const maxStubSources = Math.min(4, stubSourceIds.length);
+  for (let si = 0; si < maxStubSources; si += 1) {
+    const sid = stubSourceIds[si];
+    if (!sid) continue;
     const srcObj = sourceById.get(sid);
-    if (!srcObj) return [];
+    if (!srcObj) continue;
     const citationNum = registerPersonSource(sid);
     const formatted = getFormattedSource(srcObj);
-    return [
-      {
-        citationNum,
-        formattedText: formatted.text,
-        formattedHtml: formatted.html,
-      },
-    ];
-  });
+    citedSources.push({
+      citationNum,
+      formattedText: formatted.text,
+      formattedHtml: formatted.html,
+    });
+  }
 
-  const nonPortraitScans = allLinkedPersonMedia.filter(
-    (m) => m.id !== cameoMedia?.id && m.kind !== 'portrait'
-  );
-  const shownScans = nonPortraitScans.slice(0, 2);
-  const archivalScans = shownScans.map((m) =>
-    trimTextToClauseBoundary(formatInlineProofCaption(m.caption || 'Archival record scan', 180), 185, true)
-  );
-  const scanPlaceIdSet = new Set<string>();
-  const scanPersonIdSet = new Set<string>();
-  for (const sm of shownScans) {
-    for (const pid of resolveMediaPersonIds(sm)) {
-      if (pid !== person.id && scopedPersonIds.has(pid)) {
-        scanPersonIdSet.add(pid);
+  const shownScans = nonPortraitScans.length > 2 ? nonPortraitScans.slice(0, 2) : nonPortraitScans;
+  const archivalScans =
+    shownScans.length === 0
+      ? []
+      : shownScans.map((m) =>
+          trimTextToClauseBoundary(
+            formatInlineProofCaption(m.caption || 'Archival record scan', 180),
+            185,
+            true
+          )
+        );
+  let scanPlaceIds: string[] | undefined;
+  let scanPersonIds: string[] | undefined;
+  if (shownScans.length > 0) {
+    const scanPlaceIdSet = new Set<string>();
+    const scanPersonIdSet = new Set<string>();
+    for (const sm of shownScans) {
+      for (const pid of resolveMediaPersonIds(sm)) {
+        if (pid !== person.id && scopedPersonIds.has(pid)) {
+          scanPersonIdSet.add(pid);
+        }
       }
-    }
-    if (placeMentionMatcher && sm.caption) {
-      for (const pm of placeMentionMatcher.findMatches(sm.caption)) {
-        for (const plId of searchablePlaceIdsByLowerName.get(pm.key) ?? []) {
-          for (const anc of collectPlaceHierarchyIds(plId)) scanPlaceIdSet.add(anc);
+      if (placeMentionMatcher && sm.caption) {
+        for (const pm of placeMentionMatcher.findMatches(sm.caption)) {
+          for (const plId of searchablePlaceIdsByLowerName.get(pm.key) ?? []) {
+            for (const anc of collectPlaceHierarchyIds(plId)) scanPlaceIdSet.add(anc);
+          }
         }
       }
     }
+    if (scanPlaceIdSet.size > 0) scanPlaceIds = [...scanPlaceIdSet];
+    if (scanPersonIdSet.size > 0) scanPersonIds = [...scanPersonIdSet];
   }
 
   return wantsStubLedgerRows
@@ -527,8 +598,8 @@ export function buildDossierStubContext(
         rows,
         citedSources,
         archivalScans,
-        ...(scanPlaceIdSet.size > 0 ? { scanPlaceIds: [...scanPlaceIdSet] } : {}),
-        ...(scanPersonIdSet.size > 0 ? { scanPersonIds: [...scanPersonIdSet] } : {}),
+        ...(scanPlaceIds ? { scanPlaceIds } : {}),
+        ...(scanPersonIds ? { scanPersonIds } : {}),
       }
     : leadSegments
       ? {

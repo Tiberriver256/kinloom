@@ -604,7 +604,9 @@ interface SelectedTimelineBar {
   readonly placement: LabelPlacement;
   readonly blockStart: number;
   readonly blockEnd: number;
+  readonly blockEndPlus7: number;
   track: number;
+  col: number;
 }
 
 /**
@@ -647,13 +649,39 @@ export function renderPreparedBookTimelineSvg(
 
   const xOf = (year: number): number => plotLeft + ((year - minYear) / span) * plotW;
 
-  // Reusable flat lane buffers for zero-allocation feasibility trials in Phase A + B
-  const laneStarts: number[][] = Array.from({ length: maxTracks }, () => []);
-  const laneEndsPlus7: number[][] = Array.from({ length: maxTracks }, () => []);
+  // Reusable flat typed-array lane buffers for zero-allocation feasibility trials in Phase A + B
+  let laneCap = 16;
+  let laneStarts = new Float64Array(maxTracks * laneCap);
+  let laneEndsPlus7 = new Float64Array(maxTracks * laneCap);
   const laneLens = new Int32Array(maxTracks);
   let lastTrackByCol = new Int32Array(64);
   lastTrackByCol.fill(-1);
   let maxColUsed = -1;
+  let lastAssignedCol = 0;
+  let trialTracks = new Int32Array(64);
+  let trialCols = new Int32Array(64);
+
+  const growLaneCap = (minCap: number): void => {
+    const oldCap = laneCap;
+    let nextCap = oldCap * 2;
+    while (nextCap < minCap) {
+      nextCap *= 2;
+    }
+    const nextStarts = new Float64Array(maxTracks * nextCap);
+    const nextEnds = new Float64Array(maxTracks * nextCap);
+    for (let t = 0; t < maxTracks; t += 1) {
+      const len = laneLens[t] ?? 0;
+      if (len > 0) {
+        const oldBase = t * oldCap;
+        const newBase = t * nextCap;
+        nextStarts.set(laneStarts.subarray(oldBase, oldBase + len), newBase);
+        nextEnds.set(laneEndsPlus7.subarray(oldBase, oldBase + len), newBase);
+      }
+    }
+    laneStarts = nextStarts;
+    laneEndsPlus7 = nextEnds;
+    laneCap = nextCap;
+  };
 
   const resetTrackBuffers = (): void => {
     laneLens.fill(0);
@@ -663,16 +691,15 @@ export function renderPreparedBookTimelineSvg(
     maxColUsed = -1;
   };
 
-  const assignTrack = (startYear: number, blockStart: number, blockEnd: number): number => {
+  const assignTrack = (startYear: number, blockStart: number, blockEndPlus7: number): number => {
     const minAllowedTrack = startYear > lateTrackThreshold ? 1 : 0;
-    const blockEndPlus7 = blockEnd + 7;
     let chosen = -1;
     let bestCol = Number.POSITIVE_INFINITY;
 
     for (let t = minAllowedTrack; t < maxTracks; t += 1) {
-      const colIdx = laneLens[t] ?? 0;
+      const colIdx = laneLens[t] as number;
       if (colIdx >= bestCol) continue;
-      const minTrackForCol = colIdx <= maxColUsed ? (lastTrackByCol[colIdx] ?? -1) + 1 : 0;
+      const minTrackForCol = colIdx <= maxColUsed ? (lastTrackByCol[colIdx] as number) + 1 : 0;
       if (t < minTrackForCol) continue;
 
       if (colIdx === 0) {
@@ -680,17 +707,14 @@ export function renderPreparedBookTimelineSvg(
         break;
       }
 
-      const lStarts = laneStarts[t];
-      const lEndsPlus7 = laneEndsPlus7[t];
+      const rowBase = t * laneCap;
       let collides = false;
-      if (lStarts && lEndsPlus7) {
-        for (let k = 0; k < colIdx; k += 1) {
-          const segS = lStarts[k] ?? 0;
-          const segEPlus7 = lEndsPlus7[k] ?? 0;
-          if (!(blockEndPlus7 <= segS || blockStart >= segEPlus7)) {
-            collides = true;
-            break;
-          }
+      for (let k = 0; k < colIdx; k += 1) {
+        const segS = laneStarts[rowBase + k] as number;
+        const segEPlus7 = laneEndsPlus7[rowBase + k] as number;
+        if (!(blockEndPlus7 <= segS || blockStart >= segEPlus7)) {
+          collides = true;
+          break;
         }
       }
       if (!collides) {
@@ -703,13 +727,13 @@ export function renderPreparedBookTimelineSvg(
       return -1;
     }
 
-    const assignedCol = laneLens[chosen] ?? 0;
-    const targetStarts = laneStarts[chosen];
-    const targetEndsPlus7 = laneEndsPlus7[chosen];
-    if (targetStarts && targetEndsPlus7) {
-      targetStarts[assignedCol] = blockStart;
-      targetEndsPlus7[assignedCol] = blockEndPlus7;
+    const assignedCol = laneLens[chosen] as number;
+    if (assignedCol >= laneCap) {
+      growLaneCap(assignedCol + 1);
     }
+    const writeIdx = chosen * laneCap + assignedCol;
+    laneStarts[writeIdx] = blockStart;
+    laneEndsPlus7[writeIdx] = blockEndPlus7;
     laneLens[chosen] = assignedCol + 1;
 
     if (assignedCol >= lastTrackByCol.length) {
@@ -722,6 +746,7 @@ export function renderPreparedBookTimelineSvg(
     if (assignedCol > maxColUsed) {
       maxColUsed = assignedCol;
     }
+    lastAssignedCol = assignedCol;
     return chosen;
   };
 
@@ -731,32 +756,56 @@ export function renderPreparedBookTimelineSvg(
    * 1. Every admitted candidate is guaranteed to fit in the final layout (zero Phase-A -> Phase-B silent drops).
    * 2. Within every horizontal column index `c = lane.length`, track indices strictly increase
    *    (`t > lastTrackByCol[c]`), making vertical chronological inversions impossible across all trims.
+   * Because `assignTrack` is strictly sequential and deterministic on the prefix `0..insertIdx-1`,
+   * prefix bars restore directly from their committed `(track, col)` without repeating collision scans.
    */
+  let admittedCandTrack = 0;
+  let admittedCandCol = 0;
   const canAllocateWithCandidate = (
     selectedChrono: readonly SelectedTimelineBar[],
     insertIdx: number,
     candStart: number,
     candBlockStart: number,
-    candBlockEnd: number
+    candBlockEndPlus7: number
   ): boolean => {
     resetTrackBuffers();
     const n = selectedChrono.length;
     for (let i = 0; i < insertIdx; i += 1) {
       const bar = selectedChrono[i];
       if (!bar) continue;
-      if (assignTrack(bar.item.start, bar.blockStart, bar.blockEnd) === -1) {
-        return false;
+      const t = bar.track;
+      const c = bar.col;
+      const idx = t * laneCap + c;
+      laneStarts[idx] = bar.blockStart;
+      laneEndsPlus7[idx] = bar.blockEndPlus7;
+      laneLens[t] = c + 1;
+      lastTrackByCol[c] = t;
+      if (c > maxColUsed) {
+        maxColUsed = c;
       }
     }
-    if (assignTrack(candStart, candBlockStart, candBlockEnd) === -1) {
+    const candTrack = assignTrack(candStart, candBlockStart, candBlockEndPlus7);
+    if (candTrack === -1) {
       return false;
     }
-    for (let i = insertIdx; i < n; i += 1) {
-      const bar = selectedChrono[i];
+    admittedCandTrack = candTrack;
+    admittedCandCol = lastAssignedCol;
+
+    const suffixLen = n - insertIdx;
+    if (suffixLen > trialTracks.length) {
+      const nextSize = Math.max(trialTracks.length * 2, suffixLen);
+      trialTracks = new Int32Array(nextSize);
+      trialCols = new Int32Array(nextSize);
+    }
+    for (let j = 0; j < suffixLen; j += 1) {
+      const bar = selectedChrono[insertIdx + j];
       if (!bar) continue;
-      if (assignTrack(bar.item.start, bar.blockStart, bar.blockEnd) === -1) {
+      const t = assignTrack(bar.item.start, bar.blockStart, bar.blockEndPlus7);
+      if (t === -1) {
         return false;
       }
+      trialTracks[j] = t;
+      trialCols[j] = lastAssignedCol;
     }
     return true;
   };
@@ -887,7 +936,15 @@ export function renderPreparedBookTimelineSvg(
       insertIdx -= 1;
     }
 
-    if (canAllocateWithCandidate(selectedChrono, insertIdx, bestItem.start, blockStart, blockEnd)) {
+    const blockEndPlus7 = blockEnd + 7;
+    if (canAllocateWithCandidate(selectedChrono, insertIdx, bestItem.start, blockStart, blockEndPlus7)) {
+      const suffixLen = selectedChrono.length - insertIdx;
+      for (let j = 0; j < suffixLen; j += 1) {
+        const bar = selectedChrono[insertIdx + j];
+        if (!bar) continue;
+        bar.track = trialTracks[j] as number;
+        bar.col = trialCols[j] as number;
+      }
       selectedChrono.splice(insertIdx, 0, {
         item: bestItem,
         x1,
@@ -897,20 +954,19 @@ export function renderPreparedBookTimelineSvg(
         placement,
         blockStart,
         blockEnd,
-        track: 0,
+        blockEndPlus7,
+        track: admittedCandTrack,
+        col: admittedCandCol,
       });
       bucketSelectedCounts[bestBucketIdx] = (bucketSelectedCounts[bestBucketIdx] ?? 0) + 1;
     }
   }
 
-  // Finalize exact track assignments once on the accepted chronological set
-  resetTrackBuffers();
   let maxTrack = -1;
-  for (const bar of selectedChrono) {
-    const track = assignTrack(bar.item.start, bar.blockStart, bar.blockEnd);
-    bar.track = track;
-    if (track > maxTrack) {
-      maxTrack = track;
+  for (let i = 0; i < selectedChrono.length; i += 1) {
+    const bar = selectedChrono[i];
+    if (bar && bar.track > maxTrack) {
+      maxTrack = bar.track;
     }
   }
 

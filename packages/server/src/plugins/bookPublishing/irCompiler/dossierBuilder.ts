@@ -1,9 +1,4 @@
-import {
-  type BookIrChapter,
-  type BookIrPersonDossier,
-  formatDeceasedLifespan,
-  type Person,
-} from '@kinloom/core';
+import type { BookIrChapter, BookIrPersonDossier, Person } from '@kinloom/core';
 import {
   comparePeopleChronologically,
   extractEdtfYear,
@@ -163,7 +158,7 @@ export function buildBookIrChapters(ctx: BookIrCompileContext): BookIrChaptersBu
       }
       const person = wrapped.kind === 'ngsq' ? wrapped.entry.person : wrapped.person;
       const cleanName = ctx.getCleanDisplayName(person);
-      const lifespan = formatDeceasedLifespan(person);
+      const lifespan = ctx.getLifespan(person);
       const genNum = ngsqEntry
         ? ngsqEntry.generation
         : (generationalModel.displayGenerationByPersonId.get(person.id) ?? 1);
@@ -192,11 +187,11 @@ export function buildBookIrChapters(ctx: BookIrCompileContext): BookIrChaptersBu
       });
 
       // Parse structured biography narratives + footnotes FIRST (so narrative citations get low footnote numbers)
-      const personCitations = new Set<number>();
+      const personCitations: number[] = [];
       const registerPersonSource = (sid: string): number | null => {
         const num = registerSource(sid);
-        if (num !== null) {
-          personCitations.add(num);
+        if (num !== null && !personCitations.includes(num)) {
+          personCitations.push(num);
         }
         return num;
       };
@@ -297,8 +292,8 @@ export function buildBookIrChapters(ctx: BookIrCompileContext): BookIrChaptersBu
         vitalDeathLabel: portraitAndVitals.vitalDeathLabel,
         vitalBirthLine: portraitAndVitals.vitalBirthLine,
         vitalDeathLine: portraitAndVitals.vitalDeathLine,
-        ...(portraitAndVitals.vitalPlaceIdSet.size > 0
-          ? { vitalPlaceIds: [...portraitAndVitals.vitalPlaceIdSet] }
+        ...(portraitAndVitals.vitalPlaceIds.length > 0
+          ? { vitalPlaceIds: portraitAndVitals.vitalPlaceIds }
           : {}),
         primaryPlaceLabel: portraitAndVitals.primaryPlaceLabel,
         parentNames: kinship.parents.map((p) => ctx.getCleanDisplayName(p)),
@@ -330,7 +325,8 @@ export function buildBookIrChapters(ctx: BookIrCompileContext): BookIrChaptersBu
         personExhibitionPlates: platesAndIndex.personExhibitionPlates,
         events: irEvents,
         media: platesAndIndex.irMedia,
-        citationIndices: [...personCitations].sort((a, b) => a - b),
+        citationIndices:
+          personCitations.length <= 1 ? personCitations : personCitations.sort((a, b) => a - b),
         estimatedLines: estimateDossierLines({
           biographyParagraphs: narrativesAndExhibits.biographyParagraphs,
           events: irEvents,

@@ -1,10 +1,40 @@
-import { formatDeceasedLifespan, type Person } from '@kinloom/core';
-import { cleanPersonDisplayName, restoreNordicPlaceDiacritics } from '../bookArchivalText.js';
+import type { Person } from '@kinloom/core';
+import { restoreNordicPlaceDiacritics } from '../bookArchivalText.js';
 import { deduplicateChronologicalEvents } from '../bookDataModel.js';
 import { trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
 import { escapeHtml, pluralize, toRomanUpper, typographize } from '../bookTypography.js';
 import { countWrappedTextLines, type HtmlBookCompileContext } from './context.js';
 import { emitHtmlPersonDossier } from './dossierRenderer.js';
+
+function resolvePgTokensLinear(
+  text: string,
+  dossierBodyPageByPersonId: ReadonlyMap<string, number>,
+  wrapParens: boolean
+): string {
+  let pos = text.indexOf('{{PG:');
+  if (pos === -1) return text;
+  let out = '';
+  let last = 0;
+  while (pos !== -1) {
+    const end = text.indexOf('}}', pos + 5);
+    if (end === -1) break;
+    const targetId = text.slice(pos + 5, end);
+    if (targetId.length === 0 || targetId.indexOf('}') !== -1) {
+      pos = text.indexOf('{{PG:', pos + 5);
+      continue;
+    }
+    if (pos > last) {
+      out += text.slice(last, pos);
+    }
+    const targetBodyPage = dossierBodyPageByPersonId.get(targetId);
+    if (targetBodyPage) {
+      out += wrapParens ? ` (p.\u00A0${targetBodyPage})` : `p.\u00A0${targetBodyPage}`;
+    }
+    last = end + 2;
+    pos = text.indexOf('{{PG:', last);
+  }
+  return last < text.length ? out + text.slice(last) : out;
+}
 
 function buildSmallCohortCards(
   ctx: HtmlBookCompileContext,
@@ -25,8 +55,8 @@ function buildSmallCohortCards(
   const metaCpl = Math.max(18, Math.floor(cardInnerW / 4.2));
 
   const built = people.map((p, pIdx) => {
-    const pName = cleanPersonDisplayName(p.full_name);
-    const life = formatDeceasedLifespan(p).replace('Dates unknown', 'n.d.');
+    const pName = ctx.getCleanDisplayName(p);
+    const life = ctx.getLifespan(p).replace('Dates unknown', 'n.d.');
     const pGen = generationalModel.displayGenerationByPersonId.get(p.id) ?? 1;
     const pEvents = eventsByPersonId.get(p.id) ?? [];
     const pBirthYrMatch = p.birth_edtf ? /(\d{4})/.exec(p.birth_edtf) : null;
@@ -140,8 +170,8 @@ export function emitHtmlLineageChapters(ctx: HtmlBookCompileContext): void {
 
     const chapterRoman = toRomanUpper(chIdx + 1);
     const rosterLines = chapter.people.map((p) => {
-      const life = formatDeceasedLifespan(p);
-      return `${cleanPersonDisplayName(p.full_name)} (${life})`;
+      const life = ctx.getLifespan(p);
+      return `${ctx.getCleanDisplayName(p)} (${life})`;
     });
 
     const formattedChapterTitleHtml = escapeHtml(chapter.title).replace(
@@ -187,7 +217,7 @@ export function emitHtmlLineageChapters(ctx: HtmlBookCompileContext): void {
       const sample = chapter.people.slice(0, Math.min(chapter.people.length, editorialChapterRosterCap));
       if (sample.length === 0) return 15.5;
       const totalPt = sample.reduce((acc, p) => {
-        const nm = cleanPersonDisplayName(p.full_name);
+        const nm = ctx.getCleanDisplayName(p);
         const lns = countWrappedTextLines(nm, rosterRowNameCpl);
         return acc + lns * 12.6 + 2.8;
       }, 0);
@@ -240,9 +270,9 @@ export function emitHtmlLineageChapters(ctx: HtmlBookCompileContext): void {
           ${chapter.people
             .slice(0, dynamicMaxChapterRosterRows)
             .map((p) => {
-              const life = formatDeceasedLifespan(p).replace('Dates unknown', 'n.d.');
+              const life = ctx.getLifespan(p).replace('Dates unknown', 'n.d.');
               return `<div class="roster-row">
-                <span class="roster-name">${escapeHtml(cleanPersonDisplayName(p.full_name))}</span>
+                <span class="roster-name">${escapeHtml(ctx.getCleanDisplayName(p))}</span>
                 <span class="roster-dates">${escapeHtml(life)}</span>
               </div>`;
             })
@@ -296,23 +326,25 @@ export function emitHtmlLineageChapters(ctx: HtmlBookCompileContext): void {
   for (let pageIdx = 0; pageIdx < pages.length; pageIdx += 1) {
     const p = pages[pageIdx];
     if (!p) continue;
-    const hasHtmlToken = Boolean(p.htmlContent?.includes('{{PG:'));
-    const hasLineToken = p.lines.some((ln) => ln.includes('{{PG:'));
-    if (hasHtmlToken || hasLineToken) {
-      const resolvedHtml = hasHtmlToken
-        ? p.htmlContent?.replace(/\{\{PG:([^}]+)\}\}/g, (_match, targetId: string) => {
-            const targetBodyPage = dossierBodyPageByPersonId.get(targetId);
-            return targetBodyPage ? `p.\u00A0${targetBodyPage}` : '';
-          })
-        : p.htmlContent;
-      const resolvedLines = hasLineToken
-        ? p.lines.map((ln) =>
-            ln.replace(/\{\{PG:([^}]+)\}\}/g, (_match, targetId: string) => {
-              const targetBodyPage = dossierBodyPageByPersonId.get(targetId);
-              return targetBodyPage ? ` (p.\u00A0${targetBodyPage})` : '';
-            })
-          )
-        : p.lines;
+    const rawHtml = p.htmlContent;
+    const resolvedHtml =
+      rawHtml !== undefined ? resolvePgTokensLinear(rawHtml, dossierBodyPageByPersonId, false) : undefined;
+    const htmlChanged = resolvedHtml !== rawHtml;
+
+    let linesChanged = false;
+    let resolvedLines = p.lines;
+    for (let li = 0; li < p.lines.length; li += 1) {
+      const ln = p.lines[li];
+      if (ln && ln.indexOf('{{PG:') !== -1) {
+        if (!linesChanged) {
+          resolvedLines = p.lines.slice();
+          linesChanged = true;
+        }
+        (resolvedLines as string[])[li] = resolvePgTokensLinear(ln, dossierBodyPageByPersonId, true);
+      }
+    }
+
+    if (htmlChanged || linesChanged) {
       pages[pageIdx] = { ...p, htmlContent: resolvedHtml, lines: resolvedLines };
     }
   }

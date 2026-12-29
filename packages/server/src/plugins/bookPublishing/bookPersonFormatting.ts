@@ -163,6 +163,17 @@ export function isRenderableImageUri(file?: string | null, mediaBaseUrl?: string
  * (e.g. [74, 93, 104, 105, 107, 108, 109] -> "74,93,104–105,107–109").
  */
 export function formatCompactNoteRefs(nums: readonly number[]): string {
+  const len = nums.length;
+  if (len === 0) return '';
+  if (len === 1) return String(nums[0]);
+  if (len === 2) {
+    const a = nums[0] as number;
+    const b = nums[1] as number;
+    if (a === b) return String(a);
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    return hi === lo + 1 ? `${lo}–${hi}` : `${lo},${hi}`;
+  }
   const unique = [...new Set(nums)].toSorted((a, b) => a - b);
   const first = unique[0];
   if (first === undefined) return '';
@@ -219,6 +230,7 @@ export interface NormalizeEventTitleProseOptions {
   readonly cleanPlaceName?: string | undefined;
   readonly baseCounty?: string | undefined;
   readonly restoreNordicDiacritics?: boolean | undefined;
+  readonly alreadyTypographized?: boolean | undefined;
 }
 
 const RE_EVENT_TITLE_VERB_TRIGGER = /\b(?:[Rr]esided in|Graduated from|Attended)\b/;
@@ -232,7 +244,7 @@ export function normalizeEventTitleProse(
   rawTitle: string,
   options?: NormalizeEventTitleProseOptions
 ): string {
-  const typographized = typographize(rawTitle);
+  const typographized = options?.alreadyTypographized ? rawTitle : typographize(rawTitle);
   let evTitle = options?.restoreNordicDiacritics
     ? restoreNordicPlaceDiacritics(typographized)
     : typographized;

@@ -41,13 +41,31 @@ export const KINLOOM_ICON_SIZES = {
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+const XML_ESCAPE_TRIGGER_RE = /[&<>"']/;
+
 export function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+  if (!XML_ESCAPE_TRIGGER_RE.test(value)) {
+    return value;
+  }
+  const len = value.length;
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < len; i += 1) {
+    const c = value.charCodeAt(i);
+    let rep: string;
+    if (c === 38) rep = '&amp;';
+    else if (c === 60) rep = '&lt;';
+    else if (c === 62) rep = '&gt;';
+    else if (c === 34) rep = '&quot;';
+    else if (c === 39) rep = '&#39;';
+    else continue;
+    if (i > last) {
+      out += value.slice(last, i);
+    }
+    out += rep;
+    last = i + 1;
+  }
+  return last < len ? out + value.slice(last) : out;
 }
 
 export function normalizeHex(candidate: string | undefined, fallback: string): string {

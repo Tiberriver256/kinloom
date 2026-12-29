@@ -24,6 +24,7 @@ import {
   cleanArchivalCaptionText,
   cleanArchivalProvenance,
   cleanPersonDisplayName,
+  restoreNordicPlaceDiacritics,
 } from '../bookArchivalText.js';
 import { createBookCitationRegistry, formatEvidenceExplainedSource } from '../bookCitations.js';
 import {
@@ -150,6 +151,8 @@ export interface BookIrCompileContext {
   readonly childrenOf: ReadonlyMap<string, readonly Person[]>;
   readonly hasHomonym: (person: Person) => boolean;
   readonly getCleanDisplayName: (person: Person) => string;
+  readonly getLifespan: (person: Person) => string;
+  readonly getStubFormattedPlaceName: (placeId: string) => string;
   readonly getPersonIndexName: (person: Person, lifespan: string) => string;
   readonly formatMinimalRelativeLifespan: (rel: Person) => string;
   readonly getEventPlaceDisplay: (placeId: string | null | undefined) => {
@@ -336,13 +339,36 @@ export async function createBookIrCompileContext(params: {
     symmetricSpouses: true,
   });
 
-  // Memoize per-person clean display names, homonym flags, and index names (reused across kinship links & mentions)
+  // Memoize per-person clean display names, lifespans, formatted place names, homonym flags, and index names
   const cleanDisplayNameCache = new Map<string, string>();
   const getCleanDisplayName = (person: Person): string => {
     const cached = cleanDisplayNameCache.get(person.id);
     if (cached !== undefined) return cached;
     const computed = cleanPersonDisplayName(person.full_name);
     cleanDisplayNameCache.set(person.id, computed);
+    return computed;
+  };
+
+  const lifespanCache = new Map<string, string>();
+  const getLifespan = (person: Person): string => {
+    const cached = lifespanCache.get(person.id);
+    if (cached !== undefined) return cached;
+    const computed = formatDeceasedLifespan(person);
+    lifespanCache.set(person.id, computed);
+    return computed;
+  };
+
+  const RE_STRIP_USA_PLACE = /,\s*(?:United States(?: of America)?|U\.S\.A\.|USA)$/i;
+  const stubFormattedPlaceNameCache = new Map<string, string>();
+  const getStubFormattedPlaceName = (placeId: string): string => {
+    const cached = stubFormattedPlaceNameCache.get(placeId);
+    if (cached !== undefined) return cached;
+    const pl = placeById.get(placeId);
+    const rawPl = pl?.full_name ?? pl?.name ?? '';
+    const computed = rawPl
+      ? restoreNordicPlaceDiacritics(typographize(rawPl.replace(RE_STRIP_USA_PLACE, '').trim()))
+      : '';
+    stubFormattedPlaceNameCache.set(placeId, computed);
     return computed;
   };
 
@@ -430,7 +456,9 @@ export async function createBookIrCompileContext(params: {
       eventPlaceDisplayCache.set(placeId, EMPTY_EVENT_PLACE_DISPLAY);
       return EMPTY_EVENT_PLACE_DISPLAY;
     }
-    const cleanPlName = typographize(rawPlaceName.replace(/\s*\([^)]*\)/g, '').trim());
+    const cleanPlName = restoreNordicPlaceDiacritics(
+      typographize(rawPlaceName.replace(/\s*\([^)]*\)/g, '').trim())
+    );
     const baseCounty = cleanPlName.replace(/\s+County$/i, '').trim();
     const baseCity = cleanPlName.replace(/,\s*D\.C\.$/i, '').trim();
     const computed = {
@@ -458,15 +486,23 @@ export async function createBookIrCompileContext(params: {
     return re;
   };
 
+  const minimalRelativeLifespanCache = new Map<string, string>();
   const formatMinimalRelativeLifespan = (rel: Person): string => {
+    const cached = minimalRelativeLifespanCache.get(rel.id);
+    if (cached !== undefined) return cached;
+    let computed: string;
     if (rel.is_living) {
       const yr =
         typeof rel.birth_year === 'number' && Number.isFinite(rel.birth_year)
           ? rel.birth_year
           : extractEdtfYear(rel.birth_edtf);
-      return yr !== null ? `b. ${yr}` : '';
+      computed = yr !== null ? `b. ${yr}` : '';
+    } else {
+      const raw = getLifespan(rel);
+      computed = raw === 'Dates unknown' ? '' : raw.replace('Dates unknown', '');
     }
-    return formatDeceasedLifespan(rel).replace('Dates unknown', '');
+    minimalRelativeLifespanCache.set(rel.id, computed);
+    return computed;
   };
 
   const sequencingStrategy: BookSequencingStrategy =
@@ -783,6 +819,8 @@ export async function createBookIrCompileContext(params: {
     childrenOf,
     hasHomonym,
     getCleanDisplayName,
+    getLifespan,
+    getStubFormattedPlaceName,
     getPersonIndexName,
     formatMinimalRelativeLifespan,
     getEventPlaceDisplay,

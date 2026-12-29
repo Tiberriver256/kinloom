@@ -1,10 +1,4 @@
-import {
-  type ArchiveEvent,
-  formatDeceasedLifespan,
-  type MediaItem,
-  type Narrative,
-  type Person,
-} from '@kinloom/core';
+import type { ArchiveEvent, MediaItem, Narrative, Person } from '@kinloom/core';
 import { cleanPersonDisplayName, cleanPlateTitle } from '../bookArchivalText.js';
 import { packPhotoPlateChunks, stripHtmlToPlainText } from '../bookBackMatter.js';
 import { isDraftPlaceholderSource } from '../bookCitations.js';
@@ -181,7 +175,7 @@ export function buildStubDossierEnrichment(params: StubEnrichmentParams): {
   let remainingStubPt = Math.max(0, mainMaxBudgetPt - estMainUsedPt - 8.0);
   const formatRelativeRefHtml = (rel: Person): string => {
     const rName = escapeHtml(ctx.getCleanDisplayName(rel));
-    const rLife = formatDeceasedLifespan(rel).replace('Dates unknown', '');
+    const rLife = ctx.getLifespan(rel).replace('Dates unknown', '');
     const rLifePart = rLife ? ` (${escapeHtml(rLife)})` : '';
     const rPgPart = scopedPersonIds.has(rel.id) ? `<span class="kinship-pg">{{PG:${rel.id}}}</span>` : '';
     return `${rName}${rLifePart}${rPgPart}`;
@@ -193,6 +187,7 @@ export function buildStubDossierEnrichment(params: StubEnrichmentParams): {
     personEvents,
     placeById,
     fallbackToPlaceName: false,
+    formatPlaceById: ctx.getStubFormattedPlaceName,
   });
 
   if (narrativeHtmlBlocks.length === 0 && remainingStubPt >= 56) {
@@ -619,28 +614,13 @@ export function emitDossierContinuationIndexAndPlates(params: DossierContinuatio
   const idxTerm = ctx.getPersonIndexName(person, lifespan);
   recordIndexTerm('person', idxTerm, dossierRef.bodyNum, true);
   for (const rel of parents) {
-    recordIndexTerm(
-      'person',
-      ctx.getPersonIndexName(rel, formatDeceasedLifespan(rel)),
-      dossierRef.bodyNum,
-      false
-    );
+    recordIndexTerm('person', ctx.getPersonIndexName(rel, ctx.getLifespan(rel)), dossierRef.bodyNum, false);
   }
   for (const rel of spouses) {
-    recordIndexTerm(
-      'person',
-      ctx.getPersonIndexName(rel, formatDeceasedLifespan(rel)),
-      dossierRef.bodyNum,
-      false
-    );
+    recordIndexTerm('person', ctx.getPersonIndexName(rel, ctx.getLifespan(rel)), dossierRef.bodyNum, false);
   }
   for (const rel of children) {
-    recordIndexTerm(
-      'person',
-      ctx.getPersonIndexName(rel, formatDeceasedLifespan(rel)),
-      dossierRef.bodyNum,
-      false
-    );
+    recordIndexTerm('person', ctx.getPersonIndexName(rel, ctx.getLifespan(rel)), dossierRef.bodyNum, false);
   }
   // Married-woman cross-reference under husband's surname (NGSQ Every-Name standard)
   if (person.sex === 'F' && spouses.length > 0) {
