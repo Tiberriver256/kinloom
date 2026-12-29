@@ -3338,10 +3338,22 @@ function evaluateDecodedEpubEntries(
     const uidMatch = /<dc:identifier[^>]*>([^<]+)<\/dc:identifier>/.exec(opfText);
     opfUid = uidMatch?.[1] ? unescapeHtml(uidMatch[1].trim()) : null;
 
-    const itemRe = /<item\s+([^>]+?)\/?\s*>/g;
-    let itemMatch: RegExpExecArray | null;
-    while ((itemMatch = itemRe.exec(opfText)) !== null) {
-      const attrs = itemMatch[1] ?? '';
+    let itemSearchFrom = 0;
+    while (itemSearchFrom < opfText.length) {
+      const openIdx = opfText.indexOf('<item', itemSearchFrom);
+      if (openIdx === -1) break;
+      const afterTag = openIdx + 5;
+      const attrsStart = skipWhitespace(opfText, afterTag);
+      if (attrsStart === afterTag) {
+        itemSearchFrom = afterTag;
+        continue;
+      }
+      const closeIdx = opfText.indexOf('>', attrsStart);
+      if (closeIdx === -1) break;
+      itemSearchFrom = closeIdx + 1;
+      const rawAttrs = opfText.slice(attrsStart, closeIdx).trimEnd();
+      if (!rawAttrs) continue;
+      const attrs = rawAttrs.endsWith('/') ? rawAttrs.slice(0, -1) : rawAttrs;
       const href = readSvgAttrValueLinear(attrs, 'href');
       const mediaType = readSvgAttrValueLinear(attrs, 'media-type');
       const properties = readSvgAttrValueLinear(attrs, 'properties');

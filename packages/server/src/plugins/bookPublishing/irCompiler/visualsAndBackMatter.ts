@@ -29,7 +29,12 @@ import {
 import { trimTextToClauseBoundary } from '../bookMarkdownProofs.js';
 import { packPedigreeChartsIntoPlates } from '../bookPedigreeLayout.js';
 import { buildPersonIndexName } from '../bookPersonFormatting.js';
-import { renderAhnentafelPedigreePlateSvg, renderBookMigrationAtlasSvg } from '../bookPlates.js';
+import {
+  prepareBookMigrationAtlasData,
+  renderAhnentafelPedigreePlateSvg,
+  renderPreparedBookMigrationAtlasSvg,
+  resolveMigrationAtlasLayoutProfile,
+} from '../bookPlates.js';
 import {
   prepareBookTimelineData,
   renderPreparedBookTimelineSvg,
@@ -399,6 +404,21 @@ export function buildBookIrVisualsAndBackMatter(ctx: BookIrCompileContext): Book
 
     const isVolumeScopedTimeline = scopeIds.size < scopedPeople.length;
     const preparedTimeline = subPeople.length > 0 ? prepareBookTimelineData(subPeople, siteConfig) : null;
+    const preparedMigrationAtlas = prepareBookMigrationAtlasData(redacted, subPeople, siteConfig);
+    const stopNumberRecord: Record<string, number> = {};
+    for (const [k, v] of preparedMigrationAtlas.stopNumberByPlaceId) {
+      stopNumberRecord[k] = v;
+    }
+    const stopColorRecord: Record<string, string> = {};
+    for (const [k, v] of preparedMigrationAtlas.stopColorByPlaceId) {
+      stopColorRecord[k] = v;
+    }
+    const atlasSubtitle =
+      preparedMigrationAtlas.totalPlotted < preparedMigrationAtlas.stops.length
+        ? `${preparedMigrationAtlas.totalPlotted} primary migration hubs (of ${preparedMigrationAtlas.stops.length} geolocated localities) · ${pluralize(preparedMigrationAtlas.segments.length, 'recorded family journey', 'recorded family journeys')}`
+        : `${pluralize(preparedMigrationAtlas.totalPlotted, 'mapped locality', 'mapped localities')} · ${pluralize(preparedMigrationAtlas.segments.length, 'recorded family journey', 'recorded family journeys')}`;
+    const atlasByLayoutProfile = new Map<string, BookIrMigrationAtlas>();
+
     for (const preset of ALL_BOOK_TRIM_PRESETS) {
       timelineSvgByTrim[preset] = preparedTimeline
         ? renderPreparedBookTimelineSvg(preparedTimeline, {
@@ -422,32 +442,25 @@ export function buildBookIrVisualsAndBackMatter(ctx: BookIrCompileContext): Book
         pedigreePlatesByTrim[preset] = [];
       }
 
-      const mig = renderBookMigrationAtlasSvg(redacted, subPeople, siteConfig, {
-        trimPreset: preset,
-      });
-      const stopNumberRecord: Record<string, number> = {};
-      for (const [k, v] of mig.stopNumberByPlaceId) {
-        stopNumberRecord[k] = v;
+      const atlasLayoutProfile = resolveMigrationAtlasLayoutProfile(preset);
+      let cachedAtlas = atlasByLayoutProfile.get(atlasLayoutProfile);
+      if (!cachedAtlas) {
+        const mig = renderPreparedBookMigrationAtlasSvg(preparedMigrationAtlas, {
+          trimPreset: preset,
+        });
+        cachedAtlas = {
+          heading: 'Archival Migration Atlas',
+          subtitle: atlasSubtitle,
+          stopCount: mig.stopCount,
+          geolocatedPlaceCount: mig.geolocatedPlaceCount,
+          segmentCount: mig.segmentCount,
+          svg: mig.svg,
+          stopNumberByPlaceId: stopNumberRecord,
+          stopColorByPlaceId: stopColorRecord,
+        };
+        atlasByLayoutProfile.set(atlasLayoutProfile, cachedAtlas);
       }
-      const stopColorRecord: Record<string, string> = {};
-      for (const [k, v] of mig.stopColorByPlaceId) {
-        stopColorRecord[k] = v;
-      }
-      const atlasSubtitle =
-        mig.stopCount < mig.geolocatedPlaceCount
-          ? `${mig.stopCount} primary migration hubs (of ${mig.geolocatedPlaceCount} geolocated localities) · ${pluralize(mig.segmentCount, 'recorded family journey', 'recorded family journeys')}`
-          : `${pluralize(mig.stopCount, 'mapped locality', 'mapped localities')} · ${pluralize(mig.segmentCount, 'recorded family journey', 'recorded family journeys')}`;
-
-      migrationAtlasByTrim[preset] = {
-        heading: 'Archival Migration Atlas',
-        subtitle: atlasSubtitle,
-        stopCount: mig.stopCount,
-        geolocatedPlaceCount: mig.geolocatedPlaceCount,
-        segmentCount: mig.segmentCount,
-        svg: mig.svg,
-        stopNumberByPlaceId: stopNumberRecord,
-        stopColorByPlaceId: stopColorRecord,
-      };
+      migrationAtlasByTrim[preset] = cachedAtlas;
     }
 
     // Build collated Surname & Place Index entries for this volume scope

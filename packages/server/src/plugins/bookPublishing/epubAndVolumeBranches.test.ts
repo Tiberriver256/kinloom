@@ -1244,6 +1244,53 @@ describe('epubFromIr uncovered branch behaviors', () => {
       globalThis.DecompressionStream = savedDS;
     }
   });
+
+  it('validates OPF manifest items in linear time without ReDoS on unclosed item tags', () => {
+    const buildOpfZip = (opfXml: string) =>
+      buildTestZip([
+        { name: 'mimetype', data: ENCODER.encode('application/epub+zip') },
+        {
+          name: 'META-INF/container.xml',
+          data: ENCODER.encode(
+            '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'
+          ),
+        },
+        { name: 'OEBPS/content.opf', data: ENCODER.encode(opfXml) },
+        { name: 'OEBPS/nav.xhtml', data: ENCODER.encode('<nav epub:type="toc"></nav>') },
+        {
+          name: 'OEBPS/toc.ncx',
+          data: ENCODER.encode(
+            '<ncx><head><meta name="dtb:uid" content="uid-1"/></head><navMap></navMap></ncx>'
+          ),
+        },
+      ]);
+
+    const unclosedSpacesZip = buildOpfZip(
+      `<package><metadata><dc:identifier>uid-1</dc:identifier></metadata><manifest><item${' '.repeat(2000)}a`
+    );
+    const repeatedOpenZip = buildOpfZip(
+      `<package><metadata><dc:identifier>uid-1</dc:identifier></metadata><manifest>${'<item '.repeat(2000)}`
+    );
+
+    const t0 = performance.now();
+    const res1 = validateEpubPackage(unclosedSpacesZip);
+    const res2 = validateEpubPackage(repeatedOpenZip);
+    const elapsedMs = performance.now() - t0;
+
+    expect(res1.valid).toBe(false);
+    expect(res2.valid).toBe(false);
+    expect(elapsedMs).toBeLessThan(100);
+
+    // Ensure valid self-closing and open/close <item> tags still parse identically
+    const validItemsZip = buildOpfZip(
+      `<package><metadata><dc:identifier>uid-1</dc:identifier></metadata><manifest><items id="ignored"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" /><item id="bad" href="missing.webp" media-type="image/webp"></item></manifest><spine toc="ncx"/></package>`
+    );
+    const parsed = validateEpubPackage(validItemsZip);
+    expect(parsed.hasNavXhtml).toBe(true);
+    expect(parsed.hasTocNcx).toBe(true);
+    expect(parsed.webpEntries).toContain('manifest:missing.webp');
+    expect(parsed.brokenLinks).toContain('OEBPS/content.opf -> missing.webp');
+  });
 });
 
 describe('epubVolumePlanner uncovered branch behaviors', () => {
