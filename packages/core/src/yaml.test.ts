@@ -643,4 +643,78 @@ theme:
     expect(isCanonicalVerifiedCollection(parsedComment)).toBe(false);
     expect(parsedComment[0]?.sources[0]?.citation_detail).toBe('Folio 4');
   });
+
+  it('round-trips js-yaml Core Schema fallback across non-finite numbers, Dates, multiline strings, tabs, special chars, and Unicode', () => {
+    const shared = { code: 'A-1', label: 'Shared Leaf' };
+    const fallbackDoc = {
+      z_last: 'ordered-last',
+      id: 'fallback_1',
+      non_finite: [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -0],
+      recorded_at: new Date('1880-06-01T12:00:00.000Z'),
+      invalid_date: new Date(Number.NaN),
+      multiline_clip: 'Line one\nLine two\n  indented\n',
+      multiline_strip: 'No trailing newline\nSecond line',
+      multiline_keep: 'Trailing blanks\n\n',
+      tabs_and_specials: 'col1\tcol2\nkey: value # comment [a] {b} "q" \'s\'',
+      yaml_keywords: [true, false, null, 'true', 'false', 'null', '~', 'yes', 'no', '1850', '0x1f'],
+      empty_arr: [],
+      empty_obj: {},
+      unicode: 'Café résumé — 日本語 👨‍👩‍👧‍👦',
+      c1_control: 'alpha\u0080beta',
+      ref_a: shared,
+      ref_b: shared,
+    };
+
+    const emitted = stringifyYaml(fallbackDoc, { preferredKeyOrder: ['id', 'recorded_at'] });
+    expect(emitted.indexOf('id:')).toBeLessThan(emitted.indexOf('recorded_at:'));
+    expect(emitted.indexOf('recorded_at:')).toBeLessThan(emitted.indexOf('c1_control:'));
+    expect(emitted.indexOf('c1_control:')).toBeLessThan(emitted.indexOf('z_last:'));
+    expect(emitted).not.toContain('&ref');
+    expect(emitted).not.toContain('*ref');
+    expect(emitted).toContain('.nan');
+    expect(emitted).toContain('.inf');
+    expect(emitted).toContain('-.inf');
+
+    const reparsed = parseYaml(emitted) as Record<string, unknown>;
+    expect(reparsed['id']).toBe('fallback_1');
+    expect(reparsed['recorded_at']).toBe('1880-06-01T12:00:00.000Z');
+    expect(reparsed['invalid_date']).toBeNull();
+    expect(reparsed['multiline_clip']).toBe('Line one\nLine two\n  indented\n');
+    expect(reparsed['multiline_strip']).toBe('No trailing newline\nSecond line');
+    expect(reparsed['multiline_keep']).toBe('Trailing blanks\n\n');
+    expect(reparsed['tabs_and_specials']).toBe('col1\tcol2\nkey: value # comment [a] {b} "q" \'s\'');
+    expect(reparsed['yaml_keywords']).toEqual([
+      true,
+      false,
+      null,
+      'true',
+      'false',
+      'null',
+      '~',
+      'yes',
+      'no',
+      '1850',
+      '0x1f',
+    ]);
+    expect(reparsed['empty_arr']).toEqual([]);
+    expect(reparsed['empty_obj']).toEqual({});
+    expect(reparsed['unicode']).toBe('Café résumé — 日本語 👨‍👩‍👧‍👦');
+    expect(reparsed['c1_control']).toBe('alpha\u0080beta');
+    expect(reparsed['ref_a']).toEqual(shared);
+    expect(reparsed['ref_b']).toEqual(shared);
+
+    const nums = reparsed['non_finite'] as number[];
+    expect(Number.isNaN(nums[0])).toBe(true);
+    expect(nums[1]).toBe(Number.POSITIVE_INFINITY);
+    expect(nums[2]).toBe(Number.NEGATIVE_INFINITY);
+    expect(Object.is(nums[3], -0)).toBe(true);
+
+    // Idempotent second serialization through the fallback path
+    expect(stringifyYaml(reparsed, { preferredKeyOrder: ['id', 'recorded_at'] })).toBe(emitted);
+    expect(stringifyYaml(Number.NaN)).toBe('.nan\n');
+    expect(stringifyYaml(Number.POSITIVE_INFINITY)).toBe('.inf\n');
+    expect(stringifyYaml(Number.NEGATIVE_INFINITY)).toBe('-.inf\n');
+    expect(stringifyYaml(-0)).toBe('-0.0\n');
+    expect(stringifyYaml(undefined)).toBe('');
+  });
 });

@@ -1,4 +1,4 @@
-import { stringify as stringifyYamlRaw } from 'yaml';
+import { CORE_SCHEMA, dump as dumpYamlRaw } from 'js-yaml';
 import { fastLocaleCompare } from './fastCompare.js';
 
 export { parseYamlFast } from './yamlReader.js';
@@ -1316,6 +1316,9 @@ function canonicalizeFallback(value: unknown, orderMeta?: PreferredOrderMeta): u
   if (Array.isArray(value)) {
     return value.map((item) => canonicalizeFallback(item));
   }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
   if (!isPlainObject(value)) {
     return value;
   }
@@ -1658,9 +1661,11 @@ export function emitCanonicalYaml(
   const canonical = Array.isArray(value)
     ? value.map((item) => canonicalizeFallback(item, orderMeta))
     : canonicalizeFallback(value, orderMeta);
-  return stringifyYamlRaw(canonical, {
+  return dumpYamlRaw(canonical, {
+    schema: CORE_SCHEMA,
     lineWidth,
-    minContentWidth: 20,
-    singleQuote: false,
+    noRefs: true,
+    quoteStyle: 'double',
+    skipInvalid: true,
   });
 }
