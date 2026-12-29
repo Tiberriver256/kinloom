@@ -54,6 +54,31 @@ describe('PluginSettingsService optimizations and strict validation parity', () 
 
     const secondSnapshots = await service.listPluginSettings();
     expect(secondSnapshots[0]?.values['emit_server_timing']).toBe(true);
+    // Repeated listPluginSettings within TTL reuses cached settings/secretMetadata with 0 extra reads.
+    expect(getSettingsSpy).toHaveBeenCalledTimes(2);
+    expect(getSecretMetadataSpy).toHaveBeenCalledTimes(1);
+
+    // Writing via updatePluginSettings immediately refreshes cached state with 100% freshness.
+    await service.updatePluginSettings({
+      pluginId: obsPlugin.id,
+      rawPayload: {
+        values: {
+          emit_server_timing: false,
+          include_request_id_header: true,
+          log_level_threshold: 'warn',
+        },
+      },
+      updatedBy: 'steward@example.org',
+    });
+    const afterUpdateSnapshots = await service.listPluginSettings();
+    expect(afterUpdateSnapshots[0]?.values['emit_server_timing']).toBe(false);
+    expect(afterUpdateSnapshots[0]?.values['log_level_threshold']).toBe('warn');
+
+    // Advancing clock past TTL expires cache and re-hydrates from store.
+    const readsBeforeExpiry = getSettingsSpy.mock.calls.length;
+    ports.clock.advanceMs(15_000);
+    await service.listPluginSettings();
+    expect(getSettingsSpy.mock.calls.length).toBe(readsBeforeExpiry + 2);
   });
 
   it('rejects corrupt untrusted stored values via strict Zod fallback validation', async () => {

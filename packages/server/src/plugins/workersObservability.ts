@@ -16,6 +16,7 @@ import type {
   ServerTimingSpanName,
 } from '../http/pluginLifecycle.js';
 import { redactObservabilityText, sanitizeObservabilityErrorCode } from '../http/redaction.js';
+import { getPluginSettingsCacheEpoch } from '../services/pluginSettingsCache.js';
 import { KINLOOM_SERVER_VERSION } from '../version.js';
 import { createSecurityTelemetryHandler, type WorkersSecurityTelemetryOption } from './securityTelemetry.js';
 import { createWebAnalyticsDocumentContributions, type WebAnalyticsOptions } from './webAnalytics.js';
@@ -479,6 +480,7 @@ export function createWorkersObservabilityPlugin(
   const settingsCacheTtlMs = Math.max(0, options.settingsCacheTtlMs ?? DEFAULT_SETTINGS_CACHE_TTL_MS);
   let lastHydratedAtMs: number | null = null;
   let lastHydratedStore: PluginSettingsStore | null = null;
+  let lastHydratedEpoch = -1;
 
   function readCacheClockMs(): number {
     if (options.clock) {
@@ -508,11 +510,15 @@ export function createWorkersObservabilityPlugin(
     if (!store) {
       return;
     }
+    const currentEpoch = getPluginSettingsCacheEpoch(store, WORKERS_OBSERVABILITY_PLUGIN_ID);
     const nowMs = readCacheClockMs();
     if (
       !force &&
+      settingsCacheTtlMs > 0 &&
       lastHydratedStore === store &&
+      lastHydratedEpoch === currentEpoch &&
       lastHydratedAtMs !== null &&
+      nowMs >= lastHydratedAtMs &&
       nowMs - lastHydratedAtMs < settingsCacheTtlMs
     ) {
       return;
@@ -524,6 +530,7 @@ export function createWorkersObservabilityPlugin(
         applyPersistedValues(stored.values);
       }
       lastHydratedStore = store;
+      lastHydratedEpoch = currentEpoch;
       lastHydratedAtMs = readCacheClockMs();
     } catch {
       // Keep last known isolate values when settings store is unavailable.
@@ -594,7 +601,7 @@ export function createWorkersObservabilityPlugin(
       };
     },
     getObservabilityFlags: async (ctx?: KinloomServerPluginStatusContext) => {
-      await hydrateSettings(ctx?.ports.pluginSettingsStore, true);
+      await hydrateSettings(ctx?.ports.pluginSettingsStore, false);
       return {
         enabled: true,
         serverTiming: emitServerTiming,
@@ -603,7 +610,7 @@ export function createWorkersObservabilityPlugin(
       };
     },
     getStatus: async (ctx?: KinloomServerPluginStatusContext) => {
-      await hydrateSettings(ctx?.ports.pluginSettingsStore, true);
+      await hydrateSettings(ctx?.ports.pluginSettingsStore, false);
       return {
         status: 'active',
         detail: describeActiveFeatures(),
@@ -623,6 +630,9 @@ export function createWorkersObservabilityPlugin(
     },
     onSettingsUpdated: (event) => {
       applyPersistedValues(event.values);
+      if (lastHydratedStore) {
+        lastHydratedEpoch = getPluginSettingsCacheEpoch(lastHydratedStore, WORKERS_OBSERVABILITY_PLUGIN_ID);
+      }
       lastHydratedAtMs = readCacheClockMs();
     },
     ...(documentContributions ? { documentContributions } : {}),

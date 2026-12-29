@@ -11,6 +11,7 @@ import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 import { jsonResponse } from '../http/httpPrimitives.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../http/pluginLifecycle.js';
+import { invalidatePluginSettingsReadCache } from '../services/pluginSettingsCache.js';
 import { KINLOOM_SERVER_VERSION } from '../version.js';
 import {
   buildOpenFinancePublicSummary,
@@ -614,6 +615,7 @@ export function createOpenFinancePlugin(options: OpenFinancePluginOptions = {}):
               updatedBy,
               updatedAt: nowIso,
             });
+            invalidatePluginSettingsReadCache(serverPorts.pluginSettingsStore, OPEN_FINANCE_PLUGIN_ID);
             runtimeConfig = validated.config;
             lastUpdatedAt = saved.settings.updated_at;
             lastUpdatedBy = saved.settings.updated_by;

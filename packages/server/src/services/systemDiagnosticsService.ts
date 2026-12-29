@@ -8,12 +8,18 @@ import {
   type KinloomSiteConfig,
   type PluginRuntimeStatus,
   PluginRuntimeStatusSchema,
+  type PluginSettingsStore,
   type PluginStatusRecord,
 } from '@kinloom/core';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../http/pluginLifecycle.js';
 import type { RecentErrorRingBuffer } from '../http/recentErrorBuffer.js';
 import { sanitizeDiagnosticDetail } from '../http/redaction.js';
 import { KINLOOM_SERVER_VERSION } from '../version.js';
+import {
+  DEFAULT_PLUGIN_SETTINGS_READ_CACHE_TTL_MS,
+  getPluginSettingsCacheEpoch,
+  readPluginSettingsCacheClockMs,
+} from './pluginSettingsCache.js';
 import {
   loadPersistedPronunciationConfig,
   PRONUNCIATION_PLUGIN_ID,
@@ -45,7 +51,15 @@ export interface SystemDiagnosticsServiceDeps {
   readonly plugins: readonly KinloomServerPlugin[];
   readonly recentErrors: RecentErrorRingBuffer;
   readonly diagnosticsConfig?: KinloomServerDiagnosticsConfig | undefined;
+  readonly settingsCacheTtlMs?: number | undefined;
   readonly onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
+}
+
+interface CachedPronunciationSecretMeta {
+  readonly store: PluginSettingsStore;
+  readonly epoch: number;
+  readonly configuredSecrets: Readonly<Record<string, boolean>>;
+  readonly hydratedClockMs: number;
 }
 
 function readNowMs(): number {
@@ -134,7 +148,16 @@ function normalizePluginStatus(raw: unknown): PluginRuntimeStatus {
 }
 
 export class SystemDiagnosticsService {
-  constructor(private readonly deps: SystemDiagnosticsServiceDeps) {}
+  private readonly settingsCacheTtlMs: number;
+  private cachedPronunciationSecrets: CachedPronunciationSecretMeta | null = null;
+
+  constructor(private readonly deps: SystemDiagnosticsServiceDeps) {
+    const rawTtl = deps.settingsCacheTtlMs;
+    this.settingsCacheTtlMs =
+      typeof rawTtl === 'number' && Number.isFinite(rawTtl)
+        ? Math.max(0, rawTtl)
+        : DEFAULT_PLUGIN_SETTINGS_READ_CACHE_TTL_MS;
+  }
 
   async getReport(): Promise<AdminDiagnosticsReport> {
     const { ports, plugins, siteConfig, mode, diagnosticsConfig } = this.deps;
@@ -145,23 +168,15 @@ export class SystemDiagnosticsService {
       mode,
     };
 
-    const [
-      schemaMigrationLevel,
-      repositoryProbe,
-      bundleCacheProbe,
-      mediaStoreProbe,
-      pluginStatuses,
-      observability,
-      pronunciationGeneratorLabel,
-    ] = await Promise.all([
-      this.probeSchemaMigrationLevel(),
-      this.probeRepository(),
-      this.probeBundleCache(),
-      this.probeMediaStore(),
-      Promise.all(plugins.map((plugin) => this.probePluginStatus(plugin, statusCtx))),
-      this.resolveObservabilityFlags(plugins, statusCtx),
-      this.resolvePronunciationGeneratorAdapter(ports),
-    ]);
+    const [schemaMigrationLevel, repositoryProbe, bundleCacheProbe, mediaStoreProbe, pluginBundle] =
+      await Promise.all([
+        this.probeSchemaMigrationLevel(),
+        this.probeRepository(),
+        this.probeBundleCache(),
+        this.probeMediaStore(),
+        this.probePluginsObservabilityAndPronunciation(plugins, statusCtx),
+      ]);
+    const { pluginStatuses, observability, pronunciationGeneratorLabel } = pluginBundle;
 
     const authProviderConfigured = Boolean(ports.authProvider && ports.authProvider.configured !== false);
     const magicLinkConfigured = ports.emailSender.configured !== false;
@@ -229,56 +244,73 @@ export class SystemDiagnosticsService {
     return AdminDiagnosticsReportSchema.parse(rawReport);
   }
 
-  private async resolvePronunciationGeneratorAdapter(ports: KinloomServerPorts): Promise<string> {
-    const { config } = await loadPersistedPronunciationConfig(ports.pluginSettingsStore, undefined, {
-      clock: ports.clock,
-    });
-    const configuredSecrets: Record<string, boolean> = {};
-    if (ports.pluginSettingsStore) {
-      try {
-        const meta = await ports.pluginSettingsStore.getSecretMetadata(PRONUNCIATION_PLUGIN_ID);
-        for (const [key, entry] of Object.entries(meta)) {
-          configuredSecrets[key] = entry.configured === true;
-        }
-      } catch {
-        // Ignore secret metadata lookup failures in diagnostics probe.
-      }
-    }
-    return resolveActivePronunciationGeneratorLabel({
-      config,
-      configuredSecrets,
-      injectedGenerator: ports.pronunciationGenerator,
-      envDefaults: ports.pronunciationEnv,
-    });
-  }
-
-  private async resolveObservabilityFlags(
+  /**
+   * Coordinates plugin status, observability flags, and pronunciation adapter probes in one wave
+   * without duplicating cold-start D1 reads across `pronunciationPlugin.getStatus` vs
+   * `resolvePronunciationGeneratorAdapter` or `workersObservability.getStatus` vs
+   * `getObservabilityFlags`. Never caches Promises across requests.
+   */
+  private async probePluginsObservabilityAndPronunciation(
     plugins: readonly KinloomServerPlugin[],
     statusCtx: KinloomServerPluginStatusContext
   ): Promise<{
-    enabled: boolean;
-    server_timing: boolean;
-    security_telemetry: boolean;
-    web_analytics: boolean;
+    readonly pluginStatuses: PluginStatusRecord[];
+    readonly observability: {
+      enabled: boolean;
+      server_timing: boolean;
+      security_telemetry: boolean;
+      web_analytics: boolean;
+    };
+    readonly pronunciationGeneratorLabel: string;
   }> {
+    const pluginStatuses = new Array<PluginStatusRecord>(plugins.length);
+    const resolvedObsFlags = new Array<KinloomServerPlugin['observabilityFlags']>(plugins.length);
+
+    let pronunciationPluginIndex = -1;
+    const independentTasks: Promise<void>[] = [];
+
+    for (let i = 0; i < plugins.length; i += 1) {
+      const plugin = plugins[i];
+      if (!plugin) {
+        continue;
+      }
+      if (plugin.id === PRONUNCIATION_PLUGIN_ID && typeof plugin.getStatus === 'function') {
+        pronunciationPluginIndex = i;
+        continue;
+      }
+      independentTasks.push(
+        (async () => {
+          pluginStatuses[i] = await this.probePluginStatus(plugin, statusCtx);
+          resolvedObsFlags[i] = await this.probeSinglePluginObservabilityFlags(plugin, statusCtx);
+        })()
+      );
+    }
+
+    const pronunciationTask = (async (): Promise<string> => {
+      const label = await this.resolvePronunciationGeneratorAdapter(statusCtx.ports);
+      if (pronunciationPluginIndex >= 0) {
+        const pronPlugin = plugins[pronunciationPluginIndex];
+        if (pronPlugin) {
+          pluginStatuses[pronunciationPluginIndex] = await this.probePluginStatus(pronPlugin, statusCtx);
+          resolvedObsFlags[pronunciationPluginIndex] = await this.probeSinglePluginObservabilityFlags(
+            pronPlugin,
+            statusCtx
+          );
+        }
+      }
+      return label;
+    })();
+
+    const [pronunciationGeneratorLabel] = await Promise.all([
+      pronunciationTask,
+      Promise.all(independentTasks),
+    ]);
+
     let enabled = false;
     let serverTiming = false;
     let securityTelemetry = false;
     let webAnalytics = false;
-
-    for (const plugin of plugins) {
-      let flags = plugin.observabilityFlags;
-      if (typeof plugin.getObservabilityFlags === 'function') {
-        try {
-          flags = await plugin.getObservabilityFlags(statusCtx);
-        } catch (error) {
-          try {
-            this.deps.onPluginError?.(plugin.id, error);
-          } catch {
-            // Isolate reporter failures so diagnostics stay available.
-          }
-        }
-      }
+    for (const flags of resolvedObsFlags) {
       if (!flags?.enabled) {
         continue;
       }
@@ -295,11 +327,88 @@ export class SystemDiagnosticsService {
     }
 
     return {
-      enabled,
-      server_timing: serverTiming,
-      security_telemetry: securityTelemetry,
-      web_analytics: webAnalytics,
+      pluginStatuses,
+      observability: {
+        enabled,
+        server_timing: serverTiming,
+        security_telemetry: securityTelemetry,
+        web_analytics: webAnalytics,
+      },
+      pronunciationGeneratorLabel,
     };
+  }
+
+  private async resolvePronunciationConfiguredSecrets(
+    ports: KinloomServerPorts
+  ): Promise<Readonly<Record<string, boolean>>> {
+    const store = ports.pluginSettingsStore;
+    if (!store) {
+      return {};
+    }
+    const currentEpoch = getPluginSettingsCacheEpoch(store, PRONUNCIATION_PLUGIN_ID);
+    const cached = this.cachedPronunciationSecrets;
+    if (this.settingsCacheTtlMs > 0 && cached && cached.store === store && cached.epoch === currentEpoch) {
+      const nowMs = readPluginSettingsCacheClockMs(ports.clock);
+      if (nowMs >= cached.hydratedClockMs && nowMs - cached.hydratedClockMs < this.settingsCacheTtlMs) {
+        return cached.configuredSecrets;
+      }
+    }
+
+    const configuredSecrets: Record<string, boolean> = {};
+    try {
+      const meta = await store.getSecretMetadata(PRONUNCIATION_PLUGIN_ID);
+      for (const [key, entry] of Object.entries(meta)) {
+        configuredSecrets[key] = entry.configured === true;
+      }
+      if (
+        this.settingsCacheTtlMs > 0 &&
+        getPluginSettingsCacheEpoch(store, PRONUNCIATION_PLUGIN_ID) === currentEpoch
+      ) {
+        this.cachedPronunciationSecrets = {
+          store,
+          epoch: currentEpoch,
+          configuredSecrets,
+          hydratedClockMs: readPluginSettingsCacheClockMs(ports.clock),
+        };
+      }
+    } catch {
+      // Ignore secret metadata lookup failures in diagnostics probe without caching errors.
+    }
+    return configuredSecrets;
+  }
+
+  private async resolvePronunciationGeneratorAdapter(ports: KinloomServerPorts): Promise<string> {
+    const [{ config }, configuredSecrets] = await Promise.all([
+      loadPersistedPronunciationConfig(ports.pluginSettingsStore, undefined, {
+        clock: ports.clock,
+      }),
+      this.resolvePronunciationConfiguredSecrets(ports),
+    ]);
+    return resolveActivePronunciationGeneratorLabel({
+      config,
+      configuredSecrets,
+      injectedGenerator: ports.pronunciationGenerator,
+      envDefaults: ports.pronunciationEnv,
+    });
+  }
+
+  private async probeSinglePluginObservabilityFlags(
+    plugin: KinloomServerPlugin,
+    statusCtx: KinloomServerPluginStatusContext
+  ): Promise<KinloomServerPlugin['observabilityFlags']> {
+    let flags = plugin.observabilityFlags;
+    if (typeof plugin.getObservabilityFlags === 'function') {
+      try {
+        flags = await plugin.getObservabilityFlags(statusCtx);
+      } catch (error) {
+        try {
+          this.deps.onPluginError?.(plugin.id, error);
+        } catch {
+          // Isolate reporter failures so diagnostics stay available.
+        }
+      }
+    }
+    return flags;
   }
 
   private async probeSchemaMigrationLevel(): Promise<string | null> {

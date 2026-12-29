@@ -1,7 +1,12 @@
 import type { KinloomSiteConfig } from '@kinloom/core';
 import { describe, expect, it, vi } from 'vitest';
+import { createInMemoryServerPorts } from '../adapters/inMemory.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../http/pluginLifecycle.js';
 import { RecentErrorRingBuffer } from '../http/recentErrorBuffer.js';
+import { createPronunciationPlugin } from '../plugins/pronunciationPlugin.js';
+import { createWorkersObservabilityPlugin } from '../plugins/workersObservability.js';
+import { invalidatePluginSettingsReadCache } from './pluginSettingsCache.js';
+import { invalidatePronunciationSettingsCache, PRONUNCIATION_PLUGIN_ID } from './pronunciationRuntime.js';
 import { SystemDiagnosticsService } from './systemDiagnosticsService.js';
 
 const TEST_SITE_CONFIG: KinloomSiteConfig = {
@@ -424,5 +429,69 @@ describe('SystemDiagnosticsService behavioral branch coverage', () => {
         detail: 'Cached at r19',
       })
     );
+  });
+
+  it('deduplicates cold-start settings reads across plugin probes, reuses TTL cache on warm calls, and re-hydrates on invalidation or TTL expiry', async () => {
+    const ports = createInMemoryServerPorts(TEST_SITE_CONFIG, { initialIso: '2026-11-28T12:00:00.000Z' });
+    await ports.pluginSettingsStore.savePluginSettings({
+      pluginId: PRONUNCIATION_PLUGIN_ID,
+      values: { primary_backend: 'gemini', fallback_backend: 'none', phoneme_mode: 'ipa' },
+      secretMutations: [{ key: 'gemini_api_key', action: 'set', value: 'synthetic-key-12345678' }],
+      updatedBy: 'steward@example.org',
+      updatedAt: ports.clock.nowIso(),
+    });
+
+    const getSettingsSpy = vi.spyOn(ports.pluginSettingsStore, 'getSettings');
+    const getSecretMetaSpy = vi.spyOn(ports.pluginSettingsStore, 'getSecretMetadata');
+    const pronPlugin = createPronunciationPlugin({ clock: ports.clock });
+    const obsPlugin = createWorkersObservabilityPlugin({ clock: ports.clock, sink: () => undefined });
+
+    const service = new SystemDiagnosticsService({
+      siteConfig: TEST_SITE_CONFIG,
+      mode: 'private',
+      ports,
+      plugins: [pronPlugin, obsPlugin],
+      recentErrors: new RecentErrorRingBuffer(5),
+    });
+
+    // Cold call: exactly 1 getSettings for pronunciation, 1 for workersObservability, and 1 getSecretMetadata for pronunciation.
+    const r1 = await service.getReport();
+    expect(r1.runtime.adapters.pronunciation_generator).toBe('gemini-tts');
+    expect(r1.plugins.map((p) => p.id)).toEqual([pronPlugin.id, obsPlugin.id]);
+    expect(getSettingsSpy).toHaveBeenCalledTimes(2);
+    expect(getSecretMetaSpy).toHaveBeenCalledTimes(1);
+
+    // Warm calls within TTL perform 0 additional settings or secret metadata reads.
+    for (let i = 0; i < 5; i += 1) {
+      const rWarm = await service.getReport();
+      expect(rWarm.runtime.adapters.pronunciation_generator).toBe('gemini-tts');
+    }
+    expect(getSettingsSpy).toHaveBeenCalledTimes(2);
+    expect(getSecretMetaSpy).toHaveBeenCalledTimes(1);
+
+    // Explicit invalidation forces immediate fresh read for updated secrets/settings.
+    await ports.pluginSettingsStore.savePluginSettings({
+      pluginId: PRONUNCIATION_PLUGIN_ID,
+      values: { primary_backend: 'disabled', fallback_backend: 'none', phoneme_mode: 'ipa' },
+      secretMutations: [],
+      updatedBy: 'steward@example.org',
+      updatedAt: ports.clock.nowIso(),
+    });
+    invalidatePluginSettingsReadCache(ports.pluginSettingsStore, PRONUNCIATION_PLUGIN_ID);
+    invalidatePronunciationSettingsCache(ports.pluginSettingsStore);
+    getSettingsSpy.mockClear();
+    getSecretMetaSpy.mockClear();
+
+    const rAfterSave = await service.getReport();
+    expect(rAfterSave.runtime.adapters.pronunciation_generator).toBe('disabled');
+    expect(rAfterSave.plugins[0]?.status).toBe('disabled');
+    expect(getSettingsSpy).toHaveBeenCalledTimes(1);
+    expect(getSecretMetaSpy).toHaveBeenCalledTimes(1);
+
+    // Advancing clock past TTL expires both caches and triggers re-hydration.
+    ports.clock.advanceMs(35_000);
+    await service.getReport();
+    expect(getSettingsSpy).toHaveBeenCalledTimes(3);
+    expect(getSecretMetaSpy).toHaveBeenCalledTimes(2);
   });
 });

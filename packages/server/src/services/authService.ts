@@ -65,9 +65,44 @@ const MAX_NEXT_PATH_LENGTH = 256;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control chars in post-login redirect paths
 const NEXT_PATH_CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 const SAFE_RELATIVE_NEXT_PATH_RE = /^\/(?!\/)/;
+const CLEAN_RELATIVE_NEXT_PATH_RE = /^\/[A-Za-z0-9._~:/@-]*$/;
+
+function isReservedNextPathname(pathname: string): boolean {
+  return (
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/invite' ||
+    pathname.startsWith('/invite/')
+  );
+}
+
+/**
+ * Strict fail-closed ASCII fast path for clean query-less relative paths.
+ * Returns null on any character or sequence that WHATWG URL could normalize or reject
+ * (`//`, `/.`, `\`, `?`, `#`, `%`, whitespace, control chars, or non-ASCII), delegating to `new URL`.
+ */
+function tryFastSanitizeCleanNextPath(candidate: string): string | null {
+  if (
+    candidate.length === 0 ||
+    candidate.length > MAX_NEXT_PATH_LENGTH ||
+    !CLEAN_RELATIVE_NEXT_PATH_RE.test(candidate) ||
+    candidate.includes('//') ||
+    candidate.includes('/.')
+  ) {
+    return null;
+  }
+  return isReservedNextPathname(candidate) ? '/' : candidate;
+}
 
 export function sanitizeNextPath(rawNext: string | null | undefined): string {
-  if (!rawNext || NEXT_PATH_CONTROL_CHAR_RE.test(rawNext)) {
+  if (!rawNext) {
+    return '/';
+  }
+  const fastDirect = tryFastSanitizeCleanNextPath(rawNext);
+  if (fastDirect !== null) {
+    return fastDirect;
+  }
+  if (NEXT_PATH_CONTROL_CHAR_RE.test(rawNext)) {
     return '/';
   }
   const trimmed = rawNext.trim();
@@ -79,21 +114,22 @@ export function sanitizeNextPath(rawNext: string | null | undefined): string {
   ) {
     return '/';
   }
+  const fastTrimmed = tryFastSanitizeCleanNextPath(trimmed);
+  if (fastTrimmed !== null) {
+    return fastTrimmed;
+  }
   try {
     const parsed = new URL(trimmed, 'https://kinloom.local');
     if (parsed.origin !== 'https://kinloom.local') {
       return '/';
     }
-    if (
-      parsed.pathname === '/api' ||
-      parsed.pathname.startsWith('/api/') ||
-      parsed.pathname === '/invite' ||
-      parsed.pathname.startsWith('/invite/')
-    ) {
+    if (isReservedNextPathname(parsed.pathname)) {
       return '/';
     }
-    for (const key of STRIPPED_NEXT_PARAMS) {
-      parsed.searchParams.delete(key);
+    if (parsed.search.length > 0) {
+      for (const key of STRIPPED_NEXT_PARAMS) {
+        parsed.searchParams.delete(key);
+      }
     }
     const sanitized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
     if (

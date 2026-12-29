@@ -21,6 +21,12 @@ import {
 import { KinloomHttpError } from '../errors.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../http/pluginLifecycle.js';
 import { sanitizeDiagnosticDetail } from '../http/redaction.js';
+import {
+  DEFAULT_PLUGIN_SETTINGS_READ_CACHE_TTL_MS,
+  getPluginSettingsCacheEpoch,
+  invalidatePluginSettingsReadCache,
+  readPluginSettingsCacheClockMs,
+} from './pluginSettingsCache.js';
 import { invalidatePronunciationSettingsCache, PRONUNCIATION_PLUGIN_ID } from './pronunciationRuntime.js';
 
 export interface PluginSettingsServiceDeps {
@@ -29,7 +35,17 @@ export interface PluginSettingsServiceDeps {
   readonly ports: KinloomServerPorts;
   readonly plugins: readonly KinloomServerPlugin[];
   readonly store?: PluginSettingsStore | undefined;
+  readonly settingsCacheTtlMs?: number | undefined;
   readonly onPluginError?: ((pluginId: string, error: unknown) => void) | undefined;
+}
+
+interface CachedPluginEntryState {
+  readonly store: PluginSettingsStore;
+  readonly epoch: number;
+  readonly settings: StoredPluginSettingsRecord | null;
+  readonly secretMetadata: Readonly<Record<string, StoredPluginSecretMetadata>>;
+  readonly hasLoadedSecretMetadata: boolean;
+  readonly hydratedClockMs: number;
 }
 
 interface CompiledConfigurablePlugin {
@@ -85,8 +101,15 @@ function allScalarValuesValid(record: Readonly<Record<string, unknown>>): boolea
 export class PluginSettingsService {
   private readonly configurablePlugins: readonly CompiledConfigurablePlugin[];
   private readonly configurableById: ReadonlyMap<string, CompiledConfigurablePlugin>;
+  private readonly settingsCacheTtlMs: number;
+  private readonly readCache = new Map<string, CachedPluginEntryState>();
 
   constructor(private readonly deps: PluginSettingsServiceDeps) {
+    const rawTtl = deps.settingsCacheTtlMs;
+    this.settingsCacheTtlMs =
+      typeof rawTtl === 'number' && Number.isFinite(rawTtl)
+        ? Math.max(0, rawTtl)
+        : DEFAULT_PLUGIN_SETTINGS_READ_CACHE_TTL_MS;
     const compiled: CompiledConfigurablePlugin[] = [];
     const byId = new Map<string, CompiledConfigurablePlugin>();
 
@@ -214,8 +237,21 @@ export class PluginSettingsService {
       updatedBy: params.updatedBy,
       updatedAt: nowIso,
     });
+    invalidatePluginSettingsReadCache(this.deps.store, entry.plugin.id);
     if (entry.plugin.id === PRONUNCIATION_PLUGIN_ID) {
       invalidatePronunciationSettingsCache(this.deps.store);
+    }
+    if (this.settingsCacheTtlMs > 0) {
+      this.readCache.set(entry.plugin.id, {
+        store: this.deps.store,
+        epoch: getPluginSettingsCacheEpoch(this.deps.store, entry.plugin.id),
+        settings: saved.settings,
+        secretMetadata: saved.secretMetadata,
+        hasLoadedSecretMetadata: true,
+        hydratedClockMs: readPluginSettingsCacheClockMs(this.deps.ports.clock),
+      });
+    } else {
+      this.readCache.delete(entry.plugin.id);
     }
 
     const nextSecrets = this.buildSecretStateMap(entry, saved.secretMetadata);
@@ -303,20 +339,44 @@ export class PluginSettingsService {
   private async buildSnapshot(entry: CompiledConfigurablePlugin): Promise<PluginSettingsSnapshot> {
     let storedSettings: StoredPluginSettingsRecord | null = null;
     let storedSecretMetadata: Readonly<Record<string, StoredPluginSecretMetadata>> = EMPTY_SECRET_METADATA;
+    const store = this.deps.store;
+    const needsSecrets = entry.secretKeys.length > 0;
+    let cacheHit = false;
+    let fetchStartEpoch = 0;
 
-    if (this.deps.store) {
-      if (entry.secretKeys.length > 0) {
-        [storedSettings, storedSecretMetadata] = await Promise.all([
-          this.deps.store.getSettings(entry.plugin.id),
-          this.deps.store.getSecretMetadata(entry.plugin.id),
-        ]);
-      } else {
-        storedSettings = await this.deps.store.getSettings(entry.plugin.id);
+    if (store) {
+      fetchStartEpoch = getPluginSettingsCacheEpoch(store, entry.plugin.id);
+      if (this.settingsCacheTtlMs > 0) {
+        const cached = this.readCache.get(entry.plugin.id);
+        const nowMs = readPluginSettingsCacheClockMs(this.deps.ports.clock);
+        if (
+          cached &&
+          cached.store === store &&
+          cached.epoch === fetchStartEpoch &&
+          (!needsSecrets || cached.hasLoadedSecretMetadata) &&
+          nowMs >= cached.hydratedClockMs &&
+          nowMs - cached.hydratedClockMs < this.settingsCacheTtlMs
+        ) {
+          storedSettings = cached.settings;
+          storedSecretMetadata = cached.secretMetadata;
+          cacheHit = true;
+        }
+      }
+
+      if (!cacheHit) {
+        if (needsSecrets) {
+          [storedSettings, storedSecretMetadata] = await Promise.all([
+            store.getSettings(entry.plugin.id),
+            store.getSecretMetadata(entry.plugin.id),
+          ]);
+        } else {
+          storedSettings = await store.getSettings(entry.plugin.id);
+        }
       }
     }
 
     const secrets = this.buildSecretStateMap(entry, storedSecretMetadata);
-    return this.buildSnapshotFromState(
+    const snapshot = await this.buildSnapshotFromState(
       entry,
       storedSettings,
       storedSecretMetadata,
@@ -324,6 +384,24 @@ export class PluginSettingsService {
       storedSettings?.updated_at ?? null,
       storedSettings?.updated_by ?? null
     );
+
+    if (
+      store &&
+      !cacheHit &&
+      this.settingsCacheTtlMs > 0 &&
+      getPluginSettingsCacheEpoch(store, entry.plugin.id) === fetchStartEpoch
+    ) {
+      this.readCache.set(entry.plugin.id, {
+        store,
+        epoch: fetchStartEpoch,
+        settings: storedSettings,
+        secretMetadata: storedSecretMetadata,
+        hasLoadedSecretMetadata: needsSecrets,
+        hydratedClockMs: readPluginSettingsCacheClockMs(this.deps.ports.clock),
+      });
+    }
+
+    return snapshot;
   }
 
   private async buildSnapshotFromState(
