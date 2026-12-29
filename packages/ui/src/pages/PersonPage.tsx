@@ -204,7 +204,12 @@ export const PersonPage: React.FC = () => {
     bundleMedia: bundle?.media,
     bundle: bundle ?? undefined,
   });
-  const { activeEvent, setActiveEventId, cardRefs } = usePersonTimelineSync(slug, person, data.personEvents);
+  const { activeEvent, setActiveEventId, cardRefs, timelineStore } = usePersonTimelineSync(
+    slug,
+    person,
+    data.personEvents,
+    { subscribeActiveEvent: false }
+  );
   const { alsoHereByEventId, alsoHere } = usePersonRadarData({
     bundle,
     person,
@@ -247,9 +252,9 @@ export const PersonPage: React.FC = () => {
       if (!bundle || !person) {
         return;
       }
-      void navigate(buildPivotPersonUrl(bundle, person, activeEvent, item));
+      void navigate(buildPivotPersonUrl(bundle, person, timelineStore.getActiveEvent(), item));
     },
-    [bundle, person, activeEvent, navigate]
+    [bundle, person, timelineStore, navigate]
   );
 
   const handleExportPersonGedcom = useCallback(() => {
@@ -380,6 +385,7 @@ export const PersonPage: React.FC = () => {
                 personMedia={data.personMedia}
                 personEvents={data.personEvents}
                 activeEvent={activeEvent}
+                timelineStore={timelineStore}
                 scrubberItems={data.scrubberItems}
                 alsoHereByEventId={alsoHereByEventId}
                 alsoHere={alsoHere}

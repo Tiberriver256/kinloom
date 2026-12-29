@@ -209,6 +209,8 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const prevFilterKeyRef = useRef(`${selectedPersonId}:${selectedEraId}`);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
+  const lastToolbarBottomPxRef = useRef<number | null>(null);
+  const lastDockHeightPxRef = useRef<number | null>(null);
   const retryTriggerRef = useRef<(() => void) | null>(null);
   const switchBasemapTriggerRef = useRef<((next: MapBasemapStyle) => void) | null>(null);
   const basemapStyleRef = useRef<MapBasemapStyle>('modern');
@@ -251,20 +253,26 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     if (!pageEl) {
       return;
     }
-    const pageRect = pageEl.getBoundingClientRect();
     const tbEl = toolbarRef.current;
-    if (tbEl) {
-      const tbRect = tbEl.getBoundingClientRect();
-      if (tbRect.height > 0) {
-        const bottomOffset = Math.max(52, Math.ceil(tbRect.bottom - pageRect.top));
+    const dockEl = dockRef.current;
+
+    // Batch all layout reads before CSS custom property writes to avoid read-write-read reflow.
+    const pageRect = pageEl.getBoundingClientRect();
+    const tbRect = tbEl ? tbEl.getBoundingClientRect() : null;
+    const dockRect = dockEl ? dockEl.getBoundingClientRect() : null;
+
+    if (tbRect && tbRect.height > 0) {
+      const bottomOffset = Math.max(52, Math.ceil(tbRect.bottom - pageRect.top));
+      if (lastToolbarBottomPxRef.current !== bottomOffset) {
+        lastToolbarBottomPxRef.current = bottomOffset;
         pageEl.style.setProperty('--map-toolbar-bottom', `${bottomOffset}px`);
       }
     }
-    const dockEl = dockRef.current;
-    if (dockEl) {
-      const dockRect = dockEl.getBoundingClientRect();
-      if (dockRect.height > 0) {
-        pageEl.style.setProperty('--map-dock-height', `${Math.ceil(dockRect.height)}px`);
+    if (dockRect && dockRect.height > 0) {
+      const dockHeight = Math.ceil(dockRect.height);
+      if (lastDockHeightPxRef.current !== dockHeight) {
+        lastDockHeightPxRef.current = dockHeight;
+        pageEl.style.setProperty('--map-dock-height', `${dockHeight}px`);
       }
     }
   }, []);

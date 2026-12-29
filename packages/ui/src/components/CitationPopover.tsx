@@ -9,6 +9,7 @@ import citationStyles from '../styles/Citations.module.css';
 import markdownStyles from './ArchivalMarkdown.module.css';
 import { ArchivalImage } from './Atoms.js';
 import inspectorStyles from './SourceInspectorDrawer.module.css';
+import { getSyncedTopbarHeightPx } from './topBar/useTopBarBehavior.js';
 
 const SAFE_EXTERNAL_URL_RE = /^https?:\/\//i;
 const DESKTOP_MARGINALIA_BREAKPOINT = 1024;
@@ -39,6 +40,27 @@ export function measureStickyHeaderBottom(): number {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return 0;
   }
+  const root = document.documentElement;
+  const topbarHidden = root.dataset['topbarHidden'];
+  if (topbarHidden === 'true') {
+    return 0;
+  }
+  if (topbarHidden === 'false') {
+    const inlineVal = Number.parseFloat(root.style.getPropertyValue('--topbar-height'));
+    if (Number.isFinite(inlineVal) && inlineVal > 0) {
+      return Math.ceil(inlineVal);
+    }
+    const syncedHeight = getSyncedTopbarHeightPx();
+    if (syncedHeight !== null && syncedHeight > 0) {
+      return Math.ceil(syncedHeight);
+    }
+    const cssVar = window.getComputedStyle(root).getPropertyValue('--topbar-height').trim();
+    const parsed = Number.parseFloat(cssVar);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.ceil(parsed);
+    }
+    return 0;
+  }
   const headers = document.querySelectorAll<HTMLElement>('header');
   for (const header of headers) {
     const style = window.getComputedStyle(header);
@@ -49,7 +71,11 @@ export function measureStickyHeaderBottom(): number {
       return Math.ceil(rect.bottom);
     }
   }
-  const cssVar = window.getComputedStyle(document.documentElement).getPropertyValue('--topbar-height').trim();
+  const inlineVal = Number.parseFloat(root.style.getPropertyValue('--topbar-height'));
+  if (Number.isFinite(inlineVal) && inlineVal > 0) {
+    return Math.ceil(inlineVal);
+  }
+  const cssVar = window.getComputedStyle(root).getPropertyValue('--topbar-height').trim();
   const parsed = Number.parseFloat(cssVar);
   if (Number.isFinite(parsed) && parsed > 0) {
     return Math.ceil(parsed);

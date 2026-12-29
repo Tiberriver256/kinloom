@@ -242,6 +242,15 @@ export const MapPage: React.FC = () => {
     stageLabelMap: state.stageLabelMap,
   });
 
+  const handleToggleDrawer = useCallback(() => {
+    state.setDrawerExpanded((open) => !open);
+  }, [state.setDrawerExpanded]);
+
+  const handleResetAllStops = useCallback(() => {
+    state.setDrawerExpanded(false);
+    announceResetAllStops();
+  }, [state.setDrawerExpanded, announceResetAllStops]);
+
   if (error) {
     return <MapErrorShell pageHeading={pageHeading} error={error} />;
   }
@@ -315,16 +324,11 @@ export const MapPage: React.FC = () => {
           metricLabel={metricLabel}
           stageColorMap={state.stageColorMap}
           stageLabelMap={state.stageLabelMap}
-          onToggleDrawer={() => {
-            state.setDrawerExpanded((open) => !open);
-          }}
+          onToggleDrawer={handleToggleDrawer}
           onCloseStop={state.handleCloseStop}
           onClearFilters={state.handleClearFilters}
           onApplyJourney={state.applyJourney}
-          onResetAllStops={() => {
-            state.setDrawerExpanded(false);
-            announceResetAllStops();
-          }}
+          onResetAllStops={handleResetAllStops}
         />
 
         <MapZoomControls

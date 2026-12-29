@@ -87,6 +87,12 @@ export function isFocusVisibleElement(el: EventTarget | null): boolean {
 }
 
 const DEFAULT_TOPBAR_HEIGHT_PX = 58;
+let activeTopBarHeightSyncCount = 0;
+let syncedTopbarHeightPx: number | null = null;
+
+export function getSyncedTopbarHeightPx(): number | null {
+  return syncedTopbarHeightPx;
+}
 
 function readObservedBorderBoxHeight(entry: ResizeObserverEntry | undefined): number | null {
   if (!entry) {
@@ -107,6 +113,7 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
     if (!headerEl || typeof window === 'undefined') {
       return undefined;
     }
+    activeTopBarHeightSyncCount += 1;
     let cancelled = false;
     let lastMeasured = -1;
     const applyHeight = (rawHeight: number): void => {
@@ -118,6 +125,7 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
         return;
       }
       lastMeasured = measured;
+      syncedTopbarHeightPx = measured;
       const rootStyle = document.documentElement.style;
       if (measured === DEFAULT_TOPBAR_HEIGHT_PX && !rootStyle.getPropertyValue('--topbar-height')) {
         return;
@@ -136,6 +144,10 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
       window.addEventListener('resize', syncTopbarHeight);
       return (): void => {
         cancelled = true;
+        activeTopBarHeightSyncCount = Math.max(0, activeTopBarHeightSyncCount - 1);
+        if (activeTopBarHeightSyncCount === 0) {
+          syncedTopbarHeightPx = null;
+        }
         window.removeEventListener('resize', syncTopbarHeight);
       };
     }
@@ -150,6 +162,10 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
     observer.observe(headerEl, { box: 'border-box' });
     return (): void => {
       cancelled = true;
+      activeTopBarHeightSyncCount = Math.max(0, activeTopBarHeightSyncCount - 1);
+      if (activeTopBarHeightSyncCount === 0) {
+        syncedTopbarHeightPx = null;
+      }
       observer.disconnect();
     };
   }, [headerRef]);
@@ -172,9 +188,67 @@ const KEYBOARD_NAV_KEYS = new Set([
   'Escape',
 ]);
 
+interface TopBarScrollDomCache {
+  hasMutationObserver: boolean;
+  dialogDirty: boolean;
+  hasOpenDialog: boolean;
+  layoutDirty: boolean;
+  sentinel: HTMLElement | null;
+  sentinelDocTop: number | null;
+  maxScrollY: number;
+}
+
+function readHasOpenDialog(cache: TopBarScrollDomCache): boolean {
+  if (document.body.style.position === 'fixed') {
+    return true;
+  }
+  if (cache.hasMutationObserver && !cache.dialogDirty) {
+    return cache.hasOpenDialog;
+  }
+  let open = false;
+  const dialogs = document.getElementsByTagName('dialog');
+  for (const dialog of dialogs) {
+    if (dialog.open) {
+      open = true;
+      break;
+    }
+  }
+  if (!open) {
+    open = Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+  }
+  cache.hasOpenDialog = open;
+  if (cache.hasMutationObserver) {
+    cache.dialogDirty = false;
+  }
+  return open;
+}
+
+function readScrollGeometry(
+  cache: TopBarScrollDomCache,
+  scrollY: number
+): { readonly jumpSentinelTop: number | null; readonly maxScrollY: number } {
+  const needsSentinelLookup = cache.sentinel !== null && !cache.sentinel.isConnected;
+  if (cache.layoutDirty || needsSentinelLookup) {
+    const sentinel = cache.sentinel?.isConnected
+      ? cache.sentinel
+      : document.querySelector<HTMLElement>(
+          '[data-jump-strip-sentinel="true"], [data-sticky-subbar-sentinel="true"]'
+        );
+    cache.sentinel = sentinel;
+    cache.sentinelDocTop = sentinel ? sentinel.getBoundingClientRect().top + scrollY : null;
+    cache.maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    cache.layoutDirty = false;
+  }
+  return {
+    jumpSentinelTop: cache.sentinelDocTop !== null ? cache.sentinelDocTop - scrollY : null,
+    maxScrollY: cache.maxScrollY,
+  };
+}
+
 function evaluateMobileTopBarScroll(params: {
   tracker: TopBarScrollTracker;
   hadOpenDialogRef: { current: boolean };
+  domCache: TopBarScrollDomCache;
   lastInteractionWasKeyboardRef: React.RefObject<boolean>;
   setIsMobileViewport: (mobile: boolean) => void;
   setTopbarHidden: (hidden: boolean) => void;
@@ -183,6 +257,7 @@ function evaluateMobileTopBarScroll(params: {
   const {
     tracker,
     hadOpenDialogRef,
+    domCache,
     lastInteractionWasKeyboardRef,
     setIsMobileViewport,
     setTopbarHidden,
@@ -199,10 +274,7 @@ function evaluateMobileTopBarScroll(params: {
     return;
   }
 
-  const hasOpenDialog = Boolean(
-    document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
-      document.body.style.position === 'fixed'
-  );
+  const hasOpenDialog = readHasOpenDialog(domCache);
   if (hasOpenDialog) {
     hadOpenDialogRef.current = true;
     resetTracker(tracker, scrollY);
@@ -217,17 +289,13 @@ function evaluateMobileTopBarScroll(params: {
     return;
   }
 
-  const jumpSentinel = document.querySelector<HTMLElement>(
-    '[data-jump-strip-sentinel="true"], [data-sticky-subbar-sentinel="true"]'
-  );
-  const jumpSentinelTop = jumpSentinel ? jumpSentinel.getBoundingClientRect().top : null;
+  const { jumpSentinelTop, maxScrollY } = readScrollGeometry(domCache, scrollY);
   if (scrollY <= TOPBAR_REVEAL_TOP_Y || (jumpSentinelTop !== null && jumpSentinelTop > 0)) {
     setTopbarHidden(false);
     resetTracker(tracker, scrollY);
     return;
   }
 
-  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   if (maxScrollY > TOPBAR_HIDE_MIN_SCROLL_Y && scrollY >= maxScrollY - TOPBAR_BOTTOM_BOUNCE_GUARD_PX) {
     tracker.lastScrollY = scrollY;
     return;
@@ -281,6 +349,16 @@ export function useTopBarScrollAutoHide(params: {
       return undefined;
     }
     const hadOpenDialogRef = { current: false };
+    const domCache: TopBarScrollDomCache = {
+      hasMutationObserver:
+        typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && Boolean(document.body),
+      dialogDirty: true,
+      hasOpenDialog: false,
+      layoutDirty: true,
+      sentinel: null,
+      sentinelDocTop: null,
+      maxScrollY: 0,
+    };
     let pendingFrame = false;
     let rafId: number | null = null;
 
@@ -298,6 +376,7 @@ export function useTopBarScrollAutoHide(params: {
       evaluateMobileTopBarScroll({
         tracker: scrollTrackerRef.current,
         hadOpenDialogRef,
+        domCache,
         lastInteractionWasKeyboardRef,
         setIsMobileViewport,
         setTopbarHidden,
@@ -314,21 +393,55 @@ export function useTopBarScrollAutoHide(params: {
         rafId = id;
       }
     };
+    const handleResize = (): void => {
+      domCache.layoutDirty = true;
+      scheduleEvaluate();
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && typeof document !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        domCache.layoutDirty = true;
+      });
+      resizeObserver.observe(document.documentElement);
+    }
+
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body) {
+      mutationObserver = new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type === 'childList') {
+            domCache.dialogDirty = true;
+            domCache.layoutDirty = true;
+            break;
+          }
+          domCache.dialogDirty = true;
+        }
+      });
+      mutationObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['open', 'aria-modal', 'role'],
+      });
+    }
 
     document.addEventListener('pointerdown', markPointer, { capture: true, passive: true });
     document.addEventListener('touchstart', markPointer, { capture: true, passive: true });
     window.addEventListener('keydown', markKeyboard, { capture: true });
     window.addEventListener('scroll', scheduleEvaluate, { passive: true });
-    window.addEventListener('resize', scheduleEvaluate, { passive: true });
+    window.addEventListener('resize', handleResize, { passive: true });
     return (): void => {
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       document.removeEventListener('pointerdown', markPointer, { capture: true });
       document.removeEventListener('touchstart', markPointer, { capture: true });
       window.removeEventListener('keydown', markKeyboard, { capture: true });
       window.removeEventListener('scroll', scheduleEvaluate);
-      window.removeEventListener('resize', scheduleEvaluate);
+      window.removeEventListener('resize', handleResize);
     };
   }, [
     scrollTrackerRef,

@@ -28,6 +28,7 @@ import personStyles from '../PersonPage.module.css';
 import { PersonLifeTimelineSection } from './PersonLifeTimelineSection.js';
 import { PersonMediaSection } from './PersonMediaSection.js';
 import { PersonNarrativesSection } from './PersonNarrativesSection.js';
+import type { PersonTimelineStore } from './personTimelineStore.js';
 import {
   buildPersonEditInitialData,
   type SectionJumpItem,
@@ -240,6 +241,7 @@ export const PersonReadingSections: React.FC<{
   readonly personMedia: readonly MediaItem[];
   readonly personEvents: readonly ArchiveEvent[];
   readonly activeEvent: ArchiveEvent | null;
+  readonly timelineStore?: PersonTimelineStore | undefined;
   readonly scrubberItems: readonly TimelineScrubberTick[];
   readonly alsoHereByEventId: ReadonlyMap<string, readonly CoPresenceItem[]>;
   readonly alsoHere: readonly CoPresenceItem[];
@@ -277,6 +279,7 @@ export const PersonReadingSections: React.FC<{
   personMedia,
   personEvents,
   activeEvent,
+  timelineStore,
   scrubberItems,
   alsoHereByEventId,
   alsoHere,
@@ -368,6 +371,7 @@ export const PersonReadingSections: React.FC<{
         person={person}
         personEvents={personEvents}
         activeEvent={activeEvent}
+        timelineStore={timelineStore}
         scrubberItems={scrubberItems}
         placesById={placesById}
         sourcesById={sourcesById}

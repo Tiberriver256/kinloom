@@ -179,6 +179,7 @@ import type { OnboardingContextValue } from '../../context/OnboardingContext.js'
 import { OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
 import { KINLOOM_COLOR_TOKENS, KINLOOM_DARK_COLOR_TOKENS } from '../../lib/tokens.js';
 import { MapPage } from '../MapPage.js';
+import * as mapPlaybackBarModule from './MapPlaybackBar.js';
 import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './MapStatusShells.js';
 import { OPTICAL_PLAY_ICON_PATH } from './MapStopDrawerAndDock.js';
 import { MapStopPopoverCard } from './MapStopPopoverCard.js';
@@ -1871,5 +1872,36 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
       vi.stubGlobal('AbortController', originalAbortController);
       resetCachedOhmStyle();
     }
+  });
+
+  it('keeps MapStopDrawerAndDock memoized with zero re-renders when MapPage switches basemap style', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
+    const playbackBarSpy = vi.spyOn(mapPlaybackBarModule, 'MapPlaybackBar');
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/map']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <MapPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await flushUi();
+    await flushUi();
+
+    expect(playbackBarSpy.mock.calls.length).toBeGreaterThan(0);
+    playbackBarSpy.mockClear();
+
+    const historicalBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      /historical/i.test(b.textContent || b.getAttribute('aria-label') || '')
+    );
+    expect(historicalBtn).toBeDefined();
+
+    act(() => {
+      historicalBtn?.click();
+    });
+    await flushUi();
+
+    expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('pending');
+    expect(playbackBarSpy).toHaveBeenCalledTimes(0);
   });
 });

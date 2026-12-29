@@ -1,17 +1,26 @@
 import type { ArchiveEvent, Person } from '@kinloom/core';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useArchiveUiActions } from '../../context/ArchiveUiContext.js';
 import {
   buildEventQueryUrl,
   pickActiveTimelineEventId,
   shouldRunInitialEventScroll,
+  type TimelineCardMetric,
 } from '../../lib/timelineScroll.js';
+import { createPersonTimelineStore, type PersonTimelineStore } from './personTimelineStore.js';
+
+const SCROLL_URL_SYNC_DEBOUNCE_MS = 120;
+
+export interface PersonTimelineSyncOptions {
+  readonly subscribeActiveEvent?: boolean;
+}
 
 export interface PersonTimelineSyncResult {
   readonly activeEvent: ArchiveEvent | null;
   readonly setActiveEventId: React.Dispatch<React.SetStateAction<string | null>>;
   readonly cardRefs: React.RefObject<Map<string, HTMLElement>>;
+  readonly timelineStore: PersonTimelineStore;
 }
 
 function resolveDefaultActiveEventId(search: string, personEvents: readonly ArchiveEvent[]): string | null {
@@ -23,47 +32,51 @@ function resolveDefaultActiveEventId(search: string, personEvents: readonly Arch
   return personEvents[0]?.id ?? null;
 }
 
+function subscribeNever(): () => void {
+  return () => {};
+}
+
+function getNullEvent(): ArchiveEvent | null {
+  return null;
+}
+
 export function usePersonTimelineSync(
   slug: string | undefined,
   person: Person | undefined,
-  personEvents: readonly ArchiveEvent[]
+  personEvents: readonly ArchiveEvent[],
+  options?: PersonTimelineSyncOptions
 ): PersonTimelineSyncResult {
+  const subscribeActiveEvent = options?.subscribeActiveEvent ?? true;
   const location = useLocation();
   const { setActiveYear, pushPivot } = useArchiveUiActions();
 
-  const [selection, setSelection] = useState<{
+  const [timelineStore] = useState<PersonTimelineStore>(() =>
+    createPersonTimelineStore(personEvents, resolveDefaultActiveEventId(location.search, personEvents))
+  );
+
+  const syncedKeyRef = useRef<{
     readonly search: string;
     readonly events: readonly ArchiveEvent[];
-    readonly eventId: string | null;
-  }>(() => ({
-    search: location.search,
-    events: personEvents,
-    eventId: resolveDefaultActiveEventId(location.search, personEvents),
-  }));
-  const syncContextRef = useRef({ search: location.search, events: personEvents });
+  }>({ search: location.search, events: personEvents });
+  const pendingImmediateUrlSyncRef = useRef(false);
+
   useLayoutEffect(() => {
-    syncContextRef.current = { search: location.search, events: personEvents };
-  }, [location.search, personEvents]);
+    if (syncedKeyRef.current.search === location.search && syncedKeyRef.current.events === personEvents) {
+      return;
+    }
+    syncedKeyRef.current = { search: location.search, events: personEvents };
+    timelineStore.syncEvents(personEvents, resolveDefaultActiveEventId(location.search, personEvents));
+  }, [location.search, personEvents, timelineStore]);
 
-  const activeEventId =
-    selection.search === location.search && selection.events === personEvents
-      ? selection.eventId
-      : resolveDefaultActiveEventId(location.search, personEvents);
-
-  const setActiveEventId: React.Dispatch<React.SetStateAction<string | null>> = useCallback((next) => {
-    const { search, events } = syncContextRef.current;
-    setSelection((prev) => {
-      const currentId =
-        prev.search === search && prev.events === events
-          ? prev.eventId
-          : resolveDefaultActiveEventId(search, events);
+  const setActiveEventId: React.Dispatch<React.SetStateAction<string | null>> = useCallback(
+    (next) => {
+      pendingImmediateUrlSyncRef.current = true;
+      const currentId = timelineStore.getActiveEventId();
       const resolvedId = typeof next === 'function' ? next(currentId) : next;
-      if (prev.search === search && prev.events === events && prev.eventId === resolvedId) {
-        return prev;
-      }
-      return { search, events, eventId: resolvedId };
-    });
-  }, []);
+      timelineStore.setActiveEventId(resolvedId);
+    },
+    [timelineStore]
+  );
 
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const completedInitialScrollNavKeyRef = useRef<string | null>(null);
@@ -100,38 +113,56 @@ export function usePersonTimelineSync(
     }
 
     let rafId: number | null = null;
+    let layoutDirty = true;
+    let cachedDocMetrics: TimelineCardMetric[] = [];
+    let cachedAnchorY = 200;
+    let cachedMaxScrollY = 0;
 
-    const syncFromScroll = (): void => {
-      rafId = null;
-      const metrics: { id: string; top: number; bottom: number }[] = [];
+    const refreshLayoutCache = (scrollY: number): void => {
+      const nextMetrics: TimelineCardMetric[] = [];
       for (const ev of personEvents) {
         const el = cardRefs.current.get(ev.id);
         if (!el) {
           continue;
         }
         const rect = el.getBoundingClientRect();
-        metrics.push({ id: ev.id, top: rect.top, bottom: rect.bottom });
+        nextMetrics.push({
+          id: ev.id,
+          top: rect.top + scrollY,
+          bottom: rect.bottom + scrollY,
+        });
       }
-      if (metrics.length === 0) {
-        return;
-      }
+      cachedDocMetrics = nextMetrics;
 
       const viewportHeight = window.innerHeight || 800;
       const isMobile = window.innerWidth < 768;
       const topOffset = isMobile ? 128 : 58;
       const bottomOffset = isMobile ? 52 : 0;
       const usableHeight = Math.max(120, viewportHeight - topOffset - bottomOffset);
-      const anchorY = topOffset + usableHeight * 0.28;
-      const maxScrollY = Math.max(0, document.documentElement.scrollHeight - viewportHeight);
+      cachedAnchorY = topOffset + usableHeight * 0.28;
+      cachedMaxScrollY = Math.max(0, document.documentElement.scrollHeight - viewportHeight);
+      layoutDirty = false;
+    };
 
-      const nextId = pickActiveTimelineEventId(metrics, {
-        anchorY,
-        scrollY: window.scrollY,
-        maxScrollY,
+    const syncFromScroll = (): void => {
+      rafId = null;
+      const scrollY = window.scrollY;
+      if (layoutDirty || cachedDocMetrics.length === 0) {
+        refreshLayoutCache(scrollY);
+      }
+      if (cachedDocMetrics.length === 0) {
+        return;
+      }
+
+      const nextId = pickActiveTimelineEventId(cachedDocMetrics, {
+        anchorY: cachedAnchorY + scrollY,
+        scrollY,
+        maxScrollY: cachedMaxScrollY,
       });
 
-      if (nextId) {
-        setActiveEventId((prev) => (prev === nextId ? prev : nextId));
+      if (nextId && nextId !== timelineStore.getActiveEventId()) {
+        pendingImmediateUrlSyncRef.current = false;
+        timelineStore.setActiveEventId(nextId);
       }
     };
 
@@ -142,39 +173,81 @@ export function usePersonTimelineSync(
       rafId = window.requestAnimationFrame(syncFromScroll);
     };
 
+    const handleResize = (): void => {
+      layoutDirty = true;
+      scheduleSync();
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && typeof document !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        layoutDirty = true;
+      });
+      resizeObserver.observe(document.documentElement);
+    }
+
     window.addEventListener('scroll', scheduleSync, { passive: true });
-    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('resize', handleResize, { passive: true });
 
     return (): void => {
       window.removeEventListener('scroll', scheduleSync);
-      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [personEvents, setActiveEventId]);
-
-  const activeEvent: ArchiveEvent | null = useMemo(() => {
-    if (!activeEventId) {
-      return personEvents[0] || null;
-    }
-    return personEvents.find((e) => e.id === activeEventId) || personEvents[0] || null;
-  }, [activeEventId, personEvents]);
+  }, [personEvents, timelineStore]);
 
   useEffect(() => {
-    if (!activeEvent) {
-      setActiveYear(null);
-      return;
-    }
-    setActiveYear(activeEvent.year);
-    if (!person || !window.location.pathname.endsWith(`/person/${person.slug}`)) {
-      return;
-    }
-    const nextUrl = buildEventQueryUrl(window.location.href, activeEvent.id);
-    if (nextUrl) {
-      window.history.replaceState(window.history.state, '', nextUrl);
-    }
-  }, [activeEvent, person, setActiveYear]);
+    let urlSyncTimer: number | null = null;
+
+    const flushEventUrl = (eventId: string): void => {
+      if (!person || !window.location.pathname.endsWith(`/person/${person.slug}`)) {
+        return;
+      }
+      const nextUrl = buildEventQueryUrl(window.location.href, eventId);
+      if (nextUrl) {
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    };
+
+    const syncSideEffects = (immediate: boolean): void => {
+      const current = timelineStore.getActiveEvent();
+      if (!current) {
+        setActiveYear(null);
+        return;
+      }
+      setActiveYear(current.year);
+      if (urlSyncTimer !== null) {
+        window.clearTimeout(urlSyncTimer);
+        urlSyncTimer = null;
+      }
+      if (immediate) {
+        flushEventUrl(current.id);
+      } else {
+        const targetId = current.id;
+        urlSyncTimer = window.setTimeout(() => {
+          urlSyncTimer = null;
+          flushEventUrl(targetId);
+        }, SCROLL_URL_SYNC_DEBOUNCE_MS);
+      }
+    };
+
+    syncSideEffects(true);
+    const unsubscribe = timelineStore.subscribeActiveEvent(() => {
+      const immediate = pendingImmediateUrlSyncRef.current;
+      pendingImmediateUrlSyncRef.current = false;
+      syncSideEffects(immediate);
+    });
+
+    return (): void => {
+      unsubscribe();
+      if (urlSyncTimer !== null) {
+        window.clearTimeout(urlSyncTimer);
+      }
+    };
+  }, [person, setActiveYear, timelineStore]);
 
   const lastPushedSlugRef = useRef<string | null>(null);
   useEffect(() => {
@@ -186,8 +259,18 @@ export function usePersonTimelineSync(
       return;
     }
     lastPushedSlugRef.current = person.slug;
-    pushPivot({ slug: person.slug, name: person.full_name, year: activeEvent?.year ?? null });
-  }, [person, activeEvent?.year, pushPivot]);
+    pushPivot({
+      slug: person.slug,
+      name: person.full_name,
+      year: timelineStore.getActiveEvent()?.year ?? null,
+    });
+  }, [person, pushPivot, timelineStore]);
 
-  return { activeEvent, setActiveEventId, cardRefs };
+  const activeEvent = useSyncExternalStore(
+    subscribeActiveEvent ? timelineStore.subscribeActiveEvent : subscribeNever,
+    subscribeActiveEvent ? timelineStore.getActiveEvent : getNullEvent,
+    subscribeActiveEvent ? timelineStore.getActiveEvent : getNullEvent
+  );
+
+  return { activeEvent, setActiveEventId, cardRefs, timelineStore };
 }

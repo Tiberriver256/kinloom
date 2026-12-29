@@ -7,7 +7,9 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
+import type { KinloomUiPlugin } from '../../plugins/types.js';
 import { PersonPage } from '../PersonPage.js';
+import * as personPageSectionsModule from './PersonPageSections.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -285,5 +287,105 @@ describe('PersonPage radar and namesake memoization', () => {
     });
 
     expect(container.textContent).not.toContain('Henry Alder (1885–1960)');
+  });
+
+  it('updates active MilestoneStoryCard on timeline scroll with zero PersonReadingSections re-renders', async () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    let readingSectionRenders = 0;
+    const probePlugin: KinloomUiPlugin = {
+      id: 'timeline-render-probe',
+      name: 'Timeline Render Probe',
+      slots: {
+        personRelated: () => {
+          readingSectionRenders += 1;
+          return null;
+        },
+      },
+    };
+
+    const readingSectionsSpy = vi.spyOn(personPageSectionsModule, 'PersonReadingSections');
+    const bundle = buildPersonRadarBundle();
+    const dataSource: ArchiveDataSource = {
+      loadArchive: async () => ({ bundle, etag: '"v1"', notModified: false }),
+      loadReadings: async () => ({ version: 1, event_page_map: {}, documents: {} }),
+      loadMediaChecklist: async () => [],
+    };
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/person/henry-alder']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} dataSource={dataSource} plugins={[probePlugin]}>
+          <Routes>
+            <Route path="/person/:slug" element={<PersonPage />} />
+          </Routes>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const firstCard = container.querySelector<HTMLElement>('article[data-event-id="evt_1878"]');
+    const secondCard = container.querySelector<HTMLElement>('article[data-event-id="evt_1895"]');
+    expect(firstCard).not.toBeNull();
+    expect(secondCard).not.toBeNull();
+    expect(firstCard?.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
+    expect(secondCard?.querySelector('button')?.getAttribute('aria-pressed')).toBe('false');
+
+    if (firstCard) {
+      firstCard.getBoundingClientRect = () => ({
+        x: 0,
+        y: -300,
+        top: -300,
+        bottom: -50,
+        left: 0,
+        right: 500,
+        width: 500,
+        height: 250,
+        toJSON: () => ({}),
+      });
+    }
+    if (secondCard) {
+      secondCard.getBoundingClientRect = () => ({
+        x: 0,
+        y: 120,
+        top: 120,
+        bottom: 420,
+        left: 0,
+        right: 500,
+        width: 500,
+        height: 300,
+        toJSON: () => ({}),
+      });
+    }
+
+    const rendersBeforeScroll = readingSectionRenders;
+    readingSectionsSpy.mockClear();
+
+    Object.defineProperty(window, 'innerWidth', { value: 1200, configurable: true });
+    Object.defineProperty(window, 'scrollY', { value: 260, configurable: true });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { value: 2000, configurable: true });
+
+    await act(async () => {
+      window.dispatchEvent(new Event('scroll'));
+      while (rafCallbacks.length > 0) {
+        rafCallbacks.shift()?.(16);
+      }
+      await Promise.resolve();
+    });
+
+    expect(firstCard?.querySelector('button')?.getAttribute('aria-pressed')).toBe('false');
+    expect(secondCard?.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
+    expect(readingSectionRenders).toBe(rendersBeforeScroll);
+    expect(readingSectionsSpy).toHaveBeenCalledTimes(0);
+
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
   });
 });

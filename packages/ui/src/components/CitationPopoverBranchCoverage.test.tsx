@@ -43,6 +43,7 @@ afterEach(() => {
   host = null;
   document.body.innerHTML = '';
   document.documentElement.style.removeProperty('--topbar-height');
+  delete document.documentElement.dataset['topbarHidden'];
 });
 
 describe('CitationPopover geometry and behavioral branch coverage', () => {
@@ -67,6 +68,18 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
     });
     document.body.appendChild(header);
     expect(measureStickyHeaderBottom()).toBe(72);
+
+    // When ExplorerTopBar manages data-topbar-hidden, avoid querying <header> elements altogether
+    const querySpy = vi.spyOn(document, 'querySelectorAll');
+    document.documentElement.dataset['topbarHidden'] = 'true';
+    expect(measureStickyHeaderBottom()).toBe(0);
+    expect(querySpy).not.toHaveBeenCalled();
+
+    document.documentElement.dataset['topbarHidden'] = 'false';
+    document.documentElement.style.setProperty('--topbar-height', '60px');
+    expect(measureStickyHeaderBottom()).toBe(60);
+    expect(querySpy).not.toHaveBeenCalled();
+    querySpy.mockRestore();
   });
 
   it('measures desktop marginalia lane from rail or prose container', () => {
