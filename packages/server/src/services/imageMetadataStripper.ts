@@ -47,60 +47,105 @@ const ICC_PROFILE_PREFIX = [0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46, 0x49
 
 const EXIF_HEADER_PREFIX = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00] as const; // "Exif\0\0"
 
-function buildCrc32Table(): Uint32Array {
-  const table = new Uint32Array(256);
+function buildCrc32SlicingTables(): Int32Array {
+  // Flat 8 x 256-entry Slicing-by-8 table (8 KiB total) for IEEE 802.3 CRC-32.
+  const tables = new Int32Array(2048);
   for (let n = 0; n < 256; n += 1) {
     let c = n;
     for (let k = 0; k < 8; k += 1) {
       c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     }
-    table[n] = c >>> 0;
+    tables[n] = c;
   }
-  return table;
+  for (let slice = 1; slice < 8; slice += 1) {
+    const prevBase = (slice - 1) * 256;
+    const curBase = slice * 256;
+    for (let n = 0; n < 256; n += 1) {
+      const prev = tables[prevBase + n] ?? 0;
+      tables[curBase + n] = (tables[prev & 0xff] ?? 0) ^ (prev >>> 8);
+    }
+  }
+  return tables;
 }
 
-const CRC32_TABLE = buildCrc32Table();
+const CRC32_SLICING_TABLES = buildCrc32SlicingTables();
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 /**
  * Computes IEEE 802.3 CRC-32 over a byte range (used to verify PNG chunks).
+ * Uses pure-TypeScript Slicing-by-8 with aligned 32-bit word loads on little-endian hosts.
  */
-function dataViewOf(bytes: Uint8Array): DataView {
-  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
-
-const CRC32_TABLE_VIEW = dataViewOf(
-  new Uint8Array(CRC32_TABLE.buffer, CRC32_TABLE.byteOffset, CRC32_TABLE.byteLength)
-);
-const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-
 export function computeCrc32(bytes: Uint8Array, start = 0, end = bytes.byteLength): number {
-  const view = dataViewOf(bytes);
-  let crc = 0xffffffff;
-  for (let i = start; i < end; i += 1) {
-    crc = CRC32_TABLE_VIEW.getUint32(((crc ^ view.getUint8(i)) & 0xff) * 4, IS_LITTLE_ENDIAN) ^ (crc >>> 8);
+  const table = CRC32_SLICING_TABLES;
+  let crc = -1;
+  let i = Math.max(0, start);
+  const limit = Math.min(bytes.byteLength, end);
+
+  if (IS_LITTLE_ENDIAN && limit - i >= 16) {
+    const alignLead = (4 - ((bytes.byteOffset + i) & 3)) & 3;
+    const alignEnd = i + alignLead;
+    while (i < alignEnd) {
+      crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+      i += 1;
+    }
+    const wordCount = (limit - i) >>> 2;
+    const words = new Int32Array(bytes.buffer, bytes.byteOffset + i, wordCount);
+    let w = 0;
+    const wEnd = wordCount - 1;
+    while (w < wEnd) {
+      const lo = crc ^ (words[w] ?? 0);
+      const hi = words[w + 1] ?? 0;
+      crc =
+        (table[1792 | (lo & 0xff)] ?? 0) ^
+        (table[1536 | ((lo >>> 8) & 0xff)] ?? 0) ^
+        (table[1280 | ((lo >>> 16) & 0xff)] ?? 0) ^
+        (table[1024 | (lo >>> 24)] ?? 0) ^
+        (table[768 | (hi & 0xff)] ?? 0) ^
+        (table[512 | ((hi >>> 8) & 0xff)] ?? 0) ^
+        (table[256 | ((hi >>> 16) & 0xff)] ?? 0) ^
+        (table[hi >>> 24] ?? 0);
+      w += 2;
+    }
+    i += w << 2;
   }
-  return (crc ^ 0xffffffff) >>> 0;
+
+  while (i < limit) {
+    crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+    i += 1;
+  }
+  return ~crc >>> 0;
 }
 
 function readUint16BE(bytes: Uint8Array, offset: number): number {
-  return dataViewOf(bytes).getUint16(offset, false);
+  return ((bytes[offset] ?? 0) << 8) | (bytes[offset + 1] ?? 0);
 }
 
 function readUint16LE(bytes: Uint8Array, offset: number): number {
-  return dataViewOf(bytes).getUint16(offset, true);
+  return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8);
 }
 
 function readUint24LE(bytes: Uint8Array, offset: number): number {
-  const view = dataViewOf(bytes);
-  return view.getUint8(offset) | (view.getUint8(offset + 1) << 8) | (view.getUint8(offset + 2) << 16);
+  return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8) | ((bytes[offset + 2] ?? 0) << 16);
 }
 
 function readUint32BE(bytes: Uint8Array, offset: number): number {
-  return dataViewOf(bytes).getUint32(offset, false);
+  return (
+    (((bytes[offset] ?? 0) << 24) |
+      ((bytes[offset + 1] ?? 0) << 16) |
+      ((bytes[offset + 2] ?? 0) << 8) |
+      (bytes[offset + 3] ?? 0)) >>>
+    0
+  );
 }
 
 function readUint32LE(bytes: Uint8Array, offset: number): number {
-  return dataViewOf(bytes).getUint32(offset, true);
+  return (
+    ((bytes[offset] ?? 0) |
+      ((bytes[offset + 1] ?? 0) << 8) |
+      ((bytes[offset + 2] ?? 0) << 16) |
+      ((bytes[offset + 3] ?? 0) << 24)) >>>
+    0
+  );
 }
 
 function writeUint32LE(bytes: Uint8Array, offset: number, value: number): void {
@@ -123,13 +168,28 @@ function matchesPrefixAt(bytes: Uint8Array, offset: number, prefix: readonly num
 }
 
 function readAscii4(bytes: Uint8Array, offset: number): string {
-  const view = dataViewOf(bytes);
   return String.fromCharCode(
-    view.getUint8(offset),
-    view.getUint8(offset + 1),
-    view.getUint8(offset + 2),
-    view.getUint8(offset + 3)
+    bytes[offset] ?? 0,
+    bytes[offset + 1] ?? 0,
+    bytes[offset + 2] ?? 0,
+    bytes[offset + 3] ?? 0
   );
+}
+
+function copyByteRanges(bytes: Uint8Array, ranges: readonly number[]): Uint8Array {
+  let total = 0;
+  for (let i = 0; i < ranges.length; i += 2) {
+    total += (ranges[i + 1] ?? 0) - (ranges[i] ?? 0);
+  }
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (let i = 0; i < ranges.length; i += 2) {
+    const rangeStart = ranges[i] ?? 0;
+    const rangeEnd = ranges[i + 1] ?? 0;
+    out.set(bytes.subarray(rangeStart, rangeEnd), pos);
+    pos += rangeEnd - rangeStart;
+  }
+  return out;
 }
 
 function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
@@ -269,7 +329,7 @@ function stripJpegMetadata(bytes: Uint8Array, preserveOrientation: boolean): Str
       break;
     }
 
-    const marker = dataViewOf(bytes).getUint8(offset);
+    const marker = bytes[offset] ?? 0;
     offset += 1;
 
     // EOI (0xD9) ends the image stream.
@@ -362,7 +422,7 @@ function stripPngMetadata(bytes: Uint8Array): StrippedImageResult {
     throw new KinloomHttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Malformed PNG signature.');
   }
 
-  const kept: Uint8Array[] = [bytes.subarray(0, 8)];
+  const keptRanges: number[] = [0, 8];
   let offset = 8;
   let width: number | null = null;
   let height: number | null = null;
@@ -399,14 +459,19 @@ function stripPngMetadata(bytes: Uint8Array): StrippedImageResult {
       }
     }
 
-    const isCritical = (dataViewOf(bytes).getUint8(offset + 4) & 0x20) === 0;
+    const isCritical = ((bytes[offset + 4] ?? 0) & 0x20) === 0;
+    const chunkEnd = offset + chunkTotal;
     if (isCritical || SAFE_PNG_CHUNKS.has(chunkType)) {
-      kept.push(bytes.subarray(offset, offset + chunkTotal));
+      if (keptRanges[keptRanges.length - 1] === offset) {
+        keptRanges[keptRanges.length - 1] = chunkEnd;
+      } else {
+        keptRanges.push(offset, chunkEnd);
+      }
     } else {
       strippedMetadataBytes += chunkTotal;
     }
 
-    offset += chunkTotal;
+    offset = chunkEnd;
     if (chunkType === 'IEND') {
       sawIend = true;
       break;
@@ -418,7 +483,7 @@ function stripPngMetadata(bytes: Uint8Array): StrippedImageResult {
   }
 
   return {
-    bytes: concatChunks(kept),
+    bytes: copyByteRanges(bytes, keptRanges),
     mimeType: 'image/png',
     width,
     height,
@@ -465,7 +530,7 @@ function stripWebpMetadata(bytes: Uint8Array): StrippedImageResult {
     if (fourCC === 'VP8X' && payloadSize >= 10) {
       const vp8xCopy = bytes.slice(offset, chunkEnd);
       // Clear EXIF (bit 3 = 0x08) and XMP (bit 2 = 0x04) feature flags in VP8X.
-      vp8xCopy[8] = dataViewOf(vp8xCopy).getUint8(8) & ~(0x08 | 0x04);
+      vp8xCopy[8] = (vp8xCopy[8] ?? 0) & ~(0x08 | 0x04);
       width = readUint24LE(vp8xCopy, 12) + 1;
       height = readUint24LE(vp8xCopy, 15) + 1;
       keptChunks.push(vp8xCopy);

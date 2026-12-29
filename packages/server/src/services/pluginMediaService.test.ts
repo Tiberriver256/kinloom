@@ -369,6 +369,36 @@ describe('stripImageMetadata (pure-TS JPEG/PNG/WebP EXIF/XMP/IPTC scrubber)', ()
       )
     ).toThrow(KinloomHttpError);
   });
+
+  it('computes bit-exact IEEE 802.3 CRC-32 across standard vectors, unaligned offsets, and multi-slice lengths', () => {
+    // IEEE 802.3 standard check value for ASCII "123456789" is 0xCBF43926
+    expect(computeCrc32(ascii('123456789'))).toBe(0xcbf43926);
+    expect(computeCrc32(new Uint8Array(0))).toBe(0x00000000);
+
+    // Reference 1-byte-at-a-time IEEE 802.3 CRC-32 for exact parity checks across all alignments
+    const refCrc32 = (buf: Uint8Array, start: number, end: number): number => {
+      let crc = 0xffffffff;
+      for (let i = start; i < end; i += 1) {
+        crc ^= buf[i] ?? 0;
+        for (let b = 0; b < 8; b += 1) {
+          crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+        }
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    };
+
+    const backing = new Uint8Array(4120);
+    for (let i = 0; i < backing.byteLength; i += 1) {
+      backing[i] = (i * 131 + 17) & 0xff;
+    }
+
+    for (const byteOffset of [0, 1, 2, 3, 5]) {
+      for (const length of [0, 1, 3, 7, 8, 15, 16, 17, 23, 24, 31, 32, 65, 257, 4099]) {
+        const view = backing.subarray(byteOffset, byteOffset + length + 4);
+        expect(computeCrc32(view, 2, 2 + length)).toBe(refCrc32(view, 2, 2 + length));
+      }
+    }
+  });
 });
 
 describe('PluginMediaService', () => {

@@ -204,7 +204,13 @@ export class PluginMediaService {
     const sha256 = await sha256Hex(stripped.bytes);
     const ext = EXTENSION_BY_IMAGE_MIME[normalizedMime];
     const key = this.buildObjectKey(params.resourceId, params.assetId, ext);
-    const bufferCopy = new Uint8Array(stripped.bytes).buffer;
+    const bufferCopy =
+      stripped.bytes !== params.bytes &&
+      stripped.bytes.byteOffset === 0 &&
+      stripped.bytes.byteLength === stripped.bytes.buffer.byteLength &&
+      stripped.bytes.buffer instanceof ArrayBuffer
+        ? stripped.bytes.buffer
+        : new Uint8Array(stripped.bytes).buffer;
 
     await this.mediaStore.put({
       key,

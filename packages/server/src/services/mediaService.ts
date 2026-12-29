@@ -612,7 +612,13 @@ export class MediaService {
     const existingBlob = await this.mediaStore.head(storeKey);
     const deduplicated = existingBlob.exists;
     if (!deduplicated) {
-      const arrayBuffer = new Uint8Array(bytesToStore).buffer;
+      const arrayBuffer =
+        bytesToStore !== params.bytes &&
+        bytesToStore.byteOffset === 0 &&
+        bytesToStore.byteLength === bytesToStore.buffer.byteLength &&
+        bytesToStore.buffer instanceof ArrayBuffer
+          ? bytesToStore.buffer
+          : new Uint8Array(bytesToStore).buffer;
       await this.mediaStore.put({
         key: storeKey,
         body: arrayBuffer,
