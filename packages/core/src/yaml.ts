@@ -269,7 +269,7 @@ function sortByEntityId<T extends { readonly id: string }>(items: readonly T[]):
   if (alreadySorted) {
     return items;
   }
-  return [...items].toSorted((a, b) => fastLocaleCompare(a.id, b.id));
+  return items.toSorted((a, b) => fastLocaleCompare(a.id, b.id));
 }
 
 /**
@@ -355,7 +355,7 @@ export function serializeKinshipYaml(
       prev = curr;
     }
     if (!alreadySorted) {
-      list = [...kinship].toSorted(
+      list = kinship.toSorted(
         (a, b) =>
           fastLocaleCompare(a.from, b.from) ||
           fastLocaleCompare(a.to, b.to) ||

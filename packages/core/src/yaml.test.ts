@@ -10,6 +10,7 @@ import {
   parsePeopleYaml,
   parsePlacesYaml,
   parseSourcesYaml,
+  parseYaml,
   serializeEventsYaml,
   serializeKinloomConfigYaml,
   serializeMediaYaml,
@@ -17,6 +18,7 @@ import {
   serializePeopleYaml,
   serializePlacesYaml,
   serializeSourcesYaml,
+  stringifyYaml,
 } from './yaml.js';
 
 describe('deterministic YAML serializer and loader', () => {
@@ -419,5 +421,88 @@ theme:
     );
     expect(capturedClean).toBe(cleanPlaces);
     expect(cleanPlaces[0]?.lat).toBe(40.25);
+  });
+
+  it('preserves canonical quoting and key ordering across edge-case scalars, multi-shape sequences, and large key orders', () => {
+    const nullProto = Object.create(null) as Record<string, unknown>;
+    nullProto['z'] = 'last';
+    nullProto['a'] = 'first';
+    nullProto['skipped'] = undefined;
+
+    const rows = [
+      {
+        id: 'row_1',
+        title: '1890 Cedar County Directory Listing',
+        edtf_date: '1890-04-12',
+        bare_year: '1890',
+        hex_token: '0x1f',
+        keyword_str: 'true',
+        c1_control: 'alpha\u0080beta',
+        long_c1: 'aaaaaaaaaaaaaaaaaaaaaaaa\u0080',
+        long_safe: 'This prose summary exceeds sixteen characters and stays unquoted.',
+        empty_nested: { gone: undefined },
+        meta: { b: 2, a: 1 },
+        extra_flag: true,
+      },
+      {
+        title: 'Second shape out of order',
+        id: 'row_2',
+        edtf_date: '1890~',
+        bare_year: '.5',
+        hex_token: '0b10_1',
+        keyword_str: 'Null',
+        c1_control: 'a😀b',
+        long_c1: 'aaaaaaaaaaaaaaaaaaaaaaaa:colon',
+        long_safe: 'a'.repeat(100),
+        empty_nested: nullProto,
+        meta: { c: 3, a: 1, b: 2 },
+        extra_a: 'alpha',
+        extra_b: 'beta',
+      },
+      {
+        id: 'row_3',
+        title: 'Third shape with undefined',
+        optional_undef: undefined,
+        meta: { d: 4, b: 2, c: 3, a: 1 },
+      },
+    ];
+
+    const yaml = stringifyYaml(rows, {
+      preferredKeyOrder: ['id', 'title', 'edtf_date', 'bare_year', 'hex_token', 'keyword_str'],
+    });
+    expect(yaml).toContain('title: 1890 Cedar County Directory Listing\n');
+    expect(yaml).toContain('edtf_date: 1890-04-12\n');
+    expect(yaml).toContain('bare_year: "1890"\n');
+    expect(yaml).toContain('hex_token: "0x1f"\n');
+    expect(yaml).toContain('keyword_str: "true"\n');
+    expect(yaml).toContain('c1_control: "alpha\u0080beta"\n');
+    expect(yaml).toContain('long_c1: "aaaaaaaaaaaaaaaaaaaaaaaa\u0080"\n');
+    expect(yaml).toContain('empty_nested: {}\n');
+    expect(yaml).toContain('long_safe: This prose summary exceeds sixteen characters and stays unquoted.\n');
+
+    const roundTripped = parseYaml(yaml) as Array<Record<string, unknown>>;
+    expect(roundTripped).toHaveLength(3);
+    expect(roundTripped[0]?.['bare_year']).toBe('1890');
+    expect(roundTripped[0]?.['c1_control']).toBe('alpha\u0080beta');
+    expect(roundTripped[0]?.['empty_nested']).toEqual({});
+    expect(roundTripped[1]?.['empty_nested']).toEqual({ a: 'first', z: 'last' });
+    expect(roundTripped[2]?.['meta']).toEqual({ a: 1, b: 2, c: 3, d: 4 });
+    expect(
+      stringifyYaml(roundTripped, {
+        preferredKeyOrder: ['id', 'title', 'edtf_date', 'bare_year', 'hex_token', 'keyword_str'],
+      })
+    ).toBe(yaml);
+
+    // > 30 preferred keys exercises the non-bitmask fallback path deterministically.
+    const largeOrder = Array.from({ length: 34 }, (_, i) => `field_${String(i).padStart(2, '0')}`);
+    const largeObj: Record<string, string> = { extra_z: 'z', extra_a: 'a' };
+    for (let i = 33; i >= 0; i -= 2) {
+      largeObj[`field_${String(i).padStart(2, '0')}`] = `v${i}`;
+    }
+    const largeYaml = stringifyYaml([largeObj], { preferredKeyOrder: largeOrder });
+    expect(parseYaml(largeYaml)).toEqual([largeObj]);
+    expect(largeYaml.indexOf('field_01:')).toBeLessThan(largeYaml.indexOf('field_33:'));
+    expect(largeYaml.indexOf('field_33:')).toBeLessThan(largeYaml.indexOf('extra_a:'));
+    expect(largeYaml.indexOf('extra_a:')).toBeLessThan(largeYaml.indexOf('extra_z:'));
   });
 });
