@@ -9,6 +9,7 @@ export interface PreparedPdfImage {
   readonly bitsPerComponent: number;
   readonly colorSpace: '/DeviceRGB' | '/DeviceGray' | '/DeviceCMYK';
   readonly filter: '/DCTDecode' | '/FlateDecode';
+  readonly decodeParms?: string | undefined;
   readonly data: Uint8Array;
   readonly decodeArray?: string | undefined;
   readonly smask?:
@@ -41,8 +42,10 @@ async function runTransformStream(
   // never leaves an unhandled promise rejection on the writer side.
   let writeError: unknown = null;
   let hasWriteError = false;
+  const payload: Uint8Array<ArrayBuffer> =
+    input.buffer instanceof ArrayBuffer ? (input as Uint8Array<ArrayBuffer>) : new Uint8Array(input);
   const writeDone = writer
-    .write(new Uint8Array(input))
+    .write(payload)
     .then(() => writer.close())
     .catch((err: unknown) => {
       hasWriteError = true;
@@ -83,6 +86,14 @@ async function runTransformStream(
     throw writeError;
   }
 
+  if (chunks.length === 0) {
+    return new Uint8Array(0);
+  }
+  const singleChunk = chunks[0];
+  if (chunks.length === 1 && singleChunk !== undefined) {
+    return singleChunk;
+  }
+
   const out = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
@@ -98,6 +109,76 @@ export async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
 
 export async function inflateBytes(input: Uint8Array, maxOutputBytes?: number): Promise<Uint8Array> {
   return runTransformStream(new DecompressionStream('deflate'), input, maxOutputBytes);
+}
+
+/**
+ * Streams a PNG IDAT zlib payload through DecompressionStream to enforce the exact
+ * expected byte length and scanline filter-type bounds (`0..4`) without retaining
+ * any decompressed scanline buffers in memory.
+ */
+async function validatePngScanlinesStream(
+  input: Uint8Array,
+  height: number,
+  rowSpan: number
+): Promise<boolean> {
+  const expectedBytes = height * rowSpan;
+  const stream = new DecompressionStream('deflate');
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+
+  let hasWriteError = false;
+  const payload: Uint8Array<ArrayBuffer> =
+    input.buffer instanceof ArrayBuffer ? (input as Uint8Array<ArrayBuffer>) : new Uint8Array(input);
+  const writeDone = writer
+    .write(payload)
+    .then(() => writer.close())
+    .catch(() => {
+      hasWriteError = true;
+    });
+
+  let total = 0;
+  let nextFilterOffset = 0;
+  let rowsChecked = 0;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      const chunkStart = total;
+      total += value.byteLength;
+      if (total > expectedBytes) {
+        throw new Error(`Stream output exceeded limit of ${expectedBytes} bytes`);
+      }
+      while (rowsChecked < height && nextFilterOffset < total) {
+        const ft = value[nextFilterOffset - chunkStart] ?? 255;
+        if (ft > 4) {
+          throw new Error('Invalid PNG scanline filter type');
+        }
+        rowsChecked += 1;
+        nextFilterOffset += rowSpan;
+      }
+    }
+  } catch (err) {
+    await reader.cancel(err).catch(() => undefined);
+    await writer.abort(err).catch(() => undefined);
+    await writeDone;
+    return false;
+  } finally {
+    reader.releaseLock();
+    try {
+      writer.releaseLock();
+    } catch {
+      // Writer lock may already be released after abort/close.
+    }
+  }
+
+  await writeDone;
+  if (hasWriteError) {
+    return false;
+  }
+  return total === expectedBytes && rowsChecked === height;
 }
 
 function isSofMarker(marker: number): boolean {
@@ -190,56 +271,106 @@ export function parseJpegImage(bytes: Uint8Array): PreparedPdfImage | null {
   return null;
 }
 
-function paethPredictor(a: number, b: number, c: number): number {
-  const p = a + b - c;
-  const pa = Math.abs(p - a);
-  const pb = Math.abs(p - b);
-  const pc = Math.abs(p - c);
-  if (pa <= pb && pa <= pc) {
-    return a;
-  }
-  if (pb <= pc) {
-    return b;
-  }
-  return c;
-}
-
-function unfilterPngScanlines(
+/**
+ * Reconstructs PNG scanlines in-place inside `raw` (writing row `y` at `y * stride`
+ * while reading from `y * (stride + 1) + 1`, which is strictly ahead of the write cursor).
+ */
+function unfilterPngScanlinesInPlace(
   raw: Uint8Array,
   height: number,
   stride: number,
   bpp: number
 ): Uint8Array | null {
-  if (raw.byteLength < height * (stride + 1)) {
+  const rowSpan = stride + 1;
+  if (raw.byteLength < height * rowSpan) {
     return null;
   }
-  const out = new Uint8Array(height * stride);
+  const headLimit = Math.min(bpp, stride);
+
   for (let y = 0; y < height; y += 1) {
-    const filterType = raw[y * (stride + 1)] ?? 0;
-    const rowIn = y * (stride + 1) + 1;
+    const rowHeader = y * rowSpan;
+    const filterType = raw[rowHeader] ?? 0;
+    const rowIn = rowHeader + 1;
     const rowOut = y * stride;
-    const prevOut = (y - 1) * stride;
-    for (let x = 0; x < stride; x += 1) {
-      const val = raw[rowIn + x] ?? 0;
-      const a = x >= bpp ? (out[rowOut + x - bpp] ?? 0) : 0;
-      const b = y > 0 ? (out[prevOut + x] ?? 0) : 0;
-      const c = x >= bpp && y > 0 ? (out[prevOut + x - bpp] ?? 0) : 0;
-      let recon = val;
-      if (filterType === 1) {
-        recon = (val + a) & 0xff;
-      } else if (filterType === 2) {
-        recon = (val + b) & 0xff;
-      } else if (filterType === 3) {
-        recon = (val + ((a + b) >> 1)) & 0xff;
-      } else if (filterType === 4) {
-        recon = (val + paethPredictor(a, b, c)) & 0xff;
-      } else if (filterType !== 0) {
-        return null;
+    const prevOut = rowOut - stride;
+
+    switch (filterType) {
+      case 0: {
+        raw.copyWithin(rowOut, rowIn, rowIn + stride);
+        break;
       }
-      out[rowOut + x] = recon;
+      case 1: {
+        for (let x = 0; x < headLimit; x += 1) {
+          raw[rowOut + x] = raw[rowIn + x] ?? 0;
+        }
+        for (let x = headLimit; x < stride; x += 1) {
+          raw[rowOut + x] = ((raw[rowIn + x] ?? 0) + (raw[rowOut + x - bpp] ?? 0)) & 0xff;
+        }
+        break;
+      }
+      case 2: {
+        if (y === 0) {
+          raw.copyWithin(rowOut, rowIn, rowIn + stride);
+        } else {
+          for (let x = 0; x < stride; x += 1) {
+            raw[rowOut + x] = ((raw[rowIn + x] ?? 0) + (raw[prevOut + x] ?? 0)) & 0xff;
+          }
+        }
+        break;
+      }
+      case 3: {
+        if (y === 0) {
+          for (let x = 0; x < headLimit; x += 1) {
+            raw[rowOut + x] = raw[rowIn + x] ?? 0;
+          }
+          for (let x = headLimit; x < stride; x += 1) {
+            raw[rowOut + x] = ((raw[rowIn + x] ?? 0) + ((raw[rowOut + x - bpp] ?? 0) >> 1)) & 0xff;
+          }
+        } else {
+          for (let x = 0; x < headLimit; x += 1) {
+            raw[rowOut + x] = ((raw[rowIn + x] ?? 0) + ((raw[prevOut + x] ?? 0) >> 1)) & 0xff;
+          }
+          for (let x = headLimit; x < stride; x += 1) {
+            raw[rowOut + x] =
+              ((raw[rowIn + x] ?? 0) + (((raw[rowOut + x - bpp] ?? 0) + (raw[prevOut + x] ?? 0)) >> 1)) &
+              0xff;
+          }
+        }
+        break;
+      }
+      case 4: {
+        if (y === 0) {
+          for (let x = 0; x < headLimit; x += 1) {
+            raw[rowOut + x] = raw[rowIn + x] ?? 0;
+          }
+          for (let x = headLimit; x < stride; x += 1) {
+            raw[rowOut + x] = ((raw[rowIn + x] ?? 0) + (raw[rowOut + x - bpp] ?? 0)) & 0xff;
+          }
+        } else {
+          for (let x = 0; x < headLimit; x += 1) {
+            raw[rowOut + x] = ((raw[rowIn + x] ?? 0) + (raw[prevOut + x] ?? 0)) & 0xff;
+          }
+          for (let x = headLimit; x < stride; x += 1) {
+            const a = raw[rowOut + x - bpp] ?? 0;
+            const b = raw[prevOut + x] ?? 0;
+            const c = raw[prevOut + x - bpp] ?? 0;
+            const pa = b - c;
+            const pb = a - c;
+            const pc = pa + pb;
+            const apa = pa < 0 ? -pa : pa;
+            const apb = pb < 0 ? -pb : pb;
+            const apc = pc < 0 ? -pc : pc;
+            const pr = apa <= apb && apa <= apc ? a : apb <= apc ? b : c;
+            raw[rowOut + x] = ((raw[rowIn + x] ?? 0) + pr) & 0xff;
+          }
+        }
+        break;
+      }
+      default:
+        return null;
     }
   }
-  return out;
+  return raw.subarray(0, height * stride);
 }
 
 function readSampleBits(row: Uint8Array, rowOffset: number, bitOffset: number, bitDepth: number): number {
@@ -365,11 +496,36 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
     return null;
   }
 
-  const idat = new Uint8Array(idatTotal);
-  let idatPos = 0;
-  for (const chunk of idatChunks) {
-    idat.set(chunk, idatPos);
-    idatPos += chunk.byteLength;
+  const firstIdatChunk = idatChunks[0];
+  let idat: Uint8Array;
+  if (idatChunks.length === 1 && firstIdatChunk !== undefined) {
+    idat = firstIdatChunk;
+  } else {
+    idat = new Uint8Array(idatTotal);
+    let idatPos = 0;
+    for (const chunk of idatChunks) {
+      idat.set(chunk, idatPos);
+      idatPos += chunk.byteLength;
+    }
+  }
+
+  // Zero-recompression PDF 1.4 Predictor 15 pass-through for 8-bit RGB and Grayscale PNGs
+  // after streaming decompression-bomb, stream-integrity, and scanline filter-type validation.
+  if (bitDepth === 8 && (colorType === 2 || colorType === 0) && trns === null) {
+    const valid = await validatePngScanlinesStream(idat, height, stride + 1);
+    if (!valid) {
+      return null;
+    }
+    const colors = colorType === 0 ? 1 : 3;
+    return {
+      width,
+      height,
+      bitsPerComponent: 8,
+      colorSpace: colorType === 0 ? '/DeviceGray' : '/DeviceRGB',
+      filter: '/FlateDecode',
+      decodeParms: `<< /Predictor 15 /Colors ${colors} /BitsPerComponent 8 /Columns ${width} >>`,
+      data: idat,
+    };
   }
 
   let inflated: Uint8Array;
@@ -379,8 +535,12 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
     return null;
   }
 
+  if (inflated.byteLength < expectedInflatedBytes) {
+    return null;
+  }
+
   const bpp = Math.max(1, Math.ceil(bitsPerPixel / 8));
-  const pixels = unfilterPngScanlines(inflated, height, stride, bpp);
+  const pixels = unfilterPngScanlinesInPlace(inflated, height, stride, bpp);
   if (!pixels) {
     return null;
   }
@@ -388,39 +548,56 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
   const pixelCount = width * height;
   const isGrayOnly = colorType === 0 || colorType === 4;
   const colorSpace: '/DeviceRGB' | '/DeviceGray' = isGrayOnly ? '/DeviceGray' : '/DeviceRGB';
-  const colorBytes = new Uint8Array(pixelCount * (isGrayOnly ? 1 : 3));
+  let colorBytes: Uint8Array;
   let alphaBytes: Uint8Array | null = null;
   let hasTransparency = false;
 
   if (colorType === 2 && bitDepth === 8) {
-    colorBytes.set(pixels.subarray(0, pixelCount * 3));
+    colorBytes = pixels.subarray(0, pixelCount * 3);
   } else if (colorType === 6 && bitDepth === 8) {
-    alphaBytes = new Uint8Array(pixelCount);
+    let s = 0;
+    let d = 0;
     for (let i = 0; i < pixelCount; i += 1) {
-      const s = i * 4;
-      const d = i * 3;
-      colorBytes[d] = pixels[s] ?? 0;
-      colorBytes[d + 1] = pixels[s + 1] ?? 0;
-      colorBytes[d + 2] = pixels[s + 2] ?? 0;
+      const r = pixels[s] ?? 0;
+      const g = pixels[s + 1] ?? 0;
+      const b = pixels[s + 2] ?? 0;
       const a = pixels[s + 3] ?? 255;
-      alphaBytes[i] = a;
-      if (a < 255) {
+      pixels[d] = r;
+      pixels[d + 1] = g;
+      pixels[d + 2] = b;
+      if (alphaBytes !== null) {
+        alphaBytes[i] = a;
+      } else if (a < 255) {
+        alphaBytes = new Uint8Array(pixelCount);
+        alphaBytes.fill(255, 0, i);
+        alphaBytes[i] = a;
         hasTransparency = true;
       }
+      s += 4;
+      d += 3;
     }
+    colorBytes = pixels.subarray(0, pixelCount * 3);
   } else if (colorType === 0 && bitDepth === 8) {
-    colorBytes.set(pixels.subarray(0, pixelCount));
+    colorBytes = pixels.subarray(0, pixelCount);
   } else if (colorType === 4 && bitDepth === 8) {
-    alphaBytes = new Uint8Array(pixelCount);
+    let s = 0;
     for (let i = 0; i < pixelCount; i += 1) {
-      colorBytes[i] = pixels[i * 2] ?? 0;
-      const a = pixels[i * 2 + 1] ?? 255;
-      alphaBytes[i] = a;
-      if (a < 255) {
+      const gray = pixels[s] ?? 0;
+      const a = pixels[s + 1] ?? 255;
+      pixels[i] = gray;
+      if (alphaBytes !== null) {
+        alphaBytes[i] = a;
+      } else if (a < 255) {
+        alphaBytes = new Uint8Array(pixelCount);
+        alphaBytes.fill(255, 0, i);
+        alphaBytes[i] = a;
         hasTransparency = true;
       }
+      s += 2;
     }
+    colorBytes = pixels.subarray(0, pixelCount);
   } else if (colorType === 3 && palette) {
+    colorBytes = new Uint8Array(pixelCount * 3);
     if (trns && trns.byteLength > 0) {
       alphaBytes = new Uint8Array(pixelCount);
     }
@@ -443,6 +620,7 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
       }
     }
   } else if (bitDepth === 16) {
+    colorBytes = new Uint8Array(pixelCount * (isGrayOnly ? 1 : 3));
     if (colorType === 4 || colorType === 6) {
       alphaBytes = new Uint8Array(pixelCount);
     }
@@ -473,6 +651,7 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
       }
     }
   } else if (colorType === 0 && bitDepth < 8) {
+    colorBytes = new Uint8Array(pixelCount);
     const maxVal = (1 << bitDepth) - 1;
     for (let y = 0; y < height; y += 1) {
       const rowOffset = y * stride;
@@ -485,8 +664,16 @@ export async function decodePngImage(bytes: Uint8Array): Promise<PreparedPdfImag
     return null;
   }
 
-  const compressedColor = await deflateBytes(colorBytes);
-  const compressedAlpha = alphaBytes && hasTransparency ? await deflateBytes(alphaBytes) : null;
+  let compressedColor: Uint8Array;
+  let compressedAlpha: Uint8Array | null = null;
+  if (alphaBytes && hasTransparency) {
+    [compressedColor, compressedAlpha] = await Promise.all([
+      deflateBytes(colorBytes),
+      deflateBytes(alphaBytes),
+    ]);
+  } else {
+    compressedColor = await deflateBytes(colorBytes);
+  }
 
   return {
     width,

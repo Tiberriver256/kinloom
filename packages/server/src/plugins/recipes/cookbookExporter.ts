@@ -931,23 +931,48 @@ async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
     return page;
   };
 
-  // Pre-prepare all primary recipe images once before layout
+  // Pre-prepare all primary recipe images with bounded concurrency while keeping deterministic XObject order
+  const PDF_IMAGE_PREP_CONCURRENCY = 4;
   const recipeImages = new Map<string, { readonly entry: EmbeddedPdfImageEntry; readonly caption: string }>();
   const allImages: EmbeddedPdfImageEntry[] = [];
   let unparseablePhotosCount = 0;
 
   if (doc.includePhotos) {
+    const photoTasks: Array<{ readonly recipeId: string; readonly photo: CookbookExportPhotoAsset }> = [];
     for (const group of doc.groups) {
       for (const recipe of group.recipes) {
         const firstPhoto = recipe.photos[0];
-        if (!firstPhoto) {
-          continue;
+        if (firstPhoto) {
+          photoTasks.push({ recipeId: recipe.id, photo: firstPhoto });
         }
-        let prepared: PreparedPdfImage | null = null;
-        try {
-          prepared = await preparePdfImage(firstPhoto);
-        } catch {
-          prepared = null;
+      }
+    }
+    if (photoTasks.length > 0) {
+      const preparedResults = new Array<PreparedPdfImage | null>(photoTasks.length).fill(null);
+      let nextIndex = 0;
+      const workerCount = Math.min(PDF_IMAGE_PREP_CONCURRENCY, photoTasks.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        for (;;) {
+          const idx = nextIndex;
+          nextIndex += 1;
+          const task = photoTasks[idx];
+          if (!task) {
+            return;
+          }
+          try {
+            preparedResults[idx] = await preparePdfImage(task.photo);
+          } catch {
+            preparedResults[idx] = null;
+          }
+        }
+      });
+      await Promise.all(workers);
+
+      for (let i = 0; i < photoTasks.length; i += 1) {
+        const task = photoTasks[i];
+        const prepared = preparedResults[i];
+        if (!task) {
+          continue;
         }
         if (!prepared) {
           unparseablePhotosCount += 1;
@@ -956,7 +981,7 @@ async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
         const name = `Im${allImages.length + 1}`;
         const entry: EmbeddedPdfImageEntry = { name, prepared };
         allImages.push(entry);
-        recipeImages.set(recipe.id, { entry, caption: firstPhoto.caption });
+        recipeImages.set(task.recipeId, { entry, caption: task.photo.caption });
       }
     }
   }
@@ -1427,10 +1452,11 @@ async function renderPureTsCookbookPdf(doc: CompiledCookbookDocument): Promise<{
       );
       smaskRef = ` /SMask ${smaskId} 0 R`;
     }
+    const decodeParmsRef = img.prepared.decodeParms ? ` /DecodeParms ${img.prepared.decodeParms}` : '';
     const decodeRef = img.prepared.decodeArray ? ` /Decode ${img.prepared.decodeArray}` : '';
     const imgId = addObject(
       makeStreamObject(
-        `/Type /XObject /Subtype /Image /Width ${img.prepared.width} /Height ${img.prepared.height} /ColorSpace ${img.prepared.colorSpace} /BitsPerComponent ${img.prepared.bitsPerComponent} /Filter ${img.prepared.filter}${decodeRef}${smaskRef}`,
+        `/Type /XObject /Subtype /Image /Width ${img.prepared.width} /Height ${img.prepared.height} /ColorSpace ${img.prepared.colorSpace} /BitsPerComponent ${img.prepared.bitsPerComponent} /Filter ${img.prepared.filter}${decodeParmsRef}${decodeRef}${smaskRef}`,
         img.prepared.data
       )
     );

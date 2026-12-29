@@ -354,4 +354,75 @@ describe('pdfImages security & format guards', () => {
     expect(res.headers.get('x-kinloom-cookbook-skipped-photos')).toBe('0');
     expect(peakInFlight).toBe(6);
   });
+
+  it('reconstructs all PNG filter types accurately in-place, emits Predictor 15 pass-through for RGB/Gray, and allocates SMask lazily', async () => {
+    // 2x5 RGBA PNG covering filters 0 (None), 1 (Sub), 2 (Up), 3 (Average), 4 (Paeth)
+    // with transparency appearing only on the very last pixel to test lazy SMask backfill.
+    const rawRgba = new Uint8Array([
+      // Row 0 (None): px0=(10,20,30,255), px1=(40,50,60,255)
+      0, 10, 20, 30, 255, 40, 50, 60, 255,
+      // Row 1 (Sub): px0=(12,22,32,255), px1=(12+5,22+6,32+7,255+0)=(17,28,39,255)
+      1, 12, 22, 32, 255, 5, 6, 7, 0,
+      // Row 2 (Up): px0=(12+3,22+4,32+5,255)=(15,26,37,255), px1=(17+8,28+9,39+10,255)=(25,37,49,255)
+      2, 3, 4, 5, 0, 8, 9, 10, 0,
+      // Row 3 (Avg): px0=raw+(up>>1): (10+(15>>1),20+(26>>1),30+(37>>1),128+(255>>1))=(17,33,48,255)
+      //   px1=raw+((left+up)>>1): ((17+25)>>1=21, (33+37)>>1=35, (48+49)>>1=48, (255+255)>>1=255)
+      3, 10, 20, 30, 128, 1, 2, 3, 0,
+      // Row 4 (Paeth): px0: a=0,c=0 => pr=b=(17,33,48,255), raw=(2,3,4,0) => (19,36,52,255)
+      //   px1: a=(19,36,52,255), b=(22,37,51,255), c=(17,33,48,255)
+      //        p = a+b-c = (24,40,55,255), pa=|b-c|=(5,4,3,0), pb=|a-c|=(2,3,4,0), pc=|pa+pb|=(7,7,7,0)
+      //        pr = (b=22, b=37, a=52, a=255), raw=(1,1,1,100) => (23,38,53,99)
+      4, 2, 3, 4, 0, 1, 1, 1, 100,
+    ]);
+    const rgbaPng = makeRawPng({
+      width: 2,
+      height: 5,
+      bitDepth: 8,
+      colorType: 6,
+      idatPayload: await deflateBytes(rawRgba),
+    });
+    const decoded = await decodePngImage(rgbaPng);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.colorSpace).toBe('/DeviceRGB');
+    expect(decoded?.decodeParms).toBeUndefined();
+    expect(decoded?.smask).toBeDefined();
+
+    const rgbOut = await inflateBytes(decoded?.data ?? new Uint8Array(0));
+    expect(Array.from(rgbOut)).toEqual([
+      10, 20, 30, 40, 50, 60, 12, 22, 32, 17, 28, 39, 15, 26, 37, 25, 37, 49, 17, 33, 48, 22, 37, 51, 19, 36,
+      52, 23, 38, 53,
+    ]);
+    const alphaOut = await inflateBytes(decoded?.smask?.data ?? new Uint8Array(0));
+    expect(Array.from(alphaOut)).toEqual([255, 255, 255, 255, 255, 255, 255, 255, 255, 99]);
+
+    // Opaque RGBA PNG emits no SMask
+    const opaqueRgba = new Uint8Array([0, 10, 20, 30, 255, 40, 50, 60, 255]);
+    const opaqueDecoded = await decodePngImage(
+      makeRawPng({
+        width: 2,
+        height: 1,
+        bitDepth: 8,
+        colorType: 6,
+        idatPayload: await deflateBytes(opaqueRgba),
+      })
+    );
+    expect(opaqueDecoded?.smask).toBeUndefined();
+
+    // 8-bit RGB PNG uses zero-recompression Predictor 15 pass-through and rejects invalid filter types
+    const rgbIdat = await deflateBytes(new Uint8Array([0, 200, 100, 50, 10, 20, 30]));
+    const rgbDecoded = await decodePngImage(
+      makeRawPng({ width: 2, height: 1, bitDepth: 8, colorType: 2, idatPayload: rgbIdat })
+    );
+    expect(rgbDecoded?.decodeParms).toBe('<< /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 2 >>');
+    expect(rgbDecoded?.data).toEqual(rgbIdat);
+
+    const badFilterRgb = makeRawPng({
+      width: 2,
+      height: 1,
+      bitDepth: 8,
+      colorType: 2,
+      idatPayload: await deflateBytes(new Uint8Array([5, 200, 100, 50, 10, 20, 30])),
+    });
+    expect(await decodePngImage(badFilterRgb)).toBeNull();
+  });
 });
