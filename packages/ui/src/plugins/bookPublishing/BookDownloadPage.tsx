@@ -13,7 +13,7 @@ import layoutStyles from '../../styles/Layout.module.css';
 import { BookDownloadReadyBody } from './BookDownloadReadyBody.js';
 import type { BookPdfReaderSelection } from './BookPdfReaderModal.js';
 import styles from './BookPublishing.module.css';
-import { supportsInlineBookPdfModal } from './bookDownloadHelpers.js';
+import { inferCachedFormat, supportsInlineBookPdfModal } from './bookDownloadHelpers.js';
 import { PrebuiltBookEditionsSection } from './PrebuiltBookEditionsSection.js';
 import { useBookDownloadController } from './useBookDownloadController.js';
 
@@ -49,6 +49,56 @@ const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ 
 
   const anyFormatAvailable = Boolean(ctrl.status?.pdf_available || ctrl.status?.epub_available);
   const isPrivateEdition = ctrl.prebuilt?.manifest?.edition === 'private';
+  const isAuthBlocked =
+    ctrl.authRequired ||
+    Boolean(
+      archiveData?.session?.principal_kind === 'anonymous' &&
+        archiveData?.capabilities.canReadArchive === false
+    );
+
+  const formatAvailability = (() => {
+    const prebuiltArtifacts = ctrl.prebuilt?.manifest?.artifacts;
+    if (prebuiltArtifacts && prebuiltArtifacts.length > 0) {
+      return {
+        hasPdf: prebuiltArtifacts.some((a) => a.format === 'portrait-pdf' || a.format === 'landscape-pdf'),
+        hasEpub: prebuiltArtifacts.some((a) => a.format === 'epub'),
+      };
+    }
+    if (ctrl.status) {
+      const cachedMap = ctrl.status.cached_renders_by_format;
+      const legacyFmt = ctrl.status.cached_render ? inferCachedFormat(ctrl.status.cached_render) : null;
+      const hasPdf = Boolean(
+        ctrl.status.pdf_available ||
+          cachedMap?.['portrait-pdf'] ||
+          cachedMap?.['landscape-pdf'] ||
+          (legacyFmt && legacyFmt !== 'epub')
+      );
+      const hasEpub = Boolean(ctrl.status.epub_available || cachedMap?.epub || legacyFmt === 'epub');
+      return { hasPdf, hasEpub };
+    }
+    return { hasPdf: true, hasEpub: true };
+  })();
+
+  const showsBirthYear = archiveData?.siteConfig.privacy.privateModeShowsBirthYear !== false;
+  const privateClause = showsBirthYear
+    ? "includes living relatives' names, birth years, and family ties only"
+    : "includes living relatives' names and family ties only";
+  const bannerDescription = (() => {
+    const isEpubOnly = !formatAvailability.hasPdf && formatAvailability.hasEpub;
+    if (isEpubOnly) {
+      return isPrivateEdition
+        ? `Download the EPUB e-book edition of ${archiveTitle} (${privateClause}).`
+        : `Download the EPUB e-book edition of ${archiveTitle}, with living relatives automatically redacted.`;
+    }
+    if (formatAvailability.hasPdf && !formatAvailability.hasEpub) {
+      return isPrivateEdition
+        ? `Read in your browser or download PDF editions of ${archiveTitle} (${privateClause}).`
+        : `Read in your browser or download PDF editions of ${archiveTitle}, with living relatives automatically redacted.`;
+    }
+    return isPrivateEdition
+      ? `Read in your browser or download PDF and EPUB editions of ${archiveTitle} (${privateClause}).`
+      : `Read in your browser or download PDF and EPUB editions of ${archiveTitle}, with living relatives automatically redacted.`;
+  })();
 
   const renderBody = (): React.ReactNode => {
     if (ctrl.loading) {
@@ -75,12 +125,23 @@ const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ 
         />
       );
     }
+    if (isAuthBlocked) {
+      return (
+        <div
+          className={cx(wikiPanelStyles, 'wiki-status-banner')}
+          role="status"
+          data-testid="member-book-auth-required"
+        >
+          <p>Sign in to read or download Family Book editions from this private archive.</p>
+        </div>
+      );
+    }
     if (!anyFormatAvailable || !ctrl.status) {
       return (
         <div className={cx(wikiPanelStyles, 'wiki-status-banner')} role="status">
           <p>
-            PDF book generation has not been enabled by your archive administrator yet. Ask an archive
-            administrator to enable PDF rendering in Site Administration.
+            Family Book editions are not available on this archive yet. An archive administrator can enable
+            the Book Publishing plugin or publish pre-built editions.
           </p>
         </div>
       );
@@ -102,6 +163,8 @@ const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ 
         failedVolumeTitle={ctrl.failedVolumeTitle}
         activeArtifacts={ctrl.activeArtifacts}
         activePageCount={ctrl.activePageCount}
+        isExactCompiledCount={ctrl.isExactCompiledCount}
+        isArtifactsUpToDate={ctrl.isArtifactsUpToDate}
         getVolumeArtifacts={ctrl.getVolumeArtifacts}
         onSelectFormat={ctrl.selectFormat}
         onSelectBranch={ctrl.selectBranch}
@@ -126,11 +189,7 @@ const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ 
         <ArchivalBanner density="compact">
           <div className={cx(styles, 'bp-banner-copy')}>
             <h1>Family Book</h1>
-            <p>
-              {isPrivateEdition
-                ? `Read in your browser or download PDF and EPUB editions of ${archiveTitle} (includes living relatives' names, birth years, and family ties only).`
-                : `Read in your browser or download PDF and EPUB editions of ${archiveTitle}, with living relatives automatically redacted.`}
-            </p>
+            <p>{bannerDescription}</p>
           </div>
           <div className={cx(styles, 'bp-banner-actions')}>
             <SharePageButton shareKind="book" pageTitle="Family Book" isLiving={false} />

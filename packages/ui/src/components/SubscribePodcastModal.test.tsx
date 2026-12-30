@@ -112,7 +112,7 @@ describe('SubscribePodcastModal', () => {
     const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]');
     expect(modal).not.toBeNull();
     expect(modal?.textContent).toContain('Subscribe to Family Podcast');
-    expect(modal?.textContent).toContain('Public archive feed: living relatives are automatically excluded');
+    expect(modal?.textContent).toContain('Public archive feed: living relatives are always excluded');
 
     // Verify all 4 categories including Documentaries, then uncheck Memoirs
     const checkboxes = Array.from(modal!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
@@ -190,23 +190,29 @@ describe('SubscribePodcastModal', () => {
     const modal = document.querySelector('[data-testid="subscribe-podcast-modal"]')!;
     const input = modal.querySelector<HTMLInputElement>('input[type="text"]')!;
     expect(input.value).toBe('https://archive.example.org/api/podcast/feed.xml?token=v1.initial');
-    expect(modal.textContent).toContain('Keep your personal subscription link private');
+    expect(modal.textContent).toContain('Keep your personal link private.');
 
     const openAppLink = modal.querySelector<HTMLAnchorElement>('a')!;
     expect(openAppLink.getAttribute('href')).toBe(
       'podcast://archive.example.org/api/podcast/feed.xml?token=v1.initial'
     );
 
-    const rotateBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Create New Link')
-    )!;
+    const rotateBtn = modal.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-link-btn"]')!;
+    expect(rotateBtn.textContent?.trim()).toBe('Replace Link');
     await act(async () => {
       rotateBtn.click();
+    });
+    expect(rotatePodcastToken).not.toHaveBeenCalled();
+    expect(modal.querySelector('[data-testid="podcast-rotate-confirm"]')?.textContent).toContain(
+      'HTTP 401, zero grace period'
+    );
+    await act(async () => {
+      modal.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-confirm-btn"]')?.click();
     });
     expect(rotatePodcastToken).toHaveBeenCalledTimes(1);
     expect(input.value).toBe('https://archive.example.org/api/podcast/feed.xml?token=v1.rotated');
     expect(modal.textContent).toContain(
-      'New podcast link created. Your previous podcast link no longer works.'
+      'New podcast link created. Your previous podcast link no longer works. Re-subscribe in each podcast app with the new link.'
     );
 
     await act(async () => {
@@ -280,8 +286,9 @@ describe('SubscribePodcastModal', () => {
 
     const staticUnsupported = document.querySelector('[data-testid="podcast-static-unsupported"]');
     expect(staticUnsupported).not.toBeNull();
-    expect(staticUnsupported?.textContent).toContain(
-      'Live podcast subscriptions are not available for this archive.'
+    expect(staticUnsupported?.textContent).toContain('RSS podcast feeds are not available for this archive.');
+    expect(document.querySelector('[data-testid="subscribe-podcast-modal"]')?.textContent).not.toContain(
+      'Apple Podcasts'
     );
     expect(staticUnsupported?.textContent).not.toMatch(/server-hosted|static sites/i);
 
@@ -416,11 +423,12 @@ describe('SubscribePodcastModal', () => {
     });
     expect(modal.textContent).toContain('Select the link field to copy your subscription URL.');
 
-    const rotateBtn = Array.from(modal.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Create New Link')
-    )!;
+    const rotateBtn = modal.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-link-btn"]')!;
     await act(async () => {
       rotateBtn.click();
+    });
+    await act(async () => {
+      modal.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-confirm-btn"]')?.click();
     });
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Rotate failed');
 
@@ -511,11 +519,12 @@ describe('SubscribePodcastModal', () => {
     expect(afterKindPath).not.toBe(initialPath);
 
     // Rotate personal token -> QR matrix updates
-    const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Create New Link'
-    );
+    const rotateBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-link-btn"]');
     await act(async () => {
       rotateBtn?.click();
+    });
+    await act(async () => {
+      modal?.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-confirm-btn"]')?.click();
     });
     const afterRotatePath = modal?.querySelector('svg[role="img"] path')?.getAttribute('d');
     expect(afterRotatePath).toBeTruthy();
@@ -626,11 +635,12 @@ describe('SubscribePodcastModal', () => {
       const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
       expect(input?.value).toContain('token=bound-pod-v1');
 
-      const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-        (b) => b.textContent?.trim() === 'Create New Link'
-      );
+      const rotateBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-link-btn"]');
       await act(async () => {
         rotateBtn?.click();
+      });
+      await act(async () => {
+        modal?.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-confirm-btn"]')?.click();
       });
       expect(input?.value).toContain('token=bound-pod-v2');
 
@@ -723,7 +733,7 @@ describe('SubscribePodcastModal', () => {
         '[data-testid="podcast-share-page-btn"]'
       );
       expect(sharePageBtn).not.toBeNull();
-      expect(sharePageBtn?.textContent).toContain('Share Podcast Page');
+      expect(sharePageBtn?.textContent).toContain('Share Web Page (/podcast)');
 
       await act(async () => {
         sharePageBtn?.click();
@@ -843,11 +853,7 @@ describe('SubscribePodcastModal', () => {
       const fieldset = modal.querySelector('fieldset');
       expect(fieldset).not.toBeNull();
       expect(fieldset?.querySelector('legend')?.textContent).toBe('Episode Categories');
-
-      const describedById = fieldset?.getAttribute('aria-describedby');
-      expect(describedById).toBeTruthy();
-      const hintEl = describedById ? document.getElementById(describedById) : null;
-      expect(hintEl?.textContent).toBe('Select at least one category.');
+      expect(fieldset?.getAttribute('aria-describedby')).toBeNull();
 
       // StatusAnnouncer is persistently mounted before any interaction
       const statusRegion = modal.querySelector('[role="status"][aria-live="polite"][aria-atomic="true"]');
@@ -900,6 +906,195 @@ describe('SubscribePodcastModal', () => {
       expect(checkboxes[0]!.getAttribute('aria-disabled')).toBeNull();
       expect(checkboxes[0]!.closest('label')?.getAttribute('data-locked')).toBeNull();
     } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('shows public personal-link notice for signed-in users on public archives and hides untokenized URL on load failure', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const getPodcastToken = vi
+      .fn()
+      .mockResolvedValueOnce({
+        token: 'v1.pub-pod',
+        feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=v1.pub-pod',
+        podcast_url: 'podcast://archive.example.org/api/podcast/feed.xml?token=v1.pub-pod',
+        archive_mode: 'public' as const,
+      })
+      .mockRejectedValueOnce(new Error('Token service unavailable'));
+
+    const session = {
+      authenticated: true,
+      principal_kind: 'user' as const,
+      email: 'alex@example.org',
+      role: 'viewer' as const,
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={{
+              async loadArchive() {
+                return { bundle: makeBundle('public'), etag: null, notModified: false };
+              },
+              async loadReadings() {
+                return null;
+              },
+              getPodcastToken,
+            }}
+            initialBundle={makeBundle('public')}
+            session={session}
+          >
+            <SubscribePodcastModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      expect(document.querySelector('[data-testid="subscribe-podcast-modal"]')?.textContent).toContain(
+        'Public archive (personal link): living relatives are always excluded.'
+      );
+
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={{
+              async loadArchive() {
+                return { bundle: makeBundle('private'), etag: null, notModified: false };
+              },
+              async loadReadings() {
+                return null;
+              },
+              getPodcastToken,
+            }}
+            initialBundle={makeBundle('private')}
+            session={session}
+          >
+            <SubscribePodcastModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      expect(document.querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe(
+        'Subscription link unavailable. Close and reopen this dialog to try again.'
+      );
+
+      // Cancel button inside inline rotation confirmation restores Replace Link without rotating
+      const rotatePodcastToken = vi.fn();
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={{
+              async loadArchive() {
+                return { bundle: makeBundle('private'), etag: null, notModified: false };
+              },
+              async loadReadings() {
+                return null;
+              },
+              getPodcastToken: vi.fn().mockResolvedValue({
+                token: 'v1.priv',
+                feed_url: 'https://archive.example.org/api/podcast/feed.xml?token=v1.priv',
+                podcast_url: 'podcast://archive.example.org/api/podcast/feed.xml?token=v1.priv',
+                archive_mode: 'private' as const,
+              }),
+              rotatePodcastToken,
+            }}
+            initialBundle={makeBundle('private')}
+            session={session}
+          >
+            <SubscribePodcastModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-link-btn"]')?.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="podcast-rotate-cancel-btn"]')?.click();
+      });
+      expect(rotatePodcastToken).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-testid="podcast-rotate-link-btn"]')).not.toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('uses native share on coarse-pointer public mobile and falls back to ShareInviteModal when unsupported', async () => {
+    const origMatchMedia = window.matchMedia;
+    const origShare = navigator.share;
+    const origCanShare = navigator.canShare;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => ({
+        matches: true,
+        media: '(pointer: coarse)',
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    });
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: shareMock });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onClose = vi.fn();
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={{
+              async loadArchive() {
+                return { bundle: makeBundle('public'), etag: null, notModified: false };
+              },
+              async loadReadings() {
+                return null;
+              },
+              getPodcastToken: vi.fn(),
+            }}
+            initialBundle={makeBundle('public')}
+          >
+            <SubscribePodcastModal open={true} onClose={onClose} />
+          </ArchiveDataProvider>
+        );
+      });
+
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="podcast-share-page-btn"]')?.click();
+      });
+      expect(shareMock).toHaveBeenCalledTimes(1);
+
+      // Closing from ShareInviteModal when native share is unavailable calls parent onClose
+      Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="podcast-share-page-btn"]')?.click();
+      });
+      const closeShareBtn = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close share dialog"]'
+      );
+      expect(closeShareBtn).not.toBeNull();
+      await act(async () => {
+        closeShareBtn?.click();
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: origMatchMedia });
+      Object.defineProperty(navigator, 'share', { configurable: true, value: origShare });
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: origCanShare });
       await act(async () => {
         root.unmount();
       });

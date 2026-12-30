@@ -300,7 +300,7 @@ export function createGitHubActionsBookBackend(
       const skipped = evaluateBookBackendTriggerSkip(ctx, {
         force,
         message:
-          'Books are already up to date with the current archive content hash. Pass force=true to rebuild anyway.',
+          'Editions are already up to date with the current archive content. Select "Rebuild even if the archive has not changed" (or pass force=true) to rebuild anyway.',
       });
       if (skipped) {
         return skipped;
@@ -351,7 +351,7 @@ export function createGitHubActionsBookBackend(
         return buildLiveBookBackendScheduleState({
           enabled: false,
           cron: defaultCron,
-          description: `Workflow file ${workflowPath} has not been installed yet. Run Sync Deployment to create it.`,
+          description: `Workflow file ${workflowPath} has not been installed yet. Select "Sync Workflow YAML" to create it.`,
           lastRunAt: ctx.lastBuildAt,
           source: workflowPath,
         });
@@ -544,7 +544,7 @@ export function createGitHubActionsBookBackend(
               ? {}
               : {
                   remediation:
-                    'Click "Sync Workflow YAML" in Site Admin to install the workflow automatically.',
+                    'Select "Sync Workflow YAML" in Site Admin to install the workflow automatically.',
                 }),
           });
           if (workflowFile) {
@@ -560,7 +560,7 @@ export function createGitHubActionsBookBackend(
                 ? {}
                 : {
                     remediation:
-                      'Run Sync Deployment to update the workflow YAML to the latest plugin version.',
+                      'Select "Sync Workflow YAML" in Site Admin to update the workflow YAML to the latest plugin version.',
                   }),
             });
           }

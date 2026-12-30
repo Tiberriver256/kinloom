@@ -16,14 +16,22 @@ import {
 import { cx } from '../../lib/cx.js';
 import { buildFieldAriaProps, type FieldErrorMap } from '../../lib/formValidation.js';
 import styles from './BookPublishing.module.css';
-import type { BookPublishingFieldKey, ShippingFormState } from './bookPublishingAdminState.js';
+import type {
+  BookPublishingFieldKey,
+  BookSpecFormState,
+  ShippingFormState,
+} from './bookPublishingAdminState.js';
 
 const EMPTY_FIELD_ERRORS: FieldErrorMap<BookPublishingFieldKey> = {};
 
 interface BookPublishingOrderFieldsetProps {
   readonly idPrefix: string;
+  readonly specForm?: BookSpecFormState | undefined;
+  readonly branches?: readonly { readonly id: string; readonly label: string }[] | undefined;
+  readonly publisherProvider?: string | undefined;
   readonly shippingForm: ShippingFormState;
   readonly estimate: UiBookEstimateResponse | null;
+  readonly estimateStale?: boolean | undefined;
   readonly estimating: boolean;
   readonly submitting: boolean;
   readonly isProductionMode: boolean;
@@ -33,10 +41,138 @@ interface BookPublishingOrderFieldsetProps {
   readonly onSubmitJob: () => void;
 }
 
-export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetProps> = ({
+function resolveOrderSubmitLabel(
+  submitting: boolean,
+  isProductionMode: boolean,
+  publisherProvider: string
+): string {
+  if (submitting) {
+    return 'Submitting…';
+  }
+  if (isProductionMode) {
+    return 'Submit Paid Print Order';
+  }
+  return publisherProvider === 'lulu' ? 'Submit Lulu Sandbox Order' : 'Submit Offline Mock Order';
+}
+
+const OrderEstimateSummary: React.FC<{
+  readonly estimate: UiBookEstimateResponse;
+  readonly estimateStale: boolean;
+}> = ({ estimate, estimateStale }) => (
+  <>
+    <div className={cx(styles, 'bp-quote-grid')} data-testid="bp-quote-summary">
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Manufacturing</span>
+        <span className={cx(styles, 'bp-kpi-value')}>
+          {formatBookCurrencyCents(estimate.quote.manufacturingCostCents, estimate.quote.currency)}
+        </span>
+      </div>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Shipping</span>
+        <span className={cx(styles, 'bp-kpi-value')}>
+          {formatBookCurrencyCents(estimate.quote.shippingCostCents, estimate.quote.currency)}
+        </span>
+      </div>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Tax &amp; Fees</span>
+        <span className={cx(styles, 'bp-kpi-value')}>
+          {formatBookCurrencyCents(
+            estimate.quote.taxCents + estimate.quote.fulfillmentFeeCents,
+            estimate.quote.currency
+          )}
+        </span>
+      </div>
+      <div className={cx(styles, 'bp-kpi-card')}>
+        <span className={cx(styles, 'bp-kpi-label')}>Estimated Total</span>
+        <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-quote-total">
+          {formatBookCurrencyCents(estimate.quote.totalCostCents, estimate.quote.currency)}
+        </span>
+      </div>
+    </div>
+    {estimateStale && (
+      <p className={cx(styles, 'bp-warning-box')} role="status" data-testid="bp-quote-stale-notice">
+        Estimate outdated. Re-estimate before submitting.
+      </p>
+    )}
+    {estimate.quote.providerId === 'mock' && (
+      <p className={cx(styles, 'bp-info-box')} role="status" data-testid="bp-mock-quote-notice">
+        Offline mock estimate. Configure Lulu Print API credentials in{' '}
+        <strong>Plugins &amp; Publishing → Archival Book Publishing &amp; POD</strong> for live pricing.
+      </p>
+    )}
+  </>
+);
+
+const ProductionModeWarning: React.FC<{
+  readonly idPrefix: string;
+  readonly specForm?: BookSpecFormState | undefined;
+  readonly branches: readonly { readonly id: string; readonly label: string }[];
+  readonly shippingForm: ShippingFormState;
+  readonly estimate: UiBookEstimateResponse | null;
+  readonly estimateStale: boolean;
+  readonly confirmError?: string | undefined;
+  readonly onUpdateShipping: (patch: Partial<ShippingFormState>) => void;
+}> = ({
   idPrefix,
+  specForm,
+  branches,
   shippingForm,
   estimate,
+  estimateStale,
+  confirmError,
+  onUpdateShipping,
+}) => {
+  const productionWarningId = `${idPrefix}-production-warning`;
+  const editionLabel = specForm?.edition === 'private' ? 'Private Family Edition' : 'Public Redacted Edition';
+  const branchLabel = specForm?.branchId
+    ? (branches.find((b) => b.id === specForm.branchId)?.label ?? specForm.branchId)
+    : 'Entire Archive';
+  const quantityLabel = `${shippingForm.quantity} ${shippingForm.quantity === 1 ? 'copy' : 'copies'}`;
+  const freshEstimate = estimate && !estimateStale ? estimate : null;
+
+  return (
+    <div className={cx(styles, 'bp-warning-box')}>
+      <span id={productionWarningId}>
+        <strong>Production Mode Active:</strong> Submitting immediately places a paid hardcover print order
+        for {quantityLabel} ({editionLabel}, {branchLabel}) billed to your configured Lulu account
+        {freshEstimate
+          ? ` (est. ${formatBookCurrencyCents(freshEstimate.quote.totalCostCents, freshEstimate.quote.currency)} to ${shippingForm.recipientName || 'recipient'})`
+          : ''}
+        . Orders cannot be canceled in Kinloom; cancel directly in your Lulu dashboard before printing begins.
+        {estimate && estimateStale ? ' Estimate outdated. Re-estimate before submitting.' : ''}
+      </span>
+      <label className={cx(styles, 'bp-checkbox-row')}>
+        <input
+          id={`${idPrefix}-confirm-production`}
+          type="checkbox"
+          required
+          className={cx(styles, 'bp-checkbox-input')}
+          checked={shippingForm.confirmProductionOrder}
+          {...buildFieldAriaProps({
+            errorId: `${idPrefix}-confirm-production-error`,
+            hasError: Boolean(confirmError),
+            describedBy: [productionWarningId],
+          })}
+          onChange={(e) => onUpdateShipping({ confirmProductionOrder: e.target.checked })}
+          data-testid="bp-confirm-production-checkbox"
+        />
+        <span>
+          I confirm this paid production print order and shipping address. <RequiredMark />
+        </span>
+      </label>
+      <FieldError id={`${idPrefix}-confirm-production-error`} message={confirmError} />
+    </div>
+  );
+};
+
+export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetProps> = ({
+  idPrefix,
+  specForm,
+  branches = [],
+  publisherProvider = 'mock',
+  shippingForm,
+  estimate,
+  estimateStale = false,
   estimating,
   submitting,
   isProductionMode,
@@ -45,12 +181,7 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
   onEstimate,
   onSubmitJob,
 }) => {
-  const submitLabel = submitting
-    ? 'Submitting…'
-    : isProductionMode
-      ? 'Submit Paid Print Order'
-      : 'Submit Sandbox Test Order';
-  const productionWarningId = `${idPrefix}-production-warning`;
+  const submitLabel = resolveOrderSubmitLabel(submitting, isProductionMode, publisherProvider);
   const { message: modeAnnouncement, announce: announceMode, clear: clearMode } = useStatusAnnouncement();
   const prevProductionModeRef = useRef<boolean>(isProductionMode);
 
@@ -239,72 +370,19 @@ export const BookPublishingOrderFieldset: React.FC<BookPublishingOrderFieldsetPr
         </div>
       </div>
 
-      {estimate && (
-        <div className={cx(styles, 'bp-quote-grid')} data-testid="bp-quote-summary">
-          <div className={cx(styles, 'bp-kpi-card')}>
-            <span className={cx(styles, 'bp-kpi-label')}>Manufacturing</span>
-            <span className={cx(styles, 'bp-kpi-value')}>
-              {formatBookCurrencyCents(estimate.quote.manufacturingCostCents, estimate.quote.currency)}
-            </span>
-          </div>
-          <div className={cx(styles, 'bp-kpi-card')}>
-            <span className={cx(styles, 'bp-kpi-label')}>Shipping</span>
-            <span className={cx(styles, 'bp-kpi-value')}>
-              {formatBookCurrencyCents(estimate.quote.shippingCostCents, estimate.quote.currency)}
-            </span>
-          </div>
-          <div className={cx(styles, 'bp-kpi-card')}>
-            <span className={cx(styles, 'bp-kpi-label')}>Tax &amp; Fees</span>
-            <span className={cx(styles, 'bp-kpi-value')}>
-              {formatBookCurrencyCents(
-                estimate.quote.taxCents + estimate.quote.fulfillmentFeeCents,
-                estimate.quote.currency
-              )}
-            </span>
-          </div>
-          <div className={cx(styles, 'bp-kpi-card')}>
-            <span className={cx(styles, 'bp-kpi-label')}>Estimated Total</span>
-            <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-quote-total">
-              {formatBookCurrencyCents(estimate.quote.totalCostCents, estimate.quote.currency)}
-            </span>
-          </div>
-        </div>
-      )}
+      {estimate && <OrderEstimateSummary estimate={estimate} estimateStale={estimateStale} />}
 
       {isProductionMode && (
-        <div className={cx(styles, 'bp-warning-box')}>
-          <span id={productionWarningId}>
-            <strong>Production Mode Active:</strong> Submitting places a real paid hardcover print order with
-            Lulu Print API
-            {estimate
-              ? ` (${formatBookCurrencyCents(estimate.quote.totalCostCents, estimate.quote.currency)} to ${shippingForm.recipientName || 'recipient'})`
-              : ''}
-            .
-          </span>
-          <label className={cx(styles, 'bp-checkbox-row')}>
-            <input
-              id={`${idPrefix}-confirm-production`}
-              type="checkbox"
-              required
-              className={cx(styles, 'bp-checkbox-input')}
-              checked={shippingForm.confirmProductionOrder}
-              {...buildFieldAriaProps({
-                errorId: `${idPrefix}-confirm-production-error`,
-                hasError: Boolean(fieldErrors.confirmProductionOrder),
-                describedBy: [productionWarningId],
-              })}
-              onChange={(e) => onUpdateShipping({ confirmProductionOrder: e.target.checked })}
-              data-testid="bp-confirm-production-checkbox"
-            />
-            <span>
-              I confirm this paid production print order and shipping address. <RequiredMark />
-            </span>
-          </label>
-          <FieldError
-            id={`${idPrefix}-confirm-production-error`}
-            message={fieldErrors.confirmProductionOrder}
-          />
-        </div>
+        <ProductionModeWarning
+          idPrefix={idPrefix}
+          specForm={specForm}
+          branches={branches}
+          shippingForm={shippingForm}
+          estimate={estimate}
+          estimateStale={estimateStale}
+          confirmError={fieldErrors.confirmProductionOrder}
+          onUpdateShipping={onUpdateShipping}
+        />
       )}
 
       <div className={cx(styles, 'bp-actions-row')}>
@@ -387,6 +465,11 @@ export const BookPublishingJobsSection: React.FC<BookPublishingJobsSectionProps>
                   </>
                 ) : null}
               </div>
+              {job.statusDetail ? (
+                <div className={cx(styles, 'bp-job-meta')} data-testid={`bp-job-detail-${job.jobId}`}>
+                  {job.statusDetail}
+                </div>
+              ) : null}
             </div>
             <button
               type="button"

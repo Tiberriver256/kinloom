@@ -344,7 +344,7 @@ describe('bookDownloadHelpers', () => {
       ).toBe('Generating Kindle EPUB Set…');
     });
 
-    it('formats rebuild, remaining (singular/plural), and generate-all labels when idle', () => {
+    it('formats rebuild, refresh, remaining (singular/plural), and generate-all labels when idle', () => {
       expect(
         formatBatchCompileLabel({
           compiling: false,
@@ -355,6 +355,18 @@ describe('bookDownloadHelpers', () => {
           shortLabel: 'Portrait PDF',
         })
       ).toBe('Rebuild All 3 Volumes');
+
+      expect(
+        formatBatchCompileLabel({
+          compiling: false,
+          activeVolumeNumber: null,
+          totalVolumes: 3,
+          remainingCount: 0,
+          readyCount: 3,
+          shortLabel: 'Portrait PDF',
+          isUpToDate: true,
+        })
+      ).toBe('Refresh Download Links');
 
       expect(
         formatBatchCompileLabel({

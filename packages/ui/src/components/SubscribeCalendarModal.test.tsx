@@ -257,7 +257,7 @@ describe('SubscribeCalendarModal', () => {
       expect(modal).not.toBeNull();
       expect(modal?.textContent).toContain('Subscribe to Family Calendar');
       expect(modal?.textContent).toContain(
-        'Public archive feed: living relatives are automatically excluded to protect privacy.'
+        'Public archive feed: living relatives are always excluded to protect privacy.'
       );
 
       // Verify Google Calendar, Outlook Web, and Open in Calendar App links
@@ -397,18 +397,32 @@ describe('SubscribeCalendarModal', () => {
     const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
     expect(checkboxes.length).toBe(3);
 
-    // Replace feed link
-    const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Create New Link'
-    );
-    expect(rotateBtn).toBeTruthy();
+    // Replace feed link requires explicit confirmation
+    const rotateBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-link-btn"]');
+    expect(rotateBtn?.textContent?.trim()).toBe('Replace Link');
     await act(async () => {
       rotateBtn?.click();
+    });
+    expect(rotateCalendarToken).not.toHaveBeenCalled();
+    expect(modal?.querySelector('[data-testid="calendar-rotate-confirm"]')?.textContent).toContain(
+      'HTTP 401, zero grace period'
+    );
+    const cancelBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-cancel-btn"]');
+    await act(async () => {
+      cancelBtn?.click();
+    });
+    expect(rotateCalendarToken).not.toHaveBeenCalled();
+    await act(async () => {
+      modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-link-btn"]')?.click();
+    });
+    const confirmBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-confirm-btn"]');
+    await act(async () => {
+      confirmBtn?.click();
     });
     expect(rotateCalendarToken).toHaveBeenCalledTimes(1);
     expect(input?.value).toContain('token=v2.tok-v2');
     expect(document.querySelector('output')?.textContent).toBe(
-      'New calendar link created. Your previous calendar link no longer works.'
+      'New calendar link created. Your previous calendar link no longer works. Replace the subscription URL in each calendar app.'
     );
 
     await act(async () => {
@@ -478,19 +492,20 @@ describe('SubscribeCalendarModal', () => {
       expect(copyBtn).toBeTruthy();
       expect(copyBtn?.disabled).toBe(false);
 
-      const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-        (b) => b.textContent?.trim() === 'Create New Link'
-      );
-      expect(rotateBtn).toBeTruthy();
+      const rotateBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-link-btn"]');
+      expect(rotateBtn?.textContent?.trim()).toBe('Replace Link');
       expect(rotateBtn?.disabled).toBe(false);
 
       // Only the 3 historical category checkboxes render (living relatives are excluded)
       const checkboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
       expect(checkboxes.length).toBe(3);
 
-      // Rotating updates the personal feed link
+      // Rotating updates the personal feed link after confirmation
       await act(async () => {
         rotateBtn?.click();
+      });
+      await act(async () => {
+        modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-confirm-btn"]')?.click();
       });
       expect(rotateCalendarToken).toHaveBeenCalledTimes(1);
       expect(input?.value).toContain('token=v2.viewer-v2');
@@ -615,7 +630,7 @@ describe('SubscribeCalendarModal', () => {
       expect(document.querySelector('[data-testid="calendar-static-export"]')).not.toBeNull();
       expect(document.querySelector('input[type="text"]')).toBeNull();
       expect(modal?.textContent).toContain(
-        'This archive saves calendar files directly to your device. Living relatives are automatically excluded to protect privacy.'
+        'Download a one-time .ics snapshot for your calendar app (future archive updates will not sync automatically). Living relatives are always excluded.'
       );
       expect(modal?.textContent).not.toMatch(/no server request|static archive export|private token/i);
       expect(document.querySelector('[data-testid="calendar-export-count"]')?.textContent).toContain(
@@ -774,12 +789,19 @@ describe('SubscribeCalendarModal', () => {
     });
     const alert = document.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('Token service unavailable');
-
-    const rotateBtn = Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Create New Link'
+    const erroredInput = document.querySelector<HTMLInputElement>('input[type="text"]');
+    expect(erroredInput?.value).toBe(
+      'Subscription link unavailable. Close and reopen this dialog to try again.'
     );
+    expect(document.querySelectorAll('a[href*="calendar.google.com"]')).toHaveLength(0);
+    expect(document.querySelectorAll('a[href*="outlook.live.com"]')).toHaveLength(0);
+
+    const rotateBtn = document.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-link-btn"]');
     await act(async () => {
       rotateBtn?.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-confirm-btn"]')?.click();
     });
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Rotate failed');
 
@@ -957,11 +979,12 @@ describe('SubscribeCalendarModal', () => {
     expect(afterCategoryPath).not.toBe(initialPath);
 
     // Rotate personal token -> QR matrix updates
-    const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Create New Link'
-    );
+    const rotateBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-link-btn"]');
     await act(async () => {
       rotateBtn?.click();
+    });
+    await act(async () => {
+      modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-confirm-btn"]')?.click();
     });
     const afterRotatePath = modal?.querySelector('svg[role="img"] path')?.getAttribute('d');
     expect(afterRotatePath).toBeTruthy();
@@ -1134,11 +1157,12 @@ describe('SubscribeCalendarModal', () => {
       const input = modal?.querySelector<HTMLInputElement>('input[type="text"]');
       expect(input?.value).toContain('token=bound-cal-v1');
 
-      const rotateBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
-        (b) => b.textContent?.trim() === 'Create New Link'
-      );
+      const rotateBtn = modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-link-btn"]');
       await act(async () => {
         rotateBtn?.click();
+      });
+      await act(async () => {
+        modal?.querySelector<HTMLButtonElement>('[data-testid="calendar-rotate-confirm-btn"]')?.click();
       });
       expect(input?.value).toContain('token=bound-cal-v2');
 
@@ -1337,11 +1361,7 @@ describe('SubscribeCalendarModal', () => {
         const fieldset = modal.querySelector('fieldset');
         expect(fieldset).not.toBeNull();
         expect(fieldset?.querySelector('legend')?.textContent).toBe('Milestone Categories');
-
-        const describedById = fieldset?.getAttribute('aria-describedby');
-        expect(describedById).toBeTruthy();
-        const hintEl = describedById ? document.getElementById(describedById) : null;
-        expect(hintEl?.textContent).toBe('Select at least one category.');
+        expect(fieldset?.getAttribute('aria-describedby')).toBeNull();
 
         const statusRegion = modal.querySelector('[role="status"][aria-live="polite"][aria-atomic="true"]');
         expect(statusRegion).not.toBeNull();
@@ -1422,5 +1442,194 @@ describe('SubscribeCalendarModal', () => {
       },
       'calendar-static-export'
     );
+  });
+
+  it('shows public personal-link notice for signed-in users on public archives and aligns ExplorerTopBar private static menu labels', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const getCalendarToken = vi.fn().mockResolvedValue({
+      token: 'v2.pub-tok',
+      feed_url: 'https://archive.example.org/api/calendar/milestones.ics?token=v2.pub-tok',
+      webcal_url: 'webcal://archive.example.org/api/calendar/milestones.ics?token=v2.pub-tok',
+      archive_mode: 'public' as const,
+    });
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={{
+            async loadArchive() {
+              return { bundle: makeSampleBundle('public'), etag: null, notModified: false };
+            },
+            async loadReadings() {
+              return null;
+            },
+            getCalendarToken,
+          }}
+          initialBundle={makeSampleBundle('public')}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'alex@example.org',
+            role: 'viewer',
+          }}
+        >
+          <SubscribeCalendarModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+    });
+
+    expect(document.querySelector('[data-testid="subscribe-calendar-modal"]')?.textContent).toContain(
+      'Public archive (personal link): living relatives are always excluded.'
+    );
+
+    // Private static archive with canonicalUrl: ExplorerTopBar must show Export Calendar (.ics) and hide Subscribe to Podcast
+    const staticSiteConfig = KinloomSiteConfigSchema.parse({
+      site: {
+        id: 'demo',
+        title: 'Private Static Archive',
+        familyName: 'Demo',
+        gedcomSourceName: 'DEMO',
+        canonicalUrl: 'https://archive.example.org/private-demo',
+      },
+    });
+    const staticDs = new StaticDemoDataSource('/private-demo/');
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveDataProvider
+            siteConfig={staticSiteConfig}
+            dataSource={staticDs}
+            initialBundle={makeSampleBundle('private')}
+          >
+            <KinloomPluginProvider plugins={[]}>
+              <ArchiveUiProvider>
+                <ExplorerTopBar />
+              </ArchiveUiProvider>
+            </KinloomPluginProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+    });
+
+    const archiveMenuBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.getAttribute('aria-label') === 'Archive menu'
+    );
+    await act(async () => {
+      archiveMenuBtn?.click();
+    });
+    let topBarCalendarBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="account-menu-subscribe-calendar"]'
+    );
+    for (let attempt = 0; attempt < 20 && !topBarCalendarBtn; attempt += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      topBarCalendarBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="account-menu-subscribe-calendar"]'
+      );
+    }
+    expect(topBarCalendarBtn?.textContent?.trim()).toBe('Export Calendar (.ics)');
+    expect(document.querySelector('[data-testid="account-menu-subscribe-podcast"]')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('handles non-Error token rejection and clipboard write failure fallback cleanly', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const dsErr: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeSampleBundle('private'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      async getCalendarToken() {
+        throw 'string-failure';
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={dsErr}
+          initialBundle={makeSampleBundle('private')}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            email: 'alex@example.com',
+            role: 'editor',
+          }}
+        >
+          <SubscribeCalendarModal open={true} onClose={() => {}} />
+        </ArchiveDataProvider>
+      );
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('calendar subscription link');
+
+    // Clipboard failure fallback message
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async () => {
+          throw new Error('denied');
+        }),
+      },
+    });
+    const dsOk: ArchiveDataSource = {
+      async loadArchive() {
+        return { bundle: makeSampleBundle('public'), etag: null, notModified: false };
+      },
+      async loadReadings() {
+        return null;
+      },
+      async getCalendarToken() {
+        return { token: 'cal_clip_1', created_at: '2026-12-09T00:00:00Z' };
+      },
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveDataProvider
+            siteConfig={SITE_CONFIG}
+            dataSource={dsOk}
+            initialBundle={makeSampleBundle('public')}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'alex@example.com',
+              role: 'editor',
+            }}
+          >
+            <SubscribeCalendarModal open={true} onClose={() => {}} />
+          </ArchiveDataProvider>
+        );
+        await Promise.resolve();
+      });
+      const copyBtn = Array.from(document.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Copy Link'
+      );
+      await act(async () => {
+        copyBtn?.click();
+        await Promise.resolve();
+      });
+      expect(document.body.textContent).toContain('Select the link field to copy your subscription URL.');
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard });
+      await act(async () => {
+        root.unmount();
+      });
+    }
   });
 });

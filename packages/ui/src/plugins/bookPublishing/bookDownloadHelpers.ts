@@ -118,6 +118,7 @@ export function formatBatchCompileLabel(params: {
   readonly remainingCount: number;
   readonly readyCount: number;
   readonly shortLabel: string;
+  readonly isUpToDate?: boolean | undefined;
 }): string {
   if (params.compiling) {
     return params.activeVolumeNumber !== null
@@ -125,7 +126,7 @@ export function formatBatchCompileLabel(params: {
       : `Generating ${params.shortLabel} Set…`;
   }
   if (params.remainingCount === 0) {
-    return `Rebuild All ${params.totalVolumes} Volumes`;
+    return params.isUpToDate ? 'Refresh Download Links' : `Rebuild All ${params.totalVolumes} Volumes`;
   }
   if (params.readyCount > 0) {
     const noun = params.remainingCount === 1 ? 'Volume' : 'Volumes';

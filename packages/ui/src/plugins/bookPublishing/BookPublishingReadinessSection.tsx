@@ -49,96 +49,125 @@ function formatPdfRendererLabel(renderer: string): string {
   }
 }
 
+function appendDownloadQueryParam(url: string): string {
+  if (!url) {
+    return url;
+  }
+  const hasDownloadParam = /(?:^|[?&])download=1(?:&|$)/.test(url);
+  if (hasDownloadParam) {
+    return url;
+  }
+  return url.includes('?') ? `${url}&download=1` : `${url}?download=1`;
+}
+
 export const BookPublishingKpiGrid: React.FC<BookPublishingKpiGridProps> = ({
   status,
   livePrepress,
   trimShortLabel,
-}) => (
-  <>
-    <div className={cx(styles, 'bp-kpi-grid')}>
-      <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>Print Publisher</span>
-        <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-active-publisher">
-          {status.active_publisher}
-        </span>
-        <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-pdf-renderer-meta">
-          {formatPdfRendererLabel(status.pdf_renderer)}
-        </span>
+}) => {
+  const exceedsHardcoverLimit = status.readiness === null;
+  return (
+    <>
+      <div className={cx(styles, 'bp-kpi-grid')}>
+        <div className={cx(styles, 'bp-kpi-card')}>
+          <span className={cx(styles, 'bp-kpi-label')}>Print Publisher</span>
+          <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-active-publisher">
+            {status.active_publisher}
+          </span>
+          <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-pdf-renderer-meta">
+            {formatPdfRendererLabel(status.pdf_renderer)}
+          </span>
+        </div>
+        <div className={cx(styles, 'bp-kpi-card')}>
+          <span className={cx(styles, 'bp-kpi-label')}>Privacy Readiness</span>
+          <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-included-people">
+            {exceedsHardcoverLimit
+              ? 'Exceeds 800-page hardcover limit'
+              : `${status.readiness.included_people} people`}
+          </span>
+          <span className={cx(styles, 'bp-kpi-meta')}>
+            {exceedsHardcoverLimit
+              ? 'Select a single Family Branch below to compile or order'
+              : `${status.readiness.excluded_living_people} living excluded by default`}
+          </span>
+        </div>
+        <div className={cx(styles, 'bp-kpi-card')}>
+          <span className={cx(styles, 'bp-kpi-label')}>
+            {livePrepress.isExactCompiledCount ? 'Compiled Hardcover Length' : 'Est. Hardcover Length'}
+          </span>
+          <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-estimated-pages">
+            {exceedsHardcoverLimit && !livePrepress.isExactCompiledCount
+              ? '> 800 pp.'
+              : `${livePrepress.estimatedPages}\u00A0pp.`}
+          </span>
+          <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-live-spine-meta">
+            {exceedsHardcoverLimit && !livePrepress.isExactCompiledCount
+              ? `Single hardcover maximum is 800 pp. · ${trimShortLabel}`
+              : `Spine: ${livePrepress.spineWidthIn}\u00A0in. (${livePrepress.spineWidthMm}\u00A0mm) · ${trimShortLabel}`}
+          </span>
+        </div>
       </div>
-      <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>Privacy Readiness</span>
-        <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-included-people">
-          {status.readiness?.included_people ?? 0} people
-        </span>
-        <span className={cx(styles, 'bp-kpi-meta')}>
-          {status.readiness?.excluded_living_people ?? 0} living excluded by default
-        </span>
-      </div>
-      <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>
-          {livePrepress.isExactCompiledCount ? 'Compiled Hardcover Length' : 'Est. Hardcover Length'}
-        </span>
-        <span className={cx(styles, 'bp-kpi-value')} data-testid="bp-estimated-pages">
-          {livePrepress.estimatedPages}&nbsp;pp.
-        </span>
-        <span className={cx(styles, 'bp-kpi-meta')} data-testid="bp-live-spine-meta">
-          Spine: {livePrepress.spineWidthIn}&nbsp;in. ({livePrepress.spineWidthMm}&nbsp;mm) · {trimShortLabel}
-        </span>
-      </div>
-    </div>
 
-    {(status.pdf_renderer === 'unconfigured' || status.pdf_renderer === 'deterministic-pdf') && (
-      <div className={cx(styles, 'bp-warning-box')} role="status" data-testid="bp-fallback-renderer-notice">
-        <p className={cx(styles, 'bp-notice-summary')}>
-          {status.pdf_renderer === 'unconfigured' ? (
-            <>
-              <strong>Print-ready PDF rendering is not configured yet.</strong> Configure a PDF renderer in{' '}
-              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to produce hardcover PDFs
-              with archival fonts, portraits, and full-bleed covers.
-            </>
-          ) : (
-            <>
-              <strong>Basic text-only PDF mode is active.</strong> Books currently render without archival
-              fonts or portraits. Configure a print-ready PDF renderer in{' '}
-              <strong>Plugins &amp; Publishing → Archival Book Publishing</strong> to include web fonts,
-              portraits, and archival plates.
-            </>
-          )}
-        </p>
-        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-fallback-renderer-tech-details">
-          <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
-          <p className={cx(styles, 'bp-tech-body')}>
-            Active renderer: <code>{status.pdf_renderer}</code>. Bind{' '}
-            <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
-            <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
-            {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
-            <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
-            <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
-            <strong>Plugins &amp; Publishing → Archival Book Publishing</strong>.
+      {(status.pdf_renderer === 'unconfigured' || status.pdf_renderer === 'deterministic-pdf') && (
+        <div className={cx(styles, 'bp-warning-box')} role="status" data-testid="bp-fallback-renderer-notice">
+          <p className={cx(styles, 'bp-notice-summary')}>
+            {status.pdf_renderer === 'unconfigured' ? (
+              <>
+                <strong>Print-ready PDF rendering is not configured yet.</strong> PDF compilation and print
+                orders are unavailable until you configure a PDF renderer in{' '}
+                <strong>Plugins &amp; Publishing → Archival Book Publishing &amp; POD</strong>.
+              </>
+            ) : (
+              <>
+                <strong>Basic text-only PDF mode is active.</strong> Books currently render without archival
+                fonts or portraits. Configure a print-ready PDF renderer in{' '}
+                <strong>Plugins &amp; Publishing → Archival Book Publishing &amp; POD</strong> to include web
+                fonts, portraits, and archival plates.
+              </>
+            )}
           </p>
-        </details>
-      </div>
-    )}
+          <details className={cx(styles, 'bp-tech-details')} data-testid="bp-fallback-renderer-tech-details">
+            <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
+            <p className={cx(styles, 'bp-tech-body')}>
+              Active renderer: <code>{status.pdf_renderer}</code>. Bind{' '}
+              <code>{'"browser": { "binding": "BROWSER" }'}</code> with{' '}
+              <code>{'compatibility_date >= "2026-03-24"'}</code> in <code>wrangler.jsonc</code> (for{' '}
+              {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
+              <code>env.BROWSER</code> Quick Actions), or add your <strong>Cloudflare Account ID</strong> and{' '}
+              <strong>Cloudflare Browser Rendering API Token</strong> in{' '}
+              <strong>Plugins &amp; Publishing → Archival Book Publishing &amp; POD</strong>.
+            </p>
+          </details>
+        </div>
+      )}
 
-    {status.pdf_renderer === 'cloudflare-browser-binding' && (
-      <div className={cx(styles, 'bp-info-box')} role="status" data-testid="bp-native-browser-binding-notice">
-        <p className={cx(styles, 'bp-notice-summary')}>
-          Print-ready PDF rendering is active. Books include archival fonts, portraits, and full-bleed covers.
-        </p>
-        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-native-browser-tech-details">
-          <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
-          <p className={cx(styles, 'bp-tech-body')}>
-            Native Worker Browser binding active (<code>env.BROWSER</code>). Print-ready PDFs render directly
-            {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
-            through Cloudflare Browser Run Quick Actions (<code>{"env.BROWSER.quickAction('pdf', ...)"}</code>
-            , <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
-            Renderer: <code>{status.pdf_renderer}</code>.
+      {status.pdf_renderer === 'cloudflare-browser-binding' && (
+        <div
+          className={cx(styles, 'bp-info-box')}
+          role="status"
+          data-testid="bp-native-browser-binding-notice"
+        >
+          <p className={cx(styles, 'bp-notice-summary')}>
+            Print-ready PDF rendering is active. Books include archival fonts, portraits, and full-bleed
+            covers.
           </p>
-        </details>
-      </div>
-    )}
-  </>
-);
+          <details className={cx(styles, 'bp-tech-details')} data-testid="bp-native-browser-tech-details">
+            <summary className={cx(styles, 'bp-tech-summary')}>Technical setup details</summary>
+            <p className={cx(styles, 'bp-tech-body')}>
+              Native Worker Browser binding active (<code>env.BROWSER</code>). Print-ready PDFs render
+              directly
+              {/* check-prose-disable-next-line -- Cloudflare Browser Rendering product name ("Quick Actions") */}
+              through Cloudflare Browser Run Quick Actions (
+              <code>{"env.BROWSER.quickAction('pdf', ...)"}</code>,{' '}
+              <code>{'compatibility_date >= "2026-03-24"'}</code>) — no API token configuration required.
+              Renderer: <code>{status.pdf_renderer}</code>.
+            </p>
+          </details>
+        </div>
+      )}
+    </>
+  );
+};
 
 const CompiledArtifactTechDetails: React.FC<{
   readonly contentHash?: string | undefined;
@@ -200,7 +229,9 @@ const CompiledArtifactPreview: React.FC<{
       <p className={cx(styles, 'bp-job-meta')}>
         SKU: {compiled.report.coverDimensions.providerSku} · Living excluded:{' '}
         {compiled.report.counts.excludedLivingPeople} · Spine text:{' '}
-        {compiled.report.coverDimensions.allowSpineText ? 'Enabled' : 'Omitted (<\u00A080\u00A0pp.)'}
+        {compiled.report.coverDimensions.allowSpineText
+          ? 'Enabled'
+          : 'Omitted (requires ≥\u00A080\u00A0pp. and ≥\u00A00.375\u00A0in. spine)'}
         {compiled.compiled_at && compiledTimeLabel ? (
           <>
             {' '}
@@ -213,18 +244,16 @@ const CompiledArtifactPreview: React.FC<{
       </p>
       <div className={cx(styles, 'bp-artifact-links')}>
         <a
-          href={compiled.artifacts.interior_pdf_url}
-          target="_blank"
-          rel="noreferrer"
+          href={appendDownloadQueryParam(compiled.artifacts.interior_pdf_url)}
+          download="kinloom-hardcover-interior.pdf"
           className={cx(styles, 'bp-download-link')}
           data-testid="bp-download-interior"
         >
           Download Interior PDF ({formatBookByteSize(compiled.artifacts.interior_bytes)})
         </a>
         <a
-          href={compiled.artifacts.cover_pdf_url}
-          target="_blank"
-          rel="noreferrer"
+          href={appendDownloadQueryParam(compiled.artifacts.cover_pdf_url)}
+          download="kinloom-hardcover-cover.pdf"
           className={cx(styles, 'bp-download-link bp-download-link-secondary')}
           data-testid="bp-download-cover"
         >
@@ -279,8 +308,8 @@ const LivePrepressPreviewCard: React.FC<{ readonly livePrepress: LivePrepressPre
           <p className={cx(styles, 'bp-preview-caption')} data-testid="bp-live-sku">
             Lulu SKU: {livePrepress.providerSku} ·{' '}
             {livePrepress.allowSpineText
-              ? 'Spine title active (≥\u00A080\u00A0pp.)'
-              : 'Spine blank (<\u00A080\u00A0pp. POD rule)'}
+              ? 'Spine title active (≥\u00A080\u00A0pp. and ≥\u00A00.375\u00A0in. spine)'
+              : 'Spine blank (requires ≥\u00A080\u00A0pp. and ≥\u00A00.375\u00A0in. spine)'}
           </p>
         </div>
         <div
@@ -566,13 +595,14 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
         <label className={cx(styles, 'bp-checkbox-row')}>
           <input
             type="checkbox"
+            required
             className={cx(styles, 'bp-checkbox-input')}
             checked={specForm.acknowledgeReviewFlags}
             onChange={(e) => onUpdateSpec({ acknowledgeReviewFlags: e.target.checked })}
           />
           <span>
-            Acknowledge {status.readiness?.review_flags_detected} living-person mention review flag(s) (names
-            are scrubbed in public edition).
+            Acknowledge {status.readiness?.review_flags_detected} living-person mention review flag(s) to
+            enable Public Edition compilation (flagged names are automatically scrubbed). <RequiredMark />
           </span>
         </label>
       )}
@@ -584,8 +614,18 @@ export const BookPublishingSpecFieldset: React.FC<BookPublishingSpecFieldsetProp
           aria-live="polite"
           data-testid="bp-compile-progress"
         >
-          <strong>Typesetting {trimShortLabel} hardcover volume…</strong> Redacting living records, paginating
-          mirrored verso/recto leaves, and rendering 300 DPI interior &amp; casewrap PDFs.
+          {isPrivateEdition ? (
+            <>
+              <strong>Typesetting {trimShortLabel} Private Family Edition…</strong> Stripping living portraits
+              and private events, paginating mirrored verso/recto leaves, and rendering interior and casewrap
+              PDFs.
+            </>
+          ) : (
+            <>
+              <strong>Typesetting {trimShortLabel} hardcover volume…</strong> Redacting living relatives,
+              paginating mirrored verso/recto leaves, and rendering interior and casewrap PDFs.
+            </>
+          )}
         </div>
       )}
 

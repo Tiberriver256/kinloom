@@ -2282,4 +2282,69 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
     });
     expect(filtered.map((m) => m.id)).toEqual(['m-ok']);
   });
+
+  it('paginates long 1-col and 2-col continuation biographies with headings, proof blocks, exhibits, and multi-page standalone events', () => {
+    const richBlocks: RenderedNarrativeBlock[] = [];
+    for (let i = 0; i < 42; i += 1) {
+      if (i % 7 === 0) {
+        richBlocks.push({
+          kind: 'heading',
+          html: `<h3>Chapter Section ${i + 1}</h3>`,
+          plainText: `Chapter Section ${i + 1}`,
+          proofRefs: [],
+        });
+      } else if (i % 7 === 3) {
+        richBlocks.push({
+          kind: 'proof',
+          html: `<aside class="proof-box"><p>${`Direct evidence from original parish register entry ${i}. `.repeat(4)}</p></aside>`,
+          plainText: `Direct evidence from original parish register entry ${i}. `.repeat(4),
+          proofRefs: [{ id: `src-${i}`, label: `Source ${i}` }],
+        });
+      } else {
+        richBlocks.push({
+          kind: 'paragraph',
+          html: `<p>${`Archival narrative paragraph ${i + 1} documenting Sidney Jones and Alex Garcia in Riverbend Township. `.repeat(5)}</p>`,
+          plainText:
+            `Archival narrative paragraph ${i + 1} documenting Sidney Jones and Alex Garcia in Riverbend Township. `.repeat(
+              5
+            ),
+          proofRefs: i % 7 === 2 ? [{ id: `src-${i + 1}`, label: `Source ${i + 1}` }] : [],
+        });
+      }
+    }
+
+    const twoColPages = paginateBiographyContinuationPages({
+      continuationBlocks: richBlocks,
+      blockIndexOffset: 3,
+      continuationExhibits: [],
+      overflowEventCount: 28,
+      overflowEventRowHeightsPt: Array.from({ length: 28 }, (_, idx) => (idx % 5 === 0 ? 48 : 24)),
+      maxVerticalPt: 340,
+      colCount: 2,
+      charsPerColLine: 42,
+      contentWidthPt: 460,
+      colWidthPt: 220,
+      isCompactHeight: false,
+      isNarrowPortrait: false,
+    });
+    expect(twoColPages.length).toBeGreaterThanOrEqual(4);
+    expect(twoColPages.reduce((sum, p) => sum + (p.eventCount ?? 0), 0)).toBe(28);
+
+    const oneColPages = paginateBiographyContinuationPages({
+      continuationBlocks: richBlocks.slice(0, 22),
+      blockIndexOffset: 1,
+      continuationExhibits: [],
+      overflowEventCount: 16,
+      overflowEventRowHeightsPt: Array.from({ length: 16 }, () => 34),
+      maxVerticalPt: 280,
+      colCount: 1,
+      charsPerColLine: 68,
+      contentWidthPt: 330,
+      colWidthPt: 330,
+      isCompactHeight: true,
+      isNarrowPortrait: true,
+    });
+    expect(oneColPages.length).toBeGreaterThanOrEqual(3);
+    expect(oneColPages.reduce((sum, p) => sum + (p.eventCount ?? 0), 0)).toBe(16);
+  });
 });

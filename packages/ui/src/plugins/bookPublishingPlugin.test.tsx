@@ -447,7 +447,7 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     });
     expect(container.querySelector('[data-testid="bp-compiled-preview"]')?.textContent).toContain('24 pages');
     expect(container.querySelector('[data-testid="bp-download-interior"]')?.getAttribute('href')).toBe(
-      '/api/plugins/book-publishing/artifacts/tok-int'
+      '/api/plugins/book-publishing/artifacts/tok-int?download=1'
     );
 
     // Fill shipping address & estimate cost
@@ -937,7 +937,9 @@ describe('createBookPublishingPlugin Admin UI isolation and interactive flows', 
     expect(container.querySelector('[data-testid="bp-pdf-renderer-meta"]')?.textContent).toBe(
       'PDF renderer not set up'
     );
-    expect(container.querySelector('[data-testid="bp-included-people"]')?.textContent).toBe('0 people');
+    expect(container.querySelector('[data-testid="bp-included-people"]')?.textContent).toBe(
+      'Exceeds 800-page hardcover limit'
+    );
 
     // Confirm private checkbox so compile & submit reach client calls
     const privCb = container.querySelector('[data-testid="bp-confirm-private-checkbox"]') as HTMLInputElement;

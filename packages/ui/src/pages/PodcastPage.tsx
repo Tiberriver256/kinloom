@@ -99,6 +99,10 @@ const LazySubscribePodcastModal = lazyImport(async () => {
   const module = await import('../components/SubscribePodcastModal.js');
   return { default: module.SubscribePodcastModal };
 });
+const LazySignInModal = lazyImport(async () => {
+  const module = await import('../components/wiki/SignInModal.js');
+  return { default: module.SignInModal };
+});
 
 const KIND_LABELS: Readonly<Record<PodcastEpisodeKind, string>> = {
   biography: 'Biography',
@@ -267,8 +271,8 @@ const PodcastPageHeader: React.FC<PodcastPageHeaderProps> = ({
         <h1 className={cx(atomStyles, 'folio-title')}>Family Podcast</h1>
         <p className={cx(atomStyles, 'folio-lead')}>
           Narrated biographies and family stories from {siteTitle}.
-          {episodeCount !== null
-            ? ` ${episodeCount} ${episodeCount === 1 ? 'episode' : 'episodes'} available.`
+          {episodeCount !== null && episodeCount > 0
+            ? ` ${episodeCount} narrated narrative ${episodeCount === 1 ? 'episode' : 'episodes'} listed here (subscribe via RSS for all episodes, including documentaries).`
             : ''}
         </p>
       </div>
@@ -289,13 +293,15 @@ const PodcastPageHeader: React.FC<PodcastPageHeaderProps> = ({
 );
 
 export const PodcastPage: React.FC = () => {
-  const { siteConfig, bundle, baseUrl, loading, error, reloadArchive } = useArchiveData();
+  const { siteConfig, bundle, session, baseUrl, loading, error, reloadArchive } = useArchiveData();
   const audio = useNarrativeAudio();
   const [selectedKind, setSelectedKind] = useState<'all' | PodcastEpisodeKind>('all');
   const [subscribeOpen, setSubscribeOpen] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
   const [fallbackEpisodeId, setFallbackEpisodeId] = useState<string | null>(null);
   const [shareRequest, setShareRequest] = useState<EpisodeShareRequest | null>(null);
   const audioRef = useRef(audio);
+  const isInviteViewer = Boolean(session && session.principal_kind === 'invite_viewer');
 
   useEffect(() => {
     audioRef.current = audio;
@@ -470,7 +476,7 @@ export const PodcastPage: React.FC = () => {
         )}
 
         {bundle && filteredEpisodes.length === 0 ? (
-          <EmptyStateNotice title="No narrated podcast episodes are available yet." />
+          <EmptyStateNotice title="No narrated narrative episodes are available yet." />
         ) : (
           <ul className={cx(styles, 'podcast-episode-list')} data-testid="podcast-episode-list">
             {filteredEpisodes.map((episode) => {
@@ -502,6 +508,25 @@ export const PodcastPage: React.FC = () => {
             open={true}
             onClose={() => {
               setSubscribeOpen(false);
+            }}
+            onRequestSignIn={
+              isInviteViewer
+                ? () => {
+                    setSubscribeOpen(false);
+                    setSignInOpen(true);
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      )}
+      {isInviteViewer && signInOpen && (
+        <Suspense fallback={null}>
+          <LazySignInModal
+            open={true}
+            inviteLabel={session?.inviteLabel ?? undefined}
+            onClose={() => {
+              setSignInOpen(false);
             }}
           />
         </Suspense>

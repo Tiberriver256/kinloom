@@ -206,6 +206,7 @@ export const BookSingleCompileSection: React.FC<{
   readonly selectedFormat: UiBookDownloadFormat;
   readonly canCompile: boolean;
   readonly compiling: boolean;
+  readonly isArtifactsUpToDate?: boolean | undefined;
   readonly compileProgress: UiBookCompileProgress | null;
   readonly elapsedSeconds: number;
   readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
@@ -216,6 +217,7 @@ export const BookSingleCompileSection: React.FC<{
   selectedFormat,
   canCompile,
   compiling,
+  isArtifactsUpToDate = false,
   compileProgress,
   elapsedSeconds,
   activeArtifacts,
@@ -227,7 +229,9 @@ export const BookSingleCompileSection: React.FC<{
   const actionVerb = compiling
     ? `Generating ${formatMeta.shortLabel}…`
     : activeArtifacts
-      ? `Rebuild ${formatMeta.shortLabel}`
+      ? isArtifactsUpToDate
+        ? 'Refresh Download Links'
+        : `Rebuild ${formatMeta.shortLabel}`
       : `Generate ${formatMeta.shortLabel}`;
 
   return (
@@ -270,9 +274,17 @@ export const BookCompileErrorAlert: React.FC<{
   readonly selectedFormat: UiBookDownloadFormat;
   readonly compileError: string;
   readonly failedVolumeTitle?: string | null;
+  readonly hasReadyVolumes?: boolean | undefined;
   readonly epubAvailable: boolean;
   readonly onSelectFormat: (format: UiBookDownloadFormat) => void;
-}> = ({ selectedFormat, compileError, failedVolumeTitle, epubAvailable, onSelectFormat }) => {
+}> = ({
+  selectedFormat,
+  compileError,
+  failedVolumeTitle,
+  hasReadyVolumes,
+  epubAvailable,
+  onSelectFormat,
+}) => {
   const formatMeta = getFormatMeta(selectedFormat);
   const heading = failedVolumeTitle
     ? `Could not generate ${failedVolumeTitle} (${formatMeta.shortLabel})`
@@ -284,6 +296,12 @@ export const BookCompileErrorAlert: React.FC<{
     >
       <p className={cx(styles, 'bp-error-title')}>{heading}</p>
       <p className={cx(styles, 'bp-error-body')}>{compileError}</p>
+      {hasReadyVolumes && (
+        <p className={cx(styles, 'bp-error-body')}>
+          Previously generated volumes remain ready to download above. Select &ldquo;Generate
+          Remaining…&rdquo; to retry.
+        </p>
+      )}
       {selectedFormat !== 'epub' && epubAvailable && (
         <div className={cx(styles, 'bp-error-actions')}>
           <button

@@ -204,7 +204,7 @@ const PrebuiltPdfEditionActions: React.FC<{
           className={cx(wikiChromeStyles, hasPdfReader ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
           data-testid={`member-prebuilt-download-${vol.interior.artifactId}`}
         >
-          Download Interior ({formatBookByteSize(vol.interior.byteLength)})
+          Download Interior PDF ({formatBookByteSize(vol.interior.byteLength)})
         </a>
       )}
       {vol.cover &&
@@ -236,7 +236,7 @@ const PrebuiltPdfEditionActions: React.FC<{
           className={cx(styles, 'bp-subtle-link')}
           data-testid={`member-prebuilt-download-${vol.cover.artifactId}`}
         >
-          Download Cover ({formatBookByteSize(vol.cover.byteLength)})
+          Download Cover PDF ({formatBookByteSize(vol.cover.byteLength)})
         </a>
       )}
       <SharePageButton
@@ -470,7 +470,7 @@ const PrebuiltMultiVolumeEpubSection: React.FC<{
                   className={cx(wikiChromeStyles, 'wiki-btn-primary')}
                   data-testid={`member-prebuilt-download-${epub.artifactId}`}
                 >
-                  Volume {vol.volumeNumber} of {volTotal} ({formatEpubFileSize(epub.byteLength)})
+                  Download EPUB Vol. {vol.volumeNumber} of {volTotal} ({formatEpubFileSize(epub.byteLength)})
                 </a>
                 <SharePageButton
                   shareKind="book"
@@ -538,6 +538,19 @@ function resolveHighlightedEdition(
   return {};
 }
 
+function formatPrebuiltEditionStatus(prebuilt: UiBookPrebuiltResponse): string {
+  if (prebuilt.isUpToDate) {
+    return 'Up to Date';
+  }
+  if (prebuilt.lastBuildStatus === 'queued' || prebuilt.lastBuildStatus === 'running') {
+    return 'Update in Progress';
+  }
+  if (prebuilt.lastBuildStatus === 'failed') {
+    return 'Last Update Failed';
+  }
+  return 'Archive Updated Since Last Edition';
+}
+
 const PrebuiltBookEditionsSectionInner: React.FC<
   PrebuiltBookEditionsSectionProps & { readonly effectiveSearch: string }
 > = ({ prebuilt, archiveTitle, onReadPdf, effectiveSearch }) => {
@@ -568,9 +581,8 @@ const PrebuiltBookEditionsSectionInner: React.FC<
         data-testid="member-book-prebuilt-pending"
       >
         <p>
-          Pre-built family book editions have not been published yet. Editions are built automatically on
-          schedule when archive content changes, or a site administrator can trigger a build in Site
-          Administration.
+          No published Family Book editions are available for this archive yet. A site administrator can
+          publish editions from Site Administration or the site&rsquo;s publishing pipeline.
         </p>
       </div>
     );
@@ -580,6 +592,11 @@ const PrebuiltBookEditionsSectionInner: React.FC<
     manifest.edition === 'private' ? 'Private Family Edition' : 'Living relatives redacted';
   const epubBundleArtifact =
     manifest.artifacts.find((a) => a.format === 'epub-bundle' || a.kind === 'epub-bundle') ?? null;
+  const hasSeparateEpubVolumeCount =
+    manifest.epubTotalVolumes !== undefined && manifest.epubTotalVolumes !== manifest.totalVolumes;
+  const volumeSummary = hasSeparateEpubVolumeCount
+    ? `${manifest.totalVolumes} print ${manifest.totalVolumes === 1 ? 'volume' : 'volumes'} · ${manifest.epubTotalVolumes} EPUB ${manifest.epubTotalVolumes === 1 ? 'volume' : 'volumes'}`
+    : `${manifest.totalVolumes} ${manifest.totalVolumes === 1 ? 'volume' : 'volumes'}`;
 
   return (
     <div data-testid="member-book-prebuilt-section" className={cx(styles, 'bp-showcase-root')}>
@@ -588,7 +605,7 @@ const PrebuiltBookEditionsSectionInner: React.FC<
           <div>
             <span className={cx(styles, 'bp-kpi-label')}>Edition Status</span>
             <span className={cx(styles, 'bp-kpi-value')} data-testid="member-prebuilt-sync-status">
-              {prebuilt.isUpToDate ? 'Up to Date' : 'Update Scheduled'}
+              {formatPrebuiltEditionStatus(prebuilt)}
             </span>
           </div>
           <span className={cx(styles, 'bp-kpi-meta')}>
@@ -603,7 +620,7 @@ const PrebuiltBookEditionsSectionInner: React.FC<
             </span>
           </div>
           <span className={cx(styles, 'bp-kpi-meta')}>
-            {manifest.totalVolumes} {manifest.totalVolumes === 1 ? 'volume' : 'volumes'} · {editionLabel}
+            {volumeSummary} · {editionLabel}
           </span>
         </div>
       </div>

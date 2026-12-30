@@ -25,12 +25,31 @@ import { useBookCompileStatusAnnouncement } from './useBookDownloadController.js
 
 export const BookKpiGrid: React.FC<{
   readonly readiness: NonNullable<UiBookMemberStatusResponse['readiness']>;
+  readonly selectedFormat: UiBookDownloadFormat;
+  readonly selectedBranchId: string;
   readonly activeVolumePlan: UiBookVolumePlan | null;
   readonly activePageCount: number | null;
-}> = ({ readiness, activeVolumePlan, activePageCount }) => {
+  readonly isExactCompiledCount: boolean;
+}> = ({
+  readiness,
+  selectedFormat,
+  selectedBranchId,
+  activeVolumePlan,
+  activePageCount,
+  isExactCompiledCount,
+}) => {
   const includedPeople = activeVolumePlan ? activeVolumePlan.total_people_count : readiness.included_people;
   const estimatedPages =
     activePageCount ?? activeVolumePlan?.total_estimated_pages ?? readiness.estimated_pages;
+  const lengthMetric =
+    selectedFormat === 'epub'
+      ? isExactCompiledCount && activePageCount !== null
+        ? { label: 'Chapters', value: String(activePageCount) }
+        : { label: 'Format Layout', value: 'Reflowable e-book' }
+      : {
+          label: isExactCompiledCount ? 'Compiled Pages' : 'Estimated Pages',
+          value: String(estimatedPages),
+        };
 
   return (
     <div className={cx(styles, 'bp-kpi-grid')}>
@@ -39,13 +58,14 @@ export const BookKpiGrid: React.FC<{
         <strong className={cx(styles, 'bp-kpi-value')}>{includedPeople}</strong>
       </div>
       <div className={cx(styles, 'bp-kpi-card')}>
-        <span className={cx(styles, 'bp-kpi-label')}>Estimated Pages</span>
-        <strong className={cx(styles, 'bp-kpi-value')}>{estimatedPages}</strong>
+        <span className={cx(styles, 'bp-kpi-label')}>{lengthMetric.label}</span>
+        <strong className={cx(styles, 'bp-kpi-value')}>{lengthMetric.value}</strong>
       </div>
       <div className={cx(styles, 'bp-kpi-card')}>
         <span className={cx(styles, 'bp-kpi-label')}>Privacy Protection</span>
         <strong className={cx(styles, 'bp-kpi-value')}>
           {readiness.excluded_living_people} living redacted
+          {selectedBranchId !== '' ? ' (archive-wide)' : ''}
         </strong>
       </div>
     </div>
@@ -140,6 +160,8 @@ export const BookDownloadReadyBody: React.FC<{
   readonly failedVolumeTitle: string | null;
   readonly activeArtifacts: UiBookCompileResponse['artifacts'] | null;
   readonly activePageCount: number | null;
+  readonly isExactCompiledCount: boolean;
+  readonly isArtifactsUpToDate: boolean;
   readonly getVolumeArtifacts: VolumeArtifactLookup;
   readonly onSelectFormat: (format: UiBookDownloadFormat) => void;
   readonly onSelectBranch: (branchId: string) => void;
@@ -163,6 +185,8 @@ export const BookDownloadReadyBody: React.FC<{
   failedVolumeTitle,
   activeArtifacts,
   activePageCount,
+  isExactCompiledCount,
+  isArtifactsUpToDate,
   getVolumeArtifacts,
   onSelectFormat,
   onSelectBranch,
@@ -174,6 +198,10 @@ export const BookDownloadReadyBody: React.FC<{
   const availableFormats = resolveAvailableFormats(status, canCompile);
   const isMultiVolume = Boolean(activeVolumePlan?.is_multi_volume && activeVolumePlan.volumes.length > 1);
   const epubAvailable = availableFormats.some((fmt) => fmt.id === 'epub');
+  const hasReadyVolumes = Boolean(
+    isMultiVolume && activeVolumePlan?.volumes.some((v) => Boolean(getVolumeArtifacts(v.volume_number)))
+  );
+  const isVolumeSetUpToDate = status.content_changed !== true;
   const compileStatusAnnouncement = useBookCompileStatusAnnouncement({
     compiling,
     stage: compileProgress?.stage ?? null,
@@ -188,8 +216,11 @@ export const BookDownloadReadyBody: React.FC<{
       {status.readiness && (
         <BookKpiGrid
           readiness={status.readiness}
+          selectedFormat={selectedFormat}
+          selectedBranchId={selectedBranchId}
           activeVolumePlan={activeVolumePlan}
           activePageCount={activePageCount}
+          isExactCompiledCount={isExactCompiledCount}
         />
       )}
 
@@ -234,6 +265,7 @@ export const BookDownloadReadyBody: React.FC<{
           volumePlan={activeVolumePlan}
           canCompile={canCompile}
           compiling={compiling}
+          isUpToDate={isVolumeSetUpToDate}
           activeVolumeNumber={activeVolumeNumber}
           compileProgress={compileProgress}
           elapsedSeconds={elapsedSeconds}
@@ -247,6 +279,7 @@ export const BookDownloadReadyBody: React.FC<{
           selectedFormat={selectedFormat}
           canCompile={canCompile}
           compiling={compiling}
+          isArtifactsUpToDate={isArtifactsUpToDate}
           compileProgress={compileProgress}
           elapsedSeconds={elapsedSeconds}
           activeArtifacts={activeArtifacts}
@@ -261,6 +294,7 @@ export const BookDownloadReadyBody: React.FC<{
           selectedFormat={selectedFormat}
           compileError={compileError}
           failedVolumeTitle={failedVolumeTitle}
+          hasReadyVolumes={hasReadyVolumes}
           epubAvailable={epubAvailable}
           onSelectFormat={onSelectFormat}
         />

@@ -252,8 +252,8 @@ describe('PodcastPage uncovered branches', () => {
     expect(reloadArchive).toHaveBeenCalledTimes(1);
 
     const emptyContainer = renderPodcastPage(makeArchiveContext({ bundle: makeBundle([]) }), null);
-    expect(emptyContainer.textContent).toContain('0 episodes available.');
-    expect(emptyContainer.textContent).toContain('No narrated podcast episodes are available yet.');
+    expect(emptyContainer.textContent).not.toContain('0 episodes available.');
+    expect(emptyContainer.textContent).toContain('No narrated narrative episodes are available yet.');
   });
 
   it('filters across multiple episode kinds and hides filters when only one kind exists', () => {
@@ -261,7 +261,9 @@ describe('PodcastPage uncovered branches', () => {
       makeNarrative({ id: 'n_single', slug: 'single-bio', title: 'Single Bio', kind: 'biography' }),
     ]);
     const singleContainer = renderPodcastPage(makeArchiveContext({ bundle: singleBundle }), null);
-    expect(singleContainer.textContent).toContain('1 episode available.');
+    expect(singleContainer.textContent).toContain(
+      '1 narrated narrative episode listed here (subscribe via RSS for all episodes, including documentaries).'
+    );
     expect(singleContainer.querySelector('[aria-label="Filter podcast episodes"]')).toBeNull();
 
     const multiBundle = makeBundle([
@@ -270,7 +272,9 @@ describe('PodcastPage uncovered branches', () => {
       makeNarrative({ id: 'n_memoir', slug: 'memoir-ep', title: 'Memoir Episode', kind: 'memoir' }),
     ]);
     const multiContainer = renderPodcastPage(makeArchiveContext({ bundle: multiBundle }), null);
-    expect(multiContainer.textContent).toContain('3 episodes available.');
+    expect(multiContainer.textContent).toContain(
+      '3 narrated narrative episodes listed here (subscribe via RSS for all episodes, including documentaries).'
+    );
 
     const filterButtons = [
       ...multiContainer.querySelectorAll<HTMLButtonElement>('[aria-label="Filter podcast episodes"] button'),
@@ -535,7 +539,9 @@ describe('PodcastPage uncovered branches', () => {
       subscribeBtn?.click();
     });
     await waitForSelector('[data-testid="subscribe-podcast-modal"]');
-    const closeBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Close modal"]');
+    const closeBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close podcast subscription dialog"].podcast-close-btn, [data-testid="subscribe-podcast-modal"] button[aria-label="Close podcast subscription dialog"]'
+    );
     expect(closeBtn).not.toBeNull();
     act(() => {
       closeBtn?.click();

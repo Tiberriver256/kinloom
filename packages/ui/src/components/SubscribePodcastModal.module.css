@@ -242,11 +242,52 @@
   cursor: not-allowed;
 }
 
+.podcast-app-fallback-hint {
+  margin: 10px 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .podcast-share-page-row {
   margin-top: 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
+  gap: 8px 12px;
+}
+
+.podcast-share-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-touch, 44px);
+  padding: 8px 12px;
+  background: var(--surface-linen);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.14s ease-out;
+}
+
+.podcast-share-page-btn:hover {
+  background: var(--surface-canvas);
+}
+
+.podcast-share-page-btn:focus-visible {
+  outline: var(--border-width-emphasis, 2px) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.podcast-share-page-note {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
 }
 
 .podcast-status {

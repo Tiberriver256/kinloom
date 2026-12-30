@@ -500,4 +500,46 @@ describe('renderBookTimelineSvg', () => {
     expect(wideSvg).toContain('viewBox="0 0 718 220"');
     expect(wideSvg).toContain('Högkull');
   });
+
+  it('handles saturated multi-bucket cohorts and duplicate person IDs deterministically', () => {
+    const saturated = buildOverlappingCohort(140);
+    const withDups: Person[] = [
+      ...saturated,
+      // Duplicate IDs across the same cohort exercise processedIds deduplication in the bucket heap
+      saturated[0]!,
+      saturated[5]!,
+      saturated[12]!,
+    ];
+
+    const quartoSvg = renderBookTimelineSvg(withDups, SAMPLE_SITE_CONFIG, {
+      trimPreset: 'quarto-8.5x11',
+    });
+    expect(quartoSvg).toContain('viewBox="0 0 500 308"');
+    expect(quartoSvg).toContain('REPRESENTATIVE BARS SHOWN');
+
+    const narrowSvg = renderBookTimelineSvg(withDups, SAMPLE_SITE_CONFIG, {
+      trimPreset: 'trade-6x9',
+    });
+    expect(narrowSvg).toContain('viewBox="0 0 330 224"');
+    expect(narrowSvg).toContain('SHOWN');
+
+    // Many non-overlapping short-lived people across 550 years grow laneCap (>16 bars per track)
+    // and prefixCap (>64 selected bars) while exercising duplicate IDs across buckets.
+    const wideNonOverlapping: Person[] = Array.from({ length: 260 }, (_, i) => {
+      const start = 1400 + i * 2;
+      const branch = i % 2 === 0 ? 'primary' : 'secondary';
+      return makePerson({
+        id: `p-seq-${i}`,
+        full_name: `A${i} B`,
+        birth_edtf: String(start),
+        death_edtf: String(start + 1),
+        branch,
+      });
+    });
+    const wideWithDup = [...wideNonOverlapping, wideNonOverlapping[0]!, wideNonOverlapping[1]!];
+    const wideSvg = renderBookTimelineSvg(wideWithDup, SAMPLE_SITE_CONFIG, {
+      trimPreset: 'us-letter-landscape',
+    });
+    expect(wideSvg).toContain('<svg');
+  });
 });

@@ -75,6 +75,7 @@ export function useFeedToken<T>({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setTokenInfo(null);
           setErrorMessage(err instanceof Error ? err.message : loadError);
         }
       })
@@ -178,7 +179,7 @@ export interface FeedCategorySectionProps<T extends string> {
 
 export function FeedCategorySection<T extends string>({
   label,
-  hint = 'Select at least one category.',
+  hint,
   options,
   selected,
   minSelected = 1,
@@ -245,6 +246,15 @@ export const FeedLinkSection: React.FC<{
   const qrAriaLabel = isPersonal
     ? `QR code for personal ${feedKindLabel} subscription link`
     : `QR code for archive ${feedKindLabel} subscription link`;
+  const scanHint =
+    classPrefix === 'calendar'
+      ? 'Scan to copy this feed URL on your phone, then paste it into your calendar app\'s "Subscribe by URL" option.'
+      : 'Scan to copy this RSS URL on your phone, then paste it into your podcast app\'s "Follow by URL" option.';
+  const inputValue = loadingToken
+    ? 'Preparing subscription link…'
+    : isPersonal && !feedReady
+      ? 'Subscription link unavailable. Close and reopen this dialog to try again.'
+      : httpsUrl;
 
   return (
     <div className={cx(styles, `${classPrefix}-link-section`)}>
@@ -259,7 +269,7 @@ export const FeedLinkSection: React.FC<{
           spellCheck={false}
           translate="no"
           className={cx(styles, `${classPrefix}-link-input`)}
-          value={loadingToken ? 'Preparing subscription link…' : httpsUrl}
+          value={inputValue}
           onFocus={(e) => {
             e.currentTarget.select();
           }}
@@ -279,8 +289,71 @@ export const FeedLinkSection: React.FC<{
         isSensitiveToken={isPersonal}
         ariaLabel={qrAriaLabel}
         downloadFilename={`kinloom-${feedKindLabel}-feed-qr`}
-        scanHint="Scan with your phone camera to open this feed."
+        scanHint={scanHint}
       />
+    </div>
+  );
+};
+
+export const FeedRotateLinkControl: React.FC<{
+  readonly styles: Readonly<Record<string, string>>;
+  readonly classPrefix: 'calendar' | 'podcast';
+  readonly rotating: boolean;
+  readonly loadingToken: boolean;
+  readonly warningText: string;
+  readonly onRotate: () => void;
+}> = ({ styles, classPrefix, rotating, loadingToken, warningText, onRotate }) => {
+  const [confirming, setConfirming] = useState(false);
+
+  if (!confirming) {
+    return (
+      <button
+        type="button"
+        className={cx(styles, `${classPrefix}-rotate-btn`)}
+        data-testid={`${classPrefix}-rotate-link-btn`}
+        disabled={rotating || loadingToken}
+        onClick={() => {
+          setConfirming(true);
+        }}
+      >
+        {rotating ? 'Replacing link…' : 'Replace Link'}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className={cx(partStyles, 'rotate-confirm-box')}
+      role="group"
+      aria-label={`Confirm replacing ${classPrefix} subscription link`}
+      data-testid={`${classPrefix}-rotate-confirm`}
+    >
+      <p className={cx(partStyles, 'rotate-confirm-warning')}>{warningText}</p>
+      <div className={cx(partStyles, 'rotate-confirm-actions')}>
+        <button
+          type="button"
+          className={cx(partStyles, 'rotate-confirm-danger-btn')}
+          data-testid={`${classPrefix}-rotate-confirm-btn`}
+          disabled={rotating || loadingToken}
+          onClick={() => {
+            setConfirming(false);
+            onRotate();
+          }}
+        >
+          {rotating ? 'Replacing link…' : 'Confirm: Stop old link & replace'}
+        </button>
+        <button
+          type="button"
+          className={cx(partStyles, 'rotate-confirm-cancel-btn')}
+          data-testid={`${classPrefix}-rotate-cancel-btn`}
+          disabled={rotating}
+          onClick={() => {
+            setConfirming(false);
+          }}
+        >
+          Cancel
+        </button>
+      </div>
     </div>
   );
 };
@@ -294,6 +367,7 @@ export const FeedActionFooter: React.FC<{
   readonly canRotate: boolean;
   readonly rotating: boolean;
   readonly loadingToken: boolean;
+  readonly rotateWarningText: string;
   readonly onRotate: () => void;
 }> = ({
   styles,
@@ -304,6 +378,7 @@ export const FeedActionFooter: React.FC<{
   canRotate,
   rotating,
   loadingToken,
+  rotateWarningText,
   onRotate,
 }) => (
   <div className={cx(styles, `${classPrefix}-footer`)}>
@@ -315,14 +390,14 @@ export const FeedActionFooter: React.FC<{
       {appButtonLabel}
     </a>
     {canRotate && (
-      <button
-        type="button"
-        className={cx(styles, `${classPrefix}-rotate-btn`)}
-        disabled={rotating || loadingToken}
-        onClick={onRotate}
-      >
-        {rotating ? 'Creating new link…' : 'Create New Link'}
-      </button>
+      <FeedRotateLinkControl
+        styles={styles}
+        classPrefix={classPrefix}
+        rotating={rotating}
+        loadingToken={loadingToken}
+        warningText={rotateWarningText}
+        onRotate={onRotate}
+      />
     )}
   </div>
 );

@@ -1,4 +1,5 @@
 import { memo, Suspense } from 'react';
+import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { cx } from '../lib/cx.js';
 import topBarStyles from './ExplorerTopBar.module.css';
 import { lazyImport } from './lazyImport.js';
@@ -25,8 +26,17 @@ export interface ExplorerTopBarProps {
 export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar({
   canvasChromeCollapsible = false,
 }) {
+  const { bundle, dataSource } = useArchiveData();
   const state = useExplorerTopBarState(canvasChromeCollapsible);
   const { menus, uiState, uiActions, discussions, onboarding, theme, chrome, sessionState, actions } = state;
+  const isPrivateArchive = bundle?.meta.build_mode === 'private';
+  const effectiveSupportsCalendarFeeds = isPrivateArchive
+    ? Boolean(dataSource.getCalendarToken)
+    : sessionState.supportsCalendarFeeds;
+  const effectiveSupportsPodcastFeeds = isPrivateArchive
+    ? Boolean(dataSource.getPodcastToken)
+    : sessionState.supportsPodcastFeeds;
+  const effectiveCanOpenCalendar = Boolean(bundle) || effectiveSupportsCalendarFeeds;
 
   const accountMenuNode = menus.accountOpen ? (
     <Suspense fallback={null}>
@@ -65,15 +75,11 @@ export const ExplorerTopBar = memo<ExplorerTopBarProps>(function ExplorerTopBar(
         onCloseAccount={menus.closeAccount}
         shouldRestoreMobileAccountFocus={menus.shouldRestoreMobileAccountFocus}
         onOpenShareModal={menus.setShareModalMode}
-        onOpenCalendarModal={
-          sessionState.canOpenCalendar ? () => menus.setCalendarModalOpen(true) : undefined
-        }
+        onOpenCalendarModal={effectiveCanOpenCalendar ? () => menus.setCalendarModalOpen(true) : undefined}
         calendarMenuLabel={
-          sessionState.supportsCalendarFeeds ? 'Subscribe to Calendar' : 'Export Calendar (.ics)'
+          effectiveSupportsCalendarFeeds ? 'Subscribe to Calendar' : 'Export Calendar (.ics)'
         }
-        onOpenPodcastModal={
-          sessionState.supportsPodcastFeeds ? () => menus.setPodcastModalOpen(true) : undefined
-        }
+        onOpenPodcastModal={effectiveSupportsPodcastFeeds ? () => menus.setPodcastModalOpen(true) : undefined}
         onOpenIosInstallGuide={() => menus.setIosInstallGuideOpen(true)}
         onTopBarShare={actions.handleTopBarShare}
         onOpenSignIn={() => {

@@ -66,11 +66,17 @@ export function buildPodcastFeedUrls(params: {
   return { httpsUrl, podcastUrl };
 }
 
-function computePrivacyNoticeText(effectivePrivate: boolean): string {
+const PODCAST_ROTATE_WARNING =
+  'Replacing your link immediately stops your old podcast link and un-downloaded episode playback (HTTP 401, zero grace period) in every podcast app until you re-subscribe with the new link. Your calendar link and other family members are unaffected.';
+
+function computePrivacyNoticeText(effectivePrivate: boolean, isPersonal: boolean): string {
   if (!effectivePrivate) {
-    return 'Public archive feed: living relatives are automatically excluded to protect privacy.';
+    if (isPersonal) {
+      return 'Public archive (personal link): living relatives are always excluded. This link is tied to your account. Keep it private, because replacing it immediately stops your old podcast link from working.';
+    }
+    return 'Public archive feed: living relatives are always excluded to protect privacy.';
   }
-  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private, and create a new link if you share it by mistake.';
+  return 'Private feed: living relatives are always excluded. Keep your personal link private. Replacing it immediately stops your old podcast link and un-downloaded episode playback in all podcast apps (your calendar link and other family members are unaffected).';
 }
 
 function toggleKindSelection(
@@ -85,8 +91,9 @@ function toggleKindSelection(
 
 const PODCAST_TOKEN_MESSAGES: FeedTokenMessages = {
   loadError: 'Unable to load your personal podcast subscription link.',
-  rotateSuccess: 'New podcast link created. Your previous podcast link no longer works.',
-  rotateError: 'Unable to create a new podcast link.',
+  rotateSuccess:
+    'New podcast link created. Your previous podcast link no longer works. Re-subscribe in each podcast app with the new link.',
+  rotateError: 'Unable to replace your podcast link.',
 };
 
 const SubscribePodcastBody: React.FC<{
@@ -138,8 +145,8 @@ const SubscribePodcastBody: React.FC<{
     return (
       <div className={cx(styles, 'podcast-privacy-box')} data-testid="podcast-static-unsupported">
         <p className={cx(styles, 'podcast-privacy-text')}>
-          Live podcast subscriptions are not available for this archive. You can still listen to narrated
-          stories directly in the archive.
+          RSS podcast feeds are not available for this archive. You can still listen to narrated stories
+          directly on this site.
         </p>
       </div>
     );
@@ -150,7 +157,8 @@ const SubscribePodcastBody: React.FC<{
         <div className={cx(styles, 'podcast-privacy-box')}>
           <p className={cx(styles, 'podcast-privacy-text')}>
             Private archive podcast subscriptions require a signed-in family member account. Invite-only
-            viewing links do not include personal podcast subscription links.
+            viewing links do not include personal podcast subscription links. You can still listen to episodes
+            in your browser on the Family Podcast page.
           </p>
         </div>
         {onRequestSignIn && (
@@ -174,7 +182,6 @@ const SubscribePodcastBody: React.FC<{
       {showKindFilters && (
         <FeedCategorySection
           label="Episode Categories"
-          hint="Select at least one category."
           options={EPISODE_KIND_OPTIONS}
           selected={selectedKinds}
           onToggle={onToggleKind}
@@ -207,18 +214,25 @@ const SubscribePodcastBody: React.FC<{
         canRotate={canRotate}
         rotating={rotating}
         loadingToken={loadingToken}
+        rotateWarningText={PODCAST_ROTATE_WARNING}
         onRotate={onRotate}
       />
+
+      <p className={cx(styles, 'podcast-app-fallback-hint')}>
+        If &ldquo;Open in Podcast App&rdquo; does not launch your app, copy the link above and add it via
+        &ldquo;Follow by URL&rdquo; or &ldquo;Add RSS feed&rdquo;.
+      </p>
 
       <div className={cx(styles, 'podcast-share-page-row')}>
         <button
           type="button"
-          className={cx(styles, 'podcast-rotate-btn')}
+          className={cx(styles, 'podcast-share-page-btn')}
           data-testid="podcast-share-page-btn"
           onClick={onSharePodcastPage}
         >
-          Share Podcast Page
+          Share Web Page (/podcast)
         </button>
+        <span className={cx(styles, 'podcast-share-page-note')}>No personal token is shared.</span>
       </div>
     </>
   );
@@ -328,7 +342,7 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
     announceStatus
   );
 
-  const privacyNoticeText = computePrivacyNoticeText(effectivePrivate);
+  const privacyNoticeText = computePrivacyNoticeText(effectivePrivate, access.canFetchPersonalToken);
   const feedReady =
     access.supportsPodcastFeeds &&
     !access.requiresSignInForPrivate &&
@@ -376,17 +390,20 @@ const SubscribePodcastModalContent: React.FC<SubscribePodcastModalProps> = ({
           <button
             type="button"
             className={cx(styles, 'podcast-close-btn')}
-            aria-label="Close modal"
+            aria-label="Close podcast subscription dialog"
             onClick={onClose}
           >
             ×
           </button>
         </div>
 
-        <p className={cx(styles, 'podcast-subtitle')}>
-          Listen to narrated biographies and family stories in Apple Podcasts, Pocket Casts, or any RSS
-          podcast app.
-        </p>
+        {access.supportsPodcastFeeds && (
+          <p className={cx(styles, 'podcast-subtitle')}>
+            Listen to narrated biographies, family stories, memoirs, and documentaries in Apple Podcasts,
+            Pocket Casts, or any RSS podcast app. Unlisted from public directories; subscribe using the link
+            below.
+          </p>
+        )}
 
         <SubscribePodcastBody
           supportsPodcastFeeds={access.supportsPodcastFeeds}

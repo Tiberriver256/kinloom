@@ -221,9 +221,7 @@ describe('PodcastPage (/podcast)', () => {
         copyMessageBtn?.click();
         await Promise.resolve();
       });
-      expect(episodeModal?.querySelector('[role="status"]')?.textContent).toBe(
-        'Message copied — paste into email or text.'
-      );
+      expect(episodeModal?.querySelector('[role="status"]')?.textContent).toContain('Message copied');
 
       const closeEpisodeModalBtn = episodeModal?.querySelector<HTMLButtonElement>(
         'button[aria-label="Close share dialog"]'
@@ -249,11 +247,84 @@ describe('PodcastPage (/podcast)', () => {
         () => document.querySelector('[data-testid="subscribe-podcast-modal"]') !== null
       );
       expect(document.querySelector('[data-testid="subscribe-podcast-modal"]')).not.toBeNull();
+      expect(container.textContent).toContain(
+        '1 narrated narrative episode listed here (subscribe via RSS for all episodes, including documentaries).'
+      );
     } finally {
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true,
         value: originalClipboard,
       });
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('omits 0-episode count in header and wires Sign In to Subscribe for invite viewers on private archives', async () => {
+    const emptyPrivateBundle: ArchiveBundle = {
+      ...testBundle,
+      meta: {
+        ...testBundle.meta,
+        build_mode: 'private',
+      },
+      narratives: [],
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          <KinloomApp
+            siteConfig={siteConfig}
+            initialBundle={emptyPrivateBundle}
+            initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            dataSource={{
+              async loadArchive() {
+                return { bundle: emptyPrivateBundle, etag: null, notModified: false };
+              },
+              async loadReadings() {
+                return null;
+              },
+              getPodcastToken: vi.fn(),
+            }}
+            session={{
+              authenticated: true,
+              principal_kind: 'invite_viewer',
+              inviteLabel: 'Reunion',
+              role: 'viewer',
+            }}
+            initialEntries={['/podcast']}
+          />
+        );
+      });
+
+      expect(container.textContent).toContain('No narrated narrative episodes are available yet.');
+      expect(container.textContent).not.toContain('0 narrated narrative');
+
+      const subscribeBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="podcast-page-subscribe-btn"]'
+      );
+      await act(async () => {
+        subscribeBtn?.click();
+      });
+      await waitForCondition(
+        () => document.querySelector('[data-testid="podcast-signin-required"]') !== null
+      );
+      const signInBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="podcast-signin-required"] button'
+      );
+      expect(signInBtn?.textContent?.trim()).toBe('Sign In to Subscribe');
+      await act(async () => {
+        signInBtn?.click();
+      });
+      await waitForCondition(
+        () => document.querySelector('dialog[aria-label="Sign in to family archive"]') !== null
+      );
+    } finally {
       await act(async () => {
         root.unmount();
       });

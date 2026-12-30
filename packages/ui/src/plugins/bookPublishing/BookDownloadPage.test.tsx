@@ -226,7 +226,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
 
     expect(container.querySelector('[data-testid="member-book-download-interior"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="member-book-compile-btn"]')?.textContent).toBe(
-      'Rebuild Landscape PDF'
+      'Refresh Download Links'
     );
   });
 
@@ -243,7 +243,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       </MemoryRouter>
     );
 
-    expect(container.textContent).toMatch(/PDF book generation has not been enabled/i);
+    expect(container.textContent).toMatch(/Family Book editions are not available on this archive yet/i);
   });
 
   it('surfaces compile errors cleanly', async () => {
@@ -282,7 +282,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
 
     const link = container.querySelector('[data-testid="index-book-widget-link"]');
     expect(link?.getAttribute('href')).toBe('/books');
-    expect(link?.textContent).toContain('Explore Family Book');
+    expect(link?.textContent).toContain('Open Family Book');
     expect(container.textContent).toContain('Portrait PDF');
     expect(container.textContent).toContain('Landscape Monograph');
     expect(container.textContent).not.toContain('Family Book (PDF)');
@@ -510,6 +510,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(epubOnlyEl.querySelector('[data-testid="member-book-compile-btn"]')?.textContent).toBe(
       'Rebuild Kindle EPUB'
     );
+    expect(epubOnlyEl.textContent).toContain('Download the EPUB e-book edition of');
 
     // 2. Read-only static multi-format cached_renders_by_format switching (portrait-pdf + epub)
     const staticMultiClient: BookPublishingClient = {
@@ -645,7 +646,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
         </BookPublishingProvider>
       </MemoryRouter>
     );
-    expect(noApiEl.textContent).toMatch(/PDF book generation has not been enabled/i);
+    expect(noApiEl.textContent).toMatch(/Family Book editions are not available on this archive yet/i);
   });
 
   it('handles IndexBookWidget session gating, missing readiness, and error fallbacks', async () => {
@@ -1720,7 +1721,9 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(epubContainer.querySelector('[data-testid="index-book-widget"]')).not.toBeNull();
     expect(epubContainer.textContent).toContain('Family Book');
     expect(epubContainer.textContent).toContain('Kindle EPUB 3.0');
-    expect(epubContainer.textContent).toContain('Explore Family Book');
+    expect(epubContainer.textContent).toContain('Open Family Book');
+    expect(epubContainer.textContent).toContain('Download Kindle EPUB 3.0');
+    expect(epubContainer.textContent).not.toContain('Read in your browser');
 
     const allFormatsClient = makeMockClient({
       getPrebuiltManifest: vi.fn(async () => ({
@@ -2069,9 +2072,9 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     ) as HTMLAnchorElement | null;
     const zipNote = container.querySelector('[data-testid="member-prebuilt-epub-bundle-note"]');
 
-    expect(vol1?.textContent).toBe('Volume 1 of 3 (38.4 MB)');
-    expect(vol2?.textContent).toBe('Volume 2 of 3 (36.1 MB)');
-    expect(vol3?.textContent).toBe('Volume 3 of 3 (29.8 MB)');
+    expect(vol1?.textContent).toBe('Download EPUB Vol. 1 of 3 (38.4 MB)');
+    expect(vol2?.textContent).toBe('Download EPUB Vol. 2 of 3 (36.1 MB)');
+    expect(vol3?.textContent).toBe('Download EPUB Vol. 3 of 3 (29.8 MB)');
     expect(vol1?.getAttribute('download')).toBe('book-vol-01.epub');
     expect(vol2?.getAttribute('download')).toBe('book-vol-02.epub');
     expect(vol3?.getAttribute('download')).toBe('book-vol-03.epub');
@@ -2241,7 +2244,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       '[data-testid="member-book-volume-1-download-epub"]'
     ) as HTMLAnchorElement | null;
     expect(vol1Link?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub_v1');
-    expect(vol1Link?.textContent).toBe('Volume 1 of 2 (31.5 MB)');
+    expect(vol1Link?.textContent).toBe('Download EPUB Vol. 1 of 2 (31.5 MB)');
 
     const vol2CompileBtn = container.querySelector(
       '[data-testid="member-book-volume-2-compile-btn"]'
@@ -2260,7 +2263,197 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       '[data-testid="member-book-volume-2-download-epub"]'
     ) as HTMLAnchorElement | null;
     expect(vol2Link?.getAttribute('href')).toBe('/api/plugins/book-publishing/artifacts/tok_epub_v2');
-    expect(vol2Link?.textContent).toBe('Volume 2 of 2 (28.2 MB)');
+    expect(vol2Link?.textContent).toBe('Download EPUB Vol. 2 of 2 (28.2 MB)');
+  });
+
+  it('distinguishes 401/403 auth errors from unavailable, parallelizes manifest+member fetches, and formats EPUB KPI and branch privacy labels', async () => {
+    // 1. Parallel fetch + 401 auth-required message
+    const callOrder: string[] = [];
+    let resolvePrebuilt!: (val: null) => void;
+    const prebuiltPromise = new Promise<null>((resolve) => {
+      resolvePrebuilt = resolve;
+    });
+    const parallelClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(() => {
+        callOrder.push('prebuilt-start');
+        return prebuiltPromise;
+      }),
+      getMemberStatus: vi.fn(async () => {
+        callOrder.push('member-start');
+        return makeMockMemberStatus({ epub_available: true, pdf_available: true });
+      }),
+    });
+    const parallelContainer = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={parallelClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    // Both requests started concurrently before prebuilt settled
+    expect(callOrder).toEqual(['prebuilt-start', 'member-start']);
+    await act(async () => {
+      resolvePrebuilt(null);
+      await Promise.resolve();
+    });
+
+    // Switch to EPUB before compile -> Format Layout: Reflowable e-book; select branch -> (archive-wide)
+    const epubRadio = parallelContainer.querySelector<HTMLButtonElement>(
+      '[data-testid="member-book-format-epub"]'
+    );
+    await act(async () => {
+      epubRadio?.click();
+    });
+    expect(parallelContainer.textContent).toContain('Format Layout');
+    expect(parallelContainer.textContent).toContain('Reflowable e-book');
+
+    const branchSelect = parallelContainer.querySelector<HTMLSelectElement>('select');
+    await act(async () => {
+      if (branchSelect) {
+        branchSelect.value = 'lincoln';
+        branchSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(parallelContainer.textContent).toContain('1 living redacted (archive-wide)');
+
+    // 2. 401 error on prebuilt + null member status renders sign-in prompt
+    const authErrClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => {
+        const err = Object.assign(new Error('Authentication required'), {
+          status: 401,
+          code: 'AUTH_REQUIRED',
+        });
+        throw err;
+      }),
+      getMemberStatus: vi.fn(async () => null),
+    });
+    const authEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={authErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(authEl.querySelector('[data-testid="member-book-auth-required"]')?.textContent).toContain(
+      'Sign in to read or download Family Book editions from this private archive.'
+    );
+
+    // 3. 403 FORBIDDEN on member status + prebuilt rejection without getMemberStatus
+    const forbiddenClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(async () => {
+        throw Object.assign(new Error('Forbidden'), { status: 403, code: 'FORBIDDEN' });
+      }),
+    });
+    const forbiddenEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={forbiddenClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(forbiddenEl.querySelector('[data-testid="member-book-auth-required"]')).not.toBeNull();
+
+    const prebuiltOnlyErrClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => makeMockCompiledResponse()),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getPrebuiltManifest: vi.fn(async () => {
+        throw new Error('Prebuilt service offline');
+      }),
+    };
+    const prebuiltErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={prebuiltOnlyErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(prebuiltErrEl.querySelector('[role="alert"]')?.textContent).toContain('Prebuilt service offline');
+
+    // 4. Private archive with privateModeShowsBirthYear: false omits "birth years" in EPUB-only and PDF-only banners
+    const hideBirthConfig = parseKinloomConfig({
+      site: { title: 'Hidden Birth Archive', familyName: 'Alder', gedcomSourceName: 'HB' },
+      privacy: { privateModeShowsBirthYear: false },
+    });
+    const { bundle: emptyPrivBundle } = compileArchive({
+      people: [],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      siteConfig: hideBirthConfig,
+      mode: 'private',
+      version: '0.1.0-test',
+      generatedAt: '2026-12-07T00:00:00.000Z',
+      referenceYear: 2026,
+    });
+    const epubPrivPrebuiltClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => ({
+        currentContentHash: 'sha256:priv',
+        publishedContentHash: 'sha256:priv',
+        isUpToDate: true,
+        lastBuildAt: '2026-12-10T00:00:00.000Z',
+        lastBuildStatus: 'succeeded' as const,
+        manifest: {
+          contentHash: 'sha256:priv',
+          engineVersion: '2.0.0',
+          irSchemaVersion: '2.0.0',
+          publishedAt: '2026-12-10T00:00:00.000Z',
+          publishedBy: 'ci',
+          backendKind: 'github-actions' as const,
+          edition: 'private' as const,
+          totalPeople: 10,
+          totalVolumes: 1,
+          artifacts: [
+            {
+              artifactId: 'epub-priv',
+              format: 'epub' as const,
+              kind: 'epub' as const,
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Private Chronicle',
+              filename: 'priv.epub',
+              contentType: 'application/epub+zip',
+              byteLength: 100_000,
+              sha256: 'sha256:e',
+              r2Key: 'books/priv.epub',
+              downloadUrl: '/dl/epub-priv',
+            },
+          ],
+        },
+      })),
+    });
+    const privEpubEl = await mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={hideBirthConfig}
+          initialBundle={emptyPrivBundle}
+          dataSource={{
+            loadArchive: vi.fn(async () => ({ bundle: emptyPrivBundle, etag: null, notModified: false })),
+            loadReadings: vi.fn(async () => null),
+          }}
+        >
+          <ArchiveUiProvider>
+            <BookPublishingProvider client={epubPrivPrebuiltClient}>
+              <BookDownloadPage />
+            </BookPublishingProvider>
+          </ArchiveUiProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+    expect(privEpubEl.textContent).toContain("includes living relatives' names and family ties only");
+    expect(privEpubEl.textContent).not.toContain('birth years');
   });
 
   it('renders per-edition Share buttons, highlights and scrolls to ?format=&volume= cards, and routes private shares through ShareInviteModal', async () => {
@@ -2468,5 +2661,528 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
 
     const epubBtn = container.querySelector('[data-testid="member-book-format-epub"]');
     expect(epubBtn?.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('covers IndexBookWidget EPUB-only/landscape/pending/error branches, PrebuiltBookEditionsSection statuses, and controller error/mismatch paths', async () => {
+    // 1. IndexBookWidget: EPUB-only prebuilt omits page count and "Read in your browser"
+    const epubWidgetClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () =>
+        parseUiBookPrebuiltResponse(
+          {
+            edition: 'private',
+            currentContentHash: 'sha256:e1',
+            publishedContentHash: 'sha256:e1',
+            isUpToDate: true,
+            lastBuildAt: '2026-12-20T12:00:00Z',
+            lastBuildStatus: 'succeeded',
+            manifest: {
+              version: 1,
+              edition: 'private',
+              contentHash: 'sha256:e1',
+              generatedAt: '2026-12-20T12:00:00Z',
+              archiveTitle: 'Alder Archive',
+              artifacts: [
+                {
+                  artifactId: 'epub-1',
+                  format: 'epub',
+                  kind: 'epub',
+                  volumeNumber: 1,
+                  totalVolumes: 1,
+                  volumeTitle: 'Complete E-Book',
+                  filename: 'alder.epub',
+                  contentType: 'application/epub+zip',
+                  byteLength: 2_000_000,
+                  sha256: 'sha256:1',
+                  r2Key: 'books/alder.epub',
+                },
+              ],
+            },
+          },
+          (id) => `/dl/${id}`
+        )
+      ),
+    });
+    const epubWidgetEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={epubWidgetClient}>
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(epubWidgetEl.textContent).toContain('Download Kindle EPUB 3.0 (Private Family Edition).');
+    expect(epubWidgetEl.textContent).not.toContain('Read in your browser');
+    expect(epubWidgetEl.textContent).toContain('Open Family Book →');
+
+    // 2. IndexBookWidget: landscape-only prebuilt falls back to anyInteriorPages; empty artifacts falls back to null when no getMemberStatus
+    const landscapeWidgetEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: vi.fn(async () =>
+              parseUiBookPrebuiltResponse(
+                {
+                  edition: 'public',
+                  currentContentHash: 'sha256:l1',
+                  publishedContentHash: 'sha256:l1',
+                  isUpToDate: true,
+                  lastBuildAt: '2026-12-20T12:00:00Z',
+                  lastBuildStatus: 'succeeded',
+                  manifest: {
+                    version: 1,
+                    edition: 'public',
+                    contentHash: 'sha256:l1',
+                    generatedAt: '2026-12-20T12:00:00Z',
+                    archiveTitle: 'Alder Archive',
+                    artifacts: [
+                      {
+                        artifactId: 'land-1',
+                        format: 'landscape-pdf',
+                        kind: 'interior',
+                        volumeNumber: 1,
+                        totalVolumes: 1,
+                        volumeTitle: 'Landscape Edition',
+                        filename: 'alder-land.pdf',
+                        contentType: 'application/pdf',
+                        byteLength: 500_000,
+                        pageCount: 112,
+                        sha256: 'sha256:l',
+                        r2Key: 'books/alder-land.pdf',
+                      },
+                    ],
+                  },
+                },
+                (id) => `/dl/${id}`
+              )
+            ),
+          })}
+        >
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(landscapeWidgetEl.textContent).toContain('Landscape Monograph (~112 pages');
+
+    const emptyPrebuiltNoMemberEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={{
+            getStatus: vi.fn(async () => null),
+            compileBook: vi.fn(async () => makeMockCompiledResponse()),
+            estimateCost: vi.fn(async () => {
+              throw new Error('unused');
+            }),
+            submitPrintJob: vi.fn(async () => {
+              throw new Error('unused');
+            }),
+            getJobStatus: vi.fn(async () => {
+              throw new Error('unused');
+            }),
+            getPrebuiltManifest: vi.fn(async () => null),
+          }}
+        >
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(emptyPrebuiltNoMemberEl.querySelector('[data-testid="index-book-widget"]')).toBeNull();
+
+    // IndexBookWidget with epub_available-only member status and with throwing member status
+    const epubMemberWidgetEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: undefined,
+            getMemberStatus: vi.fn(async () =>
+              makeMockMemberStatus({ pdf_available: false, epub_available: true })
+            ),
+          })}
+        >
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(epubMemberWidgetEl.textContent).toContain('Download Kindle EPUB 3.0');
+
+    const throwingWidgetEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: undefined,
+            getMemberStatus: vi.fn(async () => {
+              throw new Error('offline');
+            }),
+          })}
+        >
+          <IndexBookWidget />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(throwingWidgetEl.querySelector('[data-testid="index-book-widget"]')).toBeNull();
+
+    // 3. PrebuiltBookEditionsSection: queued/failed/stale edition statuses + separate epubTotalVolumes + PDF-only private banner + outside-router BookDownloadPage
+    const stalePrebuilt = parseUiBookPrebuiltResponse(
+      {
+        edition: 'private',
+        currentContentHash: 'sha256:new',
+        publishedContentHash: 'sha256:old',
+        isUpToDate: false,
+        lastBuildAt: '2026-12-20T12:00:00Z',
+        lastBuildStatus: 'failed',
+        manifest: {
+          version: 1,
+          edition: 'private',
+          contentHash: 'sha256:old',
+          generatedAt: '2026-12-20T12:00:00Z',
+          archiveTitle: 'Alder Archive',
+          totalPeople: 1,
+          totalVolumes: 1,
+          epubTotalVolumes: 2,
+          artifacts: [
+            {
+              artifactId: 'pdf-v1',
+              format: 'portrait-pdf',
+              kind: 'interior',
+              volumeNumber: 1,
+              totalVolumes: 1,
+              volumeTitle: 'Complete Chronicle',
+              filename: 'alder.pdf',
+              contentType: 'application/pdf',
+              byteLength: 500_000,
+              pageCount: 92,
+              sha256: 'sha256:p',
+              r2Key: 'books/alder.pdf',
+            },
+          ],
+        },
+      },
+      (id) => `/dl/${id}`
+    );
+    const failedStatusEl = await mount(
+      <BookPublishingProvider client={makeMockClient({ getPrebuiltManifest: async () => stalePrebuilt })}>
+        <BookDownloadPage />
+      </BookPublishingProvider>
+    );
+    expect(failedStatusEl.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
+      'Last Update Failed'
+    );
+    expect(failedStatusEl.textContent).toContain('1 print volume · 2 EPUB volumes');
+    expect(failedStatusEl.textContent).toContain('Read in your browser or download PDF editions');
+
+    const staleOutdatedEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: async () => ({
+              ...stalePrebuilt,
+              lastBuildStatus: 'succeeded',
+            }),
+          })}
+        >
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(staleOutdatedEl.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
+      'Archive Updated Since Last Edition'
+    );
+
+    const queuedPrebuiltEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: async () => ({
+              ...stalePrebuilt,
+              lastBuildStatus: 'queued',
+            }),
+          })}
+        >
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(queuedPrebuiltEl.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
+      'Update in Progress'
+    );
+
+    // 4. Controller auth code UNAUTHORIZED without HTTP status + non-Error compile failures + multi-volume plan mismatch + pdfViewerEnabled=false on volume roster
+    const unauthCodeEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: vi.fn(async () => {
+              throw { code: 'UNAUTHORIZED' };
+            }),
+            getMemberStatus: vi.fn(async () => {
+              throw 'non-object-error';
+            }),
+          })}
+        >
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(unauthCodeEl.querySelector('[data-testid="member-book-auth-required"]')).not.toBeNull();
+
+    const origPdfDesc = Object.getOwnPropertyDescriptor(navigator, 'pdfViewerEnabled');
+    Object.defineProperty(navigator, 'pdfViewerEnabled', { configurable: true, value: false });
+    try {
+      const multiVolPlan = {
+        is_multi_volume: true,
+        total_volumes: 2,
+        total_estimated_pages: 900,
+        volumes: [
+          {
+            volume_number: 1,
+            total_volumes: 2,
+            title: 'Volume 1: Early Line',
+            estimated_pages: 450,
+            people_count: 25,
+          },
+          {
+            volume_number: 2,
+            total_volumes: 2,
+            title: 'Volume 2: Later Line',
+            estimated_pages: 450,
+            people_count: 28,
+          },
+        ],
+      };
+      const multiVolStatus = makeMockMemberStatus({
+        volume_plans_by_format: {
+          'portrait-pdf': { '': multiVolPlan },
+        },
+        cached_renders_by_volume: {
+          'portrait-pdf::::vol-1': {
+            compiled_at: '2026-12-10T00:00:00Z',
+            up_to_date: true,
+            report: makeMockCompiledResponse().report,
+            artifacts: makeMockCompiledResponse().artifacts,
+          },
+        },
+      });
+      const mismatchCompile = vi
+        .fn()
+        .mockRejectedValueOnce('raw-vol-err')
+        .mockResolvedValueOnce({
+          ...makeMockCompiledResponse(),
+          volume_number: 2,
+          total_volumes: 3,
+        });
+      const rosterEl = await mount(
+        <MemoryRouter>
+          <BookPublishingProvider
+            client={makeMockClient({
+              getMemberStatus: vi.fn(async () => multiVolStatus),
+              compileMemberBook: mismatchCompile,
+            })}
+          >
+            <BookDownloadPage />
+          </BookPublishingProvider>
+        </MemoryRouter>
+      );
+      // Direct <a> links when pdfViewerEnabled is false
+      expect(rosterEl.querySelector('[data-testid="member-book-volume-1-read-interior"]')?.tagName).toBe('A');
+      expect(rosterEl.querySelector('[data-testid="member-book-volume-1-read-cover"]')?.tagName).toBe('A');
+
+      // Volume compile non-Error rejection, then batch compile with total_volumes mismatch
+      await act(async () => {
+        rosterEl
+          .querySelector<HTMLButtonElement>('[data-testid="member-book-volume-2-compile-btn"]')
+          ?.click();
+      });
+      expect(rosterEl.textContent).toContain('Could not generate Volume 2: Later Line.');
+
+      await act(async () => {
+        rosterEl.querySelector<HTMLButtonElement>('[data-testid="member-book-compile-all-btn"]')?.click();
+      });
+      expect(mismatchCompile).toHaveBeenCalledTimes(2);
+    } finally {
+      if (origPdfDesc) {
+        Object.defineProperty(navigator, 'pdfViewerEnabled', origPdfDesc);
+      } else {
+        delete (navigator as unknown as { pdfViewerEnabled?: boolean }).pdfViewerEnabled;
+      }
+    }
+
+    // IndexBookWidget with pending session + empty artifacts prebuilt
+    const pendingSessionSite = parseKinloomConfig({
+      site: { title: 'Pending Session Archive', familyName: 'Alder', gedcomSourceName: 'PSA' },
+    });
+    const pendingSessionEl = await mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={pendingSessionSite}
+          dataSource={{
+            loadArchive: vi.fn(async () => ({
+              bundle: compileArchive({
+                people: [],
+                events: [],
+                places: [],
+                sources: [],
+                kinship: [],
+                media: [],
+                narratives: [],
+                siteConfig: pendingSessionSite,
+                mode: 'public',
+                version: '0.1.0-test',
+                generatedAt: '2026-12-07T00:00:00.000Z',
+                referenceYear: 2026,
+              }).bundle,
+              etag: null,
+              notModified: false,
+            })),
+            loadReadings: vi.fn(async () => null),
+            getSession: vi.fn(() => new Promise(() => {})),
+          }}
+        >
+          <BookPublishingProvider
+            client={makeMockClient({
+              getPrebuiltManifest: vi.fn(async () => ({
+                ...stalePrebuilt,
+                manifest: { ...stalePrebuilt.manifest!, artifacts: [] },
+              })),
+            })}
+          >
+            <IndexBookWidget />
+          </BookPublishingProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+    expect(pendingSessionEl.querySelector('[data-testid="index-book-widget"]')).toBeNull();
+
+    // Pending prebuilt manifest (no manifest yet while build running) + ?volume=1 / ?format=portrait-pdf highlight branches
+    const pendingBuildEl = await mount(
+      <MemoryRouter initialEntries={['/books?volume=1']}>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: vi.fn(async () => ({
+              currentContentHash: 'sha256:p1',
+              publishedContentHash: null,
+              isUpToDate: false,
+              lastBuildAt: null,
+              lastBuildStatus: 'running' as const,
+              manifest: null,
+            })),
+          })}
+        >
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(pendingBuildEl.textContent).toContain('No published Family Book editions are available');
+
+    const volumeOnlyHighlightEl = await mount(
+      <MemoryRouter initialEntries={['/books?volume=1']}>
+        <BookPublishingProvider client={makeMockClient({ getPrebuiltManifest: async () => stalePrebuilt })}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(
+      volumeOnlyHighlightEl
+        .querySelector('[data-testid="member-prebuilt-card-portrait-pdf-v1"]')
+        ?.getAttribute('data-highlighted')
+    ).toBe('true');
+
+    const formatOnlyHighlightEl = await mount(
+      <MemoryRouter initialEntries={['/books?format=portrait-pdf']}>
+        <BookPublishingProvider client={makeMockClient({ getPrebuiltManifest: async () => stalePrebuilt })}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(
+      formatOnlyHighlightEl
+        .querySelector('[data-testid="member-prebuilt-card-portrait-pdf-v1"]')
+        ?.getAttribute('data-highlighted')
+    ).toBe('true');
+
+    // Single-volume compile error (non-Error + INVALID_VOLUME_NUMBER) and multi-volume response from single handleCompile
+    const singleCompileFn = vi
+      .fn()
+      .mockRejectedValueOnce('raw-single-err')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Volume out of range'), { code: 'INVALID_VOLUME_NUMBER' })
+      )
+      .mockResolvedValueOnce({
+        ...makeMockCompiledResponse(),
+        volume_number: 1,
+        total_volumes: 2,
+      });
+    const singleErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getPrebuiltManifest: undefined,
+            compileMemberBook: singleCompileFn,
+          })}
+        >
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    const compileSingleBtn = singleErrEl.querySelector<HTMLButtonElement>(
+      '[data-testid="member-book-compile-btn"]'
+    );
+    await act(async () => {
+      compileSingleBtn?.click();
+    });
+    expect(singleErrEl.textContent).toContain('Could not generate the family book.');
+    await act(async () => {
+      compileSingleBtn?.click();
+    });
+    expect(singleErrEl.textContent).toContain('Volume out of range');
+    await act(async () => {
+      compileSingleBtn?.click();
+    });
+    expect(singleCompileFn).toHaveBeenCalledTimes(3);
+
+    // Non-Error rejection in handleCompileAllVolumes
+    const allErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider
+          client={makeMockClient({
+            getMemberStatus: vi.fn(async () =>
+              makeMockMemberStatus({
+                volume_plans_by_format: {
+                  'portrait-pdf': {
+                    '': {
+                      is_multi_volume: true,
+                      total_volumes: 2,
+                      total_estimated_pages: 900,
+                      volumes: [
+                        {
+                          volume_number: 1,
+                          total_volumes: 2,
+                          title: 'Vol 1',
+                          estimated_pages: 450,
+                          people_count: 25,
+                        },
+                        {
+                          volume_number: 2,
+                          total_volumes: 2,
+                          title: 'Vol 2',
+                          estimated_pages: 450,
+                          people_count: 28,
+                        },
+                      ],
+                    },
+                  },
+                },
+              })
+            ),
+            compileMemberBook: vi.fn(async () => {
+              throw 'raw-all-err';
+            }),
+          })}
+        >
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      allErrEl.querySelector<HTMLButtonElement>('[data-testid="member-book-compile-all-btn"]')?.click();
+    });
+    expect(allErrEl.textContent).toContain('Could not complete the volume set.');
   });
 });

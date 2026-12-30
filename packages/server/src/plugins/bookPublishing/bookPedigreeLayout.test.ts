@@ -1223,4 +1223,37 @@ describe('bookPedigreeLayout — compact contour solver, DP plate packer, and tr
     );
     expect(resolvedCross).toBe('<text>← From Chart 1, #12 (p.\u00A0xi)</text>');
   });
+
+  it('handles empty chart arrays, dense landscape 2-up/1plus2 rejections, and compact portrait 3-up overflow', () => {
+    expect(packPedigreeChartsIntoPlates([])).toEqual([]);
+
+    const dense4Gen = (idx: number) =>
+      makeSyntheticChart({
+        chartCode: `Chart ${idx}`,
+        rootName: `Sidney Jones ${idx}`,
+        ahnentafelNums: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      });
+    const compact3Gen = (idx: number) =>
+      makeSyntheticChart({
+        chartCode: `Chart ${idx}`,
+        rootName: `Alex Garcia ${idx}`,
+        ahnentafelNums: [1, 2, 3, 4, 5, 6, 7],
+      });
+
+    // Landscape dense charts exceed 2-up span/slot limits and 1+2 depth limits -> split cleanly
+    const denseLandscape = packPedigreeChartsIntoPlates(
+      [dense4Gen(1), dense4Gen(2), dense4Gen(3), compact3Gen(4)],
+      { trimPreset: 'us-letter-landscape' }
+    );
+    expect(denseLandscape.length).toBeGreaterThanOrEqual(3);
+    expect(denseLandscape.reduce((sum, p) => sum + p.charts.length, 0)).toBe(4);
+
+    // Narrow trade portrait rejects oversized 3-up stacks when minBodyDemand > maxBodyH
+    const tradePortrait = packPedigreeChartsIntoPlates(
+      [dense4Gen(1), dense4Gen(2), dense4Gen(3), compact3Gen(4), compact3Gen(5), compact3Gen(6)],
+      { trimPreset: 'trade-6x9' }
+    );
+    expect(tradePortrait.length).toBeGreaterThanOrEqual(2);
+    expect(tradePortrait.reduce((sum, p) => sum + p.charts.length, 0)).toBe(6);
+  });
 });

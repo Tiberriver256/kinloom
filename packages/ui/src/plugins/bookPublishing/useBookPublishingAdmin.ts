@@ -65,6 +65,7 @@ export function useBookPublishingAdmin() {
   const [compiled, setCompiled] = useState<UiBookCompileResponse | null>(null);
   const [compiling, setCompiling] = useState<boolean>(false);
   const [estimate, setEstimate] = useState<UiBookEstimateResponse | null>(null);
+  const [estimateStale, setEstimateStale] = useState<boolean>(false);
   const [estimating, setEstimating] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [jobs, setJobs] = useState<readonly UiBookPrintJob[]>([]);
@@ -82,6 +83,9 @@ export function useBookPublishingAdmin() {
 
   const updateSpec = useCallback((patch: Partial<BookSpecFormState>): void => {
     setSpecForm((prev) => ({ ...prev, ...patch }));
+    if (Object.keys(patch).length > 0) {
+      setEstimateStale(true);
+    }
     if ('confirmPrivateLiving' in patch || 'edition' in patch) {
       setFieldErrors((prev) => clearFieldError(prev, 'confirmPrivateLiving'));
     }
@@ -89,7 +93,11 @@ export function useBookPublishingAdmin() {
 
   const updateShipping = useCallback((patch: Partial<ShippingFormState>): void => {
     setShippingForm((prev) => ({ ...prev, ...patch }));
-    const keysToClear = (Object.keys(patch) as BookPublishingFieldKey[]).filter((key) =>
+    const patchKeys = Object.keys(patch);
+    if (patchKeys.some((key) => key !== 'confirmProductionOrder')) {
+      setEstimateStale(true);
+    }
+    const keysToClear = (patchKeys as BookPublishingFieldKey[]).filter((key) =>
       SHIPPING_PATCH_FIELD_KEYS.has(key)
     );
     if (keysToClear.length > 0) {
@@ -223,6 +231,7 @@ export function useBookPublishingAdmin() {
         shippingAddress: check.address,
       });
       setEstimate(result);
+      setEstimateStale(false);
       setFeedback({
         kind: 'success',
         message: `Estimated total: ${formatBookCurrencyCents(result.quote.totalCostCents, result.quote.currency)} (${result.quote.providerSku}).`,
@@ -290,6 +299,7 @@ export function useBookPublishingAdmin() {
     compiled,
     compiling,
     estimate,
+    estimateStale,
     estimating,
     submitting,
     jobs,

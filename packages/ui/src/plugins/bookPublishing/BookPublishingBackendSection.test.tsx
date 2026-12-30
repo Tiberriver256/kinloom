@@ -270,7 +270,7 @@ describe('BookPublishingBackendSection (Admin-only 5 controls)', () => {
 
     // 3. Sync deployment after npm update
     const syncBtn = container.querySelector<HTMLButtonElement>('[data-testid="bp-backend-sync-btn"]');
-    expect(syncBtn?.textContent).toBe('Update Publishing Service');
+    expect(syncBtn?.textContent).toBe('Sync Workflow YAML');
     await act(async () => {
       syncBtn?.click();
     });
@@ -366,6 +366,293 @@ describe('BookPublishingBackendSection (Admin-only 5 controls)', () => {
     });
     expect(details?.open).toBe(true);
     expect(details?.textContent).toContain('.github/workflows/kinloom-book-publish.yml');
+  });
+
+  it('handles static-fallback warning, skipped_unchanged neutral feedback, paused schedule description, and container sync label', async () => {
+    // 1. Static fallback backend shows unconfigured warning instead of static-site reassurance
+    const fallbackClient = makeBaseClient({
+      getBackendHealth: vi.fn(async () => ({
+        ...sampleHealth,
+        backendId: 'kinloom-book-backend-static-fallback',
+        backendKind: 'static' as const,
+        status: 'unconfigured' as const,
+        monitored: false,
+        lastBuildAt: null,
+        lastBuildStatus: 'idle' as const,
+      })),
+    });
+    const fallbackEl = await mount(
+      <BookPublishingProvider client={fallbackClient}>
+        <BookPublishingBackendSection idPrefix="fallback" />
+      </BookPublishingProvider>
+    );
+    expect(fallbackEl.querySelector('[data-testid="bp-backend-static-notice"]')?.textContent).toContain(
+      'No automated publishing backend is configured on this server.'
+    );
+    expect(fallbackEl.textContent).toContain('Not Published Yet');
+    expect(fallbackEl.textContent).toContain('Never run');
+
+    // 2. Cloudflare container backend with paused schedule & skipped_unchanged trigger response
+    const containerClient = makeBaseClient({
+      getBackendHealth: vi.fn(async () => ({
+        ...sampleHealth,
+        backendId: 'kinloom-book-backend-cloudflare-container',
+        backendKind: 'cloudflare-container' as const,
+        lastBuildStatus: 'skipped_unchanged' as const,
+      })),
+      getBackendSchedule: vi.fn(async () => ({
+        backendId: 'kinloom-book-backend-cloudflare-container',
+        backendKind: 'cloudflare-container' as const,
+        schedule: {
+          ...sampleSchedule.schedule,
+          enabled: false,
+          cron: '0 6 * * *',
+          description: 'Container schedule is paused.',
+        },
+      })),
+      triggerBackendBuild: vi.fn(async () => ({
+        accepted: false,
+        status: 'skipped_unchanged' as const,
+        runId: null,
+        runUrl: null,
+        message: 'Already up to date.',
+        triggeredAt: '2026-12-09T12:00:00Z',
+      })),
+      syncBackendDeployment: vi.fn(async () => ({
+        updated: true,
+        targetVersion: '1.6.9',
+        previousVersion: '1.6.8',
+        targetResource: 'container',
+        summary: 'Synced container.',
+        syncedAt: '2026-12-09T12:00:00Z',
+      })),
+    });
+    const containerEl = await mount(
+      <BookPublishingProvider client={containerClient}>
+        <BookPublishingBackendSection idPrefix="cf" />
+      </BookPublishingProvider>
+    );
+    expect(containerEl.textContent).toContain('Skipped (up to date)');
+    expect(containerEl.textContent).toContain('Container schedule is paused.');
+    expect(containerEl.querySelector('[data-testid="bp-backend-sync-btn"]')?.textContent).toBe(
+      'Sync Container Image'
+    );
+    await act(async () => {
+      containerEl.querySelector<HTMLButtonElement>('[data-testid="bp-backend-trigger-btn"]')?.click();
+    });
+    const fb = containerEl.querySelector('[data-testid="bp-backend-feedback"]');
+    expect(fb?.getAttribute('role')).toBe('status');
+    expect(fb?.textContent).toContain('Editions are already up to date.');
+  });
+
+  it('covers degraded/unhealthy/unconfigured badges, error feedback paths, paused schedule save, and fail setup checks', async () => {
+    const client = makeBaseClient({
+      getBackendHealth: vi.fn(async () => ({
+        ...sampleHealth,
+        status: 'degraded' as const,
+        lastBuildStatus: 'failed' as const,
+        contentHashDrift: false,
+        pluginVersionDrift: false,
+        deployedPluginVersion: null,
+      })),
+      getBackendSetup: vi.fn(async () => ({
+        ...sampleSetup,
+        checks: [
+          {
+            id: 'c1',
+            label: 'Fail check',
+            status: 'fail' as const,
+            detail: 'Missing secret',
+            remediation: 'Add secret',
+          },
+        ],
+      })),
+      getBackendSchedule: vi.fn(async () => ({
+        ...sampleSchedule,
+        schedule: { ...sampleSchedule.schedule, enabled: true, cron: '0 6 * * *' },
+      })),
+      triggerBackendBuild: vi.fn(async () => {
+        throw new Error('Dispatch failed');
+      }),
+      updateBackendSchedule: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Schedule save failed'))
+        .mockResolvedValueOnce({
+          ...sampleSchedule,
+          schedule: { ...sampleSchedule.schedule, enabled: false },
+        }),
+      syncBackendDeployment: vi.fn(async () => {
+        throw new Error('Sync failed');
+      }),
+    });
+
+    const el = await mount(
+      <BookPublishingProvider client={client}>
+        <BookPublishingBackendSection idPrefix="errs" />
+      </BookPublishingProvider>
+    );
+    expect(el.querySelector('[data-testid="bp-backend-health-status"]')?.textContent).toBe('Degraded');
+    expect(el.textContent).toContain('Failed');
+    expect(el.textContent).toContain('Not synced yet');
+    expect(el.textContent).toContain('✕ Fail check:');
+
+    // Toggle force rebuild checkbox + trigger failure
+    const forceCb = el.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    await act(async () => {
+      forceCb?.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="bp-backend-trigger-btn"]')?.click();
+    });
+    expect(el.querySelector('[data-testid="bp-backend-feedback"]')?.getAttribute('role')).toBe('alert');
+    expect(el.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain('Dispatch failed');
+
+    // Save schedule failure then paused success
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="bp-backend-schedule-save-btn"]')?.click();
+    });
+    expect(el.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain(
+      'Schedule save failed'
+    );
+    await act(async () => {
+      el.querySelector<HTMLInputElement>('[data-testid="bp-backend-schedule-enabled"]')?.click();
+    });
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="bp-backend-schedule-save-btn"]')?.click();
+    });
+    expect(el.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain('(paused)');
+
+    // Sync failure
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="bp-backend-sync-btn"]')?.click();
+    });
+    expect(el.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain('Sync failed');
+
+    // Refresh button
+    const refreshBtn = [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Refresh Publishing Status')
+    );
+    await act(async () => {
+      refreshBtn?.click();
+    });
+
+    // Unhealthy + queued/running status badges
+    const unhealthyEl = await mount(
+      <BookPublishingProvider
+        client={makeBaseClient({
+          getBackendHealth: vi.fn(async () => ({
+            ...sampleHealth,
+            status: 'unhealthy' as const,
+            lastBuildStatus: 'running' as const,
+          })),
+        })}
+      >
+        <BookPublishingBackendSection idPrefix="unhealthy" />
+      </BookPublishingProvider>
+    );
+    expect(unhealthyEl.querySelector('[data-testid="bp-backend-health-status"]')?.textContent).toBe(
+      'Unhealthy'
+    );
+    expect(unhealthyEl.textContent).toContain('Running');
+
+    const unconfiguredEl = await mount(
+      <BookPublishingProvider
+        client={makeBaseClient({
+          getBackendHealth: vi.fn(async () => ({
+            ...sampleHealth,
+            status: 'unconfigured' as const,
+            lastBuildStatus: 'queued' as const,
+          })),
+        })}
+      >
+        <BookPublishingBackendSection idPrefix="unconf" />
+      </BookPublishingProvider>
+    );
+    expect(unconfiguredEl.querySelector('[data-testid="bp-backend-health-status"]')?.textContent).toBe(
+      'Not Configured'
+    );
+    expect(unconfiguredEl.textContent).toContain('Queued');
+  });
+});
+
+describe('PrebuiltBookEditionsSection status variants', () => {
+  it('maps queued, failed, drifted edition status and separate epubTotalVolumes accurately', async () => {
+    const baseManifest = {
+      contentHash: 'sha256:aaa',
+      engineVersion: '2.0.0',
+      irSchemaVersion: '2.0.0',
+      publishedAt: '2026-12-09T06:00:00.000Z',
+      publishedBy: 'ci',
+      backendKind: 'github-actions' as const,
+      totalPeople: 10,
+      totalVolumes: 1,
+      epubTotalVolumes: 3,
+      artifacts: [
+        {
+          artifactId: 'epub-1',
+          format: 'epub' as const,
+          kind: 'epub' as const,
+          volumeNumber: 1,
+          totalVolumes: 1,
+          volumeTitle: 'Test',
+          filename: 'book.epub',
+          contentType: 'application/epub+zip',
+          byteLength: 5000,
+          sha256: 'sha256:bbb',
+          r2Key: 'books/aaa/book.epub',
+          downloadUrl: '/dl/epub-1',
+        },
+      ],
+    };
+
+    const runningEl = await mount(
+      <PrebuiltBookEditionsSection
+        prebuilt={{
+          currentContentHash: 'sha256:bbb',
+          publishedContentHash: 'sha256:aaa',
+          isUpToDate: false,
+          lastBuildAt: '2026-12-09T06:00:00.000Z',
+          lastBuildStatus: 'running',
+          manifest: baseManifest,
+        }}
+      />
+    );
+    expect(runningEl.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
+      'Update in Progress'
+    );
+    expect(runningEl.textContent).toContain('1 print volume · 3 EPUB volumes');
+
+    const failedEl = await mount(
+      <PrebuiltBookEditionsSection
+        prebuilt={{
+          currentContentHash: 'sha256:bbb',
+          publishedContentHash: 'sha256:aaa',
+          isUpToDate: false,
+          lastBuildAt: '2026-12-09T06:00:00.000Z',
+          lastBuildStatus: 'failed',
+          manifest: baseManifest,
+        }}
+      />
+    );
+    expect(failedEl.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
+      'Last Update Failed'
+    );
+
+    const driftedEl = await mount(
+      <PrebuiltBookEditionsSection
+        prebuilt={{
+          currentContentHash: 'sha256:bbb',
+          publishedContentHash: 'sha256:aaa',
+          isUpToDate: false,
+          lastBuildAt: '2026-12-09T06:00:00.000Z',
+          lastBuildStatus: 'idle',
+          manifest: baseManifest,
+        }}
+      />
+    );
+    expect(driftedEl.querySelector('[data-testid="member-prebuilt-sync-status"]')?.textContent).toBe(
+      'Archive Updated Since Last Edition'
+    );
   });
 });
 
@@ -652,5 +939,106 @@ describe('bookBackendModel parsers & formatters', () => {
         ?.getAttribute('href')
     ).toBe('https://archive.example/api/plugins/book-publishing/prebuilt/download/epub-complete');
     expect(pageEl.querySelectorAll('button').length).toBe(0);
+  });
+
+  it('handles queued build status, rejected trigger with accepted=false, non-Error throws, and custom cron schedule', async () => {
+    const client = makeBaseClient({
+      getBackendHealth: vi.fn(async () => ({
+        ...sampleHealth,
+        contentHashDrift: false,
+        publishedContentHash: null,
+        lastBuildStatus: 'queued' as const,
+        lastBuildAt: null,
+      })),
+      getBackendSchedule: vi.fn(async () => ({
+        ...sampleSchedule,
+        schedule: {
+          ...sampleSchedule.schedule,
+          enabled: true,
+          cron: '15 3 * * 1',
+          description: 'Custom Monday schedule.',
+        },
+      })),
+      triggerBackendBuild: vi
+        .fn()
+        .mockResolvedValueOnce({
+          accepted: false,
+          status: 'failed' as const,
+          runId: null,
+          runUrl: null,
+          message: 'Rate limited by runner.',
+          triggeredAt: '2026-12-09T12:00:00Z',
+        })
+        .mockRejectedValueOnce('raw-trigger-error'),
+      updateBackendSchedule: vi.fn(async () => {
+        throw 'raw-schedule-error';
+      }),
+      syncBackendDeployment: vi.fn(async () => {
+        throw 'raw-sync-error';
+      }),
+    });
+
+    const dom = await mount(
+      <BookPublishingProvider client={client}>
+        <BookPublishingBackendSection idPrefix="edge" />
+      </BookPublishingProvider>
+    );
+    expect(dom.textContent).toContain('Last build: Queued');
+
+    const triggerBtn = dom.querySelector<HTMLButtonElement>('[data-testid="bp-backend-trigger-btn"]');
+    await act(async () => {
+      triggerBtn?.click();
+    });
+    expect(dom.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain(
+      'Rate limited by runner.'
+    );
+
+    await act(async () => {
+      triggerBtn?.click();
+    });
+    expect(dom.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain(
+      'Failed to trigger book build.'
+    );
+
+    await act(async () => {
+      dom.querySelector<HTMLButtonElement>('[data-testid="bp-backend-schedule-save-btn"]')?.click();
+    });
+    expect(dom.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain(
+      'Could not update publishing schedule.'
+    );
+
+    await act(async () => {
+      dom.querySelector<HTMLButtonElement>('[data-testid="bp-backend-sync-btn"]')?.click();
+    });
+    expect(dom.querySelector('[data-testid="bp-backend-feedback"]')?.textContent).toContain(
+      'Could not sync backend deployment.'
+    );
+
+    const idleDom = await mount(
+      <BookPublishingProvider
+        client={makeBaseClient({
+          getBackendHealth: vi.fn(async () => ({
+            ...sampleHealth,
+            contentHashDrift: false,
+            lastBuildStatus: 'idle' as const,
+            lastBuildAt: null,
+          })),
+          getBackendSchedule: vi.fn(async () => ({
+            ...sampleSchedule,
+            schedule: {
+              ...sampleSchedule.schedule,
+              supported: false,
+              enabled: false,
+              cron: null,
+              description: 'Schedule managed externally.',
+            },
+          })),
+        })}
+      >
+        <BookPublishingBackendSection idPrefix="idle" />
+      </BookPublishingProvider>
+    );
+    expect(idleDom.textContent).toContain('Not Published Yet');
+    expect(idleDom.textContent).toContain('Schedule managed externally.');
   });
 });

@@ -370,8 +370,12 @@ describe('BookPublishingAdminPanel edge states and production flows', () => {
     });
     expect(dom.textContent).toContain('Submitted print job job-prod-2');
 
-    // Refresh existing job error then success
-    const refreshJobBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+    // Refresh existing job error then success (button inside jobs list, not header Refresh Status)
+    const jobsList = dom.querySelector('[data-testid="bp-jobs-list"]');
+    expect(jobsList?.querySelector('[data-testid="bp-job-detail-job-existing-1"]')?.textContent).toBe(
+      'Delivered'
+    );
+    const refreshJobBtn = [...(jobsList?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) =>
       b.textContent?.includes('Refresh Status')
     );
     await act(async () => {
@@ -383,13 +387,237 @@ describe('BookPublishingAdminPanel edge states and production flows', () => {
       refreshJobBtn?.click();
     });
 
-    // Refresh Readiness header button
-    const refreshReadinessBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Refresh Readiness')
+    // Stale quote invalidation: changing quantity marks estimate outdated and hides stale total from warning
+    act(() => {
+      setNativeValue(inputs[9]!, '25');
+    });
+    expect(dom.querySelector('[data-testid="bp-quote-stale-notice"]')?.textContent).toContain(
+      'Estimate outdated. Re-estimate before submitting.'
+    );
+    expect(dom.textContent).toContain('25 copies');
+    expect(dom.textContent).not.toContain('est. $38.00 to Rowan Alder');
+
+    // Refresh Status header button
+    const refreshHeaderBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Refresh Status')
     );
     await act(async () => {
-      refreshReadinessBtn?.click();
+      refreshHeaderBtn?.click();
     });
     expect(client.getStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles >800-page null readiness, offline mock estimates, and download query links', async () => {
+    const oversizedStatus: UiBookStatusResponse = {
+      ...PROD_STATUS,
+      active_publisher: 'mock',
+      publisher_provider: 'mock',
+      environment: 'sandbox',
+      pdf_renderer: 'unconfigured',
+      readiness: null,
+      jobs: [],
+    };
+    const mockEstimate: UiBookEstimateResponse = {
+      ...ESTIMATE,
+      quote: { ...ESTIMATE.quote, providerId: 'mock', sandbox: true },
+    };
+    const client: BookPublishingClient = {
+      getStatus: vi.fn(async () => oversizedStatus),
+      compileBook: vi.fn(async () => ({
+        ...COMPILED,
+        report: {
+          ...COMPILED.report,
+          coverDimensions: { ...COMPILED.report.coverDimensions, allowSpineText: false },
+        },
+      })),
+      estimateCost: vi.fn(async () => mockEstimate),
+      submitPrintJob: vi.fn(async () => ({ job: NEW_JOB })),
+      getJobStatus: vi.fn(async () => NEW_JOB),
+    };
+
+    const dom = await mountPanel(client);
+    expect(dom.querySelector('[data-testid="bp-included-people"]')?.textContent).toBe(
+      'Exceeds 800-page hardcover limit'
+    );
+    expect(dom.querySelector('[data-testid="bp-estimated-pages"]')?.textContent).toBe('> 800 pp.');
+    expect(dom.querySelector('[data-testid="bp-submit-job-btn"]')?.textContent).toBe(
+      'Submit Offline Mock Order'
+    );
+    expect(dom.querySelector('[data-testid="bp-fallback-renderer-notice"]')?.textContent).toContain(
+      'Archival Book Publishing & POD'
+    );
+
+    // Compile and verify ?download=1 + download attribute on PDF links and spine rule wording
+    await act(async () => {
+      dom.querySelector<HTMLButtonElement>('[data-testid="bp-compile-btn"]')?.click();
+    });
+    const interiorLink = dom.querySelector<HTMLAnchorElement>('[data-testid="bp-download-interior"]');
+    expect(interiorLink?.getAttribute('href')).toBe('/api/int.pdf?download=1');
+    expect(interiorLink?.getAttribute('download')).toBe('kinloom-hardcover-interior.pdf');
+    expect(dom.textContent).toContain(
+      'Omitted (requires ≥\u00A080\u00A0pp. and ≥\u00A00.375\u00A0in. spine)'
+    );
+
+    // Fill shipping address & request mock estimate -> renders offline mock disclaimer
+    const inputs = [
+      ...dom.querySelectorAll<HTMLInputElement>(
+        'input[type="text"], input[type="tel"], input[type="number"]'
+      ),
+    ];
+    act(() => {
+      setNativeValue(inputs[2]!, 'Rowan Alder');
+      setNativeValue(inputs[3]!, '100 Maple Ln');
+      setNativeValue(inputs[4]!, 'Springfield');
+      setNativeValue(inputs[6]!, '62701');
+      setNativeValue(inputs[7]!, 'us');
+      setNativeValue(inputs[8]!, '+15555550100');
+    });
+    await act(async () => {
+      dom.querySelector<HTMLButtonElement>('[data-testid="bp-estimate-btn"]')?.click();
+    });
+    expect(dom.querySelector('[data-testid="bp-mock-quote-notice"]')?.textContent).toContain(
+      'Offline mock estimate.'
+    );
+
+    // Sandbox Lulu provider shows "Submit Lulu Sandbox Order"
+    const luluSandboxClient: BookPublishingClient = {
+      ...client,
+      getStatus: vi.fn(async () => ({
+        ...PROD_STATUS,
+        active_publisher: 'lulu-sandbox',
+        publisher_provider: 'lulu',
+        environment: 'sandbox',
+      })),
+    };
+    const sandboxDom = await mountPanel(luluSandboxClient);
+    expect(sandboxDom.querySelector('[data-testid="bp-submit-job-btn"]')?.textContent).toBe(
+      'Submit Lulu Sandbox Order'
+    );
+
+    // Exercise cached compile message + double-click guards while async compile/estimate/submit are in flight
+    let resolveCompile!: (val: UiBookCompileResponse) => void;
+    let resolveEstimate!: (val: UiBookEstimateResponse) => void;
+    let resolveSubmit!: (val: { job: UiBookPrintJob }) => void;
+    const inflightClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => PROD_STATUS),
+      compileBook: vi.fn(
+        () =>
+          new Promise<UiBookCompileResponse>((resolve) => {
+            resolveCompile = resolve;
+          })
+      ),
+      estimateCost: vi.fn(
+        () =>
+          new Promise<UiBookEstimateResponse>((resolve) => {
+            resolveEstimate = resolve;
+          })
+      ),
+      submitPrintJob: vi.fn(
+        () =>
+          new Promise<{ job: UiBookPrintJob }>((resolve) => {
+            resolveSubmit = resolve;
+          })
+      ),
+      getJobStatus: vi.fn(async () => PROD_STATUS.jobs[0]!),
+    };
+
+    const inflightDom = await mountPanel(inflightClient);
+    const inflightInputs = [
+      ...inflightDom.querySelectorAll<HTMLInputElement>(
+        'input[type="text"], input[type="tel"], input[type="number"]'
+      ),
+    ];
+    act(() => {
+      setNativeValue(inflightInputs[2]!, 'Rowan Alder');
+      setNativeValue(inflightInputs[3]!, '100 Maple Ln');
+      setNativeValue(inflightInputs[4]!, 'Springfield');
+      setNativeValue(inflightInputs[6]!, '62701');
+      setNativeValue(inflightInputs[7]!, 'us');
+      setNativeValue(inflightInputs[8]!, '+15555550100');
+    });
+    const confirmProdCb = inflightDom.querySelector<HTMLInputElement>(
+      '[data-testid="bp-confirm-production-checkbox"]'
+    );
+    act(() => {
+      confirmProdCb?.click();
+    });
+
+    const cBtn = inflightDom.querySelector<HTMLButtonElement>('[data-testid="bp-compile-btn"]');
+    const eBtn = inflightDom.querySelector<HTMLButtonElement>('[data-testid="bp-estimate-btn"]');
+    const sBtn = inflightDom.querySelector<HTMLButtonElement>('[data-testid="bp-submit-job-btn"]');
+    await act(async () => {
+      cBtn?.click();
+      eBtn?.click();
+      sBtn?.click();
+    });
+    expect(cBtn?.disabled).toBe(true);
+    expect(eBtn?.disabled).toBe(true);
+    expect(sBtn?.disabled).toBe(true);
+    expect(inflightClient.compileBook).toHaveBeenCalledTimes(1);
+    expect(inflightClient.estimateCost).toHaveBeenCalledTimes(1);
+    expect(inflightClient.submitPrintJob).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveCompile({ ...COMPILED, cached: true });
+      resolveEstimate(ESTIMATE);
+      resolveSubmit({ job: NEW_JOB });
+      await Promise.resolve();
+    });
+    expect(inflightDom.textContent).toContain('Submitted print job');
+
+    // Unmount while getStatus is in flight to cover AbortSignal cancellation branches cleanly
+    let resolveAborted!: (val: UiBookPublishingStatusResponse) => void;
+    let rejectAborted!: (err: Error) => void;
+    const abortSuccessClient: BookPublishingClient = {
+      ...client,
+      getStatus: vi.fn(
+        () =>
+          new Promise<UiBookPublishingStatusResponse>((resolve) => {
+            resolveAborted = resolve;
+          })
+      ),
+    };
+    const abortMount = document.createElement('div');
+    document.body.appendChild(abortMount);
+    const abortRoot = createRoot(abortMount);
+    await act(async () => {
+      abortRoot.render(
+        <BookPublishingProvider client={abortSuccessClient}>
+          <BookPublishingAdminPanel />
+        </BookPublishingProvider>
+      );
+    });
+    await act(async () => {
+      abortRoot.unmount();
+    });
+    await act(async () => {
+      resolveAborted(PROD_STATUS);
+      await Promise.resolve();
+    });
+
+    const abortErrClient: BookPublishingClient = {
+      ...client,
+      getStatus: vi.fn(
+        () =>
+          new Promise<UiBookPublishingStatusResponse>((_, reject) => {
+            rejectAborted = reject;
+          })
+      ),
+    };
+    const abortRoot2 = createRoot(abortMount);
+    await act(async () => {
+      abortRoot2.render(
+        <BookPublishingProvider client={abortErrClient}>
+          <BookPublishingAdminPanel />
+        </BookPublishingProvider>
+      );
+    });
+    await act(async () => {
+      abortRoot2.unmount();
+    });
+    await act(async () => {
+      rejectAborted(new Error('late error'));
+      await Promise.resolve();
+    });
+    abortMount.remove();
   });
 });

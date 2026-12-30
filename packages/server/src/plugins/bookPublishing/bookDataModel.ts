@@ -2619,6 +2619,11 @@ export function paginateBiographyContinuationPages(params: {
     return balancePenalty;
   };
 
+  const standaloneMemo = new Map<
+    number,
+    { readonly slices: readonly (readonly [number, number])[]; readonly cost: number }
+  >();
+
   const partitionStandaloneEvents = (
     startIdx: number,
     endIdx: number
@@ -2626,6 +2631,12 @@ export function paginateBiographyContinuationPages(params: {
     const count = endIdx - startIdx;
     if (count <= 0) {
       return { slices: [], cost: 0 };
+    }
+    if (endIdx === totalEvents) {
+      const cached = standaloneMemo.get(startIdx);
+      if (cached) {
+        return cached;
+      }
     }
     const maxRowsPt = Math.max(24, maxVerticalPt - CONT_EVENTS_STANDALONE_HEADER_PT);
 
@@ -2644,19 +2655,27 @@ export function paginateBiographyContinuationPages(params: {
 
     if (minPages === 1) {
       const bodyPt = CONT_EVENTS_STANDALONE_HEADER_PT + ((evPrefix[endIdx] ?? 0) - (evPrefix[startIdx] ?? 0));
-      return {
-        slices: [[startIdx, endIdx]],
+      const res = {
+        slices: [[startIdx, endIdx] as const],
         cost: PAGE_BASE_COST + pageFillCost(bodyPt),
       };
+      if (endIdx === totalEvents) {
+        standaloneMemo.set(startIdx, res);
+      }
+      return res;
     }
 
-    // Exact balanced K_ev-way DP over `[startIdx .. endIdx)` so 26 events split 13 + 13 instead of 24 + 2
-    const dp: number[][] = Array.from({ length: minPages + 1 }, () =>
-      Array.from({ length: count + 1 }, () => Number.POSITIVE_INFINITY)
-    );
-    const prevSplit: number[][] = Array.from({ length: minPages + 1 }, () =>
-      Array.from({ length: count + 1 }, () => -1)
-    );
+    // Exact balanced K_ev-way DP over `[startIdx .. endIdx)` with monotone window pruning
+    const dp: Float64Array[] = Array.from({ length: minPages + 1 }, () => {
+      const row = new Float64Array(count + 1);
+      row.fill(Number.POSITIVE_INFINITY);
+      return row;
+    });
+    const prevSplit: Int32Array[] = Array.from({ length: minPages + 1 }, () => {
+      const row = new Int32Array(count + 1);
+      row.fill(-1);
+      return row;
+    });
     const row0 = dp[0];
     if (row0) row0[0] = 0;
 
@@ -2665,16 +2684,20 @@ export function paginateBiographyContinuationPages(params: {
       const dpPrev = dp[q - 1];
       const prevQ = prevSplit[q];
       if (!dpQ || !dpPrev || !prevQ) continue;
-      for (let j = q; j <= count; j += 1) {
-        for (let i = q - 1; i < j; i += 1) {
-          const prevCost = dpPrev[i] ?? Number.POSITIVE_INFINITY;
-          if (!Number.isFinite(prevCost)) continue;
-          const rowsPt = (evPrefix[startIdx + j] ?? 0) - (evPrefix[startIdx + i] ?? 0);
-          if (j > i + 1 && rowsPt > maxRowsPt) continue;
+      const maxStart = count - (minPages - q);
+      for (let i = q - 1; i < maxStart; i += 1) {
+        const prevCost = dpPrev[i] as number;
+        if (!Number.isFinite(prevCost)) continue;
+        const evStartPt = evPrefix[startIdx + i] as number;
+        for (let j = i + 1; j <= maxStart; j += 1) {
+          const rowsPt = (evPrefix[startIdx + j] as number) - evStartPt;
+          if (j > i + 1 && rowsPt > maxRowsPt) {
+            break;
+          }
           const overflowPen = rowsPt > maxRowsPt ? 200_000 + (rowsPt - maxRowsPt) * 500 : 0;
           const cand =
             prevCost + PAGE_BASE_COST + pageFillCost(CONT_EVENTS_STANDALONE_HEADER_PT + rowsPt) + overflowPen;
-          if (cand < (dpQ[j] ?? Number.POSITIVE_INFINITY)) {
+          if (cand < (dpQ[j] as number)) {
             dpQ[j] = cand;
             prevQ[j] = i;
           }
@@ -2690,9 +2713,14 @@ export function paginateBiographyContinuationPages(params: {
       curJ = i;
     }
     slices.reverse();
-    const finalCost = dp[minPages]?.[count] ?? Number.POSITIVE_INFINITY;
-    return { slices, cost: finalCost };
+    const res = { slices, cost: dp[minPages]?.[count] ?? Number.POSITIVE_INFINITY };
+    if (endIdx === totalEvents) {
+      standaloneMemo.set(startIdx, res);
+    }
+    return res;
   };
+
+  const zeroStandaloneCount = totalEvents > 0 ? partitionStandaloneEvents(0, totalEvents).slices.length : 0;
 
   interface EventTailPlan {
     readonly eventsOnProsePage: number;
@@ -2727,7 +2755,6 @@ export function paginateBiographyContinuationPages(params: {
       }
     }
 
-    const zeroStandaloneCount = partitionStandaloneEvents(0, totalEvents).slices.length;
     for (const m of candidateMs) {
       const standalone = partitionStandaloneEvents(m, totalEvents);
       if (m > 0 && standalone.slices.length >= zeroStandaloneCount) {
@@ -2869,50 +2896,248 @@ export function paginateBiographyContinuationPages(params: {
   const maxPanoramicsPerPage = isCompactHeight ? 1 : 2;
   const maxProsePages = Math.max(1, params.maxPages ?? 16);
 
-  // Precompute simulated vertical heights & feasibility for all unit spans `[a .. b)`
-  const spanVertPt: number[][] = Array.from({ length: U }, () =>
-    Array.from({ length: U + 1 }, () => Number.POSITIVE_INFINITY)
+  // Precompute per-item layout metrics once (O(stream.length)) so span simulation never re-parses HTML
+  const effectiveCpl = resolveEffectiveContinuationCpl(geom);
+  const headCharsPerLine = Math.max(20, Math.floor(effectiveCpl * 0.72));
+  const blockquoteCpl = Math.max(28, effectiveCpl - 6);
+  const lineHeightPt = 13.38;
+
+  type PrecomputedItem =
+    | { readonly kind: 'heading'; readonly basePt: number }
+    | { readonly kind: 'blockquote'; readonly pt: number }
+    | { readonly kind: 'paragraph'; readonly linesNoIndent: number; readonly linesWithIndent: number }
+    | { readonly kind: 'proof'; readonly pt: number; readonly isPanoramic: boolean };
+
+  const precomputedUnits: readonly (readonly PrecomputedItem[])[] = units.map((u) =>
+    u.items.map((it): PrecomputedItem => {
+      if (it.type === 'proof') {
+        return {
+          kind: 'proof',
+          pt: estimateContinuationProofPt(it.exhibit, geom),
+          isPanoramic: it.exhibit.layout === 'panoramic-strip',
+        };
+      }
+      if (it.block.kind === 'heading') {
+        const hLines = Math.max(1, Math.ceil(it.block.plainText.length / headCharsPerLine));
+        return { kind: 'heading', basePt: hLines * 11.4 + 4 };
+      }
+      if (it.block.kind === 'blockquote') {
+        const { visibleChars, calloutCount } = extractVisibleBlockMetrics(it.block.html, it.block.plainText);
+        const qLines = Math.max(2, Math.ceil((visibleChars + calloutCount * 4) / blockquoteCpl));
+        return { kind: 'blockquote', pt: qLines * 13.4 + 12 };
+      }
+      const { visibleChars, calloutCount } = extractVisibleBlockMetrics(it.block.html, it.block.plainText);
+      return {
+        kind: 'paragraph',
+        linesNoIndent: Math.max(1, Math.ceil((visibleChars + calloutCount * 3) / effectiveCpl)),
+        linesWithIndent: Math.max(1, Math.ceil((visibleChars + 3 + calloutCount * 3) / effectiveCpl)),
+      };
+    })
   );
-  const spanItemsCache = new Map<string, readonly ContinuationPlanItem[]>();
+
+  // Sparse incremental precomputation of feasible unit spans `[a .. b)` (contiguous window `[a+1 .. maxB[a]]`)
+  const spanOffsets = new Int32Array(U);
+  const spanMaxB = new Int32Array(U);
+  const spanVertList: number[] = [];
+
+  // Reusable two-column segment buffers for amortized O(1) column-balance queries
+  const segPrefixSums: number[] = [];
 
   for (let a = 0; a < U; a += 1) {
-    const rowA = spanVertPt[a];
-    if (!rowA) continue;
-    const accItems: ContinuationPlanItem[] = [];
+    spanOffsets[a] = spanVertList.length;
+    let maxB = a;
     let proofCount = 0;
     let panoramicCount = 0;
 
-    for (let b = a + 1; b <= U; b += 1) {
-      const u = units[b - 1];
-      if (!u) break;
-      for (const it of u.items) {
-        accItems.push(it);
-        if (it.type === 'proof') {
-          proofCount += 1;
-          if (it.exhibit.layout === 'panoramic-strip') {
-            panoramicCount += 1;
+    if (geom.colCount === 1) {
+      let sumPt = 0;
+      let isFirstItem = true;
+      let prevWasParagraph = false;
+
+      for (let b = a + 1; b <= U; b += 1) {
+        const preItems = precomputedUnits[b - 1];
+        if (!preItems) break;
+        for (const pi of preItems) {
+          if (pi.kind === 'proof') {
+            proofCount += 1;
+            if (pi.isPanoramic) panoramicCount += 1;
+            sumPt += pi.pt;
+            prevWasParagraph = false;
+          } else if (pi.kind === 'heading') {
+            sumPt += (isFirstItem ? 0 : 9) + pi.basePt;
+            prevWasParagraph = false;
+          } else if (pi.kind === 'blockquote') {
+            sumPt += pi.pt;
+            prevWasParagraph = false;
+          } else {
+            const lines = prevWasParagraph ? pi.linesWithIndent : pi.linesNoIndent;
+            sumPt += lines * lineHeightPt;
+            prevWasParagraph = true;
+          }
+          isFirstItem = false;
+        }
+
+        if (
+          b > a + 1 &&
+          (proofCount > maxProofsPerPage ||
+            panoramicCount > maxPanoramicsPerPage ||
+            (panoramicCount > 0 && proofCount > 2))
+        ) {
+          break;
+        }
+        if (b > a + 1 && sumPt > maxVerticalPt) {
+          break;
+        }
+        spanVertList.push(sumPt);
+        maxB = b;
+      }
+    } else {
+      let completedVertPt = 0;
+      let segTotal = 0;
+      let segSplitIdx = -1;
+      let segItemCount = 0;
+      let segPrevWasParagraph = false;
+      let pendingHeadingPt = 0;
+      segPrefixSums.length = 0;
+
+      const pushChunk = (val: number): void => {
+        segTotal += val;
+        segPrefixSums.push(segTotal);
+      };
+
+      const evalOpenSegment = (): number => {
+        const m = segPrefixSums.length;
+        if (m === 0) {
+          return pendingHeadingPt > 0 ? pendingHeadingPt + 4 : 0;
+        }
+        const half = segTotal * 0.5;
+        while (segSplitIdx + 1 < m && (segPrefixSums[segSplitIdx + 1] as number) <= half) {
+          segSplitIdx += 1;
+        }
+        let bestTaller = segTotal;
+        if (segSplitIdx >= 0) {
+          const col1 = segPrefixSums[segSplitIdx] as number;
+          const taller = Math.max(col1, segTotal - col1);
+          if (taller < bestTaller) bestTaller = taller;
+        }
+        if (segSplitIdx + 1 < m) {
+          const col1 = segPrefixSums[segSplitIdx + 1] as number;
+          const taller = Math.max(col1, segTotal - col1);
+          if (taller < bestTaller) bestTaller = taller;
+        }
+        return bestTaller + 4;
+      };
+
+      for (let b = a + 1; b <= U; b += 1) {
+        const preItems = precomputedUnits[b - 1];
+        if (!preItems) break;
+
+        for (const pi of preItems) {
+          if (pi.kind === 'proof') {
+            proofCount += 1;
+            if (pi.isPanoramic) {
+              panoramicCount += 1;
+              if (segItemCount > 0) {
+                if (pendingHeadingPt > 0) {
+                  if (segPrefixSums.length > 0) {
+                    segTotal += pendingHeadingPt;
+                    segPrefixSums[segPrefixSums.length - 1] = segTotal;
+                  } else {
+                    pushChunk(pendingHeadingPt);
+                  }
+                  pendingHeadingPt = 0;
+                }
+                completedVertPt += evalOpenSegment();
+                segPrefixSums.length = 0;
+                segTotal = 0;
+                segSplitIdx = -1;
+                segItemCount = 0;
+                segPrevWasParagraph = false;
+              }
+              completedVertPt += pi.pt;
+            } else {
+              pushChunk(pendingHeadingPt + pi.pt);
+              pendingHeadingPt = 0;
+              segItemCount += 1;
+              segPrevWasParagraph = false;
+            }
+          } else if (pi.kind === 'heading') {
+            const topMargin = segItemCount === 0 && pendingHeadingPt === 0 ? 0 : 9;
+            pendingHeadingPt += topMargin + pi.basePt;
+            segItemCount += 1;
+            segPrevWasParagraph = false;
+          } else if (pi.kind === 'blockquote') {
+            pushChunk(pendingHeadingPt + pi.pt);
+            pendingHeadingPt = 0;
+            segItemCount += 1;
+            segPrevWasParagraph = false;
+          } else {
+            const lines = segPrevWasParagraph ? pi.linesWithIndent : pi.linesNoIndent;
+            if (lines <= 5) {
+              pushChunk(pendingHeadingPt + lines * lineHeightPt);
+            } else {
+              pushChunk(pendingHeadingPt + 3 * lineHeightPt);
+              for (let l = 0; l < lines - 6; l += 1) {
+                pushChunk(lineHeightPt);
+              }
+              pushChunk(3 * lineHeightPt);
+            }
+            pendingHeadingPt = 0;
+            segItemCount += 1;
+            segPrevWasParagraph = true;
           }
         }
-      }
 
-      if (
-        b > a + 1 &&
-        (proofCount > maxProofsPerPage ||
-          panoramicCount > maxPanoramicsPerPage ||
-          (panoramicCount > 0 && proofCount > 2))
-      ) {
-        break;
-      }
+        if (
+          b > a + 1 &&
+          (proofCount > maxProofsPerPage ||
+            panoramicCount > maxPanoramicsPerPage ||
+            (panoramicCount > 0 && proofCount > 2))
+        ) {
+          break;
+        }
 
-      const vertPt = simulateContinuationVerticalPt(accItems, geom);
-      if (b > a + 1 && vertPt > maxVerticalPt) {
-        break;
+        const vertPt = completedVertPt + (segItemCount > 0 ? evalOpenSegment() : 0);
+        if (b > a + 1 && vertPt > maxVerticalPt) {
+          break;
+        }
+        spanVertList.push(vertPt);
+        maxB = b;
       }
-
-      rowA[b] = vertPt;
-      spanItemsCache.set(`${a}:${b}`, [...accItems]);
     }
+
+    spanMaxB[a] = maxB;
   }
+
+  const getSpanVertPt = (a: number, b: number): number => {
+    if (a < 0 || a >= U || b <= a || b > (spanMaxB[a] as number)) {
+      return Number.POSITIVE_INFINITY;
+    }
+    return spanVertList[(spanOffsets[a] as number) + (b - a - 1)] ?? Number.POSITIVE_INFINITY;
+  };
+
+  const materializeSpanItems = (a: number, b: number): ContinuationPlanItem[] => {
+    const out: ContinuationPlanItem[] = [];
+    for (let idx = a; idx < b; idx += 1) {
+      const u = units[idx];
+      if (!u) continue;
+      for (const it of u.items) {
+        out.push(it);
+      }
+    }
+    return out;
+  };
+
+  const tailPlanByStart = new Map<number, EventTailPlan>();
+  const getTailPlanForStart = (a: number, vertPt: number): EventTailPlan => {
+    const cached = tailPlanByStart.get(a);
+    if (cached) {
+      return cached;
+    }
+    const computed = planEventTail(Math.min(maxVerticalPt, vertPt));
+    tailPlanByStart.set(a, computed);
+    return computed;
+  };
 
   const solveProseDp = (
     maxK: number
@@ -2921,12 +3146,16 @@ export function paginateBiographyContinuationPages(params: {
     readonly tailPlan: EventTailPlan;
   } | null => {
     const kCap = Math.min(U, maxK);
-    const dp: number[][] = Array.from({ length: kCap + 1 }, () =>
-      Array.from({ length: U + 1 }, () => Number.POSITIVE_INFINITY)
-    );
-    const prevIdx: number[][] = Array.from({ length: kCap + 1 }, () =>
-      Array.from({ length: U + 1 }, () => -1)
-    );
+    const dp: Float64Array[] = Array.from({ length: kCap + 1 }, () => {
+      const row = new Float64Array(U + 1);
+      row.fill(Number.POSITIVE_INFINITY);
+      return row;
+    });
+    const prevIdx: Int32Array[] = Array.from({ length: kCap + 1 }, () => {
+      const row = new Int32Array(U + 1);
+      row.fill(-1);
+      return row;
+    });
     const dp0 = dp[0];
     if (dp0) dp0[0] = 0;
 
@@ -2948,25 +3177,27 @@ export function paginateBiographyContinuationPages(params: {
       const prevK = prevIdx[k];
       if (!dpK || !dpPrev || !prevK) continue;
 
-      for (let b = k; b <= U; b += 1) {
-        for (let a = k - 1; a < b; a += 1) {
-          const prevCost = dpPrev[a] ?? Number.POSITIVE_INFINITY;
-          if (!Number.isFinite(prevCost)) continue;
-          const vertPt = spanVertPt[a]?.[b] ?? Number.POSITIVE_INFINITY;
-          if (!Number.isFinite(vertPt)) continue;
+      for (let a = k - 1; a < U; a += 1) {
+        const prevCost = dpPrev[a] as number;
+        if (!Number.isFinite(prevCost)) continue;
+        const maxB = spanMaxB[a] as number;
+        if (maxB <= a) continue;
+        const offset = spanOffsets[a] as number;
+        const affinityPen = splitPenaltyAt(a);
 
+        for (let b = a + 1; b <= maxB; b += 1) {
+          const vertPt = spanVertList[offset + (b - a - 1)] as number;
           const singleUnitOverflowPen = vertPt > maxVerticalPt ? 200_000 + (vertPt - maxVerticalPt) * 500 : 0;
-          const affinityPen = splitPenaltyAt(a);
 
           if (b < U) {
             const cand =
               prevCost + PAGE_BASE_COST + pageFillCost(vertPt) + affinityPen + singleUnitOverflowPen;
-            if (cand < (dpK[b] ?? Number.POSITIVE_INFINITY)) {
+            if (cand < (dpK[b] as number)) {
               dpK[b] = cand;
               prevK[b] = a;
             }
           } else {
-            const tail = planEventTail(Math.min(maxVerticalPt, vertPt));
+            const tail = getTailPlanForStart(a, vertPt);
             const totalCand = prevCost + PAGE_BASE_COST + affinityPen + singleUnitOverflowPen + tail.cost;
             if (totalCand < bestFinalCost) {
               bestFinalCost = totalCand;
@@ -3005,9 +3236,10 @@ export function paginateBiographyContinuationPages(params: {
     ? planEventTail(
         Math.min(
           maxVerticalPt,
-          spanVertPt[cappedProseSpans[cappedProseSpans.length - 1]?.[0] ?? 0]?.[
+          getSpanVertPt(
+            cappedProseSpans[cappedProseSpans.length - 1]?.[0] ?? 0,
             cappedProseSpans[cappedProseSpans.length - 1]?.[1] ?? 1
-          ] ?? maxVerticalPt
+          )
         )
       )
     : solved.tailPlan;
@@ -3025,7 +3257,7 @@ export function paginateBiographyContinuationPages(params: {
         : activeTailPlan.eventsOnProsePage
       : 0;
     return {
-      items: spanItemsCache.get(`${a}:${b}`) ?? [],
+      items: materializeSpanItems(a, b),
       includeOverflowEvents: evCount > 0,
       eventStartIndex: 0,
       eventCount: evCount,
@@ -4298,7 +4530,7 @@ export function prepareBookRecipeChapter(params: {
       steps: recipe.steps.map((step, idx) => ({
         number: idx + 1,
         instruction: scrub(step.instruction),
-        ...(step.note && step.note.trim() ? { note: scrub(step.note) } : {}),
+        ...(step.note?.trim() ? { note: scrub(step.note) } : {}),
       })),
     };
   });

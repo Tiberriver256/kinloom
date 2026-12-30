@@ -52,8 +52,32 @@ function getSchedulePresetSummary(cron: string): string {
 }
 
 interface BackendFeedback {
-  readonly kind: 'idle' | 'success' | 'error';
+  readonly kind: 'idle' | 'success' | 'info' | 'error';
   readonly message: string;
+}
+
+function formatBuildStatusLabel(status: BookBackendHealthReport['lastBuildStatus']): string {
+  switch (status) {
+    case 'idle':
+      return 'Never run';
+    case 'queued':
+      return 'Queued';
+    case 'running':
+      return 'Running';
+    case 'succeeded':
+      return 'Succeeded';
+    case 'failed':
+      return 'Failed';
+    case 'skipped_unchanged':
+      return 'Skipped (up to date)';
+  }
+}
+
+function formatHealthEditionStatus(health: BookBackendHealthReport): string {
+  if (!health.lastBuildAt && health.lastBuildStatus === 'idle') {
+    return 'Not Published Yet';
+  }
+  return health.contentHashDrift ? 'Rebuild Needed' : 'Up to Date';
 }
 
 function formatHealthStatusBadge(health: BookBackendHealthReport): string {
@@ -90,11 +114,9 @@ const BackendHealthKpiGrid: React.FC<{ readonly health: BookBackendHealthReport 
 
     <div className={cx(styles, 'bp-kpi-card')}>
       <span className={cx(styles, 'bp-kpi-label')}>Edition Status</span>
-      <span className={cx(styles, 'bp-kpi-value')}>
-        {health.contentHashDrift ? 'Rebuild Needed' : 'Up to Date'}
-      </span>
+      <span className={cx(styles, 'bp-kpi-value')}>{formatHealthEditionStatus(health)}</span>
       <span className={cx(styles, 'bp-kpi-meta')}>
-        Last build: {health.lastBuildStatus}
+        Last build: {formatBuildStatusLabel(health.lastBuildStatus)}
         {health.lastBuildAt ? ` · ${formatBookTimestampLabel(health.lastBuildAt)}` : ''}
       </span>
     </div>
@@ -138,6 +160,7 @@ const BackendSetupChecklist: React.FC<{ readonly setup: BookBackendSetupReport }
 
 interface BackendLiveControlsProps {
   readonly idPrefix: string;
+  readonly backendKind: BookBackendHealthReport['backendKind'];
   readonly scheduleResp: UiBookBackendScheduleResponse | null;
   readonly schedulePreset: SchedulePresetId;
   readonly cronDraft: string;
@@ -156,6 +179,67 @@ interface BackendLiveControlsProps {
   readonly onTrigger: () => void;
   readonly onSaveSchedule: () => void;
   readonly onSync: () => void;
+}
+
+function resolveScheduleHelpText(
+  schedule: UiBookBackendScheduleResponse['schedule'],
+  schedulePreset: SchedulePresetId
+): string {
+  const activePresetOption = SCHEDULE_PRESETS.find((preset) => preset.id === schedulePreset);
+  if (schedule.enabled && schedule.supported && activePresetOption) {
+    return activePresetOption.description;
+  }
+  return schedule.description;
+}
+
+const BackendScheduleTechnicalDetails: React.FC<{
+  readonly schedule: UiBookBackendScheduleResponse['schedule'];
+  readonly cronDraft: string;
+}> = ({ schedule, cronDraft }) => {
+  if (!schedule.source && !schedule.cron) {
+    return null;
+  }
+  const displayCron = cronDraft.trim() || schedule.cron || 'none';
+  return (
+    <details className={cx(styles, 'bp-tech-details')} data-testid="bp-backend-schedule-tech-details">
+      <summary className={cx(styles, 'bp-tech-summary')}>Technical details</summary>
+      <p className={cx(styles, 'bp-tech-body')}>
+        Schedule expression: <code>{displayCron}</code> ({schedule.timezone})
+        {schedule.source ? (
+          <>
+            {' '}
+            · Source: <code>{schedule.source}</code>
+          </>
+        ) : null}
+      </p>
+    </details>
+  );
+};
+
+function resolveBackendSyncCopy(backendKind: BookBackendHealthReport['backendKind']): {
+  readonly idleLabel: string;
+  readonly busyLabel: string;
+  readonly note: string | null;
+} {
+  if (backendKind === 'github-actions') {
+    return {
+      idleLabel: 'Sync Workflow YAML',
+      busyLabel: 'Syncing Workflow…',
+      note: 'Sync Workflow YAML commits the workflow file to your configured GitHub branch.',
+    };
+  }
+  if (backendKind === 'cloudflare-container') {
+    return {
+      idleLabel: 'Sync Container Image',
+      busyLabel: 'Syncing Container…',
+      note: 'Sync Container Image updates the deployed Cloudflare Container image reference.',
+    };
+  }
+  return {
+    idleLabel: 'Update Publishing Service',
+    busyLabel: 'Updating…',
+    note: null,
+  };
 }
 
 const BackendSchedulePanel: React.FC<{
@@ -185,8 +269,8 @@ const BackendSchedulePanel: React.FC<{
 }) => {
   const presetSelectId = `${idPrefix}-backend-schedule-preset`;
   const cronInputId = `${idPrefix}-backend-cron`;
-  const activePresetOption = SCHEDULE_PRESETS.find((preset) => preset.id === schedulePreset);
-  const displayCron = cronDraft.trim() || schedule.cron || 'none';
+  const controlsDisabled = !schedule.supported || savingSchedule;
+  const helpText = resolveScheduleHelpText(schedule, schedulePreset);
 
   return (
     <div className={cx(styles, 'bp-field')} data-testid="bp-backend-schedule-box">
@@ -196,7 +280,7 @@ const BackendSchedulePanel: React.FC<{
       <Select
         id={presetSelectId}
         value={schedulePreset}
-        disabled={!schedule.supported || savingSchedule}
+        disabled={controlsDisabled}
         onChange={(e) => onChangePreset(e.target.value as SchedulePresetId)}
         aria-describedby={`${idPrefix}-cron-help`}
         data-testid="bp-backend-schedule-preset"
@@ -219,7 +303,7 @@ const BackendSchedulePanel: React.FC<{
             type="text"
             className={cx(styles, 'bp-input')}
             value={cronDraft}
-            disabled={!schedule.supported || savingSchedule}
+            disabled={controlsDisabled}
             onChange={(e) => onChangeCron(e.target.value)}
             aria-describedby={`${idPrefix}-cron-help`}
             data-testid="bp-backend-cron-input"
@@ -228,23 +312,10 @@ const BackendSchedulePanel: React.FC<{
       )}
 
       <span id={`${idPrefix}-cron-help`} className={cx(styles, 'bp-kpi-meta')}>
-        {activePresetOption ? activePresetOption.description : schedule.description}
+        {helpText}
       </span>
 
-      {(schedule.source || schedule.cron) && (
-        <details className={cx(styles, 'bp-tech-details')} data-testid="bp-backend-schedule-tech-details">
-          <summary className={cx(styles, 'bp-tech-summary')}>Technical details</summary>
-          <p className={cx(styles, 'bp-tech-body')}>
-            Schedule expression: <code>{displayCron}</code> ({schedule.timezone})
-            {schedule.source ? (
-              <>
-                {' '}
-                · Source: <code>{schedule.source}</code>
-              </>
-            ) : null}
-          </p>
-        </details>
-      )}
+      <BackendScheduleTechnicalDetails schedule={schedule} cronDraft={cronDraft} />
 
       {schedule.supported && (
         <>
@@ -277,6 +348,7 @@ const BackendSchedulePanel: React.FC<{
 
 const BackendLiveControls: React.FC<BackendLiveControlsProps> = ({
   idPrefix,
+  backendKind,
   scheduleResp,
   schedulePreset,
   cronDraft,
@@ -297,6 +369,11 @@ const BackendLiveControls: React.FC<BackendLiveControlsProps> = ({
   onSync,
 }) => {
   const schedule = scheduleResp?.schedule ?? null;
+  const syncCopy = resolveBackendSyncCopy(backendKind);
+  const triggerHint =
+    canSync && syncCopy.note
+      ? `Starts a background build; new editions appear on /books when compilation finishes. ${syncCopy.note}`
+      : 'Starts a background build; new editions appear on /books when compilation finishes.';
 
   return (
     <div className={cx(styles, 'bp-grid')}>
@@ -319,7 +396,7 @@ const BackendLiveControls: React.FC<BackendLiveControlsProps> = ({
             data-testid="bp-backend-trigger-btn"
             onClick={onTrigger}
           >
-            {triggering ? 'Publishing Book…' : 'Publish Book Now'}
+            {triggering ? 'Queueing Build…' : 'Queue Book Build'}
           </button>
           {canSync && (
             <button
@@ -329,10 +406,11 @@ const BackendLiveControls: React.FC<BackendLiveControlsProps> = ({
               data-testid="bp-backend-sync-btn"
               onClick={onSync}
             >
-              {syncing ? 'Updating…' : 'Update Publishing Service'}
+              {syncing ? syncCopy.busyLabel : syncCopy.idleLabel}
             </button>
           )}
         </div>
+        <span className={cx(styles, 'bp-kpi-meta')}>{triggerHint}</span>
       </div>
 
       {schedule && (
@@ -432,10 +510,18 @@ function useBookPublishingBackend() {
     setFeedback({ kind: 'idle', message: '' });
     try {
       const res = await client.triggerBackendBuild({ force: forceRebuild });
-      setFeedback({
-        kind: res.accepted ? 'success' : 'error',
-        message: res.message,
-      });
+      if (res.status === 'skipped_unchanged') {
+        setFeedback({
+          kind: 'info',
+          message:
+            'Editions are already up to date. Select "Rebuild even if the archive has not changed" to queue a forced rebuild.',
+        });
+      } else {
+        setFeedback({
+          kind: res.accepted ? 'success' : 'error',
+          message: res.message,
+        });
+      }
       await loadBackendState();
     } catch (err) {
       setFeedback({
@@ -545,10 +631,26 @@ function resolveBackendViewMeta(b: ReturnType<typeof useBookPublishingBackend>) 
   const backendKind =
     b.health?.backendKind ?? b.setup?.backendKind ?? b.scheduleResp?.backendKind ?? 'static';
   const isStaticBackend = backendKind === 'static' || b.health?.monitored === false;
+  const isStaticFallback =
+    b.health?.backendId === 'kinloom-book-backend-static-fallback' ||
+    b.setup?.backendId === 'kinloom-book-backend-static-fallback';
   const feedbackRole = b.feedback.kind === 'error' ? 'alert' : 'status';
-  const feedbackClass = b.feedback.kind === 'success' ? 'bp-feedback is-success' : 'bp-feedback is-error';
+  const feedbackClass =
+    b.feedback.kind === 'success'
+      ? 'bp-feedback is-success'
+      : b.feedback.kind === 'info'
+        ? 'bp-info-box'
+        : 'bp-feedback is-error';
   const refreshLabel = b.loading ? 'Refreshing…' : 'Refresh Publishing Status';
-  return { shouldHide, backendKind, isStaticBackend, feedbackRole, feedbackClass, refreshLabel };
+  return {
+    shouldHide,
+    backendKind,
+    isStaticBackend,
+    isStaticFallback,
+    feedbackRole,
+    feedbackClass,
+    refreshLabel,
+  };
 }
 
 export const BookPublishingBackendSection: React.FC<BookPublishingBackendSectionProps> = ({ idPrefix }) => {
@@ -569,8 +671,8 @@ export const BookPublishingBackendSection: React.FC<BookPublishingBackendSection
 
       <div className={cx(styles, 'bp-header')}>
         <p className={cx(styles, 'bp-subtitle')}>
-          Automatically prepares Portrait PDF, Landscape PDF, and EPUB editions and updates them whenever
-          family records change.
+          Builds Portrait PDF, Landscape PDF, and EPUB editions on your publishing schedule or manual trigger
+          when archive content has changed since the last edition.
         </p>
         <button
           type="button"
@@ -587,13 +689,25 @@ export const BookPublishingBackendSection: React.FC<BookPublishingBackendSection
       {b.health ? <BackendHealthKpiGrid health={b.health} /> : null}
 
       {meta.isStaticBackend ? (
-        <div className={cx(styles, 'bp-info-box')} data-testid="bp-backend-static-notice">
-          This site builds book editions automatically whenever the site is published, so separate automatic
-          book publishing schedules are not needed.
+        <div
+          className={cx(styles, meta.isStaticFallback ? 'bp-warning-box' : 'bp-info-box')}
+          data-testid="bp-backend-static-notice"
+        >
+          {meta.isStaticFallback ? (
+            <>
+              No automated publishing backend is configured on this server. Configure GitHub Actions or
+              Cloudflare Container in{' '}
+              <strong>Plugins &amp; Publishing → Archival Book Publishing &amp; POD</strong> to publish
+              pre-built editions automatically.
+            </>
+          ) : (
+            'This site builds book editions automatically whenever the site is published, so separate automatic book publishing schedules are not needed.'
+          )}
         </div>
       ) : (
         <BackendLiveControls
           idPrefix={idPrefix}
+          backendKind={meta.backendKind}
           scheduleResp={b.scheduleResp}
           schedulePreset={b.schedulePreset}
           cronDraft={b.cronDraft}

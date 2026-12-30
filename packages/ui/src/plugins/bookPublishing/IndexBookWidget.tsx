@@ -144,6 +144,8 @@ export const IndexBookWidget: React.FC = () => {
 
   const pages = widgetState.estimatedPages;
   const formatSummary = formatFormatList(widgetState.formats);
+  const hasPdf = widgetState.formats.some((fmt) => fmt !== 'Kindle EPUB 3.0');
+  const actionLead = hasPdf ? 'Read in your browser or download' : 'Download';
   const editionLabel =
     widgetState.edition === 'private' ? 'Private Family Edition' : 'living relatives redacted';
 
@@ -158,12 +160,12 @@ export const IndexBookWidget: React.FC = () => {
           Family Book
         </h2>
         <p className={cx(styles, 'bp-index-widget-desc')}>
-          Read in your browser or download {formatSummary}
-          {pages ? ` (~${pages} pages · ${editionLabel})` : ` (${editionLabel})`}.
+          {actionLead} {formatSummary}
+          {pages && hasPdf ? ` (~${pages} pages · ${editionLabel})` : ` (${editionLabel})`}.
         </p>
       </div>
       <Link to="/books" className={cx(styles, 'bp-index-widget-link')} data-testid="index-book-widget-link">
-        Explore Family Book →
+        Open Family Book →
       </Link>
     </section>
   );

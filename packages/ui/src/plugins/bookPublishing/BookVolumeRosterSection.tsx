@@ -71,8 +71,8 @@ export const BookVolumeCardActions: React.FC<{
         className={cx(wikiChromeStyles, 'wiki-btn-primary')}
         data-testid={`member-book-volume-${vol.volume_number}-download-epub`}
       >
-        Volume {vol.volume_number} of {vol.total_volumes} ({formatFileSizeKb(ready.artifacts.epub_bytes ?? 0)}
-        )
+        Download EPUB Vol. {vol.volume_number} of {vol.total_volumes} (
+        {formatFileSizeKb(ready.artifacts.epub_bytes ?? 0)})
       </a>
     );
   }
@@ -117,7 +117,7 @@ export const BookVolumeCardActions: React.FC<{
         className={cx(wikiChromeStyles, 'wiki-btn-secondary')}
         data-testid={`member-book-volume-${vol.volume_number}-download-interior`}
       >
-        Download Interior ({formatFileSizeKb(ready.artifacts.interior_bytes)})
+        Download Interior PDF ({formatFileSizeKb(ready.artifacts.interior_bytes)})
       </a>
       {inlinePdfModal ? (
         <button
@@ -152,7 +152,7 @@ export const BookVolumeCardActions: React.FC<{
         className={cx(styles, 'bp-subtle-link')}
         data-testid={`member-book-volume-${vol.volume_number}-download-cover`}
       >
-        Download Cover ({formatFileSizeKb(ready.artifacts.cover_bytes)})
+        Download Cover PDF ({formatFileSizeKb(ready.artifacts.cover_bytes)})
       </a>
     </>
   );
@@ -236,6 +236,7 @@ export const BookVolumeRosterSection: React.FC<{
   readonly volumePlan: UiBookVolumePlan;
   readonly canCompile: boolean;
   readonly compiling: boolean;
+  readonly isUpToDate?: boolean | undefined;
   readonly activeVolumeNumber: number | null;
   readonly compileProgress: UiBookCompileProgress | null;
   readonly elapsedSeconds: number;
@@ -248,6 +249,7 @@ export const BookVolumeRosterSection: React.FC<{
   volumePlan,
   canCompile,
   compiling,
+  isUpToDate = false,
   activeVolumeNumber,
   compileProgress,
   elapsedSeconds,
@@ -267,6 +269,7 @@ export const BookVolumeRosterSection: React.FC<{
     remainingCount,
     readyCount,
     shortLabel: formatMeta.shortLabel,
+    isUpToDate,
   });
 
   return (
@@ -280,7 +283,7 @@ export const BookVolumeRosterSection: React.FC<{
         <p className={cx(styles, 'bp-volume-summary-desc')}>
           {format === 'epub'
             ? 'Each volume stays under 50 MB for the Send to Kindle app and Apple Books. Send them one at a time.'
-            : 'Automatically organized along natural lineage and generational boundaries so every volume prints and binds cleanly with its own cover, photo plates, gazetteer, endnotes, and index.'}
+            : 'Automatically organized chronologically across generations (keeping spouses together) so each volume prints and binds cleanly with its own cover, photo plates, gazetteer, endnotes, and index.'}
         </p>
       </div>
 

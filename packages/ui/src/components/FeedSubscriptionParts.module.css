@@ -78,3 +78,63 @@
     min-height: var(--control-height-touch, 44px);
   }
 }
+
+.rotate-confirm-box {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: var(--border-width-thin) solid var(--status-error-border, var(--border-control));
+  background: var(--status-error-bg, var(--surface-linen));
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+.rotate-confirm-warning {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--status-error-fg, var(--text-primary));
+}
+
+.rotate-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rotate-confirm-danger-btn,
+.rotate-confirm-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-touch, 44px);
+  padding: 8px 14px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rotate-confirm-danger-btn {
+  background: var(--status-error-fg, var(--surface-header));
+  color: var(--text-on-dark, var(--surface-card));
+  border: var(--border-width-thin) solid var(--status-error-fg, var(--surface-header));
+}
+
+.rotate-confirm-cancel-btn {
+  background: transparent;
+  color: var(--text-primary);
+  border: var(--border-width-thin) solid var(--border-control);
+}
+
+.rotate-confirm-danger-btn:focus-visible,
+.rotate-confirm-cancel-btn:focus-visible {
+  outline: var(--border-width-emphasis, 2px) solid var(--action-focus);
+  outline-offset: 2px;
+}

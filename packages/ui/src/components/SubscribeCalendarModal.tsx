@@ -18,6 +18,7 @@ import {
   CATEGORY_MIN_SELECTED_MESSAGE,
   FeedCategorySection,
   FeedLinkSection,
+  FeedRotateLinkControl,
   type FeedTokenMessages,
   useCopyFeedLink,
   useFeedToken,
@@ -37,8 +38,11 @@ const CATEGORY_OPTIONS: readonly {
 }[] = [
   { id: 'birthday', label: 'Birthdays' },
   { id: 'anniversary', label: 'Anniversaries' },
-  { id: 'memorial', label: 'Memorials' },
+  { id: 'memorial', label: 'Memorials (death dates)' },
 ];
+
+const CALENDAR_ROTATE_WARNING =
+  'Replacing your link immediately stops your old calendar link (HTTP 401, zero grace period) and breaks updates in every calendar app until you paste the new link. Your podcast link and other family members are unaffected.';
 
 export interface CalendarFeedUrls {
   readonly httpsUrl: string;
@@ -51,6 +55,7 @@ export function buildCalendarFeedUrls(params: {
   readonly baseFeedUrl: string;
   readonly categories: readonly CalendarMilestoneCategory[];
   readonly calendarName?: string | undefined;
+  readonly suppressThirdPartyRedirects?: boolean | undefined;
 }): CalendarFeedUrls {
   let url: URL;
   try {
@@ -71,7 +76,7 @@ export function buildCalendarFeedUrls(params: {
   const httpsUrl = url.toString();
   const webcalUrl = httpsUrl.replace(/^https?:\/\//i, 'webcal://');
   const hasBearerToken = url.searchParams.has('token') || url.searchParams.has('access_token');
-  if (hasBearerToken) {
+  if (hasBearerToken || params.suppressThirdPartyRedirects) {
     return {
       httpsUrl,
       webcalUrl,
@@ -119,14 +124,21 @@ function triggerIcsDownload(params: {
   triggerTextDownload(params.filename, icsText, 'text/calendar;charset=utf-8');
 }
 
-function computePrivacyNoticeText(supportsCalendarFeeds: boolean, effectivePrivate: boolean): string {
+function computePrivacyNoticeText(
+  supportsCalendarFeeds: boolean,
+  effectivePrivate: boolean,
+  isPersonal: boolean
+): string {
   if (!supportsCalendarFeeds) {
-    return 'This archive saves calendar files directly to your device. Living relatives are automatically excluded to protect privacy.';
+    return 'Download a one-time .ics snapshot for your calendar app (future archive updates will not sync automatically). Living relatives are always excluded.';
   }
   if (!effectivePrivate) {
-    return 'Public archive feed: living relatives are automatically excluded to protect privacy.';
+    if (isPersonal) {
+      return 'Public archive (personal link): living relatives are always excluded. This link is tied to your account. Keep it private, because replacing it immediately stops your old calendar link from working.';
+    }
+    return 'Public archive feed: living relatives are always excluded to protect privacy.';
   }
-  return 'Private archive feed: living relatives are automatically excluded to protect privacy. Keep your personal subscription link private, and create a new link if you share it by mistake.';
+  return 'Private feed: living relatives are always excluded. Keep your personal link private. Replacing it immediately stops your old calendar link from updating in all calendar apps (your podcast link and other family members are unaffected).';
 }
 
 function formatMilestoneCountLabel(count: number): string {
@@ -223,7 +235,7 @@ const CalendarFooter: React.FC<{
           data-testid="calendar-private-third-party-guidance"
         >
           For Google Calendar or Outlook, copy your personal link above and paste it into “From URL” or
-          “Subscribe from web” directly so your personal link is never shared through a third-party link.
+          “Subscribe from web” directly so your token is not exposed in an outbound redirect URL.
         </p>
       )}
       <div className={cx(styles, 'calendar-utility-row')}>
@@ -234,17 +246,21 @@ const CalendarFooter: React.FC<{
           onClick={onDownloadIcs}
         >
           <DownloadIcon />
-          <span>Download .ics File ({formatMilestoneCountLabel(milestoneCount)})</span>
+          <span>
+            {milestoneCount > 0
+              ? `Download .ics File (${formatMilestoneCountLabel(milestoneCount)})`
+              : 'Download .ics File'}
+          </span>
         </button>
         {canRotate && (
-          <button
-            type="button"
-            className={cx(styles, 'calendar-rotate-btn')}
-            disabled={rotating || loadingToken}
-            onClick={onRotate}
-          >
-            {rotating ? 'Creating new link…' : 'Create New Link'}
-          </button>
+          <FeedRotateLinkControl
+            styles={styles}
+            classPrefix="calendar"
+            rotating={rotating}
+            loadingToken={loadingToken}
+            warningText={CALENDAR_ROTATE_WARNING}
+            onRotate={onRotate}
+          />
         )}
       </div>
     </div>
@@ -271,7 +287,6 @@ const CalendarStaticExportBody: React.FC<{
   <div data-testid="calendar-static-export">
     <FeedCategorySection
       label="Milestone Categories"
-      hint="Select at least one category."
       options={CATEGORY_OPTIONS}
       selected={selectedCategories}
       onToggle={onToggleCategory}
@@ -307,8 +322,9 @@ const CalendarStaticExportBody: React.FC<{
 );
 const CALENDAR_TOKEN_MESSAGES: FeedTokenMessages = {
   loadError: 'Unable to load your personal calendar subscription link.',
-  rotateSuccess: 'New calendar link created. Your previous calendar link no longer works.',
-  rotateError: 'Unable to create a new calendar link.',
+  rotateSuccess:
+    'New calendar link created. Your previous calendar link no longer works. Replace the subscription URL in each calendar app.',
+  rotateError: 'Unable to replace your calendar link.',
 };
 
 const SubscribeCalendarBody: React.FC<{
@@ -400,7 +416,11 @@ const SubscribeCalendarBody: React.FC<{
 
       <FeedCategorySection
         label={isStaticCalendarFeed ? 'Download Categories (.ics file)' : 'Milestone Categories'}
-        hint="Select at least one category."
+        hint={
+          isStaticCalendarFeed
+            ? 'Filters the downloaded .ics file only; the subscription link below always includes all categories.'
+            : undefined
+        }
         options={CATEGORY_OPTIONS}
         selected={selectedCategories}
         onToggle={onToggleCategory}
@@ -529,8 +549,9 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
         baseFeedUrl,
         categories: access.isStaticCalendarFeed ? CALENDAR_MILESTONE_CATEGORIES : selectedCategories,
         calendarName,
+        suppressThirdPartyRedirects: access.canFetchPersonalToken,
       }),
-    [baseFeedUrl, access.isStaticCalendarFeed, selectedCategories, calendarName]
+    [baseFeedUrl, access.isStaticCalendarFeed, access.canFetchPersonalToken, selectedCategories, calendarName]
   );
 
   const { copied, handleCopyLink } = useCopyFeedLink(
@@ -570,7 +591,11 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
     announceStatus(`Downloaded ${formatMilestoneCountLabel(extractedMilestones.length)} to ${filename}.`);
   };
 
-  const privacyNoticeText = computePrivacyNoticeText(access.supportsCalendarFeeds, effectivePrivate);
+  const privacyNoticeText = computePrivacyNoticeText(
+    access.supportsCalendarFeeds,
+    effectivePrivate,
+    access.canFetchPersonalToken
+  );
   const feedReady =
     access.supportsCalendarFeeds &&
     !access.requiresSignInForPrivate &&
@@ -601,7 +626,7 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
           <button
             type="button"
             className={cx(styles, 'calendar-close-btn')}
-            aria-label="Close modal"
+            aria-label="Close calendar subscription dialog"
             onClick={onClose}
           >
             ×
@@ -610,8 +635,8 @@ const SubscribeCalendarModalContent: React.FC<SubscribeCalendarModalProps> = ({
 
         <p className={cx(styles, 'calendar-subtitle')}>
           {access.supportsCalendarFeeds
-            ? 'Follow recurring historical birthdays, anniversaries, and memorials in Apple Calendar, Google Calendar, or Outlook.'
-            : 'Download recurring historical birthdays, anniversaries, and memorials as an .ics file for Apple Calendar, Google Calendar, or Outlook.'}
+            ? 'Follow recurring historical birthdays, anniversaries, and memorials (exact dates only) in Apple Calendar, Google Calendar, or Outlook.'
+            : 'Download recurring historical birthdays, anniversaries, and memorials (exact dates only) as an .ics file for Apple Calendar, Google Calendar, or Outlook.'}
         </p>
 
         <SubscribeCalendarBody

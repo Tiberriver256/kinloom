@@ -73,16 +73,38 @@ function parseRequestedFormatFromSearch(search?: string): UiBookDownloadFormat |
   return sanitizeOgBookFormat(new URLSearchParams(effectiveSearch).get('format'));
 }
 
+function isAuthError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) {
+    return false;
+  }
+  if ('status' in err) {
+    const status = (err as { readonly status?: unknown }).status;
+    if (status === 401 || status === 403) {
+      return true;
+    }
+  }
+  if ('code' in err) {
+    const code = String((err as { readonly code?: unknown }).code ?? '');
+    if (code === 'AUTH_REQUIRED' || code === 'UNAUTHORIZED' || code === 'FORBIDDEN') {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function useBookDownloadController(locationSearch?: string) {
   const { client } = useBookPublishingContext();
+  const canCompile = Boolean(client.compileMemberBook);
   const requestedFormat = parseRequestedFormatFromSearch(locationSearch);
   const [prebuilt, setPrebuilt] = useState<UiBookPrebuiltResponse | null>(null);
   const [status, setStatus] = useState<UiBookMemberStatusResponse | null>(null);
+  const [authRequired, setAuthRequired] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectedFormat, setSelectedFormat] = useState<UiBookDownloadFormat>(
-    requestedFormat ?? 'portrait-pdf'
-  );
+  const [formatSelection, setFormatSelection] = useState<{
+    readonly requestedFormat: UiBookDownloadFormat | undefined;
+    readonly format: UiBookDownloadFormat;
+  } | null>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [compiling, setCompiling] = useState<boolean>(false);
   const [activeVolumeNumber, setActiveVolumeNumber] = useState<number | null>(null);
@@ -92,58 +114,86 @@ export function useBookDownloadController(locationSearch?: string) {
   const [compileError, setCompileError] = useState<string | null>(null);
   const [failedVolumeTitle, setFailedVolumeTitle] = useState<string | null>(null);
 
+  const selectedFormat: UiBookDownloadFormat = (() => {
+    if (status) {
+      if (
+        formatSelection &&
+        formatSelection.requestedFormat === requestedFormat &&
+        isFormatAvailableForStatus(status, formatSelection.format, canCompile)
+      ) {
+        return formatSelection.format;
+      }
+      if (requestedFormat && isFormatAvailableForStatus(status, requestedFormat, canCompile)) {
+        return requestedFormat;
+      }
+      return resolveInitialMemberFormat(status);
+    }
+    if (formatSelection && formatSelection.requestedFormat === requestedFormat) {
+      return formatSelection.format;
+    }
+    return requestedFormat ?? 'portrait-pdf';
+  })();
+
   const loadMemberStatus = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
       setLoading(true);
       setLoadError(null);
+      setAuthRequired(false);
       try {
         const reqOpts = signal ? { signal } : {};
-        const prebuiltRes = client.getPrebuiltManifest
-          ? await client.getPrebuiltManifest(reqOpts).catch(() => null)
-          : null;
+        const prebuiltPromise = client.getPrebuiltManifest
+          ? client.getPrebuiltManifest(reqOpts)
+          : Promise.resolve(null);
+        const memberPromise = client.getMemberStatus
+          ? client.getMemberStatus(reqOpts)
+          : Promise.resolve(null);
+        const [prebuiltResult, memberResult] = await Promise.allSettled([prebuiltPromise, memberPromise]);
         if (signal?.aborted) {
           return;
         }
-        if (prebuiltRes) {
-          setPrebuilt(prebuiltRes);
+
+        if (prebuiltResult.status === 'fulfilled' && prebuiltResult.value) {
+          setPrebuilt(prebuiltResult.value);
           setStatus(null);
           return;
         }
         setPrebuilt(null);
-        const res = client.getMemberStatus ? await client.getMemberStatus(reqOpts) : null;
-        if (!signal?.aborted) {
-          setStatus(res);
-          if (res) {
-            if (
-              requestedFormat &&
-              isFormatAvailableForStatus(res, requestedFormat, Boolean(client.compileMemberBook))
-            ) {
-              setSelectedFormat(requestedFormat);
-            } else {
-              setSelectedFormat(resolveInitialMemberFormat(res));
-            }
-          }
+
+        if (memberResult.status === 'fulfilled' && memberResult.value) {
+          setStatus(memberResult.value);
+          return;
         }
-      } catch (err) {
-        if (!signal?.aborted) {
-          setLoadError(err instanceof Error ? err.message : 'Unable to check book availability.');
+
+        const prebuiltErr = prebuiltResult.status === 'rejected' ? prebuiltResult.reason : null;
+        const memberErr = memberResult.status === 'rejected' ? memberResult.reason : null;
+
+        if (isAuthError(prebuiltErr) || isAuthError(memberErr)) {
+          setStatus(null);
+          setAuthRequired(true);
+          return;
         }
+
+        if (memberErr !== null) {
+          setStatus(null);
+          setLoadError(memberErr instanceof Error ? memberErr.message : 'Unable to check book availability.');
+          return;
+        }
+
+        if (prebuiltErr !== null && !client.getMemberStatus) {
+          setStatus(null);
+          setLoadError(
+            prebuiltErr instanceof Error ? prebuiltErr.message : 'Unable to check book availability.'
+          );
+          return;
+        }
+
+        setStatus(null);
       } finally {
-        setLoading(false);
+        setLoading((current) => (signal?.aborted ? current : false));
       }
     },
-    [client, requestedFormat]
+    [client]
   );
-
-  useEffect(() => {
-    if (
-      status &&
-      requestedFormat &&
-      isFormatAvailableForStatus(status, requestedFormat, Boolean(client.compileMemberBook))
-    ) {
-      setSelectedFormat(requestedFormat);
-    }
-  }, [status, requestedFormat, client.compileMemberBook]);
 
   const refreshMemberStatusSilently = useCallback(async (): Promise<void> => {
     if (!client.getMemberStatus) {
@@ -393,6 +443,12 @@ export function useBookDownloadController(locationSearch?: string) {
   })();
 
   const activeArtifacts = compiled?.artifacts ?? cachedForSelectedFormat?.artifacts ?? null;
+  const isExactCompiledCount = Boolean(compiled || cachedForSelectedFormat);
+  const isArtifactsUpToDate = Boolean(
+    activeArtifacts &&
+      (compiled !== null ||
+        (cachedForSelectedFormat?.up_to_date !== false && status?.content_changed !== true))
+  );
   const activePageCount =
     compiled?.report.counts.finalPageCount ??
     cachedForSelectedFormat?.report.counts.finalPageCount ??
@@ -403,12 +459,13 @@ export function useBookDownloadController(locationSearch?: string) {
   return {
     prebuilt,
     status,
+    authRequired,
     loading,
     loadError,
     selectedFormat,
     selectedBranchId,
     activeVolumePlan,
-    canCompile: Boolean(client.compileMemberBook),
+    canCompile,
     compiling,
     activeVolumeNumber,
     compileProgress,
@@ -417,9 +474,11 @@ export function useBookDownloadController(locationSearch?: string) {
     failedVolumeTitle,
     activeArtifacts,
     activePageCount,
+    isExactCompiledCount,
+    isArtifactsUpToDate,
     getVolumeArtifacts,
     selectFormat: (format: UiBookDownloadFormat) => {
-      setSelectedFormat(format);
+      setFormatSelection({ requestedFormat, format });
       setCompileError(null);
       setFailedVolumeTitle(null);
     },

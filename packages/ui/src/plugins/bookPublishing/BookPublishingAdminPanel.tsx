@@ -42,7 +42,7 @@ export const BookPublishingAdminPanel: React.FC = () => {
             void admin.loadStatus();
           }}
         >
-          {admin.loading ? 'Loading…' : 'Refresh Readiness'}
+          {admin.loading ? 'Loading…' : 'Refresh Status'}
         </button>
       </div>
 
@@ -59,8 +59,8 @@ export const BookPublishingAdminPanel: React.FC = () => {
           data-testid="bp-disabled-banner"
         >
           <p>
-            Book publishing is not enabled on this server. Contact your site administrator or self-hosting
-            operator to enable print-ready editions and automatic publishing.
+            Book publishing is not enabled on this server. Enable the book publishing server plugin in your
+            server configuration (or ask your hosting operator to enable it).
           </p>
           <details className={cx(styles, 'bp-tech-details')} data-testid="bp-disabled-tech-details">
             <summary className={cx(styles, 'bp-tech-summary')}>Technical details</summary>
@@ -101,8 +101,12 @@ export const BookPublishingAdminPanel: React.FC = () => {
 
           <BookPublishingOrderFieldset
             idPrefix={idPrefix}
+            specForm={admin.specForm}
+            branches={admin.status.branches}
+            publisherProvider={admin.status.publisher_provider}
             shippingForm={admin.shippingForm}
             estimate={admin.estimate}
+            estimateStale={admin.estimateStale}
             estimating={admin.estimating}
             submitting={admin.submitting}
             isProductionMode={admin.isProductionMode}

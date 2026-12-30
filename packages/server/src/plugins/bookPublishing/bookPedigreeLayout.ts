@@ -1041,13 +1041,24 @@ export function packPedigreeChartsIntoPlates(
 
   interface DpState {
     readonly plateCount: number;
+    readonly sumRatio: number;
+    readonly sumRatioSq: number;
+    readonly affinitySum: number;
     readonly secondaryCost: number;
-    readonly plates: readonly AhnentafelPedigreePlate[];
-    readonly ratios: readonly number[];
+    readonly plate: AhnentafelPedigreePlate | null;
+    readonly nextIndex: number;
   }
 
   const dp: Array<DpState | undefined> = Array.from({ length: n + 1 }, () => undefined);
-  dp[n] = { plateCount: 0, secondaryCost: 0, plates: [], ratios: [] };
+  dp[n] = {
+    plateCount: 0,
+    sumRatio: 0,
+    sumRatioSq: 0,
+    affinitySum: 0,
+    secondaryCost: 0,
+    plate: null,
+    nextIndex: n,
+  };
 
   for (let i = n - 1; i >= 0; i -= 1) {
     const candidates: CandidateTransition[] = [];
@@ -1068,12 +1079,11 @@ export function packPedigreeChartsIntoPlates(
       const tail = dp[cand.nextIndex];
       if (!tail) continue;
       const plateCount = 1 + tail.plateCount;
-      const ratios = [cand.demandRatio, ...tail.ratios];
-      const meanRatio = ratios.reduce((acc, r) => acc + r, 0) / ratios.length;
-      const variancePenalty = ratios.reduce((acc, r) => acc + (r - meanRatio) * (r - meanRatio), 0) * 20;
-      const baseAffinitySum =
-        cand.affinityCost + tail.plates.reduce((acc, pl) => acc + computeGroupAffinityScore(pl.charts), 0);
-      const secondaryCost = baseAffinitySum + variancePenalty;
+      const sumRatio = cand.demandRatio + tail.sumRatio;
+      const sumRatioSq = cand.demandRatio * cand.demandRatio + tail.sumRatioSq;
+      const variancePenalty = Math.max(0, sumRatioSq - (sumRatio * sumRatio) / plateCount) * 20;
+      const affinitySum = cand.affinityCost + tail.affinitySum;
+      const secondaryCost = affinitySum + variancePenalty;
 
       if (
         !best ||
@@ -1082,16 +1092,27 @@ export function packPedigreeChartsIntoPlates(
       ) {
         best = {
           plateCount,
+          sumRatio,
+          sumRatioSq,
+          affinitySum,
           secondaryCost,
-          plates: [cand.plate, ...tail.plates],
-          ratios,
+          plate: cand.plate,
+          nextIndex: cand.nextIndex,
         };
       }
     }
     dp[i] = best;
   }
 
-  return dp[0]?.plates ?? [];
+  const result: AhnentafelPedigreePlate[] = [];
+  let cursor = 0;
+  let state = dp[cursor];
+  while (cursor < n && state?.plate) {
+    result.push(state.plate);
+    cursor = state.nextIndex;
+    state = dp[cursor];
+  }
+  return result;
 }
 
 interface ChartRegion {
