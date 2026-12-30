@@ -60,8 +60,8 @@ export async function clientLoader({ serverLoader }: Route.ClientLoaderArgs) {
 }
 clientLoader.hydrate = true as const;
 
-export function meta({ data }: Route.MetaArgs) {
-  if (!data) {
+export function meta({ loaderData }: Route.MetaArgs) {
+  if (!loaderData) {
     return buildDocsMeta({
       title: 'Kinloom User Guide',
       description:
@@ -71,9 +71,9 @@ export function meta({ data }: Route.MetaArgs) {
     });
   }
   return buildDocsMeta({
-    title: `${data.title} — Kinloom User Guide`,
-    description: data.description,
-    pathname: data.url,
+    title: `${loaderData.title} — Kinloom User Guide`,
+    description: loaderData.description,
+    pathname: loaderData.url,
     type: 'article',
   });
 }

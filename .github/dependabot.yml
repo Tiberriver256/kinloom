@@ -6,9 +6,22 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
+      react-router:
+        patterns:
+          - "react-router"
+          - "react-router-*"
+          - "@react-router/*"
+        update-types:
+          - "major"
+          - "minor"
+          - "patch"
       npm-dependencies:
         patterns:
           - "*"
+        exclude-patterns:
+          - "react-router"
+          - "react-router-*"
+          - "@react-router/*"
         update-types:
           - "minor"
           - "patch"

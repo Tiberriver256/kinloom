@@ -78,7 +78,7 @@
     "@kinloom/tokens": "^1.6.6",
     "@openhistoricalmap/maplibre-gl-dates": "^2.0.0",
     "@xstate/react": "^6.1.0",
-    "maplibre-gl": "^6.22.0",
+    "maplibre-gl": "^6.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",
