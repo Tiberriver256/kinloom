@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "${KINLOOM_SKIP_PREPUSH_COVERAGE:-0}" = "1" ]; then
+  echo "[pre-push coverage] Skipped because KINLOOM_SKIP_PREPUSH_COVERAGE=1 is set."
+  exit 0
+fi
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+exec node "$REPO_ROOT/scripts/check-changed-coverage.mjs" --stdin "$@"
