@@ -1,6 +1,5 @@
 import {
   assembleRecipeIngredientParts,
-  formatRecipeIngredientLine,
   parseSingleCulinaryQuantity,
   type RecipeIngredientParts,
   scaleRecipeServingsLabel,
@@ -124,10 +123,6 @@ export function formatCulinaryIngredientParts(
   ingredient: UiRecipeIngredient
 ): FormattedCulinaryIngredientParts {
   return assembleRecipeIngredientParts(ingredient, { inflectUnit: inflectCulinaryUnit });
-}
-
-export function formatCulinaryIngredientLine(ingredient: UiRecipeIngredient): string {
-  return formatRecipeIngredientLine(ingredient, { inflectUnit: inflectCulinaryUnit });
 }
 
 /**

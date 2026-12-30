@@ -18,23 +18,6 @@ function formatGedcomExportStatus(
   return `Exported ${relativeLabel}${livingSuffix} to GEDCOM 7.0`;
 }
 
-export interface RawDirectoryParams {
-  readonly urlQuery: string;
-  readonly rawView: PeopleDirectoryView;
-  readonly rawBranch: string;
-  readonly onlyWithPhotos: boolean;
-}
-
-export function parseRawDirectoryParams(searchParams: URLSearchParams): RawDirectoryParams {
-  const rawPhotos = searchParams.get('photos');
-  return {
-    urlQuery: searchParams.get('q') ?? '',
-    rawView: searchParams.get('view') === 'az' ? 'az' : 'generation',
-    rawBranch: searchParams.get('branch') ?? 'all',
-    onlyWithPhotos: rawPhotos === '1' || rawPhotos === 'true',
-  };
-}
-
 export interface ExportFilteredGedcomInput {
   readonly bundle: ArchiveBundle;
   readonly model: PeopleDirectoryModel;

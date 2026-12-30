@@ -3,7 +3,7 @@ import { compileArchive, parseGedcomText, parseKinloomConfig } from '@kinloom/co
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { triggerPersonGedcomDownload } from '../../browser/download.js';
 import { buildPeopleDirectoryModel } from '../../lib/peopleDirectoryModel.js';
-import { exportFilteredGedcom, parseRawDirectoryParams } from './indexExportHelpers.js';
+import { exportFilteredGedcom } from './indexExportHelpers.js';
 
 function createArchiveFixture() {
   const siteConfig = parseKinloomConfig({
@@ -188,21 +188,7 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
     expect(parsed.snotes.get('@N2@')?.text).toContain('The Alder Mill Years');
   });
 
-  it('parseRawDirectoryParams and exportFilteredGedcom cover empty, single-relative, photo/query filter, and singular narrative branches', async () => {
-    expect(parseRawDirectoryParams(new URLSearchParams())).toEqual({
-      urlQuery: '',
-      rawView: 'generation',
-      rawBranch: 'all',
-      onlyWithPhotos: false,
-    });
-    expect(parseRawDirectoryParams(new URLSearchParams('q=alder&view=az&branch=primary&photos=1'))).toEqual({
-      urlQuery: 'alder',
-      rawView: 'az',
-      rawBranch: 'primary',
-      onlyWithPhotos: true,
-    });
-    expect(parseRawDirectoryParams(new URLSearchParams('photos=true')).onlyWithPhotos).toBe(true);
-
+  it('exportFilteredGedcom covers empty, single-relative, photo/query filter, and singular narrative branches', async () => {
     const { siteConfig, bundle, placesById, sourcesById } = createArchiveFixture();
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-gedcom-extra');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});

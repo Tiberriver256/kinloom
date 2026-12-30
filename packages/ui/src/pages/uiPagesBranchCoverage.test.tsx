@@ -16,7 +16,7 @@ import type {
 } from '@kinloom/core';
 import { asBatchId, asRevisionId, compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type { FeatureCollection } from 'geojson';
-import { Map as MapLibreMap } from 'maplibre-gl';
+import { Map as MapLibreMap, type StyleSpecification } from 'maplibre-gl';
 import type React from 'react';
 import { act, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -224,7 +224,7 @@ import { EvidenceSourcesTab } from './evidence/EvidenceSourcesTab.js';
 import { IndexPage } from './IndexPage.js';
 import { KinshipPage } from './KinshipPage.js';
 import { MapStopDrawerAndDock } from './map/MapStopDrawerAndDock.js';
-import { PAPER_STYLE, setPeriodBasemap, syncFamilyOverlay } from './map/mapLibreLayers.js';
+import { setPeriodBasemap, syncFamilyOverlay } from './map/mapLibreLayers.js';
 import {
   type MigrationMapController,
   type UseMigrationMapControllerParams,
@@ -3958,7 +3958,8 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
 
     // 2. mapLibreLayers setPeriodBasemap & syncFamilyOverlay click fallback
     const hostDiv = document.createElement('div');
-    const rawMap = new MapLibreMap({ container: hostDiv, style: PAPER_STYLE });
+    const minimalStyle: StyleSpecification = { version: 8, sources: {}, layers: [] };
+    const rawMap = new MapLibreMap({ container: hostDiv, style: minimalStyle });
     rawMap.addLayer({ id: 'land', type: 'fill', source: 'osm_land' });
     rawMap.addSource('osm_land', { type: 'vector', tiles: [] });
     rawMap.addLayer({ id: 'water_areas_ne', type: 'fill', source: 'osm_land' });

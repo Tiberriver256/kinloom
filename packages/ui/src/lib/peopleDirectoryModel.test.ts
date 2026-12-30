@@ -10,7 +10,6 @@ import {
   buildPersonStoryHookMap,
   compareByBirthThenName,
   compareBySurnameThenGiven,
-  computeDirectoryBranchCounts,
   computeVisibleSectionPeople,
   countActiveDirectoryFilters,
   DIRECTORY_JUMP_STRIP_THRESHOLD,
@@ -840,7 +839,6 @@ describe('peopleDirectoryModel', () => {
     expect(hasPersonPhotoOrMedia(historical)).toBe(false);
     expect(hasPersonPhotoOrMedia({ ...historical, media_count: 1 })).toBe(true);
     expect(buildDirectoryJumpTargetId('1850-1899')).toBe('dir-sec-1850-1899');
-    expect(computeDirectoryBranchCounts([historical, livingDated], 'alder')).toEqual({ all: 2, alder: 2 });
 
     expect(compareByBirthThenName(livingUndated, historical)).toBeGreaterThan(0);
     expect(compareByBirthThenName(historical, livingUndated)).toBeLessThan(0);

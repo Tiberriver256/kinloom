@@ -5,11 +5,7 @@ import type {
   SpecialtyStory,
   StoryWordTimestamp,
 } from '@kinloom/core';
-import {
-  type FieldErrorMap,
-  getFirstFieldError,
-  type MutableFieldErrorMap,
-} from '../../lib/formValidation.js';
+import type { FieldErrorMap, MutableFieldErrorMap } from '../../lib/formValidation.js';
 
 export const STORY_PLAYBACK_RATES = [1, 1.25, 1.5] as const;
 export type StoryPlaybackRate = (typeof STORY_PLAYBACK_RATES)[number];
@@ -209,13 +205,6 @@ export function validateStoryEditorDraftFields(
     }
   }
   return errors;
-}
-
-export function validateStoryEditorDraft(
-  draft: StoryEditorDraft,
-  storyFormat?: SpecialtyStory['format']
-): string | null {
-  return getFirstFieldError(validateStoryEditorDraftFields(draft, storyFormat));
 }
 
 export function applyStoryEditorDraft(story: SpecialtyStory, draft: StoryEditorDraft): SpecialtyStory {

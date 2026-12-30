@@ -250,17 +250,6 @@ export function computeRangeValueFromPointer(params: {
   return Math.max(min, Math.min(max, snapped));
 }
 
-export function ensureTerminalPunctuation(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return '';
-  }
-  if (/\.{2}$/.test(trimmed) && !/\.{3}$/.test(trimmed)) {
-    return trimmed.slice(0, -1);
-  }
-  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
-}
-
 export function truncateAtWordBoundary(text: string, maxLength = 185): string {
   const cleaned = text.trim();
   if (cleaned.length <= maxLength) {

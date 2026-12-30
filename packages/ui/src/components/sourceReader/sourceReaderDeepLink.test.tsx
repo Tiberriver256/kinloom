@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KinloomApp } from '../../KinloomApp.js';
 import {
   applySourceReaderParams,
+  applySourceReaderPathSearch,
+  areSourceReaderRequestsEqual,
   buildSourceReaderCanonicalPath,
-  parseSourceReaderUrlParams,
 } from '../../lib/sourceReaderUrl.js';
 import { renderHighlightedText } from './SourceReaderStage.js';
 
@@ -159,13 +160,7 @@ async function waitForSelector<T extends Element>(
 }
 
 describe('sourceReaderUrl pure helpers', () => {
-  it('parses read, page, and q params while ignoring ?source= citation filters', () => {
-    expect(parseSourceReaderUrlParams('?tab=citations&source=src_census_1850')).toBeNull();
-    expect(parseSourceReaderUrlParams('?read=src_census_1850&page=2&q=Springfield')).toEqual({
-      sourceId: 'src_census_1850',
-      page: 2,
-      highlightQuery: 'Springfield',
-    });
+  it('builds canonical shareable reader paths with encoded source IDs and query params', () => {
     expect(
       buildSourceReaderCanonicalPath({
         sourceId: 'src_census_1850',
@@ -185,11 +180,44 @@ describe('sourceReaderUrl pure helpers', () => {
     const added = applySourceReaderParams('?tab=citations&source=src_census_1850', {
       sourceId: 'src_census_1850',
       page: 1,
+      highlightQuery: 'Springfield',
     });
-    expect(added).toBe('?tab=citations&source=src_census_1850&read=src_census_1850&page=1');
+    expect(added).toBe('?tab=citations&source=src_census_1850&read=src_census_1850&page=1&q=Springfield');
+
+    const strippedOptional = applySourceReaderParams(added, {
+      sourceId: 'src_census_1850',
+    });
+    expect(strippedOptional).toBe('?tab=citations&source=src_census_1850&read=src_census_1850');
 
     const cleared = applySourceReaderParams(added, null);
     expect(cleared).toBe('?tab=citations&source=src_census_1850');
+    expect(applySourceReaderParams('?read=src_census_1850&page=2', null)).toBe('');
+
+    const pathWithParams = applySourceReaderPathSearch('?read=old&tab=citations&page=9&q=old', {
+      sourceId: 'src_census_1850',
+      page: 2,
+      highlightQuery: 'Springfield',
+    });
+    expect(pathWithParams).toBe('?tab=citations&page=2&q=Springfield');
+    expect(
+      applySourceReaderPathSearch('?read=old&page=2&q=Springfield', {
+        sourceId: 'src_census_1850',
+      })
+    ).toBe('');
+    expect(applySourceReaderPathSearch('?read=old&page=2&q=Springfield', null)).toBe('');
+
+    const baseReq = { sourceId: 'src_census_1850', page: 2, eventId: 'evt_1', highlightQuery: 'Springfield' };
+    expect(areSourceReaderRequestsEqual(null, null)).toBe(true);
+    expect(areSourceReaderRequestsEqual(baseReq, null)).toBe(false);
+    expect(areSourceReaderRequestsEqual(null, baseReq)).toBe(false);
+    expect(
+      areSourceReaderRequestsEqual(baseReq, {
+        ...baseReq,
+        highlightQuery: '  Springfield  ',
+      })
+    ).toBe(true);
+    expect(areSourceReaderRequestsEqual(baseReq, { ...baseReq, eventId: 'evt_2' })).toBe(false);
+    expect(areSourceReaderRequestsEqual(baseReq, { sourceId: 'src_census_1850', page: 2 })).toBe(false);
   });
 });
 

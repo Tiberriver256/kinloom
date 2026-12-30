@@ -430,18 +430,6 @@ export function compareBySurnameThenGiven(a: Person, b: Person): number {
   return compareByBirthThenName(a, b);
 }
 
-export function computeDirectoryBranchCounts(
-  publicPeople: readonly Person[],
-  defaultBranchId: string
-): Record<string, number> {
-  const counts: Record<string, number> = { all: publicPeople.length };
-  for (const person of publicPeople) {
-    const branchId = person.branch || defaultBranchId;
-    counts[branchId] = (counts[branchId] || 0) + 1;
-  }
-  return counts;
-}
-
 function matchesIndexedSearchQuery(entry: PeopleDirectoryIndexedPerson, normalizedQuery: string): boolean {
   if (!normalizedQuery) {
     return true;

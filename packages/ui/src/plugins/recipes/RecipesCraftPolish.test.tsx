@@ -20,7 +20,7 @@ import type { UiRecipeDetail } from '../../lib/recipes/schemas.js';
 import { createRecipesUiPlugin } from '../recipesPlugin.js';
 import { formatStoryMediaAlt } from '../stories/storyDraftHelpers.js';
 import {
-  formatCulinaryIngredientLine,
+  formatCulinaryIngredientParts,
   formatCulinaryServingsLabel,
   formatRecipePhotoAlt,
   inflectCulinaryUnit,
@@ -175,10 +175,14 @@ describe('Recipes craft polish: batch scaling, culinary pluralization, era filte
 
     const ing = SAMPLE_RECIPE.ingredients[0]!;
     expect(scaleRecipeIngredient(ing, 1)).toBe(ing);
-    expect(formatCulinaryIngredientLine(scaleRecipeIngredient(ing, 0.5))).toBe('¾ cup cornmeal, coarse');
-    expect(formatCulinaryIngredientLine(scaleRecipeIngredient(SAMPLE_RECIPE.ingredients[2]!, 2))).toBe(
-      '2 cups boiling water'
-    );
+    expect(formatCulinaryIngredientParts(scaleRecipeIngredient(ing, 0.5))).toEqual({
+      measure: '¾ cup',
+      rest: 'cornmeal, coarse',
+    });
+    expect(formatCulinaryIngredientParts(scaleRecipeIngredient(SAMPLE_RECIPE.ingredients[2]!, 2))).toEqual({
+      measure: '2 cups',
+      rest: 'boiling water',
+    });
 
     expect(scaleRecipeServingsLabel('', 2)).toBe('');
     expect(formatCulinaryServingsLabel('', 2)).toBe('');
