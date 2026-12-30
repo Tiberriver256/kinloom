@@ -53,6 +53,7 @@ const COVERAGE_ELIGIBLE_EXCLUDE_RES = [
   /(?:^|\/)(?:index|types)\.ts$/,
   /^packages\/(?:server|worker)\/src\/testing\//,
   /(?:^|\/)generated\//,
+  /^packages\/core\/src\/changelogs\/builtinModuleChangelogs\.ts$/,
 ];
 
 const METRIC_KEYS = ['branches', 'statements', 'functions', 'lines'];

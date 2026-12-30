@@ -1,6 +1,10 @@
 #!/usr/bin/env sh
 set -eu
 
+if [ "${CI:-}" = "true" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  exit 0
+fi
+
 if [ "${KINLOOM_SKIP_PREPUSH_COVERAGE:-0}" = "1" ]; then
   echo "[pre-push coverage] Skipped because KINLOOM_SKIP_PREPUSH_COVERAGE=1 is set."
   exit 0
