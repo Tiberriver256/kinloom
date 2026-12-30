@@ -952,4 +952,42 @@ describe('narrative-audio qa', () => {
     expect(abortRes.stderr).toContain('ffprobe not found on PATH');
     expect(spawnCount).toBeLessThanOrEqual(6);
   });
+
+  it('passes a 16 MiB maxBuffer to ffprobe for long-form audio astats output', async () => {
+    const dir = await makeTempDir('kinloom-qa-maxbuf-');
+    const longMp3 = path.join(dir, 'long-biography.mp3');
+    await writeFile(longMp3, Buffer.from('ID3-long'));
+
+    const observedMaxBuffers: Array<number | undefined> = [];
+    // Simulate >1 MiB of verbose ffprobe astats frame JSON (typical of a 13+ minute MP3).
+    const fillerFrames = Array.from({ length: 12000 }, () => ({
+      tags: {
+        'lavfi.astats.Overall.Peak_level': '-3.4',
+        'lavfi.astats.Overall.RMS_level': '-19.2',
+      },
+    }));
+    const largeAstatsJson = JSON.stringify({ frames: fillerFrames });
+    expect(Buffer.byteLength(largeAstatsJson, 'utf8')).toBeGreaterThan(1024 * 1024);
+
+    const execCapture: ExecFileFn = async (file, args, execOpts) => {
+      expect(file).toBe('ffprobe');
+      observedMaxBuffers.push(execOpts?.maxBuffer);
+      if (args.includes('lavfi')) {
+        return { stdout: Buffer.from(largeAstatsJson), stderr: Buffer.alloc(0) };
+      }
+      return {
+        stdout: Buffer.from(okStreamJson({ duration: '786.0' })),
+        stderr: Buffer.alloc(0),
+      };
+    };
+
+    const res = await invokeNarrativeAudio(['qa', longMp3, '--json'], { execFileImpl: execCapture });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(observedMaxBuffers).toEqual([16 * 1024 * 1024, 16 * 1024 * 1024]);
+    const summary = JSON.parse(res.stdout) as AudioQaSummary;
+    expect(summary.ok).toBe(true);
+    expect(summary.files[0]?.duration_seconds).toBe(786);
+    expect(summary.files[0]?.peak_db).toBe(-3.4);
+    expect(summary.files[0]?.rms_db).toBe(-19.2);
+  });
 });

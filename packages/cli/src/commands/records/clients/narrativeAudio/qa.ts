@@ -58,6 +58,7 @@ export const DEFAULT_QA_MAX_DURATION = 3600;
 export const DEFAULT_QA_MIN_RMS_DB = -50;
 export const DEFAULT_QA_MAX_PEAK_DB = -0.1;
 export const DEFAULT_QA_CONCURRENCY = 6;
+export const DEFAULT_QA_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export const QA_OPTIONS: readonly OptionSpec[] = [
   {
@@ -259,7 +260,7 @@ export async function probeAudioFile(options: {
     const res = await options.execFn(
       'ffprobe',
       ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', options.filePath],
-      { env: options.env }
+      { env: options.env, maxBuffer: DEFAULT_QA_MAX_BUFFER_BYTES }
     );
     streamProbeRaw = res.stdout.toString('utf8');
   } catch (err: unknown) {
@@ -356,7 +357,7 @@ export async function probeAudioFile(options: {
           '-of',
           'json',
         ],
-        { env: options.env }
+        { env: options.env, maxBuffer: DEFAULT_QA_MAX_BUFFER_BYTES }
       );
       const parsedStats: unknown = JSON.parse(astatsRes.stdout.toString('utf8'));
       const frames =

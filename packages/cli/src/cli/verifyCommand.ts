@@ -39,6 +39,8 @@ export async function runVerify(rest: readonly string[], ctx: CliDispatchContext
       allowPositionals: false,
       options: {
         repo: { type: 'string' },
+        base: { type: 'string' },
+        'allow-deletions': { type: 'boolean', default: false },
         'strict-hygiene': { type: 'boolean', default: false },
         'strict-pronunciation': { type: 'boolean', default: false },
         'strict-external-media': { type: 'boolean', default: false },
@@ -61,6 +63,8 @@ export async function runVerify(rest: readonly string[], ctx: CliDispatchContext
       () =>
         runVerifyCommand({
           repoDir: values.repo ?? ctx.cwd,
+          ...(values.base !== undefined ? { base: values.base } : {}),
+          allowDeletions: values['allow-deletions'],
           strictHygiene: values['strict-hygiene'] || values.strict,
           strictPronunciation: values['strict-pronunciation'] || values.strict,
           strictExternalMedia: values['strict-external-media'] || values.strict,

@@ -25,6 +25,15 @@ import {
   scanTrackedBinaryMediaAsync,
 } from './verify/assetChecks.js';
 import {
+  type BaseDiffFinding,
+  type BaseDiffFindingKind,
+  type BaseDiffSeverity,
+  formatBaseDiffReportLine,
+  type RunBaseMonotonicCheckOptions,
+  runBaseMonotonicCheck,
+  type VerifyBaseDiffResult,
+} from './verify/baseDiffCheck.js';
+import {
   checkDuplicateEntityIds,
   checkUnknownYamlKeys,
   findDuplicateResidenceSpans,
@@ -48,14 +57,29 @@ import {
   formatVerifyErrorText,
   formatVerifyTextReport,
 } from './verify/report.js';
-import type { VerifyCitationsResult, VerifyCommandOptions, VerifyCommandResult } from './verify/types.js';
+import type {
+  VerifyCommandOptions as BaseVerifyCommandOptions,
+  VerifyCommandResult as BaseVerifyCommandResult,
+  VerifyCitationsResult,
+} from './verify/types.js';
+
+export interface VerifyCommandOptions extends BaseVerifyCommandOptions {
+  base?: string | undefined;
+  allowDeletions?: boolean | undefined;
+}
+
+export interface VerifyCommandResult extends Omit<BaseVerifyCommandResult, 'checks'> {
+  base?: string | undefined;
+  allowDeletions?: boolean | undefined;
+  checks: BaseVerifyCommandResult['checks'] & {
+    baseDiff?: VerifyBaseDiffResult | undefined;
+  };
+}
 
 export { VERIFY_HELP } from './help.js';
 export type {
   VerifyBrandkitManifestResult,
   VerifyCitationsResult,
-  VerifyCommandOptions,
-  VerifyCommandResult,
   VerifyCompileResult,
   VerifyDuplicateIdsResult,
   VerifyDuplicateMediaFile,
@@ -81,6 +105,13 @@ export type {
   VerifyUnknownKeyHit,
   VerifyUnknownKeysResult,
 } from './verify/types.js';
+export type {
+  BaseDiffFinding,
+  BaseDiffFindingKind,
+  BaseDiffSeverity,
+  RunBaseMonotonicCheckOptions,
+  VerifyBaseDiffResult,
+};
 export {
   analyzeTreeHygiene,
   buildVerifyErrorReport,
@@ -96,6 +127,7 @@ export {
   formatUnknownYamlKeyError,
   formatVerifyErrorText,
   formatVerifyTextReport,
+  runBaseMonotonicCheck,
   runDualCompileCheck,
   scanCssForHardcodedColors,
   scanExternalMediaUrls,
@@ -323,11 +355,25 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     strictPortraitMedia,
   });
 
+  const allowDeletions = Boolean(options.allowDeletions);
+  const baseDiff =
+    options.base !== undefined ? runBaseMonotonicCheck(repoDir, options.base, { allowDeletions }) : undefined;
+
+  if (baseDiff) {
+    for (const warning of baseDiff.warnings) {
+      warnings.push(`[base-diff] ${warning}`);
+    }
+    for (const error of baseDiff.errors) {
+      errors.push(`base-diff: ${error}`);
+    }
+  }
+
   const durationMs = Math.round(performance.now() - t0);
   const baseReport: Omit<VerifyCommandResult, 'rendered'> = {
     ok: errors.length === 0,
     repo: repoDir,
     duration_ms: durationMs,
+    ...(baseDiff ? { base: baseDiff.baseRef, allowDeletions } : {}),
     strictHygiene,
     strictPronunciation,
     strictExternalMedia,
@@ -350,6 +396,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
       brandkitManifest,
       extensionThemeTokens,
       portraitMedia,
+      ...(baseDiff ? { baseDiff } : {}),
     },
     pluginChecks,
     hygiene,
@@ -359,7 +406,12 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
 
   const rendered = options.json
     ? `${JSON.stringify(baseReport, null, 2)}\n`
-    : formatVerifyTextReport(baseReport);
+    : baseDiff
+      ? formatVerifyTextReport(baseReport).replace(
+          /^( {2}15\. Portrait & media hygiene:[^\n]*)/m,
+          `$1\n${formatBaseDiffReportLine(baseDiff)}`
+        )
+      : formatVerifyTextReport(baseReport);
 
   return {
     ...baseReport,
