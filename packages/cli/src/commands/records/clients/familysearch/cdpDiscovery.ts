@@ -7,7 +7,6 @@ import {
   parseCdpTargetSpec,
   type ResolveCdpEndpointOptions,
   resolveLocalhostCdpEndpoint,
-  validateLocalhostCdpUrl,
 } from '../../runtime/cdp.js';
 import { FamilySearchError } from './types.js';
 
@@ -27,14 +26,6 @@ export function rethrowAsFamilySearchCdpError(err: unknown): never {
     });
   }
   throw err;
-}
-
-export function validateCdpUrl(rawUrl: string): string {
-  try {
-    return validateLocalhostCdpUrl(rawUrl);
-  } catch (err: unknown) {
-    rethrowAsFamilySearchCdpError(err);
-  }
 }
 
 export function parseCdpTarget(rawUrl: string): CdpTargetSpec {

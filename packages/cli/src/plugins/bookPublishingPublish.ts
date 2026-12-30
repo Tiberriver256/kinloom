@@ -98,10 +98,6 @@ async function compileWithTypst(
   });
 }
 
-export const defaultTypstCompile: TypstCompileFn = async (params) => {
-  await compileWithTypst(params);
-};
-
 async function queryTypstSingleLabelAsync(
   typstBin: string,
   typPath: string,
@@ -179,10 +175,6 @@ async function introspectWithTypst(
   }
 }
 
-export const defaultTypstIntrospect: TypstIntrospectFn = async (params) => {
-  return introspectWithTypst(params);
-};
-
 function mimeForExtension(ext: string): string {
   switch (ext) {
     case '.png':
@@ -200,7 +192,6 @@ function mimeForExtension(ext: string): string {
 
 export const PRINT_DPI_MAX_EDGE_PX = 1400;
 export const PRINT_DPI_JPEG_QUALITY = 84;
-export const PRINT_DPI_PNG_COMPRESSION = 8;
 export const PRINT_GAZETTEER_THUMB_MAX_EDGE_PX = 520;
 export const PRINT_PORTRAIT_CAMEO_MAX_EDGE_PX = 760;
 export const PRINT_INLINE_EXHIBIT_MAX_EDGE_PX = 1200;
