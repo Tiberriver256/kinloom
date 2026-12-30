@@ -12,8 +12,11 @@ import type {
   WeeklyDigestSubscriptionState,
   WeeklyDigestSuppressionReason,
 } from '../lib/weeklyDigestModel.js';
-import { ApiClientError, parseErrorEnvelope, stripTrailingSlash } from './httpWiki/apiError.js';
-import { resolvePluginRequestCredentials } from './pluginApiClient.js';
+import {
+  createHttpPluginApiClient,
+  type PluginApiClient,
+  requestPluginJsonOrNull,
+} from './pluginApiClient.js';
 
 export type {
   WeeklyDigestRunStatus,
@@ -52,6 +55,7 @@ export interface WeeklyDigestClient {
 export interface HttpWeeklyDigestClientOptions {
   readonly apiBaseUrl?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly apiClient?: PluginApiClient | undefined;
   readonly credentials?: RequestCredentials | undefined;
 }
 
@@ -255,78 +259,34 @@ function parseSendNowResponse(raw: unknown): WeeklyDigestSendNowResult {
 export function createHttpWeeklyDigestClient(
   options: HttpWeeklyDigestClientOptions = {}
 ): WeeklyDigestClient {
-  const apiBase = stripTrailingSlash(options.apiBaseUrl ?? '');
-  const fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
-  const credentials = resolvePluginRequestCredentials(apiBase, options.credentials);
-
-  const apiUrl = (path: string): string => `${apiBase}${path}`;
-
-  async function fetchJson<T>(
-    path: string,
-    parse: (raw: unknown) => T,
-    init?: Omit<RequestInit, 'credentials'> & { readonly nullOn404?: boolean }
-  ): Promise<T | null> {
-    const { nullOn404, ...reqInit } = init ?? {};
-    const headers = new Headers(reqInit.headers);
-    if (!headers.has('accept')) {
-      headers.set('accept', 'application/json');
-    }
-    const res = await fetchImpl(apiUrl(path), {
-      ...reqInit,
-      credentials,
-      headers,
+  const api =
+    options.apiClient ??
+    createHttpPluginApiClient({
+      apiBaseUrl: options.apiBaseUrl,
+      fetchImpl: options.fetchImpl,
+      credentials: options.credentials,
     });
-    if (nullOn404 && res.status === 404) {
-      return null;
-    }
-    if (!res.ok) {
-      throw await parseErrorEnvelope(res);
-    }
-    let raw: unknown;
-    try {
-      raw = await res.json();
-    } catch (err) {
-      throw new ApiClientError(
-        res.status,
-        'INVALID_API_RESPONSE',
-        `Invalid JSON response from ${path}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-    try {
-      return parse(raw);
-    } catch (err) {
-      throw new ApiClientError(
-        res.status,
-        'INVALID_API_RESPONSE',
-        `Invalid payload from ${path}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
 
   return {
     getPreview(reqOptions?: WeeklyDigestRequestOptions): Promise<WeeklyDigestPreviewData | null> {
-      return fetchJson('/api/plugins/weekly-digest/preview', parsePreviewResponse, {
-        nullOn404: true,
+      return requestPluginJsonOrNull(api, '/api/plugins/weekly-digest/preview', parsePreviewResponse, {
+        nullStatuses: [404],
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
     },
 
-    async sendTest(reqOptions?: WeeklyDigestRequestOptions): Promise<WeeklyDigestSendTestResult> {
-      const result = await fetchJson('/api/plugins/weekly-digest/send-test', parseSendTestResponse, {
+    sendTest(reqOptions?: WeeklyDigestRequestOptions): Promise<WeeklyDigestSendTestResult> {
+      return api.requestJson('/api/plugins/weekly-digest/send-test', parseSendTestResponse, {
         method: 'POST',
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
-      if (!result) {
-        throw new ApiClientError(404, 'NOT_FOUND', 'Weekly digest test endpoint is unavailable.');
-      }
-      return result;
     },
 
-    async sendNow(
+    sendNow(
       input: WeeklyDigestSendNowInput = {},
       reqOptions?: WeeklyDigestRequestOptions
     ): Promise<WeeklyDigestSendNowResult> {
-      const result = await fetchJson('/api/plugins/weekly-digest/send-now', parseSendNowResponse, {
+      return api.requestJson('/api/plugins/weekly-digest/send-now', parseSendNowResponse, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -335,45 +295,47 @@ export function createHttpWeeklyDigestClient(
         }),
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
-      if (!result) {
-        throw new ApiClientError(404, 'NOT_FOUND', 'Weekly digest send endpoint is unavailable.');
-      }
-      return result;
     },
 
     getRuns(reqOptions?: WeeklyDigestRequestOptions): Promise<readonly WeeklyDigestRunSummary[] | null> {
-      return fetchJson('/api/plugins/weekly-digest/runs', parseRunsResponse, {
-        nullOn404: true,
+      return requestPluginJsonOrNull(api, '/api/plugins/weekly-digest/runs', parseRunsResponse, {
+        nullStatuses: [404],
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
     },
 
     getDiagnostics(reqOptions?: WeeklyDigestRequestOptions): Promise<WeeklyDigestDiagnosticsData | null> {
-      return fetchJson('/api/plugins/weekly-digest/diagnostics', parseDiagnosticsResponse, {
-        nullOn404: true,
-        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
-      });
-    },
-
-    getSubscription(reqOptions?: WeeklyDigestRequestOptions): Promise<WeeklyDigestSubscriptionState | null> {
-      return fetchJson(
-        '/api/plugins/weekly-digest/subscription',
-        (raw) => parseSubscriptionResponse(raw, true),
+      return requestPluginJsonOrNull(
+        api,
+        '/api/plugins/weekly-digest/diagnostics',
+        parseDiagnosticsResponse,
         {
-          nullOn404: true,
+          nullStatuses: [404],
           ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
         }
       );
     },
 
-    async setSubscription(
+    getSubscription(reqOptions?: WeeklyDigestRequestOptions): Promise<WeeklyDigestSubscriptionState | null> {
+      return requestPluginJsonOrNull(
+        api,
+        '/api/plugins/weekly-digest/subscription',
+        (raw) => parseSubscriptionResponse(raw, true),
+        {
+          nullStatuses: [404],
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        }
+      );
+    },
+
+    setSubscription(
       input: {
         readonly subscribed: boolean;
         readonly consentSource?: 'self_opt_in' | 'onboarding' | undefined;
       },
       reqOptions?: WeeklyDigestRequestOptions
     ): Promise<WeeklyDigestSubscriptionState> {
-      const result = await fetchJson(
+      return api.requestJson(
         '/api/plugins/weekly-digest/subscription',
         (raw) => parseSubscriptionResponse(raw, true),
         {
@@ -386,10 +348,6 @@ export function createHttpWeeklyDigestClient(
           ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
         }
       );
-      if (!result) {
-        throw new ApiClientError(404, 'NOT_FOUND', 'Weekly digest subscription endpoint is unavailable.');
-      }
-      return result;
     },
   };
 }

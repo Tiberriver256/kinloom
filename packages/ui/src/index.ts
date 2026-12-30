@@ -54,6 +54,8 @@ export { createHttpOpenFinanceClient } from './adapters/openFinanceClient.js';
 export type {
   HttpPluginApiClientOptions,
   PluginApiClient,
+  PluginRequestJsonOptions,
+  PluginRequestJsonOrNullOptions,
 } from './adapters/pluginApiClient.js';
 export {
   createHttpPluginApiClient,

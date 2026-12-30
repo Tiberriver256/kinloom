@@ -5,8 +5,11 @@ import {
   type UiOpenFinanceConfigInput,
   type UiOpenFinancePublicSummary,
 } from '../lib/openFinanceModel.js';
-import { ApiClientError, parseErrorEnvelope, stripTrailingSlash } from './httpWiki/httpClient.js';
-import { resolvePluginRequestCredentials } from './pluginApiClient.js';
+import {
+  createHttpPluginApiClient,
+  type PluginApiClient,
+  requestPluginJsonOrNull,
+} from './pluginApiClient.js';
 
 export interface OpenFinanceClient {
   getPublicSummary(options?: {
@@ -22,6 +25,7 @@ export interface OpenFinanceClient {
 export interface HttpOpenFinanceClientOptions {
   readonly apiBaseUrl?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly apiClient?: PluginApiClient | undefined;
   readonly credentials?: RequestCredentials | undefined;
 }
 
@@ -30,90 +34,46 @@ export interface HttpOpenFinanceClientOptions {
  * Keeps all `/api/open-finance/*` and `/api/admin/open-finance/*` HTTP I/O isolated inside adapters/.
  */
 export function createHttpOpenFinanceClient(options: HttpOpenFinanceClientOptions = {}): OpenFinanceClient {
-  const apiBase = stripTrailingSlash(options.apiBaseUrl ?? '');
-  const fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
-  const credentials = resolvePluginRequestCredentials(apiBase, options.credentials);
-
-  const apiUrl = (path: string): string => `${apiBase}${path}`;
+  const api =
+    options.apiClient ??
+    createHttpPluginApiClient({
+      apiBaseUrl: options.apiBaseUrl,
+      fetchImpl: options.fetchImpl,
+      credentials: options.credentials,
+    });
 
   return {
-    async getPublicSummary(reqOptions?: {
+    getPublicSummary(reqOptions?: {
       readonly signal?: AbortSignal | undefined;
       readonly cache?: RequestCache | undefined;
     }): Promise<UiOpenFinancePublicSummary | null> {
-      const res = await fetchImpl(apiUrl('/api/open-finance/summary'), {
-        credentials,
-        headers: { accept: 'application/json' },
+      return requestPluginJsonOrNull(api, '/api/open-finance/summary', parseUiOpenFinanceSummary, {
+        nullStatuses: [404],
+        invalidResponseMessage: 'Invalid open-finance summary payload',
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
         ...(reqOptions?.cache ? { cache: reqOptions.cache } : {}),
       });
-      if (res.status === 404) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        return parseUiOpenFinanceSummary(raw);
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid open-finance summary payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
     },
 
-    async getAdminConfig(reqOptions?: {
+    getAdminConfig(reqOptions?: {
       readonly signal?: AbortSignal | undefined;
     }): Promise<UiOpenFinanceAdminConfigPayload | null> {
-      const res = await fetchImpl(apiUrl('/api/admin/open-finance/config'), {
-        credentials,
-        headers: { accept: 'application/json' },
+      return requestPluginJsonOrNull(api, '/api/admin/open-finance/config', parseUiOpenFinanceAdminConfig, {
+        nullStatuses: [404],
+        invalidResponseMessage: 'Invalid admin open-finance payload',
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       });
-      if (res.status === 404) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        return parseUiOpenFinanceAdminConfig(raw);
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid admin open-finance payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
     },
 
-    async saveAdminConfig(input: UiOpenFinanceConfigInput): Promise<UiOpenFinanceAdminConfigPayload> {
-      const res = await fetchImpl(apiUrl('/api/admin/open-finance/config'), {
+    saveAdminConfig(input: UiOpenFinanceConfigInput): Promise<UiOpenFinanceAdminConfigPayload> {
+      return api.requestJson('/api/admin/open-finance/config', parseUiOpenFinanceAdminConfig, {
         method: 'PUT',
-        credentials,
         headers: {
-          accept: 'application/json',
           'content-type': 'application/json',
         },
         body: JSON.stringify(input),
+        invalidResponseMessage: 'Invalid saved open-finance payload',
       });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        return parseUiOpenFinanceAdminConfig(raw);
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid saved open-finance payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
     },
   };
 }

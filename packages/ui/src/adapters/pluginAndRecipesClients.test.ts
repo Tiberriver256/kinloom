@@ -13,9 +13,16 @@ import type { UiRecipeComment } from '../lib/recipes/comments.js';
 import type { UiRecipeDetail, UiRecipePhoto } from '../lib/recipes/schemas.js';
 import { createHttpBookPublishingClient } from './bookPublishingClient.js';
 import { ApiClientError } from './httpWiki/httpClient.js';
+import { createHttpObservabilityStatsClient } from './observabilityStatsClient.js';
 import { createHttpOpenFinanceClient } from './openFinanceClient.js';
-import { createHttpPluginApiClient, resolvePluginRequestCredentials } from './pluginApiClient.js';
+import {
+  createHttpPluginApiClient,
+  type PluginApiClient,
+  requestPluginJsonOrNull,
+  resolvePluginRequestCredentials,
+} from './pluginApiClient.js';
 import { createHttpRecipesClient, createStaticRecipesClient } from './recipesClient.js';
+import { createHttpWeeklyDigestClient } from './weeklyDigestClient.js';
 
 const SAMPLE_RECIPE: UiRecipeDetail = {
   id: 'rec_1',
@@ -110,6 +117,180 @@ describe('createHttpPluginApiClient', () => {
         throw new Error('bad upload payload');
       })
     ).rejects.toThrow('bad upload payload');
+  });
+
+  it('supports requestJsonOrNull, custom invalidResponseMessage, and requestRaw without leaking custom options', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      calls.push({ url, ...(init !== undefined ? { init } : {}) });
+      if (url.endsWith('/ok')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/missing')) {
+        return new Response('not found', { status: 404 });
+      }
+      if (url.endsWith('/unavailable')) {
+        return new Response('service unavailable', { status: 503 });
+      }
+      if (url.endsWith('/forbidden')) {
+        return new Response(JSON.stringify({ error: { code: 'FORBIDDEN', message: 'Denied' } }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/bad-json')) {
+        return new Response('<html>oops</html>', { status: 200 });
+      }
+      if (url.endsWith('/string-throw')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            throw 'raw-string-error';
+          },
+        } as unknown as Response;
+      }
+      if (url.endsWith('/beacon')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('raw-error-body', { status: 502 });
+    };
+
+    const client = createHttpPluginApiClient({
+      apiBaseUrl: 'https://archive.example.test/',
+      credentials: 'include',
+      fetchImpl,
+    });
+
+    // requestJsonOrNull default 404 -> null, custom nullStatuses -> null, non-null error -> throws
+    expect(await client.requestJsonOrNull?.('/ok', (raw) => raw as { ok: boolean })).toEqual({ ok: true });
+    expect(await client.requestJsonOrNull?.('/missing', (raw) => raw)).toBeNull();
+    expect(
+      await client.requestJsonOrNull?.('/unavailable', (raw) => raw, {
+        nullStatuses: [404, 503],
+        invalidResponseMessage: 'Custom prefix',
+      })
+    ).toBeNull();
+    await expect(
+      client.requestJsonOrNull?.('/forbidden', (raw) => raw, { nullStatuses: [404, 503] })
+    ).rejects.toSatisfy((err: unknown) => err instanceof ApiClientError && err.status === 403);
+
+    // Custom options must not leak onto fetch RequestInit
+    const unavailableCallInit = calls[2]?.init as Record<string, unknown> | undefined;
+    expect(unavailableCallInit?.['nullStatuses']).toBeUndefined();
+    expect(unavailableCallInit?.['invalidResponseMessage']).toBeUndefined();
+
+    // Custom invalidResponseMessage on both requestJson and requestJsonOrNull (JSON parse, validation, non-Error throw)
+    await expect(
+      client.requestJson('/bad-json', (raw) => raw, { invalidResponseMessage: 'Invalid widget payload' })
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ApiClientError &&
+        err.code === 'INVALID_API_RESPONSE' &&
+        err.message.startsWith('Invalid widget payload: ')
+    );
+    await expect(
+      client.requestJson(
+        '/ok',
+        () => {
+          throw new Error('missing field');
+        },
+        { invalidResponseMessage: 'Invalid widget payload' }
+      )
+    ).rejects.toThrow('Invalid widget payload: missing field');
+    await expect(
+      client.requestJsonOrNull?.('/string-throw', (raw) => raw, {
+        invalidResponseMessage: 'Invalid string payload',
+      })
+    ).rejects.toThrow('Invalid string payload: raw-string-error');
+
+    // requestRaw resolves URL, attaches credentials, merges headers without forcing accept, forwards keepalive, returns raw Response
+    const beaconRes = await client.requestRaw?.('api/observability/page-visits/beacon', {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: '/person/ada' }),
+    });
+    expect(beaconRes?.status).toBe(204);
+    const beaconCall = calls[calls.length - 1];
+    expect(beaconCall?.url).toBe('https://archive.example.test/api/observability/page-visits/beacon');
+    expect(beaconCall?.init?.credentials).toBe('include');
+    expect(beaconCall?.init?.keepalive).toBe(true);
+    const beaconHeaders = new Headers(beaconCall?.init?.headers);
+    expect(beaconHeaders.get('content-type')).toBe('application/json');
+    expect(beaconHeaders.get('accept')).toBeNull();
+
+    // requestRaw returns non-OK Response directly without throwing
+    const rawErrRes = await client.requestRaw?.('/raw-err');
+    expect(rawErrRes?.status).toBe(502);
+    expect(await rawErrRes?.text()).toBe('raw-error-body');
+  });
+
+  it('supports requestPluginJsonOrNull fallback and apiClient injection across all four migrated adapters', async () => {
+    const requestedPaths: string[] = [];
+    const minimalApi: PluginApiClient = {
+      resolveUrl: (path) => `https://injected.example.test${path.startsWith('/') ? path : `/${path}`}`,
+      async requestJson<T>(path: string, parse: (raw: unknown) => T): Promise<T> {
+        requestedPaths.push(path);
+        if (path.endsWith('/404')) {
+          throw new ApiClientError(404, 'NOT_FOUND', 'Missing');
+        }
+        if (path.endsWith('/500')) {
+          throw new ApiClientError(500, 'INTERNAL', 'Boom');
+        }
+        if (path.includes('/weekly-digest/')) {
+          throw new ApiClientError(404, 'NOT_FOUND', 'Disabled');
+        }
+        if (path.includes('/open-finance/')) {
+          throw new ApiClientError(404, 'NOT_FOUND', 'Disabled');
+        }
+        if (path.includes('/observability/')) {
+          throw new ApiClientError(404, 'NOT_FOUND', 'Disabled');
+        }
+        if (path.includes('/book-publishing/')) {
+          throw new ApiClientError(404, 'NOT_FOUND', 'Disabled');
+        }
+        return parse({ ok: true });
+      },
+      async uploadMultipart() {
+        throw new Error('unused');
+      },
+      async deleteNoContent() {
+        throw new Error('unused');
+      },
+    };
+
+    expect(await requestPluginJsonOrNull(minimalApi, '/404', (raw) => raw)).toBeNull();
+    await expect(requestPluginJsonOrNull(minimalApi, '/500', (raw) => raw)).rejects.toSatisfy(
+      (err: unknown) => err instanceof ApiClientError && err.status === 500
+    );
+
+    const digestClient = createHttpWeeklyDigestClient({ apiClient: minimalApi });
+    expect(await digestClient.getPreview()).toBeNull();
+
+    const financeClient = createHttpOpenFinanceClient({ apiClient: minimalApi });
+    expect(await financeClient.getPublicSummary()).toBeNull();
+
+    const obsClient = createHttpObservabilityStatsClient({ apiClient: minimalApi });
+    expect(await obsClient.getAdminStats()).toBeNull();
+    // recordPageVisit fails open cleanly when injected apiClient omits requestRaw
+    await expect(obsClient.recordPageVisit?.('/person/ada')).resolves.toBeUndefined();
+
+    const bookClient = createHttpBookPublishingClient({ apiClient: minimalApi });
+    expect(await bookClient.getStatus()).toBeNull();
+
+    expect(requestedPaths).toEqual([
+      '/404',
+      '/500',
+      '/api/plugins/weekly-digest/preview',
+      '/api/open-finance/summary',
+      '/api/admin/observability/stats',
+      '/api/plugins/book-publishing/status',
+    ]);
   });
 });
 

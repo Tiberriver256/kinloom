@@ -14,6 +14,7 @@ import {
   validateUiShippingAddress,
 } from '../lib/bookPublishingModel.js';
 import { createHttpBookPublishingClient, createStaticBookPublishingClient } from './bookPublishingClient.js';
+import { ApiClientError } from './httpWiki/httpClient.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -819,5 +820,63 @@ describe('createHttpBookPublishingClient', () => {
     await expect(
       client.compileMemberBook?.({ format: 'portrait-pdf' }, { onProgress: () => undefined })
     ).rejects.toThrow(/stream ended before completing/);
+  });
+
+  it('wraps corrupt_json and parse failures in ApiClientError(INVALID_API_RESPONSE) across all 6 backend methods', async () => {
+    const corruptFetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response('<html>502 Bad Gateway</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        })
+    );
+    const client = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: corruptFetch,
+    });
+
+    const isInvalidResponseError = (err: unknown): boolean =>
+      err instanceof ApiClientError && err.code === 'INVALID_API_RESPONSE' && err.status === 200;
+
+    await expect(client.getBackendHealth?.()).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.getBackendSetup?.()).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.getBackendSchedule?.()).rejects.toSatisfy(isInvalidResponseError);
+    await expect(
+      client.updateBackendSchedule?.({
+        enabled: true,
+        cron: '0 3 * * 0',
+      })
+    ).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.triggerBackendBuild?.({ force: true })).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.syncBackendDeployment?.({ preserveSchedule: true, dryRun: false })).rejects.toSatisfy(
+      isInvalidResponseError
+    );
+
+    // 404 and 503 return null on the 3 backend read endpoints
+    const unavailableFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('missing', { status: 404 }))
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }));
+    const unavailableClient = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: unavailableFetch,
+    });
+    expect(await unavailableClient.getBackendHealth?.()).toBeNull();
+    expect(await unavailableClient.getBackendSetup?.()).toBeNull();
+    expect(await unavailableClient.getBackendSchedule?.()).toBeNull();
+  });
+
+  it('throws 501 NOT_SUPPORTED from compileMemberBook when injected apiClient omits requestRaw', async () => {
+    const minimalApi = {
+      resolveUrl: (path: string) => (path.startsWith('/') ? path : `/${path}`),
+      requestJson: vi.fn(),
+      uploadMultipart: vi.fn(),
+      deleteNoContent: vi.fn(),
+    };
+    const client = createHttpBookPublishingClient({ apiClient: minimalApi });
+    await expect(client.compileMemberBook?.({ format: 'epub' })).rejects.toSatisfy(
+      (err: unknown) => err instanceof ApiClientError && err.status === 501 && err.code === 'NOT_SUPPORTED'
+    );
   });
 });

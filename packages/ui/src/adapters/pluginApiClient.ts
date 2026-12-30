@@ -7,12 +7,30 @@ export interface PluginBlobResponse {
   readonly headers: Headers;
 }
 
+export interface PluginRequestJsonOptions extends Omit<RequestInit, 'credentials'> {
+  /**
+   * Optional custom prefix for `INVALID_API_RESPONSE` error messages
+   * (formatted as `${invalidResponseMessage}: ${detail}`).
+   */
+  readonly invalidResponseMessage?: string | undefined;
+}
+
+export interface PluginRequestJsonOrNullOptions extends PluginRequestJsonOptions {
+  /**
+   * HTTP status codes that resolve to `null` before calling `parseErrorEnvelope`.
+   * Defaults to `[404]`.
+   */
+  readonly nullStatuses?: readonly number[] | undefined;
+}
+
 export interface PluginApiClient {
-  requestJson<T>(
+  requestJson<T>(path: string, parse: (raw: unknown) => T, init?: PluginRequestJsonOptions): Promise<T>;
+  requestJsonOrNull?<T>(
     path: string,
     parse: (raw: unknown) => T,
-    init?: Omit<RequestInit, 'credentials'>
-  ): Promise<T>;
+    init?: PluginRequestJsonOrNullOptions
+  ): Promise<T | null>;
+  requestRaw?(path: string, init?: Omit<RequestInit, 'credentials'>): Promise<Response>;
   requestBlob?(path: string, init?: Omit<RequestInit, 'credentials'>): Promise<PluginBlobResponse>;
   uploadMultipart<T>(
     path: string,
@@ -22,6 +40,30 @@ export interface PluginApiClient {
   ): Promise<T>;
   deleteNoContent(path: string, options?: { readonly signal?: AbortSignal }): Promise<void>;
   resolveUrl(path: string): string;
+}
+
+/**
+ * Invokes `api.requestJsonOrNull` when available, falling back to `api.requestJson`
+ * with status-code null mapping for custom `PluginApiClient` mocks that omit `requestJsonOrNull`.
+ */
+export async function requestPluginJsonOrNull<T>(
+  api: PluginApiClient,
+  path: string,
+  parse: (raw: unknown) => T,
+  init?: PluginRequestJsonOrNullOptions
+): Promise<T | null> {
+  if (api.requestJsonOrNull) {
+    return api.requestJsonOrNull(path, parse, init);
+  }
+  const { nullStatuses = [404], ...reqInit } = init ?? {};
+  try {
+    return await api.requestJson(path, parse, reqInit);
+  } catch (err) {
+    if (err instanceof ApiClientError && nullStatuses.includes(err.status)) {
+      return null;
+    }
+    throw err;
+  }
 }
 
 export interface HttpPluginApiClientOptions {
@@ -79,45 +121,80 @@ export function createHttpPluginApiClient(options: HttpPluginApiClientOptions = 
     return `${apiBase}${normalizedPath}`;
   };
 
+  const requestRaw = async (path: string, init?: Omit<RequestInit, 'credentials'>): Promise<Response> => {
+    const headers = new Headers(init?.headers);
+    return fetchImpl(resolveUrl(path), {
+      ...init,
+      credentials,
+      headers,
+    });
+  };
+
+  const requestJsonInternal = async <T>(
+    path: string,
+    parse: (raw: unknown) => T,
+    init: PluginRequestJsonOptions | undefined,
+    nullStatuses?: readonly number[]
+  ): Promise<T | null> => {
+    const { invalidResponseMessage, ...reqInit } = init ?? {};
+    const headers = new Headers(reqInit.headers);
+    if (!headers.has('accept')) {
+      headers.set('accept', 'application/json');
+    }
+    const res = await fetchImpl(resolveUrl(path), {
+      ...reqInit,
+      credentials,
+      headers,
+    });
+    if (nullStatuses?.includes(res.status)) {
+      return null;
+    }
+    if (!res.ok) {
+      throw await parseErrorEnvelope(res);
+    }
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new ApiClientError(
+        res.status,
+        'INVALID_API_RESPONSE',
+        invalidResponseMessage
+          ? `${invalidResponseMessage}: ${detail}`
+          : `Invalid JSON response from ${path}: ${detail}`
+      );
+    }
+    try {
+      return parse(raw);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new ApiClientError(
+        res.status,
+        'INVALID_API_RESPONSE',
+        invalidResponseMessage
+          ? `${invalidResponseMessage}: ${detail}`
+          : `Response validation failed for ${path}: ${detail}`
+      );
+    }
+  };
+
   return {
     resolveUrl,
 
-    async requestJson<T>(
+    requestRaw,
+
+    requestJson<T>(path: string, parse: (raw: unknown) => T, init?: PluginRequestJsonOptions): Promise<T> {
+      return requestJsonInternal(path, parse, init) as Promise<T>;
+    },
+
+    requestJsonOrNull<T>(
       path: string,
       parse: (raw: unknown) => T,
-      init?: Omit<RequestInit, 'credentials'>
-    ): Promise<T> {
-      const headers = new Headers(init?.headers);
-      if (!headers.has('accept')) {
-        headers.set('accept', 'application/json');
-      }
-      const res = await fetchImpl(resolveUrl(path), {
-        ...init,
-        credentials,
-        headers,
-      });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      let raw: unknown;
-      try {
-        raw = await res.json();
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid JSON response from ${path}: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
-      try {
-        return parse(raw);
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Response validation failed for ${path}: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
+      init?: PluginRequestJsonOrNullOptions
+    ): Promise<T | null> {
+      const { nullStatuses = [404], ...reqInit } = init ?? {};
+      return requestJsonInternal(path, parse, reqInit, nullStatuses);
     },
 
     async requestBlob(path: string, init?: Omit<RequestInit, 'credentials'>): Promise<PluginBlobResponse> {
