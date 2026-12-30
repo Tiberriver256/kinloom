@@ -14,6 +14,7 @@ import {
   validateUiShippingAddress,
 } from '../lib/bookPublishingModel.js';
 import { createHttpBookPublishingClient, createStaticBookPublishingClient } from './bookPublishingClient.js';
+import { ApiClientError } from './httpWiki/httpClient.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -819,5 +820,296 @@ describe('createHttpBookPublishingClient', () => {
     await expect(
       client.compileMemberBook?.({ format: 'portrait-pdf' }, { onProgress: () => undefined })
     ).rejects.toThrow(/stream ended before completing/);
+  });
+
+  it('wraps corrupt_json and parse failures in ApiClientError(INVALID_API_RESPONSE) across all 6 backend methods', async () => {
+    const corruptFetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response('<html>502 Bad Gateway</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        })
+    );
+    const client = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: corruptFetch,
+    });
+
+    const isInvalidResponseError = (err: unknown): boolean =>
+      err instanceof ApiClientError && err.code === 'INVALID_API_RESPONSE' && err.status === 200;
+
+    await expect(client.getBackendHealth?.()).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.getBackendSetup?.()).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.getBackendSchedule?.()).rejects.toSatisfy(isInvalidResponseError);
+    await expect(
+      client.updateBackendSchedule?.({
+        enabled: true,
+        cron: '0 3 * * 0',
+      })
+    ).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.triggerBackendBuild?.({ force: true })).rejects.toSatisfy(isInvalidResponseError);
+    await expect(client.syncBackendDeployment?.({ preserveSchedule: true, dryRun: false })).rejects.toSatisfy(
+      isInvalidResponseError
+    );
+
+    // 404 and 503 return null on the 3 backend read endpoints
+    const unavailableFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('missing', { status: 404 }))
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }));
+    const unavailableClient = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: unavailableFetch,
+    });
+    expect(await unavailableClient.getBackendHealth?.()).toBeNull();
+    expect(await unavailableClient.getBackendSetup?.()).toBeNull();
+    expect(await unavailableClient.getBackendSchedule?.()).toBeNull();
+  });
+
+  it('throws 501 NOT_SUPPORTED from compileMemberBook when injected apiClient omits requestRaw', async () => {
+    const minimalApi = {
+      resolveUrl: (path: string) => (path.startsWith('/') ? path : `/${path}`),
+      requestJson: vi.fn(),
+      uploadMultipart: vi.fn(),
+      deleteNoContent: vi.fn(),
+    };
+    const client = createHttpBookPublishingClient({ apiClient: minimalApi });
+    await expect(client.compileMemberBook?.({ format: 'epub' })).rejects.toSatisfy(
+      (err: unknown) => err instanceof ApiClientError && err.status === 501 && err.code === 'NOT_SUPPORTED'
+    );
+  });
+
+  it('parses multi-chunk NDJSON lines split mid-frame with exact parity and zero rescan regressions', async () => {
+    const encoder = new TextEncoder();
+    const compilePayload = {
+      cached: false,
+      format: 'portrait-pdf',
+      renderer: 'cloudflare-browser-binding',
+      report: { title: 'Multi-Chunk Chronicle', edition: 'public' },
+      artifacts: {
+        interior_pdf_url: '/api/plugins/book-publishing/artifacts/split-int',
+        cover_pdf_url: '/api/plugins/book-publishing/artifacts/split-cov',
+        interior_bytes: 4096,
+        cover_bytes: 1024,
+        expires_at: '2026-12-08T16:00:00.000Z',
+      },
+    };
+    const fullNdjson =
+      [
+        '{"type":"progress","stage":"preparing_media","percent":10,"message":"Loading media"}',
+        '{"type":"progress","stage":"typesetting","percent":65,"message":"Typesetting pages","completed":3,"total":5}',
+        `{"type":"result","data":${JSON.stringify(compilePayload)}}`,
+      ].join('\n') + '\n';
+
+    // Split into tiny 17-byte chunks so every JSON line spans many chunks without newlines
+    const splitChunks: Uint8Array[] = [];
+    const encoded = encoder.encode(fullNdjson);
+    for (let i = 0; i < encoded.length; i += 17) {
+      splitChunks.push(encoded.subarray(i, i + 17));
+    }
+
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const chunk of splitChunks) {
+              controller.enqueue(chunk);
+            }
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+        }
+      )
+    );
+
+    const client = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: fetchMock,
+    });
+    const events: Array<{
+      stage: string;
+      percent: number;
+      message: string;
+      completed?: number;
+      total?: number;
+    }> = [];
+    const result = await client.compileMemberBook?.(
+      { format: 'portrait-pdf' },
+      { onProgress: (evt) => events.push(evt) }
+    );
+
+    expect(events).toEqual([
+      { stage: 'preparing_media', percent: 10, message: 'Loading media' },
+      { stage: 'typesetting', percent: 65, message: 'Typesetting pages', completed: 3, total: 5 },
+    ]);
+    expect(result?.report.title).toBe('Multi-Chunk Chronicle');
+    expect(result?.artifacts.interior_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/split-int'
+    );
+    expect(result?.artifacts.cover_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/split-cov'
+    );
+  });
+
+  it('covers lite member status, volume render maps, prebuilt/backend signals, default sync args, and static manifest edge cases', async () => {
+    const seenUrls: string[] = [];
+    const seenSignals: Array<AbortSignal | null | undefined> = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenUrls.push(url);
+      seenSignals.push(init?.signal);
+      if (url.includes('/member/status?lite=1')) {
+        return jsonResponse({
+          plugin_id: 'kinloom-book-publishing',
+          pdf_available: true,
+          epub_available: false,
+          cached_renders_by_volume: {
+            'vol-1': {
+              content_hash: 'hv1',
+              compiled_at: '2026-12-07T00:00:00.000Z',
+              format: 'portrait-pdf',
+              up_to_date: true,
+              spec: { trimPreset: 'quarto-8.5x11' },
+              report: { title: 'Vol 1' },
+              artifacts: {
+                interior_pdf_url: '/api/plugins/book-publishing/artifacts/v1-int',
+                cover_pdf_url: '/api/plugins/book-publishing/artifacts/v1-cov',
+                interior_bytes: 500,
+                cover_bytes: 200,
+                expires_at: '2026-12-08T00:00:00.000Z',
+              },
+            },
+          },
+        });
+      }
+      if (url.includes('/prebuilt')) {
+        return jsonResponse({
+          currentContentHash: 'sha256:abc',
+          publishedContentHash: 'sha256:abc',
+          isUpToDate: true,
+          lastBuildAt: '2026-12-07T00:00:00.000Z',
+          lastBuildStatus: 'succeeded',
+          manifest: {
+            contentHash: 'sha256:abc',
+            engineVersion: '1.0',
+            irSchemaVersion: '1',
+            publishedAt: '2026-12-07T00:00:00.000Z',
+            publishedBy: 'ci',
+            backendKind: 'github-actions',
+            totalPeople: 12,
+            totalVolumes: 1,
+            artifacts: [
+              {
+                artifactId: 'art-1',
+                format: 'portrait-pdf',
+                kind: 'interior',
+                volumeNumber: 1,
+                totalVolumes: 1,
+                volumeTitle: 'Volume I',
+                filename: 'book.pdf',
+                contentType: 'application/pdf',
+                byteLength: 1024,
+                sha256: 'deadbeef',
+                r2Key: 'books/art-1.pdf',
+              },
+            ],
+          },
+        });
+      }
+      if (url.includes('/backend/sync')) {
+        return jsonResponse({
+          updated: false,
+          targetVersion: '1.0.0',
+          previousVersion: '1.0.0',
+          targetResource: '.github/workflows/book.yml',
+          summary: 'Already up to date',
+          syncedAt: '2026-12-07T00:00:00.000Z',
+        });
+      }
+      return new Response('unavailable', { status: 503 });
+    });
+
+    const ac = new AbortController();
+    const client = createHttpBookPublishingClient({
+      apiBaseUrl: 'https://archive.example',
+      fetchImpl: fetchMock,
+    });
+
+    const liteStatus = await client.getMemberStatus?.({ lite: true, signal: ac.signal });
+    expect(liteStatus?.cached_renders_by_volume?.['vol-1']?.artifacts.interior_pdf_url).toBe(
+      'https://archive.example/api/plugins/book-publishing/artifacts/v1-int'
+    );
+    const prebuilt = await client.getPrebuiltManifest?.({ signal: ac.signal });
+    expect(prebuilt?.manifest?.artifacts[0]?.downloadUrl).toBe(
+      'https://archive.example/api/plugins/book-publishing/prebuilt/download/art-1'
+    );
+    expect(await client.getBackendHealth?.({ signal: ac.signal })).toBeNull();
+    expect(await client.getBackendSetup?.({ signal: ac.signal })).toBeNull();
+    expect(await client.getBackendSchedule?.({ signal: ac.signal })).toBeNull();
+    await client.syncBackendDeployment?.();
+    expect(seenSignals.filter((s) => s === ac.signal)).toHaveLength(5);
+    expect(seenUrls[0]).toContain('/member/status?lite=1');
+
+    // Static client edge cases: trailing-slash baseUrl, non-JSON content-type -> null, cached_render + volume map + data: URL
+    const staticFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response('<html>not json</html>', { status: 200, headers: { 'content-type': 'text/html' } })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          plugin_id: 'kinloom-book-publishing',
+          pdf_available: true,
+          epub_available: false,
+          cached_render: {
+            content_hash: 'hc1',
+            compiled_at: '2026-12-07T00:00:00.000Z',
+            format: 'portrait-pdf',
+            up_to_date: true,
+            spec: { trimPreset: 'quarto-8.5x11' },
+            report: { title: 'Static Book' },
+            artifacts: {
+              interior_pdf_url: 'data:application/pdf;base64,AA==',
+              cover_pdf_url: '',
+              interior_bytes: 200,
+              cover_bytes: 0,
+              expires_at: '2099-01-01T00:00:00.000Z',
+            },
+          },
+          cached_renders_by_volume: {
+            'vol-1': {
+              content_hash: 'hv1',
+              compiled_at: '2026-12-07T00:00:00.000Z',
+              format: 'portrait-pdf',
+              up_to_date: true,
+              spec: { trimPreset: 'quarto-8.5x11' },
+              report: { title: 'Vol 1' },
+              artifacts: {
+                interior_pdf_url: 'books/vol1.pdf',
+                cover_pdf_url: 'books/vol1-cover.pdf',
+                interior_bytes: 300,
+                cover_bytes: 100,
+                expires_at: '2099-01-01T00:00:00.000Z',
+              },
+            },
+          },
+        })
+      );
+
+    const staticClient = createStaticBookPublishingClient({
+      baseUrl: '/static-demo/',
+      fetchImpl: staticFetch,
+    });
+    expect(await staticClient.getMemberStatus?.({ signal: ac.signal })).toBeNull();
+    const manifest = await staticClient.getMemberStatus?.();
+    expect(manifest?.cached_render?.artifacts.interior_pdf_url).toBe('data:application/pdf;base64,AA==');
+    expect(manifest?.cached_render?.artifacts.cover_pdf_url).toBe('');
+    expect(manifest?.cached_renders_by_volume?.['vol-1']?.artifacts.interior_pdf_url).toBe(
+      '/static-demo/books/vol1.pdf'
+    );
   });
 });
