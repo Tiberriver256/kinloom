@@ -131,11 +131,11 @@ export const TopBarCenterActions: React.FC<TopBarCenterActionsProps> = ({
       <button
         type="button"
         className={cx(topBarStyles, 'topbar-utility-btn topbar-invite-signin-btn')}
-        aria-label={KINLOOM_VOCABULARY.nav.signInToEdit}
+        aria-label={KINLOOM_VOCABULARY.nav.signInForLastingAccess}
         onClick={onOpenSignIn}
       >
         <span>
-          Sign in<span className={cx(topBarStyles, 'topbar-invite-signin-suffix')}> to edit</span>
+          Sign in<span className={cx(topBarStyles, 'topbar-invite-signin-suffix')}> for lasting access</span>
         </span>
       </button>
     )}

@@ -2373,7 +2373,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
           '.topbar-account-menu a, .topbar-account-menu button'
         ),
       ]
-        .find((b) => b.textContent?.includes('Sign in to edit'))
+        .find((b) => b.textContent?.includes('Sign in for lasting access'))
         ?.click();
     });
     expect(await waitForLazySelector(topBarView, 'dialog[open]')).not.toBeNull();

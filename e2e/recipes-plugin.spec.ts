@@ -249,7 +249,7 @@ test('recipe card photo upload strips EXIF, renders archival zoom lightbox, and 
 
     // Delete photo via two-step confirm
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    await page.getByRole('button', { name: 'Confirm Delete', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete Photo', exact: true }).click();
     await expect(page.getByText('Recipe card photo deleted.')).toBeVisible();
     await expect(cardButton).toHaveCount(0);
   } finally {

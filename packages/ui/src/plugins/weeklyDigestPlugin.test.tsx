@@ -996,15 +996,11 @@ describe('createWeeklyDigestPlugin UI integration', () => {
           <KinloomPluginProvider plugins={[plugin]}>
             <AdminSettingsShell
               activeTab="plugins"
-              onSelectTab={() => {}}
-              isAdmin
-              memberCount={1}
-              activeInviteCount={0}
-              activeTokenCount={0}
-              peoplePanel={null}
-              updatesPanel={null}
-              pluginsPanel={null}
-              diagnosticsPanel={null}
+              diagnostics={null}
+              diagnosticsLoading={false}
+              diagnosticsError={null}
+              diagnosticsSupported={false}
+              onRefreshDiagnostics={async () => {}}
             />
           </KinloomPluginProvider>
         </ArchiveDataProvider>

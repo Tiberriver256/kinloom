@@ -32,7 +32,7 @@ function makeSampleSteps(): readonly CapturedStepArtifact[] {
           callouts: [
             {
               number: 1,
-              label: 'Create or sign in to your family account',
+              label: 'Join as a family editor or sign in',
               detail: 'Use Google or any email address.',
               box: { x: 100, y: 100, width: 200, height: 40 },
             },

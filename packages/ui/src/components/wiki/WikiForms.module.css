@@ -537,6 +537,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .wiki-field-full {
@@ -914,14 +916,20 @@
 
 .wiki-inline-field-grow {
   flex: 1 1 240px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .wiki-inline-field-days {
   flex: 0 1 130px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .wiki-inline-field-scope {
   flex: 1 1 250px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .wiki-error-list {

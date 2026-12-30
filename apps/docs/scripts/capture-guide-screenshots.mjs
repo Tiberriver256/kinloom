@@ -580,7 +580,7 @@ export const SCREENSHOT_MANIFEST = [
     mode: 'private-invite-gate',
     route: '/invite/demo-family-pass-2026',
     fullPage: true,
-    waitForSelector: 'button:has-text("Open family archive"), a:has-text("Open family archive")',
+    waitForSelector: 'button:has-text("Browse as read-only guest"), a:has-text("Browse as read-only guest")',
     prepare: async (page) => {
       await page.waitForSelector('text=Send sign-in link', { state: 'visible', timeout: 10_000 });
       await page.waitForSelector('text=Sign in with Google', { state: 'visible', timeout: 10_000 });

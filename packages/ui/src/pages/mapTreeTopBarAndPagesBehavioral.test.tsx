@@ -672,7 +672,9 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
     await act(async () => {
       signOutBtn?.click();
     });
-    expect(logoutSpy).toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(logoutSpy).toHaveBeenCalled();
+    });
 
     // Invite viewer session in ExplorerTopBar
     const inviteContainer = mountEl(
@@ -1221,8 +1223,14 @@ describe('Map, Tree, TopBar, Context, Telemetry, NarrativeAudio, and Pages behav
     const promoteBtn = [...adminView.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent === 'Promote to Admin'
     );
-    await act(async () => {
+    act(() => {
       promoteBtn?.click();
+    });
+    const confirmPromote = [...adminView.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Promote to Administrator'
+    );
+    await act(async () => {
+      confirmPromote?.click();
     });
 
     // Create invite + Copy + Dismiss + Revoke existing invite

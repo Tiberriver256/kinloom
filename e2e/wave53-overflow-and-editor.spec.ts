@@ -678,7 +678,7 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
     await sharedRespellingInput.fill('MAIR-ee');
     await expect(sharedEditor).not.toContainText('Found IPA symbol');
     await sharedEditor.getByRole('button', { name: 'Save for all Mary records' }).click();
-    await expect(drawer).toContainText('Saved shared pronunciation for "Mary"');
+    await expect(drawer).toContainText(/Saved shared pronunciation.*for "Mary" across the archive/);
 
     await drawer.getByRole('button', { name: 'Close', exact: true }).click();
   });
@@ -719,11 +719,11 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
 
     await maybeScreenshot(page, 'changes-diff-360x800.png');
 
-    // Revert Entire Batch requires explicit confirmation; Cancel aborts safely
-    await batchSection.getByRole('button', { name: 'Revert Entire Batch' }).click();
-    await expect(batchSection.getByRole('button', { name: 'Confirm Batch Revert' })).toBeVisible();
+    // Revert Batch requires explicit confirmation; Cancel aborts safely
+    await batchSection.getByRole('button', { name: /^Revert Batch \(\d+ changes?\)$/ }).click();
+    await expect(batchSection.getByRole('button', { name: /^Revert \d+ changes?$/ })).toBeVisible();
     await batchSection.getByRole('button', { name: 'Cancel' }).click();
-    await expect(batchSection.getByRole('button', { name: 'Revert Entire Batch' })).toBeVisible();
+    await expect(batchSection.getByRole('button', { name: /^Revert Batch \(\d+ changes?\)$/ })).toBeVisible();
 
     // 2. AdminPage self-demotion guard, Copy Link, and Revoke confirmation
     // Align browser Date with the test server's FixedClock so newly created 30-day invites are active
@@ -735,7 +735,7 @@ test.describe('Wave 53B signed-in editor UX, per-element overflow/collision, and
 
     // Create invite -> Copy Invite Link & Dismiss visible; active rows also have Copy Link
     await page.getByLabel('Invite label').fill('Wave 53B Cousins');
-    await page.getByRole('button', { name: 'Generate Invite Link' }).click();
+    await page.getByRole('button', { name: 'Create Invite Link' }).click();
     const createdBanner = page.locator('output.wiki-status-banner.is-success');
     await expect(createdBanner.getByRole('button', { name: 'Copy Invite Link' })).toBeVisible();
     await expect(createdBanner.getByRole('button', { name: 'Dismiss' })).toBeVisible();

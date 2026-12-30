@@ -400,9 +400,9 @@ function formatInviteExpiryNote(inviteExpiresAt: string | null): string {
     if (remainingMs > 0) {
       const remainingDays = Math.max(1, Math.ceil(remainingMs / 86_400_000));
       const dayLabel = remainingDays === 1 ? 'day' : 'days';
-      return `Active for ${remainingDays} ${dayLabel} (until ${formattedExpiry}, reusable). An archive administrator can revoke it sooner.`;
+      return `Active for ${remainingDays} ${dayLabel} (until ${formattedExpiry}, reusable). An archive administrator can turn it off sooner.`;
     }
-    return `Active until ${formattedExpiry} (reusable). An archive administrator can revoke it sooner.`;
+    return `Active until ${formattedExpiry} (reusable). An archive administrator can turn it off sooner.`;
   }
   return 'Stays active for 7 to 30 days and can be reused until an archive administrator revokes it.';
 }

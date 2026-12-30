@@ -253,7 +253,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     unmount();
   });
 
-  it('keeps Sign in to edit accessible in ExplorerTopBar and Archive menu after invite strip is dismissed', async () => {
+  it('keeps Sign in for lasting access accessible in ExplorerTopBar and Archive menu after invite strip is dismissed', async () => {
     window.sessionStorage.clear();
     const bundle = buildTestBundle([]);
     const { container, unmount } = renderIntoDom(
@@ -274,9 +274,9 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
       </MemoryRouter>
     );
 
-    // While invite strip is visible, Sign in to edit is deduplicated from topbar and Mobile Menu
+    // While invite strip is visible, Sign in for lasting access is deduplicated from topbar and Mobile Menu
     const topbarSignInBeforeDismiss = [...container.querySelectorAll('header button')].filter(
-      (b) => b.textContent?.trim() === 'Sign in to edit'
+      (b) => b.textContent?.trim() === 'Sign in for lasting access'
     );
     expect(topbarSignInBeforeDismiss).toHaveLength(0);
 
@@ -291,7 +291,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
 
     // Top-bar fallback sign-in button appears immediately and stays visible on mobile (not desktop-only)
     const topbarSignInAfterDismiss = container.querySelector<HTMLButtonElement>(
-      'header button[aria-label="Sign in to edit"]'
+      'header button[aria-label="Sign in for lasting access"]'
     );
     expect(topbarSignInAfterDismiss).not.toBeNull();
     expect(topbarSignInAfterDismiss?.className).toContain('topbar-invite-signin-btn');
@@ -313,14 +313,14 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
     expect(container.querySelector('dialog[aria-label="Sign in to family archive"]')).toBeNull();
     expect(document.activeElement).toBe(topbarSignInAfterDismiss);
 
-    // Mobile/archive menu still provides Sign in to edit and opens SignInModal
+    // Mobile/archive menu still provides Sign in for lasting access and opens SignInModal
     const menuBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Archive menu"]');
     act(() => {
       menuBtn?.click();
     });
     const menuSignInBtn = [
       ...container.querySelectorAll<HTMLButtonElement>('.topbar-account-menu a, .topbar-account-menu button'),
-    ].find((b) => b.textContent?.trim() === 'Sign in to edit');
+    ].find((b) => b.textContent?.trim() === 'Sign in for lasting access');
     expect(menuSignInBtn).not.toBeNull();
     await act(async () => {
       menuSignInBtn?.click();
@@ -372,7 +372,7 @@ describe('ExplorerTopBar mobile & account menu behavior', () => {
         </MemoryRouter>
       );
       expect(container.querySelector('.wiki-auth-banner')).toBeNull();
-      expect(container.querySelector('header button[aria-label="Sign in to edit"]')).toBeNull();
+      expect(container.querySelector('header button[aria-label="Sign in for lasting access"]')).toBeNull();
       unmount();
     }
   });
@@ -1633,7 +1633,7 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       expect(modal?.textContent).toContain('Share this page');
       expect(modal?.textContent).not.toContain('Sidney Jones');
       expect(modal?.textContent).toContain(
-        'Includes private details for living family — share only with trusted relatives.'
+        'Grants access to the full private archive, including living family records. Share only with trusted relatives.'
       );
     } finally {
       personView.unmount();
@@ -1672,13 +1672,13 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       expect(modal?.textContent).toContain('Share this page');
       expect(modal?.textContent).not.toContain('Sidney Jones');
       expect(modal?.textContent).toContain(
-        'Includes private details for living family — share only with trusted relatives.'
+        'Grants access to the full private archive, including living family records. Share only with trusted relatives.'
       );
     } finally {
       topBarLivingView.unmount();
     }
 
-    // 3. Sharing a place from ExplorerTopBar keeps titled copy and omits the living-family privacy cue
+    // 3. Sharing a place from ExplorerTopBar keeps titled copy and still warns that Guest Pass links open the full private archive
     const topBarPlaceView = renderIntoDom(
       <MemoryRouter initialEntries={['/place/oxford-ma']}>
         <ArchiveProvider
@@ -1711,7 +1711,9 @@ describe('PersonPage biography narratives and plain-English copy', () => {
       expect(modal?.querySelector('[data-testid="share-modal-subject"]')?.textContent).toBe(
         'Oxford, Massachusetts'
       );
-      expect(modal?.textContent).not.toContain('Includes private details for living family');
+      expect(modal?.textContent).toContain(
+        'Grants access to the full private archive, including living family records. Share only with trusted relatives.'
+      );
     } finally {
       topBarPlaceView.unmount();
     }

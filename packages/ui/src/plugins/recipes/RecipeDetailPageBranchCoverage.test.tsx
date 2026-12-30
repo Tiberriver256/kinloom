@@ -167,14 +167,15 @@ function makeClient(overrides: Partial<RecipesClient> = {}): RecipesClient {
 function RecipeDetailProbe({
   slug,
   onResetSlug,
-  onRender,
+  probe,
 }: {
   readonly slug: string | undefined;
   readonly onResetSlug: () => void;
-  readonly onRender: (value: ReturnType<typeof useRecipeDetail>) => void;
+  readonly probe: { renders: number; latest: ReturnType<typeof useRecipeDetail> | null };
 }) {
   const latest = useRecipeDetail(slug, onResetSlug);
-  onRender(latest);
+  probe.renders += 1;
+  probe.latest = latest;
   return (
     <div
       data-loading={String(latest.loading)}
@@ -185,10 +186,10 @@ function RecipeDetailProbe({
   );
 }
 
-function SiblingRenderCounter({ onRender }: { readonly onRender: () => void }) {
+function SiblingRenderCounter({ counter }: { readonly counter: { count: number } }) {
   useKinloomPluginContext();
   useRecipesPlugin();
-  onRender();
+  counter.count += 1;
   return null;
 }
 
@@ -412,15 +413,16 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
     });
 
     const onResetSlug = vi.fn();
-    let renders = 0;
-    let siblingRenders = 0;
-    let latest!: ReturnType<typeof useRecipeDetail>;
-    const handleProbeRender = (value: ReturnType<typeof useRecipeDetail>) => {
-      renders += 1;
-      latest = value;
+    const probe: { renders: number; latest: ReturnType<typeof useRecipeDetail> | null } = {
+      renders: 0,
+      latest: null,
     };
-    const handleSiblingRender = () => {
-      siblingRenders += 1;
+    const siblingCounter = { count: 0 };
+    const getLatest = (): ReturnType<typeof useRecipeDetail> => {
+      if (!probe.latest) {
+        throw new Error('Expected RecipeDetailProbe to render');
+      }
+      return probe.latest;
     };
 
     container = document.createElement('div');
@@ -440,8 +442,8 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
                   pageDescription="Desc"
                   showIndexWidget={false}
                 >
-                  <SiblingRenderCounter onRender={handleSiblingRender} />
-                  <RecipeDetailProbe slug={slug} onResetSlug={onResetSlug} onRender={handleProbeRender} />
+                  <SiblingRenderCounter counter={siblingCounter} />
+                  <RecipeDetailProbe slug={slug} onResetSlug={onResetSlug} probe={probe} />
                 </RecipesPluginProvider>
               </KinloomPluginProvider>
             </ArchiveProvider>
@@ -452,18 +454,18 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
 
     // 1. Mount with undefined slug -> zero extra renders beyond provider renders, notFound=true, loading=false, no reset callback
     await renderSlug(undefined);
-    expect(renders).toBe(siblingRenders);
-    expect(latest.loading).toBe(false);
-    expect(latest.notFound).toBe(true);
+    expect(probe.renders).toBe(siblingCounter.count);
+    expect(getLatest().loading).toBe(false);
+    expect(getLatest().notFound).toBe(true);
     expect(onResetSlug).not.toHaveBeenCalled();
 
     // 2. Switch to slug-a -> zero extra renders before async settlement
-    renders = 0;
-    siblingRenders = 0;
+    probe.renders = 0;
+    siblingCounter.count = 0;
     await renderSlug('slug-a');
-    expect(renders).toBe(siblingRenders);
-    expect(latest.loading).toBe(true);
-    expect(latest.notFound).toBe(false);
+    expect(probe.renders).toBe(siblingCounter.count);
+    expect(getLatest().loading).toBe(true);
+    expect(getLatest().notFound).toBe(false);
     expect(onResetSlug).toHaveBeenCalledTimes(1);
 
     // 3. Resolve slug-a and exercise interactive setters + comment count + non-Error failures
@@ -471,57 +473,57 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
       requests[0]?.deferred.resolve(DETAIL_RESPONSE);
       await Promise.resolve();
     });
-    expect(latest.loading).toBe(false);
-    expect(latest.detail?.recipe.slug).toBe('oatmeal-biscuits');
+    expect(getLatest().loading).toBe(false);
+    expect(getLatest().detail?.recipe.slug).toBe('oatmeal-biscuits');
 
     act(() => {
-      latest.toggleIngredient('ing-1');
-      latest.setScaleFactor(2);
-      latest.setError('manual error');
-      latest.setStarError('manual star error');
-      latest.setConfirmDeleteOpen(true);
-      latest.handleCommentCountChange(4);
-      latest.handleCommentCountChange(4);
-      latest.setDetail((prev) => prev);
+      getLatest().toggleIngredient('ing-1');
+      getLatest().setScaleFactor(2);
+      getLatest().setError('manual error');
+      getLatest().setStarError('manual star error');
+      getLatest().setConfirmDeleteOpen(true);
+      getLatest().handleCommentCountChange(4);
+      getLatest().handleCommentCountChange(4);
+      getLatest().setDetail((prev) => prev);
     });
-    expect(latest.checkedIds.has('ing-1')).toBe(true);
-    expect(latest.scaleFactor).toBe(2);
-    expect(latest.error).toBe('manual error');
-    expect(latest.starError).toBe('manual star error');
-    expect(latest.confirmDeleteOpen).toBe(true);
-    expect(latest.detail?.recipe.comment_count).toBe(4);
+    expect(getLatest().checkedIds.has('ing-1')).toBe(true);
+    expect(getLatest().scaleFactor).toBe(2);
+    expect(getLatest().error).toBe('manual error');
+    expect(getLatest().starError).toBe('manual star error');
+    expect(getLatest().confirmDeleteOpen).toBe(true);
+    expect(getLatest().detail?.recipe.comment_count).toBe(4);
 
     act(() => {
-      latest.setDetail(DETAIL_RESPONSE);
-      latest.setStarError(null);
-      latest.setError(null);
+      getLatest().setDetail(DETAIL_RESPONSE);
+      getLatest().setStarError(null);
+      getLatest().setError(null);
     });
-    expect(latest.starError).toBeNull();
-    expect(latest.error).toBeNull();
+    expect(getLatest().starError).toBeNull();
+    expect(getLatest().error).toBeNull();
 
     await act(async () => {
-      await latest.handleToggleStar();
+      await getLatest().handleToggleStar();
     });
-    expect(latest.starError).toBe('Unable to update recipe star right now.');
+    expect(getLatest().starError).toBe('Unable to update recipe star right now.');
 
     await act(async () => {
-      await latest.handleConfirmDeleteRecipe();
+      await getLatest().handleConfirmDeleteRecipe();
     });
-    expect(latest.error).toBe('Unable to delete this recipe.');
-    expect(latest.confirmDeleteOpen).toBe(false);
+    expect(getLatest().error).toBe('Unable to delete this recipe.');
+    expect(getLatest().confirmDeleteOpen).toBe(false);
 
     // 4. Switch to slug-b -> resets scope-derived state on the single prop-change render
-    renders = 0;
-    siblingRenders = 0;
+    probe.renders = 0;
+    siblingCounter.count = 0;
     await renderSlug('slug-b');
-    expect(renders).toBe(siblingRenders);
-    expect(latest.loading).toBe(true);
-    expect(latest.detail).toBeNull();
-    expect(latest.checkedIds.size).toBe(0);
-    expect(latest.scaleFactor).toBe(1);
-    expect(latest.error).toBeNull();
-    expect(latest.starError).toBeNull();
-    expect(latest.confirmDeleteOpen).toBe(false);
+    expect(probe.renders).toBe(siblingCounter.count);
+    expect(getLatest().loading).toBe(true);
+    expect(getLatest().detail).toBeNull();
+    expect(getLatest().checkedIds.size).toBe(0);
+    expect(getLatest().scaleFactor).toBe(1);
+    expect(getLatest().error).toBeNull();
+    expect(getLatest().starError).toBeNull();
+    expect(getLatest().confirmDeleteOpen).toBe(false);
 
     // 5. Switch to slug-c before slug-b settles, then settle slug-b (cancelled resolve)
     await renderSlug('slug-c');
@@ -529,8 +531,8 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
       requests[1]?.deferred.resolve(DETAIL_RESPONSE);
       await Promise.resolve();
     });
-    expect(latest.loading).toBe(true);
-    expect(latest.detail).toBeNull();
+    expect(getLatest().loading).toBe(true);
+    expect(getLatest().detail).toBeNull();
 
     // 6. Switch to slug-d before slug-c rejects, verify cancelled reject is ignored, then reject slug-d with non-Error
     await renderSlug('slug-d');
@@ -538,14 +540,14 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
       requests[2]?.deferred.reject(new Error('stale failure'));
       await Promise.resolve();
     });
-    expect(latest.loading).toBe(true);
-    expect(latest.error).toBeNull();
+    expect(getLatest().loading).toBe(true);
+    expect(getLatest().error).toBeNull();
 
     await act(async () => {
       requests[3]?.deferred.reject('non-error load failure');
       await Promise.resolve();
     });
-    expect(latest.loading).toBe(false);
-    expect(latest.error).toBe('Unable to load this recipe.');
+    expect(getLatest().loading).toBe(false);
+    expect(getLatest().error).toBe('Unable to load this recipe.');
   });
 });

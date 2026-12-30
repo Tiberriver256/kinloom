@@ -47,9 +47,7 @@ async function enrollEditorViaInviteAndMagicLink(page: Page, email: string): Pro
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Email address').fill(email);
   await dialog.getByRole('button', { name: 'Send sign-in link' }).click();
-  await expect(dialog).toContainText(
-    `If ${email} is enrolled in this archive, a one-time sign-in link is on its way`
-  );
+  await expect(dialog).toContainText(`We sent a one-time sign-in link to ${email} (valid for 15 minutes).`);
 
   const sent = wiki.ports.emailSender.sentMessages.at(-1);
   expect(sent).toBeDefined();
@@ -119,7 +117,7 @@ test('1. read-only invite shows viewer banner and magic-link sign-in auto-enroll
   await dialog.getByLabel('Email address').fill('cousin.clara@archive.example');
   await dialog.getByRole('button', { name: 'Send sign-in link' }).click();
   await expect(dialog).toContainText(
-    'If cousin.clara@archive.example is enrolled in this archive, a one-time sign-in link is on its way'
+    'We sent a one-time sign-in link to cousin.clara@archive.example (valid for 15 minutes).'
   );
 
   const magicEmail = wiki.ports.emailSender.sentMessages.at(-1);
@@ -258,7 +256,7 @@ test('3. optimistic concurrency 409 Conflict shows field diff and Rebase & Save 
   await expect(conflictBox).toContainText('Peer Archivist');
   await expect(conflictBox).toContainText('Molly Todd');
 
-  await conflictBox.getByRole('button', { name: 'Rebase & Save Again' }).click();
+  await conflictBox.getByRole('button', { name: 'Keep My Edits & Save Now' }).click();
   await expect(drawer).toContainText('Saved changes to Mary Ann Todd.');
   await drawer.getByRole('button', { name: 'Done' }).click();
 
@@ -298,10 +296,10 @@ test('4. History tab renders visual side-by-side diff and one-click Undo / Rever
   await expect(historyPanel).toContainText('Bob Lincoln');
 
   const latestItem = historyPanel.locator('article.wiki-revision-item').first();
-  await latestItem.getByRole('button', { name: 'Undo / Revert' }).click();
-  await latestItem.getByRole('button', { name: 'Confirm Revert' }).click();
+  await latestItem.getByRole('button', { name: 'Revert', exact: true }).click();
+  await latestItem.getByRole('button', { name: /^Revert r\d+$/ }).click();
   await expect(historyPanel).toContainText(/Reverted r\d+ in new revision r\d+/);
-  await expect(historyPanel.locator('.wiki-action-tag.action-revert').first()).toHaveText('revert');
+  await expect(historyPanel.locator('.wiki-action-tag.action-revert').first()).toHaveText('Reverted');
 
   await page.getByRole('button', { name: '← Back to Profile' }).click();
   await expect(page.locator('.person-header')).not.toContainText('Bob Lincoln');
@@ -320,7 +318,7 @@ test('5. soft-delete hides record from active views and restore brings it back c
   await drawer
     .getByPlaceholder('Why are you removing this? (at least 3 characters)')
     .fill('Archive duplicate entry pending verification');
-  await drawer.getByRole('button', { name: 'Confirm Removal' }).click();
+  await drawer.getByRole('button', { name: 'Remove from Archive' }).click();
 
   await expect(page.getByRole('heading', { name: 'Person Not Found' })).toBeVisible();
 
@@ -335,7 +333,7 @@ test('5. soft-delete hides record from active views and restore brings it back c
     .first();
   await expect(deleteRow).toBeVisible();
   await deleteRow.getByRole('button', { name: 'Revert' }).click();
-  await deleteRow.getByRole('button', { name: 'Confirm Revert' }).click();
+  await deleteRow.getByRole('button', { name: 'Restore Record' }).click();
   await expect(page.locator('.wiki-status-banner.is-success')).toContainText(/Reverted r\d+/);
 
   await page.goto(`${wiki.baseUrl}/person/samuel-lincoln-jr`);
@@ -370,7 +368,7 @@ test('6. media upload supports PNG and HTTP 206 WebM video streaming while block
     buffer: TINY_WEBM_BYTES,
   });
   await modal.getByLabel('Caption').fill('Springfield Oral History Clip');
-  await modal.getByRole('button', { name: 'Upload Photo' }).click();
+  await modal.getByRole('button', { name: 'Upload Video' }).click();
   await expect(modal).toContainText('Uploaded and attached media');
   await modal.getByRole('button', { name: 'Done' }).click();
 
@@ -395,9 +393,7 @@ test('6. media upload supports PNG and HTTP 206 WebM video streaming while block
   // 4. Verify living-person portrait upload is blocked in UI and returns HTTP 422 on server without leaking
   await page.getByRole('button', { name: 'Add Photo' }).click();
   const livingModal = page.getByRole('dialog', { name: 'Upload photo or document' });
-  await livingModal
-    .getByLabel('Who is in this photo? (deceased only)')
-    .selectOption('p_jordan_mercer_living');
+  await livingModal.getByLabel('Who is in this item? (deceased only)').selectOption('p_jordan_mercer_living');
   await expect(livingModal).toContainText('Living Privacy Rule');
   await livingModal.locator('input[type="file"]').setInputFiles({
     name: 'living-portrait.png',
@@ -492,8 +488,8 @@ test('7. AI agent batch submit shows Research agent badge in /changes and one-cl
   await expect(batchSection).toContainText('Research agent · Demo Research Agent');
   await expect(batchSection).toContainText('2 individual record changes');
 
-  await batchSection.getByRole('button', { name: 'Revert Entire Batch' }).click();
-  await batchSection.getByRole('button', { name: 'Confirm Batch Revert' }).click();
+  await batchSection.getByRole('button', { name: /^Revert Batch \(\d+ changes?\)$/ }).click();
+  await batchSection.getByRole('button', { name: /^Revert \d+ changes?$/ }).click();
   await expect(page.locator('.wiki-status-banner.is-success')).toContainText(
     `Reverted batch ${batchId} across 2 revisions`
   );
@@ -518,7 +514,7 @@ test('8. Family Notes panel supports posting a discussion note and soft-deleting
   await expect(talkPanel).toBeVisible();
 
   await talkPanel
-    .getByLabel('Add a family note or question')
+    .getByLabel('Add an internal editor note')
     .fill('Cross-check 1850 Springfield census dwelling number 442.');
   await talkPanel.getByRole('button', { name: 'Post Note' }).click();
   await expect(talkPanel).toContainText('Cross-check 1850 Springfield census dwelling number 442.');
@@ -529,6 +525,7 @@ test('8. Family Notes panel supports posting a discussion note and soft-deleting
   await expect(reloadedTalk).toContainText('Cross-check 1850 Springfield census dwelling number 442.');
 
   await reloadedTalk.getByRole('button', { name: 'Delete' }).click();
+  await reloadedTalk.getByRole('button', { name: 'Delete Note' }).click();
   await expect(reloadedTalk).not.toContainText('Cross-check 1850 Springfield census dwelling number 442.');
 
   await page.reload();
@@ -595,7 +592,7 @@ test('10. Admin Settings & Diagnostics enforces admin RBAC and renders redacted 
   await page.getByRole('tab', { name: /Diagnostics & Docs/i }).click();
   const diagSection = page.getByTestId('admin-system-diagnostics');
   await expect(diagSection).toBeVisible();
-  await expect(diagSection).toContainText('Core Application Settings & Diagnostics');
+  await expect(diagSection).toContainText('System Diagnostics & Runtime Status');
   await expect(diagSection).toContainText('Versions & Build Provenance');
   await expect(diagSection).toContainText('Live Health Checks');
   await expect(diagSection).toContainText('repository');
@@ -710,7 +707,7 @@ test('11. Declarative Plugin Settings UI enforces RBAC, masks write-only secrets
   ).toBeNull();
 });
 
-test('Issue #133: /invite/:token lands on guest-first gate with Open shared page, invite_viewer pass-through, permanent enrollment, authenticated bypass, and warm expired state', async ({
+test('Issue #133: /invite/:token lands on guest-first gate with View shared page as guest, invite_viewer pass-through, permanent enrollment, authenticated bypass, and warm expired state', async ({
   page,
   context,
 }) => {
@@ -726,12 +723,12 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   await expect(
     page.getByText('Abraham Lincoln (1809–1865) in Lincoln & Todd Historical Archive.')
   ).toBeVisible();
-  const guestBtn = page.getByRole('button', { name: 'Open shared page' });
+  const guestBtn = page.getByRole('button', { name: 'View shared page as guest' });
   await expect(guestBtn).toBeVisible();
   const meBeforeClick = await (await page.request.get(`${wiki.baseUrl}/api/auth/me`)).json();
   expect(meBeforeClick.session.principal_kind).toBe('anonymous');
 
-  // 2. Clicking "Open shared page" starts temporary guest session & displays the dismissible invite status strip
+  // 2. Clicking "View shared page as guest" starts temporary guest session & displays the dismissible invite status strip
   await guestBtn.click();
   await expect(page).toHaveURL(new RegExp(`${targetPath}$`));
   await expect(page.getByRole('heading', { name: 'Abraham Lincoln', exact: true })).toBeVisible();
@@ -741,7 +738,7 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   await page.goto(secondInviteUrl);
   await expect(page).toHaveURL(new RegExp(`${secondTargetPath}$`));
   await expect(page.getByRole('heading', { name: 'Places', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open shared page' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'View shared page as guest' })).toHaveCount(0);
 
   // 3. Fresh browser context: completing email magic link from /invite/:token?next=... enrolls permanent editor & redirects to next
   const memberContext = await context.browser()!.newContext();
@@ -762,7 +759,7 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   // 4. Already-authenticated member visiting /invite/:token?next=... bypasses gate straight to next
   await memberPage.goto(inviteLandingUrl);
   await expect(memberPage).toHaveURL(new RegExp(`${targetPath}$`));
-  await expect(memberPage.getByRole('button', { name: 'Open shared page' })).toHaveCount(0);
+  await expect(memberPage.getByRole('button', { name: 'View shared page as guest' })).toHaveCount(0);
   await memberContext.close();
 
   // 5. Invalid /invite/:token renders distinct unrecognized-invite notice on Sign-In page with NO guest button
@@ -772,11 +769,11 @@ test('Issue #133: /invite/:token lands on guest-first gate with Open shared page
   await expect(expiredPage.getByText('We didn’t recognize that family invite link')).toBeVisible();
   await expect(
     expiredPage.getByText(
-      'The link may be incomplete or no longer active. Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.'
+      'The link may be incomplete or no longer active. Ask an archive administrator for a fresh invite link, or sign in below if your email is already enrolled.'
     )
   ).toBeVisible();
-  await expect(expiredPage.getByRole('button', { name: 'Open shared page' })).toHaveCount(0);
-  await expect(expiredPage.getByRole('button', { name: 'Open family archive' })).toHaveCount(0);
+  await expect(expiredPage.getByRole('button', { name: 'View shared page as guest' })).toHaveCount(0);
+  await expect(expiredPage.getByRole('button', { name: 'Browse as read-only guest' })).toHaveCount(0);
   await expiredContext.close();
 });
 
@@ -786,7 +783,7 @@ test('mobile 390px invite guest sees invite status banner on arrival and compact
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${wiki.baseUrl}/invite/${wiki.inviteToken}`);
 
-  const openArchiveBtn = page.getByRole('button', { name: 'Open family archive' });
+  const openArchiveBtn = page.getByRole('button', { name: 'Browse as read-only guest' });
   await expect(openArchiveBtn).toBeVisible();
   await openArchiveBtn.click();
 
@@ -821,13 +818,13 @@ test('mobile 390px invite guest sees invite status banner on arrival and compact
   await bannerDismissBtn.click();
   await expect(inviteBanner).toHaveCount(0);
 
-  const topbarSignInBtn = page.locator('header').getByRole('button', { name: 'Sign in to edit' });
+  const topbarSignInBtn = page.locator('header').getByRole('button', { name: 'Sign in for lasting access' });
   await expect(topbarSignInBtn).toBeVisible();
 
   const postDismissMetrics = await page.evaluate(() => {
     const header = document.querySelector('header');
     const brand = header?.querySelector<HTMLElement>('a');
-    const signIn = header?.querySelector<HTMLElement>('button[aria-label="Sign in to edit"]');
+    const signIn = header?.querySelector<HTMLElement>('button[aria-label="Sign in for lasting access"]');
     const search = header?.querySelector<HTMLElement>('button[aria-label="Search archive"]');
     const menu = header?.querySelector<HTMLElement>('button[aria-label="Archive menu"]');
     return {
@@ -861,7 +858,7 @@ test('mobile 390px invite guest sees invite status banner on arrival and compact
   const narrowMetrics = await page.evaluate(() => {
     const header = document.querySelector('header');
     const brand = header?.querySelector<HTMLElement>('a');
-    const signIn = header?.querySelector<HTMLElement>('button[aria-label="Sign in to edit"]');
+    const signIn = header?.querySelector<HTMLElement>('button[aria-label="Sign in for lasting access"]');
     const menu = header?.querySelector<HTMLElement>('button[aria-label="Archive menu"]');
     return {
       signInHeight: signIn ? Math.round(signIn.getBoundingClientRect().height) : 0,

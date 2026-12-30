@@ -102,7 +102,7 @@ export const AccountShareAndSignInItems: React.FC<{
     {showInviteSignIn && (
       <li>
         <button type="button" className={cx(wikiChromeStyles, 'topbar-account-item')} onClick={onOpenSignIn}>
-          Sign in to edit
+          Sign in for lasting access
         </button>
       </li>
     )}

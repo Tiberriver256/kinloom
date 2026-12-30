@@ -751,13 +751,19 @@ describe('AdminPage behavioral lifecycle (users, invites, agent tokens, and acce
     expect(container.textContent).toContain('Mercer Branch Invite');
     expect(container.textContent).toContain('Nightly Backup Bot');
 
-    // Promote editor -> admin
+    // Promote editor -> admin (triggers inline confirm, then confirm click)
     const promoteBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       /make admin|promote/i.test(b.textContent || '')
     );
     if (promoteBtn) {
       act(() => {
         promoteBtn.click();
+      });
+      const confirmPromoteBtn = Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Promote to Administrator'
+      );
+      act(() => {
+        confirmPromoteBtn?.click();
       });
       await flushUi();
       expect(adminClient.users.find((u) => u.email === 'cousin@example.test')?.role).toBe('admin');

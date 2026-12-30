@@ -676,9 +676,13 @@ describe('privateArchiveGateHelpers branch coverage', () => {
     expect(resolveGateLeadCopy(false, true, false)).toContain('invited Google account');
     expect(resolveGateLeadCopy(false, false, true)).toContain('invited family email address');
 
-    expect(formatGuestPassCaption(false, '2026-12-31T00:00:00Z')).toBe('Temporary guest pass');
+    expect(formatGuestPassCaption(false, '2026-12-31T00:00:00Z')).toBe(
+      'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.'
+    );
     expect(formatGuestPassCaption(true, '2026-12-31T00:00:00Z')).toContain('expires');
-    expect(formatGuestPassCaption(true, null)).toBe('Temporary guest pass');
+    expect(formatGuestPassCaption(true, null)).toBe(
+      'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.'
+    );
 
     const dsDefault = makeMinimalDataSource();
     expect(buildGuestPreviewUrl(dsDefault, 'tok 1', '/')).toBe('/api/auth/invite/tok%201');

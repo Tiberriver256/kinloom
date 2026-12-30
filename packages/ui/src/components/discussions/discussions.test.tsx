@@ -3377,6 +3377,7 @@ describe('Discussion Mode UI on PersonPage', () => {
     const sampleComment = {
       comment_id: 'c_res',
       thread_id: 't_1',
+      author_key: 'user:clara@example.com',
       author_name: 'Clara',
       author_role: 'editor' as const,
       body_md: 'Found it.',

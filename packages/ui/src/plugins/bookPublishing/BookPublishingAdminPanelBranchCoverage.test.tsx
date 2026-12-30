@@ -486,7 +486,7 @@ describe('BookPublishingAdminPanel edge states and production flows', () => {
         ...PROD_STATUS,
         active_publisher: 'lulu-sandbox',
         publisher_provider: 'lulu',
-        environment: 'sandbox',
+        environment: 'sandbox' as const,
       })),
     };
     const sandboxDom = await mountPanel(luluSandboxClient);
@@ -565,13 +565,13 @@ describe('BookPublishingAdminPanel edge states and production flows', () => {
     expect(inflightDom.textContent).toContain('Submitted print job');
 
     // Unmount while getStatus is in flight to cover AbortSignal cancellation branches cleanly
-    let resolveAborted!: (val: UiBookPublishingStatusResponse) => void;
+    let resolveAborted!: (val: UiBookStatusResponse) => void;
     let rejectAborted!: (err: Error) => void;
     const abortSuccessClient: BookPublishingClient = {
       ...client,
       getStatus: vi.fn(
         () =>
-          new Promise<UiBookPublishingStatusResponse>((resolve) => {
+          new Promise<UiBookStatusResponse>((resolve) => {
             resolveAborted = resolve;
           })
       ),
@@ -598,7 +598,7 @@ describe('BookPublishingAdminPanel edge states and production flows', () => {
       ...client,
       getStatus: vi.fn(
         () =>
-          new Promise<UiBookPublishingStatusResponse>((_, reject) => {
+          new Promise<UiBookStatusResponse>((_, reject) => {
             rejectAborted = reject;
           })
       ),

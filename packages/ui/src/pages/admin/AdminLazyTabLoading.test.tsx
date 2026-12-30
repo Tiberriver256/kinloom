@@ -604,7 +604,7 @@ describe('AdminPage lazy tab activation & plugin slot mounting regression', () =
     });
     await act(async () => {
       [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
-        .find((b) => b.textContent === 'Confirm Restore v0.99.0')
+        .find((b) => b.textContent === 'Restore v0.99.0')
         ?.click();
       await flushMicrotasks();
     });

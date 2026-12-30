@@ -290,7 +290,6 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
       },
       clearBatchReview: async (batchId) => {
         clearedBatchIds.push(batchId);
-        return { cleared: true };
       },
       revertBatch: async (batchId) => {
         revertedBatchIds.push(batchId);

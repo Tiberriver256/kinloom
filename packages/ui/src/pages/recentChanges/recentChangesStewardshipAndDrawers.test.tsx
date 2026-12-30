@@ -1538,6 +1538,7 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
       people: [
         ...BUNDLE.people,
         {
+          ...BUNDLE.people[0]!,
           id: 'per_living_1',
           slug: 'living-alder',
           full_name: 'Living Alder',

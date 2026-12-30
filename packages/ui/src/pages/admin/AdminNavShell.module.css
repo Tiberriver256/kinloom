@@ -592,6 +592,8 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--control-height-touch);
   padding: 0 4px;
   font-family: var(--font-ui);
@@ -600,10 +602,12 @@
   color: var(--text-primary);
   cursor: pointer;
   user-select: none;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .admin-checkbox-input {
+  flex-shrink: 0;
   width: 16px;
   height: 16px;
   margin: 0;

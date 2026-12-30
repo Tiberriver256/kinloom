@@ -1595,7 +1595,13 @@ describe('SubscribeCalendarModal', () => {
         return null;
       },
       async getCalendarToken() {
-        return { token: 'cal_clip_1', created_at: '2026-12-09T00:00:00Z' };
+        return {
+          token: 'cal_clip_1',
+          created_at: '2026-12-09T00:00:00Z',
+          feed_url: 'https://archive.example.com/api/calendar.ics?token=cal_clip_1',
+          webcal_url: 'webcal://archive.example.com/api/calendar.ics?token=cal_clip_1',
+          archive_mode: 'public' as const,
+        };
       },
     };
     try {

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileArchive, parseKinloomConfig } from '@kinloom/core';
+import { type ArchiveDataSource, compileArchive, parseKinloomConfig } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -2791,7 +2791,6 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       <MemoryRouter>
         <BookPublishingProvider
           client={makeMockClient({
-            getPrebuiltManifest: undefined,
             getMemberStatus: vi.fn(async () =>
               makeMockMemberStatus({ pdf_available: false, epub_available: true })
             ),
@@ -2807,7 +2806,6 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       <MemoryRouter>
         <BookPublishingProvider
           client={makeMockClient({
-            getPrebuiltManifest: undefined,
             getMemberStatus: vi.fn(async () => {
               throw new Error('offline');
             }),
@@ -2929,21 +2927,35 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       const multiVolPlan = {
         is_multi_volume: true,
         total_volumes: 2,
+        total_people_count: 53,
         total_estimated_pages: 900,
+        max_volume_pages: 600,
         volumes: [
           {
             volume_number: 1,
             total_volumes: 2,
+            roman_numeral: 'I',
+            volume_key: 'vol-1',
             title: 'Volume 1: Early Line',
+            subtitle: 'Generations I–II',
             estimated_pages: 450,
             people_count: 25,
+            cited_sources_count: 10,
+            media_count: 8,
+            segments: [],
           },
           {
             volume_number: 2,
             total_volumes: 2,
+            roman_numeral: 'II',
+            volume_key: 'vol-2',
             title: 'Volume 2: Later Line',
+            subtitle: 'Generations III–IV',
             estimated_pages: 450,
             people_count: 28,
+            cited_sources_count: 12,
+            media_count: 9,
+            segments: [],
           },
         ],
       };
@@ -2953,8 +2965,24 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
         },
         cached_renders_by_volume: {
           'portrait-pdf::::vol-1': {
+            content_hash: 'sha256:vol1',
             compiled_at: '2026-12-10T00:00:00Z',
+            renderer: 'typst-pdf',
             up_to_date: true,
+            spec: {
+              title: 'Family Archive',
+              subtitle: '',
+              dedication: '',
+              trimPreset: 'quarto-8.5x11',
+              binding: 'hardcover-casewrap-matte',
+              paperStock: '80lb-coated-white-color',
+              edition: 'public',
+              includeLiving: false,
+              allowLivingPortraits: false,
+              branchId: '',
+              rootPersonId: '',
+              proofMarks: true,
+            },
             report: makeMockCompiledResponse().report,
             artifacts: makeMockCompiledResponse().artifacts,
           },
@@ -3032,7 +3060,7 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
               notModified: false,
             })),
             loadReadings: vi.fn(async () => null),
-            getSession: vi.fn(() => new Promise(() => {})),
+            getSession: vi.fn<NonNullable<ArchiveDataSource['getSession']>>(() => new Promise(() => {})),
           }}
         >
           <BookPublishingProvider
@@ -3113,7 +3141,6 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       <MemoryRouter>
         <BookPublishingProvider
           client={makeMockClient({
-            getPrebuiltManifest: undefined,
             compileMemberBook: singleCompileFn,
           })}
         >
@@ -3149,21 +3176,35 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
                     '': {
                       is_multi_volume: true,
                       total_volumes: 2,
+                      total_people_count: 53,
                       total_estimated_pages: 900,
+                      max_volume_pages: 600,
                       volumes: [
                         {
                           volume_number: 1,
                           total_volumes: 2,
+                          roman_numeral: 'I',
+                          volume_key: 'vol-1',
                           title: 'Vol 1',
+                          subtitle: '',
                           estimated_pages: 450,
                           people_count: 25,
+                          cited_sources_count: 5,
+                          media_count: 4,
+                          segments: [],
                         },
                         {
                           volume_number: 2,
                           total_volumes: 2,
+                          roman_numeral: 'II',
+                          volume_key: 'vol-2',
                           title: 'Vol 2',
+                          subtitle: '',
                           estimated_pages: 450,
                           people_count: 28,
+                          cited_sources_count: 6,
+                          media_count: 5,
+                          segments: [],
                         },
                       ],
                     },

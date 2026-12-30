@@ -2105,15 +2105,21 @@ describe('AdminPage branch coverage', () => {
         b.textContent?.includes(text)
       );
 
-    // Promote editor -> first fails, second succeeds
+    // Promote editor -> inline confirmation -> first fails, second succeeds
     act(() => {
       findBtn('Promote to Admin')?.click();
+    });
+    act(() => {
+      findBtn('Promote to Administrator')?.click();
     });
     await flushUi();
     expect(okMount.container.textContent).toContain('role update failed');
 
     act(() => {
       findBtn('Promote to Admin')?.click();
+    });
+    act(() => {
+      findBtn('Promote to Administrator')?.click();
     });
     await flushUi();
 
@@ -4238,7 +4244,7 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       });
       expect(inviteTopMount.container.textContent).toContain('Invite: Family invite');
     } else {
-      expect(inviteTopMount.container.textContent).toContain('Sign in to edit');
+      expect(inviteTopMount.container.textContent).toContain('Sign in for lasting access');
     }
   });
 });

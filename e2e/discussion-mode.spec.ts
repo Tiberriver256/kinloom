@@ -463,7 +463,7 @@ test('2. Viewer role boundaries, URL sync, real mouse text selection, comment, r
   await draftCard
     .getByLabel('Research question')
     .fill('Can we attach the National Archives patent drawing citation to this passage?');
-  await draftCard.getByRole('button', { name: 'Submit Request' }).click();
+  await draftCard.getByRole('button', { name: 'Send Research Request' }).click();
   await expect(draftCard).toHaveCount(0);
 
   const secondMark = page.locator('mark', { hasText: passageTwo });
@@ -529,8 +529,8 @@ test('2. Viewer role boundaries, URL sync, real mouse text selection, comment, r
 
   const replyItem = commentCard.locator('li').filter({ hasText: 'Adding a follow-up note to test delete.' });
   await replyItem.getByRole('button', { name: 'Delete' }).click();
-  await expect(replyItem).toContainText('Delete this comment?');
-  await replyItem.getByRole('button', { name: 'Confirm Delete' }).click();
+  await expect(replyItem).toContainText('Delete this comment permanently?');
+  await replyItem.getByRole('button', { name: 'Delete Comment' }).click();
   await expect(commentCard).not.toContainText('Adding a follow-up note to test delete.');
   expect(dialogTriggered).toBe(false);
 
@@ -674,8 +674,8 @@ test('4. Photo / Document Lightbox Region Annotator (pointer drag + keyboard fal
   await lightbox.getByRole('button', { name: 'Save Photo Note' }).click();
   await expect(lightbox.getByRole('button', { name: 'Photo annotation 1' })).toBeVisible();
 
-  // Keyboard-only "Pin note to photo" fallback
-  await lightbox.getByRole('button', { name: 'Pin note to photo' }).focus();
+  // Keyboard-only "Mark center area (keyboard)" fallback
+  await lightbox.getByRole('button', { name: 'Mark center area (keyboard)' }).focus();
   await page.keyboard.press('Enter');
   await expect(lightbox.getByTestId('lightbox-region-draft-box')).toBeVisible();
   await lightbox.getByLabel('Photo annotation note').fill('Keyboard-pinned studio backdrop note.');
@@ -850,7 +850,7 @@ test('5. Live steward edit (Rev N -> Rev N+1): re-anchoring, Outdated state, and
       hasText: removedQuote,
     })
   ).toHaveCount(0);
-  await expect(rail.getByRole('heading', { name: /Outdated on Rev #\d+ \(1\)/ })).toBeVisible();
+  await expect(rail.getByRole('heading', { name: /Quoted text changed since Rev #\d+ \(1\)/ })).toBeVisible();
   const outdatedCard = rail
     .locator('article')
     .filter({ hasText: 'Passage 2 note that should become outdated.' });
@@ -989,7 +989,7 @@ test('6. Researcher Queue (/research) claim, complete & notify, email payload, o
   await expect(claimedCard).toContainText('Claimed by Zhang Wei');
 
   // Open resolution composer, attach a real archive source, and inspect screenshots
-  await claimedCard.getByRole('button', { name: 'Complete & Notify' }).click();
+  await claimedCard.getByRole('button', { name: 'Answer & Notify' }).click();
   await claimedCard
     .getByLabel('Findings & resolution summary')
     .fill(
@@ -1058,7 +1058,7 @@ test('6. Researcher Queue (/research) claim, complete & notify, email payload, o
   await page.getByRole('tab', { name: /Open/ }).click();
   const livingCard = page.locator('li').filter({ hasText: 'Check private birth certificate' });
   await expect(livingCard).toBeVisible();
-  await livingCard.getByRole('button', { name: 'Complete & Notify' }).click();
+  await livingCard.getByRole('button', { name: 'Answer & Notify' }).click();
   await livingCard
     .getByLabel('Findings & resolution summary')
     .fill('Confirmed confidential vital record for Jordan Mercer dated 1995-04-12.');
@@ -1089,10 +1089,10 @@ test('6. Researcher Queue (/research) claim, complete & notify, email payload, o
   await page.getByRole('tab', { name: /Open/ }).click();
   const secondCard = page.locator('li').filter({ hasText: 'verify opt-out skips email' });
   await expect(secondCard).toBeVisible();
-  await secondCard.getByRole('button', { name: 'Complete & Notify' }).click();
+  await secondCard.getByRole('button', { name: 'Answer & Notify' }).click();
   await secondCard.getByLabel('Findings & resolution summary').fill('Verified opted-out follow-up.');
   await secondCard.getByRole('button', { name: 'Complete & Send Email' }).click();
-  await expect(page.getByText(/email skipped:/)).toBeVisible();
+  await expect(page.getByText(/requester opted out of research emails/i)).toBeVisible();
   expect(
     wiki.sentEmails.find((m) => m.idempotencyKey === `research-complete-${secondThreadId}-v1`)
   ).toBeUndefined();
@@ -1109,7 +1109,7 @@ test('6. Researcher Queue (/research) claim, complete & notify, email payload, o
   );
   await page.getByRole('button', { name: /Account menu for Alex Garcia/ }).click();
   await initialPrefsResponse;
-  const emailSwitch = page.getByRole('switch', { name: 'Research email notifications' });
+  const emailSwitch = page.getByRole('switch', { name: 'Answers to my research requests' });
   await expect(emailSwitch).toBeVisible();
   await expect(emailSwitch).toBeEnabled();
   await expect(emailSwitch).toHaveAttribute('aria-checked', 'false');
@@ -1246,7 +1246,7 @@ test('7. Read-only guest pass (invite_viewer) in Discussion Mode and Admin viewe
   await page.getByLabel('Member email').fill('newviewer@example.com');
   await page.getByLabel('Display name').fill('Sidney Jones');
   await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('viewer');
-  await page.getByRole('button', { name: 'Add Member' }).click();
+  await page.getByRole('button', { name: 'Add & Email Member' }).click();
 
   const sidneyRow = page.locator('tr').filter({ hasText: 'Sidney Jones' });
   await expect(sidneyRow).toBeVisible();

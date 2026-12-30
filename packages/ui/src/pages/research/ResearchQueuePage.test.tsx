@@ -1031,11 +1031,14 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
         items: [livingItem],
         counts: { all: 1, open: 1, in_progress: 0, answered: 0 },
       })),
-      completeResearchRequest: vi.fn(async () => ({
-        thread: livingItem,
-        email_sent: false,
-        email_skipped_reason: reasonCases[reasonIdx]?.[0] ?? null,
-      })),
+      completeResearchRequest: vi.fn(async () => {
+        const skipReason = reasonCases[reasonIdx]?.[0];
+        return {
+          thread: livingItem,
+          email_sent: false,
+          ...(skipReason ? { email_skipped_reason: skipReason } : {}),
+        };
+      }),
       getPreferences: vi.fn(async () => {
         throw new Error('Prefs offline');
       }),

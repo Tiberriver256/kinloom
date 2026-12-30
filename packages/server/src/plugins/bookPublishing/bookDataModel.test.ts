@@ -2295,10 +2295,10 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
         });
       } else if (i % 7 === 3) {
         richBlocks.push({
-          kind: 'proof',
+          kind: 'blockquote',
           html: `<aside class="proof-box"><p>${`Direct evidence from original parish register entry ${i}. `.repeat(4)}</p></aside>`,
           plainText: `Direct evidence from original parish register entry ${i}. `.repeat(4),
-          proofRefs: [{ id: `src-${i}`, label: `Source ${i}` }],
+          proofRefs: [{ sourceId: `src-${i}`, footnoteNum: i }],
         });
       } else {
         richBlocks.push({
@@ -2308,7 +2308,7 @@ describe('bookDataModel — decoupled genealogical data logic', () => {
             `Archival narrative paragraph ${i + 1} documenting Sidney Jones and Alex Garcia in Riverbend Township. `.repeat(
               5
             ),
-          proofRefs: i % 7 === 2 ? [{ id: `src-${i + 1}`, label: `Source ${i + 1}` }] : [],
+          proofRefs: i % 7 === 2 ? [{ sourceId: `src-${i + 1}`, footnoteNum: i + 1 }] : [],
         });
       }
     }

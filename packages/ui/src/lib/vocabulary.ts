@@ -49,6 +49,8 @@ export const KINLOOM_VOCABULARY = {
     searchDesktop: 'Search (/)',
     searchAria: 'Search archive',
     searchTooltip: 'Search people, places, events, and source pages (/ or ⌘K)',
+    signInForLastingAccess: 'Sign in for lasting access',
+    /** @deprecated Use `signInForLastingAccess`; scheduled for removal in v2.0.0. */
     signInToEdit: 'Sign in to edit',
     recentChanges: 'Revision History',
     researchQueue: 'Research Queue',

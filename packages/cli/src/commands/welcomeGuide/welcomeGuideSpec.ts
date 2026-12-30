@@ -34,7 +34,7 @@ export const WELCOME_GUIDE_STEPS: readonly WelcomeGuideStepSpec[] = [
     id: 'step-1-open-invite',
     title: 'Open Your Family Invitation Link',
     summary:
-      'Open the family invitation link sent to you. Scroll past the guest button to the section labeled Create or sign in to your family account.',
+      'Open the family invitation link sent to you. Scroll past the guest button to the section labeled Join as a family editor or sign in.',
     screens: [
       {
         id: 'step-1-open-invite',
@@ -44,28 +44,28 @@ export const WELCOME_GUIDE_STEPS: readonly WelcomeGuideStepSpec[] = [
         waitFor: {
           kind: 'role',
           role: 'heading',
-          name: /Create or sign in to your family account/i,
+          name: /Join as a family editor or sign in/i,
         },
         callouts: [
           {
             number: 1,
-            label: 'Create or sign in to your family account',
+            label: 'Join as a family editor or sign in',
             detail: 'Use this section to create a lasting account with Google or any email address.',
             locator: {
               kind: 'role',
               role: 'heading',
-              name: /Create or sign in to your family account/i,
+              name: /Join as a family editor or sign in/i,
             },
             preferredQuadrant: 'left',
           },
           {
             number: 2,
-            label: 'Open family archive',
-            detail: 'Optional — browse right away as a temporary guest.',
+            label: 'Browse as read-only guest',
+            detail: 'Optional — browse right away as a temporary read-only guest.',
             locator: {
               kind: 'role',
               role: 'button',
-              name: /^Open (?:family archive|shared page)$/i,
+              name: /^(?:Browse as read-only guest|View shared page as guest)$/i,
             },
             preferredQuadrant: 'right',
           },

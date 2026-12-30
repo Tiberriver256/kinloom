@@ -274,14 +274,13 @@ describe('Survey Map spatial index parity', () => {
       [
         'p1',
         {
-          marker: markers[0]!,
+          placeId: 'p1',
           text: 'Alpha',
-          labelX: 110,
-          labelY: 100,
+          lx: 110,
+          ly: 100,
           anchor: 'start',
+          extraCount: 0,
           box: { x1: 105, x2: 145, y1: 90, y2: 110 },
-          tier: 1,
-          connector: null,
         },
       ],
     ]);
