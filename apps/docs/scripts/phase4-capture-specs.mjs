@@ -576,9 +576,9 @@ export const PHASE4_SYNTHETIC_FIXTURES = {
       },
       {
         id: 'backup_storage',
-        label: 'Backup checkpoint storage',
+        label: 'R2 pre-update checkpoint storage',
         status: 'pass',
-        detail: 'R2 snapshot bucket reachable',
+        detail: 'R2 bucket ready for pre-update version checkpoints',
       },
       {
         id: 'health_probe',
@@ -967,10 +967,15 @@ export const PHASE4_SCREENSHOT_SPECS = [
     filename: 'admin-updates-and-backups.png',
     mode: 'admin-plugins',
     route: '/admin?tab=updates',
+    viewport: { width: 1280, height: 1320 },
     waitForSelector: '[data-testid="site-updates-section"]',
-    alt: 'Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy options, and Safety Checkpoints & Rollback table',
+    alt: 'Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy options, and Version Checkpoints & Rollback table',
     prepare: async (page) => {
       await page.waitForSelector('[data-testid="site-updates-policy-card"]', {
+        state: 'visible',
+        timeout: 10_000,
+      });
+      await page.waitForSelector('#admin-checkpoints-heading', {
         state: 'visible',
         timeout: 10_000,
       });

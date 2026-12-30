@@ -559,9 +559,9 @@ export class InMemorySiteUpdateAdapter implements SiteUpdatePort {
       },
       {
         id: 'backup_ready',
-        label: 'Pre-update backup snapshot',
+        label: 'R2 pre-update checkpoint storage',
         status: 'pass',
-        detail: 'Automatic data checkpoint will be saved before any change.',
+        detail: 'Automatic version checkpoint will be recorded before any change.',
       },
       {
         id: 'zero_github_writeback',

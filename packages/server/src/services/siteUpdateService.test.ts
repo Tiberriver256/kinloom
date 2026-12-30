@@ -57,6 +57,9 @@ describe('SiteUpdateService — safe updates, automatic backup, health-probe aut
     expect(checked.github_writeback_required).toBe(false);
     expect(checked.available_release?.version).toBe('0.91.1');
     expect(checked.preflight_checks.every((c) => c.status === 'pass')).toBe(true);
+    expect(checked.preflight_checks.find((c) => c.id === 'backup_ready')?.label).toBe(
+      'R2 pre-update checkpoint storage'
+    );
 
     const policyUpdated = await service.updatePolicy(
       {

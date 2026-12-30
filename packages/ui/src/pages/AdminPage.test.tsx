@@ -709,6 +709,7 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     };
 
     let failLoads = true;
+    const rollbackCalls: Array<{ checkpoint_id: string; restore_data_snapshot: boolean }> = [];
     const fullClient: AdminDataSource = {
       listUsers: async () => {
         if (failLoads) throw 'users string err';
@@ -749,7 +750,10 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
       checkSiteUpdates: async () => updatesPayload,
       updateSiteUpdatePolicy: async () => updatesPayload,
       applySiteUpdate: async () => mutRes,
-      rollbackSiteUpdate: async () => mutRes,
+      rollbackSiteUpdate: async (input) => {
+        rollbackCalls.push(input);
+        return mutRes;
+      },
     };
 
     for (const entry of [
@@ -846,17 +850,23 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
         ?.click();
       await Promise.resolve();
     });
+    const startRestoreBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button'),
+    ].find((b) => b.textContent === 'Restore v0.99.0');
+    expect(startRestoreBtn).toBeDefined();
     act(() => {
-      [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
-        .find((b) => b.textContent === 'Restore v0.99.0')
-        ?.click();
+      startRestoreBtn!.click();
     });
+    expect(container.textContent).toContain('Restore Kinloom to v0.99.0?');
+    const confirmRestoreBtn = [
+      ...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button'),
+    ].find((b) => b.textContent === 'Restore v0.99.0');
+    expect(confirmRestoreBtn).toBeDefined();
     await act(async () => {
-      [...container.querySelectorAll<HTMLButtonElement>('#admin-panel-updates button')]
-        .find((b) => b.textContent === 'Confirm Restore v0.99.0')
-        ?.click();
+      confirmRestoreBtn!.click();
       await Promise.resolve();
     });
+    expect(rollbackCalls).toEqual([{ checkpoint_id: 'chk_1', restore_data_snapshot: false }]);
 
     await act(async () => {
       root.render(
