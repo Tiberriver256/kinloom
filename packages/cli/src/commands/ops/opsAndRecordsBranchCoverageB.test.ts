@@ -135,11 +135,12 @@ import {
   buildSanitizedKinshipEdges,
   collectPersonEventsAndReferences,
   collectPersonMedia,
-  collectPersonNarratives,
   collectReferencedPlacesAndSources,
   collectRelativeArchiveMedia,
   resolveImmediateKinship,
   scanTargetAndUnknownYearEvents,
+  scrubPersonNarratives,
+  selectRawPersonNarratives,
 } from './context/graph.js';
 import { type LivingPrivacyState, type LooseYamlRecord, REDACTED_RELATIVE_LABEL } from './context/types.js';
 import { formatIntegrateBatchTextReport } from './integrateBatch/report.js';
@@ -434,16 +435,19 @@ describe('ops/context/graph.ts branch coverage', () => {
     });
     expect(mediaRes).toHaveLength(1);
 
-    const narRes = collectPersonNarratives({
+    const rawNarratives = selectRawPersonNarratives({
       narrativeBlocks: [
         '- id: nar_no_arrays\n  subject_person_id: per_clara_alder\n  title: Bio',
         '- id: nar_with_arrays\n  subject_person_id: per_clara_alder\n  source_ids:\n    - src_nar\n    - ""\n  place_ids:\n    - plc_nar\n    - ""\n  person_ids:\n    - per_clara_alder\n    - per_living_birch',
       ],
       personId: 'per_clara_alder',
-      referencedPlaceIds: evRes.referencedPlaceIds,
-      referencedSourceIds: evRes.referencedSourceIds,
-      privacyState,
     });
+    const narRes = scrubPersonNarratives(
+      rawNarratives,
+      evRes.referencedPlaceIds,
+      evRes.referencedSourceIds,
+      privacyState
+    );
     expect(narRes).toHaveLength(2);
     expect(narRes[1]!['person_ids']!).toEqual(['per_clara_alder', REDACTED_RELATIVE_LABEL]);
 

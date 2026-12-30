@@ -1,6 +1,5 @@
 import {
   buildReadingDocumentPath,
-  parseReadingDocumentQuery,
   READING_HIGHLIGHT_QUERY_PARAM,
   READING_PAGE_QUERY_PARAM,
   READING_SOURCE_QUERY_PARAM,
@@ -18,22 +17,6 @@ export interface SourceReaderUrlState {
   readonly sourceId: string;
   readonly page?: number | undefined;
   readonly highlightQuery?: string | undefined;
-}
-
-/**
- * Parses `/evidence` (or current route) query parameters for `SourceReaderDrawer`.
- * Strictly reads `read`, `page`, and `q` — never repurposes `source` (which filters citations).
- */
-export function parseSourceReaderUrlParams(search: string | URLSearchParams): SourceReaderRequest | null {
-  const parsed = parseReadingDocumentQuery(search);
-  if (!parsed) {
-    return null;
-  }
-  return {
-    sourceId: parsed.sourceId,
-    ...(parsed.page !== undefined ? { page: parsed.page } : {}),
-    ...(parsed.highlightQuery !== undefined ? { highlightQuery: parsed.highlightQuery } : {}),
-  };
 }
 
 /**

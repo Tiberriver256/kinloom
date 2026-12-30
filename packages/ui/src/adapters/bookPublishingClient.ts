@@ -35,8 +35,12 @@ import {
   type UiBookSubmitJobInput,
   type UiBookSubmitJobResponse,
 } from '../lib/bookPublishingModel.js';
-import { ApiClientError, parseErrorEnvelope, stripTrailingSlash } from './httpWiki/httpClient.js';
-import { resolvePluginRequestCredentials } from './pluginApiClient.js';
+import { ApiClientError, parseErrorEnvelope } from './httpWiki/httpClient.js';
+import {
+  createHttpPluginApiClient,
+  type PluginApiClient,
+  requestPluginJsonOrNull,
+} from './pluginApiClient.js';
 
 export interface BookPublishingClient {
   getStatus(options?: { readonly signal?: AbortSignal }): Promise<UiBookStatusResponse | null>;
@@ -69,6 +73,7 @@ export interface BookPublishingClient {
 export interface HttpBookPublishingClientOptions {
   readonly apiBaseUrl?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly apiClient?: PluginApiClient | undefined;
   readonly credentials?: RequestCredentials | undefined;
 }
 
@@ -79,17 +84,19 @@ export interface HttpBookPublishingClientOptions {
 export function createHttpBookPublishingClient(
   options: HttpBookPublishingClientOptions = {}
 ): BookPublishingClient {
-  const apiBase = stripTrailingSlash(options.apiBaseUrl ?? '');
-  const fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
-  const credentials = resolvePluginRequestCredentials(apiBase, options.credentials);
+  const api =
+    options.apiClient ??
+    createHttpPluginApiClient({
+      apiBaseUrl: options.apiBaseUrl,
+      fetchImpl: options.fetchImpl,
+      credentials: options.credentials,
+    });
 
-  const apiUrl = (path: string): string => `${apiBase}${path}`;
   const resolveArtifactUrl = (url: string): string => {
     if (/^https?:\/\//i.test(url)) {
       return url;
     }
-    const normalized = url.startsWith('/') ? url : `/${url}`;
-    return apiUrl(normalized);
+    return api.resolveUrl(url);
   };
 
   const resolveCachedMap = (
@@ -128,196 +135,138 @@ export function createHttpBookPublishingClient(
   });
 
   return {
-    async getStatus(reqOptions?: { readonly signal?: AbortSignal }): Promise<UiBookStatusResponse | null> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/status'), {
-        credentials,
-        headers: { accept: 'application/json' },
-        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
-      });
-      if (res.status === 404) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        const parsed = parseUiBookStatusResponse(raw);
-        if (!parsed.cached_render) {
-          return parsed;
-        }
-        return {
-          ...parsed,
-          cached_render: {
-            ...parsed.cached_render,
-            artifacts: {
-              ...parsed.cached_render.artifacts,
-              interior_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.interior_pdf_url),
-              cover_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.cover_pdf_url),
+    getStatus(reqOptions?: { readonly signal?: AbortSignal }): Promise<UiBookStatusResponse | null> {
+      return requestPluginJsonOrNull(
+        api,
+        '/api/plugins/book-publishing/status',
+        (raw) => {
+          const parsed = parseUiBookStatusResponse(raw);
+          if (!parsed.cached_render) {
+            return parsed;
+          }
+          return {
+            ...parsed,
+            cached_render: {
+              ...parsed.cached_render,
+              artifacts: {
+                ...parsed.cached_render.artifacts,
+                interior_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.interior_pdf_url),
+                cover_pdf_url: resolveArtifactUrl(parsed.cached_render.artifacts.cover_pdf_url),
+              },
             },
+          };
+        },
+        {
+          nullStatuses: [404],
+          invalidResponseMessage: 'Invalid book publishing status payload',
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        }
+      );
+    },
+
+    compileBook(input: UiBookCompileInput): Promise<UiBookCompileResponse> {
+      return api.requestJson(
+        '/api/plugins/book-publishing/compile',
+        (raw) => {
+          const parsed = parseUiBookCompileResponse(raw);
+          return {
+            ...parsed,
+            artifacts: resolveArtifactsUrls(parsed.artifacts),
+          };
+        },
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
           },
-        };
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid book publishing status payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
+          body: JSON.stringify(input),
+          invalidResponseMessage: 'Invalid book compile payload',
+        }
+      );
     },
 
-    async compileBook(input: UiBookCompileInput): Promise<UiBookCompileResponse> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/compile'), {
+    estimateCost(input: UiBookEstimateInput): Promise<UiBookEstimateResponse> {
+      return api.requestJson('/api/plugins/book-publishing/estimate', parseUiBookEstimateResponse, {
         method: 'POST',
-        credentials,
         headers: {
-          accept: 'application/json',
           'content-type': 'application/json',
         },
         body: JSON.stringify(input),
+        invalidResponseMessage: 'Invalid book estimate payload',
       });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        const parsed = parseUiBookCompileResponse(raw);
-        return {
-          ...parsed,
-          artifacts: resolveArtifactsUrls(parsed.artifacts),
-        };
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid book compile payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
     },
 
-    async estimateCost(input: UiBookEstimateInput): Promise<UiBookEstimateResponse> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/estimate'), {
+    submitPrintJob(input: UiBookSubmitJobInput): Promise<UiBookSubmitJobResponse> {
+      return api.requestJson('/api/plugins/book-publishing/jobs', parseUiBookSubmitJobResponse, {
         method: 'POST',
-        credentials,
         headers: {
-          accept: 'application/json',
           'content-type': 'application/json',
         },
         body: JSON.stringify(input),
+        invalidResponseMessage: 'Invalid print job payload',
       });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        return parseUiBookEstimateResponse(raw);
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid book estimate payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
     },
 
-    async submitPrintJob(input: UiBookSubmitJobInput): Promise<UiBookSubmitJobResponse> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/jobs'), {
-        method: 'POST',
-        credentials,
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(input),
-      });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        return parseUiBookSubmitJobResponse(raw);
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid print job payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
+    getJobStatus(jobId: string): Promise<UiBookPrintJob> {
+      return api.requestJson(
+        `/api/plugins/book-publishing/jobs/${encodeURIComponent(jobId)}`,
+        (raw) => parseUiBookSubmitJobResponse(raw).job,
+        {
+          invalidResponseMessage: 'Invalid print job status payload',
+        }
+      );
     },
 
-    async getJobStatus(jobId: string): Promise<UiBookPrintJob> {
-      const res = await fetchImpl(apiUrl(`/api/plugins/book-publishing/jobs/${encodeURIComponent(jobId)}`), {
-        credentials,
-        headers: { accept: 'application/json' },
-      });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        return parseUiBookSubmitJobResponse(raw).job;
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid print job status payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
-    },
-
-    async getMemberStatus(reqOptions?: {
+    getMemberStatus(reqOptions?: {
       readonly signal?: AbortSignal;
       readonly lite?: boolean;
     }): Promise<UiBookMemberStatusResponse | null> {
       const statusPath = reqOptions?.lite
         ? '/api/plugins/book-publishing/member/status?lite=1'
         : '/api/plugins/book-publishing/member/status';
-      const res = await fetchImpl(apiUrl(statusPath), {
-        credentials,
-        headers: { accept: 'application/json' },
-        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
-      });
-      if (res.status === 404 || res.status === 401 || res.status === 403) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        const parsed = parseUiBookMemberStatusResponse(raw);
-        const resolvedMap = resolveCachedMap(parsed.cached_renders_by_format);
-        const resolvedVolumeMap = resolveCachedVolumeMap(parsed.cached_renders_by_volume);
-        return {
-          ...parsed,
-          ...(parsed.cached_render
-            ? {
-                cached_render: {
-                  ...parsed.cached_render,
-                  artifacts: resolveArtifactsUrls(parsed.cached_render.artifacts),
-                },
-              }
-            : {}),
-          ...(resolvedMap ? { cached_renders_by_format: resolvedMap } : {}),
-          ...(resolvedVolumeMap ? { cached_renders_by_volume: resolvedVolumeMap } : {}),
-        };
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid member book status payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
+      return requestPluginJsonOrNull(
+        api,
+        statusPath,
+        (raw) => {
+          const parsed = parseUiBookMemberStatusResponse(raw);
+          const resolvedMap = resolveCachedMap(parsed.cached_renders_by_format);
+          const resolvedVolumeMap = resolveCachedVolumeMap(parsed.cached_renders_by_volume);
+          return {
+            ...parsed,
+            ...(parsed.cached_render
+              ? {
+                  cached_render: {
+                    ...parsed.cached_render,
+                    artifacts: resolveArtifactsUrls(parsed.cached_render.artifacts),
+                  },
+                }
+              : {}),
+            ...(resolvedMap ? { cached_renders_by_format: resolvedMap } : {}),
+            ...(resolvedVolumeMap ? { cached_renders_by_volume: resolvedVolumeMap } : {}),
+          };
+        },
+        {
+          nullStatuses: [404, 401, 403],
+          invalidResponseMessage: 'Invalid member book status payload',
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        }
+      );
     },
 
     async compileMemberBook(
       input: UiBookMemberCompileInput = {},
       reqOptions?: { readonly onProgress?: (progress: UiBookCompileProgress) => void }
     ): Promise<UiBookCompileResponse> {
+      if (!api.requestRaw) {
+        throw new ApiClientError(
+          501,
+          'NOT_SUPPORTED',
+          'Raw HTTP streaming is not supported by this PluginApiClient.'
+        );
+      }
       const wantsStream = Boolean(reqOptions?.onProgress);
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/member/compile'), {
+      const res = await api.requestRaw('/api/plugins/book-publishing/member/compile', {
         method: 'POST',
-        credentials,
         headers: {
           accept: wantsStream ? 'application/x-ndjson, application/json' : 'application/json',
           'content-type': 'application/json',
@@ -368,14 +317,22 @@ export function createHttpBookPublishingClient(
           if (done) {
             break;
           }
-          buffer += decoder.decode(value, { stream: true });
-          let nlIdx = buffer.indexOf('\n');
-          while (nlIdx !== -1) {
-            const line = buffer.slice(0, nlIdx);
-            buffer = buffer.slice(nlIdx + 1);
-            processLine(line);
-            nlIdx = buffer.indexOf('\n');
+          const chunk = decoder.decode(value, { stream: true });
+          const firstNlInChunk = chunk.indexOf('\n');
+          if (firstNlInChunk === -1) {
+            buffer += chunk;
+            continue;
           }
+          const searchStart = buffer.length;
+          buffer += chunk;
+          let lineStart = 0;
+          let nlIdx = searchStart + firstNlInChunk;
+          while (nlIdx !== -1) {
+            processLine(buffer.slice(lineStart, nlIdx));
+            lineStart = nlIdx + 1;
+            nlIdx = buffer.indexOf('\n', lineStart);
+          }
+          buffer = buffer.slice(lineStart);
         }
         buffer += decoder.decode();
         if (buffer.trim()) {
@@ -402,127 +359,90 @@ export function createHttpBookPublishingClient(
       }
     },
 
-    async getPrebuiltManifest(reqOptions?: {
+    getPrebuiltManifest(reqOptions?: {
       readonly signal?: AbortSignal;
     }): Promise<UiBookPrebuiltResponse | null> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/prebuilt'), {
-        credentials,
-        headers: { accept: 'application/json' },
-        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
-      });
-      if (res.status === 404 || res.status === 503) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      try {
-        const raw: unknown = await res.json();
-        return parseUiBookPrebuiltResponse(raw, (artifactId) =>
-          apiUrl(`/api/plugins/book-publishing/prebuilt/download/${encodeURIComponent(artifactId)}`)
-        );
-      } catch (err) {
-        throw new ApiClientError(
-          res.status,
-          'INVALID_API_RESPONSE',
-          `Invalid prebuilt book manifest payload: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
+      return requestPluginJsonOrNull(
+        api,
+        '/api/plugins/book-publishing/prebuilt',
+        (raw) =>
+          parseUiBookPrebuiltResponse(raw, (artifactId) =>
+            api.resolveUrl(`/api/plugins/book-publishing/prebuilt/download/${encodeURIComponent(artifactId)}`)
+          ),
+        {
+          nullStatuses: [404, 503],
+          invalidResponseMessage: 'Invalid prebuilt book manifest payload',
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        }
+      );
     },
 
-    async getBackendHealth(reqOptions?: {
+    getBackendHealth(reqOptions?: {
       readonly signal?: AbortSignal;
     }): Promise<BookBackendHealthReport | null> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/backend/health'), {
-        credentials,
-        headers: { accept: 'application/json' },
-        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
-      });
-      if (res.status === 404 || res.status === 503) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      return parseUiBookBackendHealth(await res.json());
+      return requestPluginJsonOrNull(
+        api,
+        '/api/plugins/book-publishing/backend/health',
+        parseUiBookBackendHealth,
+        {
+          nullStatuses: [404, 503],
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        }
+      );
     },
 
-    async getBackendSetup(reqOptions?: {
-      readonly signal?: AbortSignal;
-    }): Promise<BookBackendSetupReport | null> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/backend/setup'), {
-        credentials,
-        headers: { accept: 'application/json' },
-        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
-      });
-      if (res.status === 404 || res.status === 503) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      return parseUiBookBackendSetup(await res.json());
+    getBackendSetup(reqOptions?: { readonly signal?: AbortSignal }): Promise<BookBackendSetupReport | null> {
+      return requestPluginJsonOrNull(
+        api,
+        '/api/plugins/book-publishing/backend/setup',
+        parseUiBookBackendSetup,
+        {
+          nullStatuses: [404, 503],
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        }
+      );
     },
 
-    async getBackendSchedule(reqOptions?: {
+    getBackendSchedule(reqOptions?: {
       readonly signal?: AbortSignal;
     }): Promise<UiBookBackendScheduleResponse | null> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/backend/schedule'), {
-        credentials,
-        headers: { accept: 'application/json' },
-        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
-      });
-      if (res.status === 404 || res.status === 503) {
-        return null;
-      }
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      return parseUiBookBackendSchedule(await res.json());
+      return requestPluginJsonOrNull(
+        api,
+        '/api/plugins/book-publishing/backend/schedule',
+        parseUiBookBackendSchedule,
+        {
+          nullStatuses: [404, 503],
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        }
+      );
     },
 
-    async updateBackendSchedule(
-      input: UiBookBackendScheduleUpdateInput
-    ): Promise<UiBookBackendScheduleResponse> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/backend/schedule'), {
+    updateBackendSchedule(input: UiBookBackendScheduleUpdateInput): Promise<UiBookBackendScheduleResponse> {
+      return api.requestJson('/api/plugins/book-publishing/backend/schedule', parseUiBookBackendSchedule, {
         method: 'PUT',
-        credentials,
         headers: {
-          accept: 'application/json',
           'content-type': 'application/json',
         },
         body: JSON.stringify(input),
       });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      return parseUiBookBackendSchedule(await res.json());
     },
 
-    async triggerBackendBuild(input: { readonly force?: boolean } = {}): Promise<BookBackendTriggerResult> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/backend/trigger'), {
+    triggerBackendBuild(input: { readonly force?: boolean } = {}): Promise<BookBackendTriggerResult> {
+      return api.requestJson('/api/plugins/book-publishing/backend/trigger', parseUiBookBackendTrigger, {
         method: 'POST',
-        credentials,
         headers: {
-          accept: 'application/json',
           'content-type': 'application/json',
         },
         body: JSON.stringify({ force: Boolean(input.force) }),
       });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      return parseUiBookBackendTrigger(await res.json());
     },
 
-    async syncBackendDeployment(
+    syncBackendDeployment(
       input: { readonly preserveSchedule?: boolean; readonly dryRun?: boolean } = {}
     ): Promise<BookBackendSyncDeploymentResult> {
-      const res = await fetchImpl(apiUrl('/api/plugins/book-publishing/backend/sync'), {
+      return api.requestJson('/api/plugins/book-publishing/backend/sync', parseUiBookBackendSync, {
         method: 'POST',
-        credentials,
         headers: {
-          accept: 'application/json',
           'content-type': 'application/json',
         },
         body: JSON.stringify({
@@ -530,10 +450,6 @@ export function createHttpBookPublishingClient(
           dryRun: input.dryRun ?? false,
         }),
       });
-      if (!res.ok) {
-        throw await parseErrorEnvelope(res);
-      }
-      return parseUiBookBackendSync(await res.json());
     },
   };
 }

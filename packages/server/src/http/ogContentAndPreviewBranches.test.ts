@@ -29,14 +29,20 @@ import {
   sanitizeOgReadingSourceId,
 } from './ogContentResolvers.js';
 import {
+  createPublicPodcastSeoEpisodeCache,
+  renderRouteOgHeadTags,
+  resolveRouteHeadTagsBlock,
+  rewriteHtmlHeadWithOgTags,
+} from './ogHeadRewrite.js';
+import {
   appendOgPreviewKeyToUrl,
   isPersonLivingForOg,
   isWellFormedOgPreviewKey,
-  lookupActivePersonForOg,
-  lookupActivePlaceForOg,
   type OgPreviewTarget,
   ogPreviewTargetToSearchParams,
+  resolveOgMetadataFromPreviewTarget,
   resolveOgPreviewTargetForPath,
+  resolveVerifiedOgPreviewMetadata,
   serializeOgPreviewTarget,
   signOgPreviewKey,
   verifyOgPreviewKey,
@@ -46,6 +52,11 @@ import type {
   PluginOgResolveContext,
   ResolvedPluginOgContent,
 } from './pluginLifecycle.js';
+import {
+  authorizePrivateDynamicOgRequest,
+  buildPrivateForbiddenOgResponse,
+  createOgPreviewRouteHandler,
+} from './routes/og/ogAuth.js';
 
 const ORIGIN = 'https://archive.example.com';
 const SECRET = 'synthetic-secret-primary-0123456789abcdef';
@@ -1268,7 +1279,7 @@ describe('ogPreviewKey helpers, serialization, signing, and verification', () =>
     ).toBe(true);
   });
 
-  it('evaluates isPersonLivingForOg and lookupActivePersonForOg/PlaceForOg fallback branches', async () => {
+  it('evaluates isPersonLivingForOg with explicit and fallback referenceYear', () => {
     expect(
       isPersonLivingForOg({ is_living: true, birth_edtf: '1880', death_edtf: '1950' }, SITE_CONFIG, CLOCK)
     ).toBe(true);
@@ -1286,36 +1297,170 @@ describe('ogPreviewKey helpers, serialization, signing, and verification', () =>
     expect(
       isPersonLivingForOg({ is_living: false, birth_edtf: '1995', death_edtf: '' }, noRefYearConfig, CLOCK)
     ).toBe(true);
+  });
 
-    const fallbackStore: OgEntityStore = {
-      getEntity: async (type, id) => {
-        if (type === 'person' && id === 'p-1')
-          return makeStoredRow('person', 'p-1', makePersonData('p-1', 'Sidney Jones'));
-        if (type === 'person' && id === 'p-del') {
-          return makeStoredRow(
-            'person',
-            'p-del',
-            makePersonData('p-del', 'Sidney Jones'),
-            '2026-12-01T00:00:00Z'
-          );
-        }
-        if (type === 'place' && id === 'pl-1')
-          return makeStoredRow('place', 'pl-1', makePlaceData('pl-1', 'Harbor Town'));
-        if (type === 'place' && id === 'pl-del') {
-          return makeStoredRow(
-            'place',
-            'pl-del',
-            makePlaceData('pl-del', 'Harbor Town'),
-            '2026-12-01T00:00:00Z'
-          );
-        }
-        return null;
+  it('assembles metadata via resolveOgMetadataFromPreviewTarget with optional referenceYear, redaction, and kinship overrides', () => {
+    const historicalPerson = makePersonData('p-sidney', 'Sidney Jones') as unknown as RawPerson;
+    const borderlinePerson = makePersonData('p-alex', 'Alex Garcia', {
+      is_living: false,
+      birth_edtf: '1925',
+      death_edtf: '',
+    }) as unknown as RawPerson;
+    const livingPerson = makePersonData('p-zhang', 'Zhang Wei', {
+      is_living: true,
+      birth_edtf: '1995',
+      death_edtf: '',
+    }) as unknown as RawPerson;
+
+    const historicalMeta = resolveOgMetadataFromPreviewTarget({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'person', id: historicalPerson.id },
+        person: historicalPerson,
       },
+      siteConfig: SITE_CONFIG,
+    });
+    expect(historicalMeta.redacted).toBe(false);
+    expect(historicalMeta.title).toContain('Sidney Jones');
+
+    const redactedMeta = resolveOgMetadataFromPreviewTarget({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'person', id: livingPerson.id },
+        person: livingPerson,
+      },
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(redactedMeta.redacted).toBe(true);
+    expect(redactedMeta.title).not.toContain('Zhang Wei');
+
+    const noRefYearConfig: KinloomSiteConfig = {
+      ...SITE_CONFIG,
+      privacy: { ...SITE_CONFIG.privacy, referenceYear: undefined },
     };
-    expect((await lookupActivePersonForOg(fallbackStore, 'p-1'))?.full_name).toBe('Sidney Jones');
-    expect(await lookupActivePersonForOg(fallbackStore, 'p-del')).toBeNull();
-    expect((await lookupActivePlaceForOg(fallbackStore, 'pl-1'))?.name).toBe('Harbor Town');
-    expect(await lookupActivePlaceForOg(fallbackStore, 'pl-del')).toBeNull();
+    const redactedAt2025 = resolveOgMetadataFromPreviewTarget({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'person', id: borderlinePerson.id },
+        person: borderlinePerson,
+      },
+      siteConfig: noRefYearConfig,
+      referenceYear: 2025,
+    });
+    expect(redactedAt2025.redacted).toBe(true);
+
+    const unredactedAt2030 = resolveOgMetadataFromPreviewTarget({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'person', id: borderlinePerson.id },
+        person: borderlinePerson,
+      },
+      siteConfig: noRefYearConfig,
+      referenceYear: 2030,
+    });
+    expect(unredactedAt2030.redacted).toBe(false);
+    expect(unredactedAt2030.title).toContain('Alex Garcia');
+
+    const kinshipOverrideMeta = resolveOgMetadataFromPreviewTarget({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'kinship', from: historicalPerson.id, to: borderlinePerson.id },
+        fromPerson: historicalPerson,
+        toPerson: borderlinePerson,
+        kinship: {
+          connected: false,
+          stepCount: 0,
+        },
+      },
+      siteConfig: SITE_CONFIG,
+      kinship: {
+        connected: true,
+        stepCount: 1,
+        headline: 'Sidney Jones is the parent of Alex Garcia',
+        relationshipLabel: 'parent',
+      },
+      referenceYear: 2030,
+    });
+    expect(kinshipOverrideMeta.redacted).toBe(false);
+    expect(kinshipOverrideMeta.title).toContain('Sidney Jones is the parent of Alex Garcia');
+    expect(kinshipOverrideMeta.description).toContain('1 step');
+  });
+
+  it('conditionally enriches kinship metadata in resolveVerifiedOgPreviewMetadata', async () => {
+    const parentPerson = makePersonData('p-sidney', 'Sidney Jones', {
+      birth_edtf: '1870',
+      death_edtf: '1940',
+    }) as unknown as RawPerson;
+    const childPerson = makePersonData('p-alex', 'Alex Garcia', {
+      birth_edtf: '1898',
+      death_edtf: '1970',
+    }) as unknown as RawPerson;
+
+    const loadActiveKinshipEdges = vi.fn(async () => ({
+      head_revision_id: asRevisionId(1),
+      edges: [
+        {
+          from: parentPerson.id,
+          to: childPerson.id,
+          relation: 'child' as const,
+        },
+        {
+          from: childPerson.id,
+          to: parentPerson.id,
+          relation: 'parent' as const,
+        },
+      ],
+    }));
+    const kinshipStore: OgEntityStore = {
+      getEntity: async () => null,
+      loadActiveKinshipEdges,
+      getLivingPersonIds: async () => new Set<string>(),
+    };
+
+    const enrichedMeta = await resolveVerifiedOgPreviewMetadata({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'kinship', from: parentPerson.id, to: childPerson.id },
+        fromPerson: parentPerson,
+        toPerson: childPerson,
+      },
+      entityStore: kinshipStore,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(loadActiveKinshipEdges).toHaveBeenCalledTimes(1);
+    expect(enrichedMeta.redacted).toBe(false);
+    expect(enrichedMeta.title).toContain('Sidney Jones');
+    expect(enrichedMeta.title).toContain('Alex Garcia');
+    expect(enrichedMeta.description).toContain('1 step');
+
+    loadActiveKinshipEdges.mockClear();
+
+    const nonKinshipMeta = await resolveVerifiedOgPreviewMetadata({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'person', id: parentPerson.id },
+        person: parentPerson,
+      },
+      entityStore: kinshipStore,
+      siteConfig: SITE_CONFIG,
+    });
+    expect(loadActiveKinshipEdges).not.toHaveBeenCalled();
+    expect(nonKinshipMeta.redacted).toBe(false);
+    expect(nonKinshipMeta.title).toContain('Sidney Jones');
+
+    const incompleteKinshipMeta = await resolveVerifiedOgPreviewMetadata({
+      resolved: {
+        status: 'eligible',
+        target: { kind: 'kinship' },
+      },
+      entityStore: kinshipStore,
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(loadActiveKinshipEdges).not.toHaveBeenCalled();
+    expect(incompleteKinshipMeta.redacted).toBe(false);
   });
 });
 
@@ -1828,6 +1973,416 @@ describe('resolveOgPreviewTargetForPath route validation, privacy, and plugin br
     if (recipeOk.status === 'eligible') {
       expect(recipeOk.target).toEqual({ kind: 'recipe', slug: 'chowder' });
       expect(recipeOk.recipe?.attributedPersonName).toBeNull();
+    }
+  });
+
+  it('strips malformed/unclosed head tags and parameterized RSS/JSON-LD tags in rewriteHtmlHeadWithOgTags', () => {
+    const replacement = '<title>Replaced</title>';
+    const htmlWithParameterizedTags = [
+      '<html><head>',
+      '<link rel="alternate" type="application/rss+xml; charset=utf-8" href="/feed.xml">',
+      '<link rel="stylesheet" href="/app.css">',
+      '<link href="/bare.css">',
+      '<script type="application/ld+json; charset=utf-8">{"@type":"WebSite"}</script>',
+      '<script type="text/javascript">window.x=1;</script>',
+      '<script>window.y=2;</script>',
+      '<meta =bad name="description" content="old">',
+      '</head><body></body></html>',
+    ].join('\n');
+    const rewritten = rewriteHtmlHeadWithOgTags(htmlWithParameterizedTags, replacement);
+    expect(rewritten).toContain('<title>Replaced</title>');
+    expect(rewritten).toContain('<link rel="stylesheet" href="/app.css">');
+    expect(rewritten).toContain('<script type="text/javascript">window.x=1;</script>');
+    expect(rewritten).not.toContain('application/rss+xml');
+    expect(rewritten).not.toContain('application/ld+json');
+
+    const unclosedHead =
+      '<html><head><title unclosed<link rel="canonical"<script type="application/ld+json"<meta name="x"</head></html>';
+    const rewrittenUnclosed = rewriteHtmlHeadWithOgTags(unclosedHead, replacement);
+    expect(rewrittenUnclosed).toContain('<title>Replaced</title>');
+
+    const unclosedClosingTags =
+      '<html><head><title>No Close<script type="application/ld+json">{"a":1}</head></html>';
+    expect(rewriteHtmlHeadWithOgTags(unclosedClosingTags, replacement)).toContain('<title>Replaced</title>');
+  });
+
+  it('covers canonical query and route branches in resolveRouteHeadTagsBlock', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    await ports.repository.commitAtomicMutations({
+      batch_id: null,
+      author: { author_id: 'steward@example.org', author_name: 'Morgan Lee', author_type: 'human' },
+      nowIso: CLOCK.nowIso(),
+      operations: [
+        {
+          action: 'create',
+          entity_type: 'person',
+          entity_id: 'p-sidney',
+          slug: 'sidney-jones',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: makePersonData('p-sidney', 'Sidney Jones'),
+          summary: 'Seed person',
+        },
+        {
+          action: 'create',
+          entity_type: 'media',
+          entity_id: 'm-harbor',
+          slug: 'm-harbor',
+          expected_parent_revision_id: null,
+          has_primary_source: true,
+          before_json: null,
+          after_json: {
+            id: 'm-harbor',
+            slug: 'm-harbor',
+            title: 'Harbor Pier',
+            media_type: 'photo',
+            url: '/media/harbor.jpg',
+            person_ids: ['p-sidney'],
+            place_ids: [],
+            event_ids: [],
+            source_ids: [],
+            tags: [],
+          },
+          summary: 'Seed media',
+        },
+      ],
+    });
+
+    for (const urlPath of [
+      '/kinship',
+      '/media/m-harbor',
+      '/books?format=pdf',
+      '/podcast',
+      '/evidence?tab=sources',
+    ]) {
+      const tags = await resolveRouteHeadTagsBlock({
+        url: new URL(urlPath, ORIGIN),
+        siteConfig: SITE_CONFIG,
+        entityStore: ports.repository,
+        clock: CLOCK,
+        mode: 'public',
+        principal: { kind: 'anonymous' },
+      });
+      expect(tags).toContain('<title>');
+    }
+
+    for (const skippedPath of ['/privacy', '/invite', '/invite/token/extra']) {
+      expect(
+        await resolveRouteHeadTagsBlock({
+          url: new URL(skippedPath, ORIGIN),
+          siteConfig: SITE_CONFIG,
+          entityStore: ports.repository,
+          clock: CLOCK,
+          mode: 'public',
+          principal: { kind: 'anonymous' },
+        })
+      ).toBeNull();
+    }
+
+    // Exercise createPublicPodcastSeoEpisodeCache edge branches (headRevisionId <= 0, cache hit, reset, eviction)
+    let mockHeadRev = 0;
+    const mockRepo = {
+      ...ports.repository,
+      getHeadRevisionId: async () => asRevisionId(mockHeadRev),
+      loadActiveEntitiesByTypes: async () => ({
+        head_revision_id: asRevisionId(mockHeadRev),
+        entities: [],
+      }),
+    };
+    const cache = createPublicPodcastSeoEpisodeCache({
+      repository: mockRepo,
+      siteConfig: SITE_CONFIG,
+    });
+    expect(await cache.load(2026)).toEqual([]);
+    mockHeadRev = 2;
+    expect(await cache.load(2026)).toEqual([]);
+    // Warm cache hit
+    expect(await cache.load(2026)).toEqual([]);
+    // Regressing headRevisionId exercises stale-write guard in cacheStore.set
+    mockHeadRev = 1;
+    expect(await cache.load(2026)).toEqual([]);
+    // Reset to 0 clears cached entry
+    mockHeadRev = 0;
+    expect(await cache.load(2026)).toEqual([]);
+    // Fill beyond MAX_LOCAL_PODCAST_SEO_CACHE_ENTRIES to exercise eviction
+    mockHeadRev = 3;
+    for (let year = 2006; year <= 2025; year += 1) {
+      expect(await cache.load(year)).toEqual([]);
+    }
+
+    // Exercise podcastEpisodesCache and undefined refYear branches
+    const noRefYearConfig: KinloomSiteConfig = {
+      ...SITE_CONFIG,
+      privacy: { ...SITE_CONFIG.privacy, referenceYear: undefined },
+    };
+    const podcastWithCacheTags = await resolveRouteHeadTagsBlock({
+      url: new URL('/podcast', ORIGIN),
+      siteConfig: noRefYearConfig,
+      entityStore: ports.repository,
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+      podcastEpisodesCache: cache,
+    });
+    expect(podcastWithCacheTags).toContain('<title>');
+
+    // Exercise redacted story early return in resolveRouteHeadTagsBlock
+    const redactedStoryAssetHandler: AssetHandler = {
+      fetch: async () =>
+        new Response(
+          JSON.stringify(
+            makeStoryPayload({
+              author: 'Living',
+              personId: undefined,
+            })
+          ),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        ),
+    };
+    const redactedStoryTags = await resolveRouteHeadTagsBlock({
+      url: new URL('/stories/harbor-letters', ORIGIN),
+      siteConfig: SITE_CONFIG,
+      entityStore: ports.repository,
+      clock: CLOCK,
+      assetHandler: redactedStoryAssetHandler,
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+    });
+    expect(redactedStoryTags).not.toContain('Harbor Letters');
+
+    // Exercise invite preview & verified ?og= branches in resolveRouteHeadTagsBlock
+    const inviteTags = await resolveRouteHeadTagsBlock({
+      url: new URL('/invite/tok-1?next=%2Fperson%2Fp-sidney', ORIGIN),
+      siteConfig: SITE_CONFIG,
+      entityStore: ports.repository,
+      clock: CLOCK,
+      mode: 'private',
+      principal: { kind: 'anonymous' },
+      sessionSecret: SECRET,
+      previewInvite: async () => ({ status: 'active' }),
+    });
+    expect(inviteTags).toContain('Sidney Jones');
+
+    const personKey = await signOgPreviewKey({ kind: 'person', id: 'p-sidney' }, SECRET);
+    const verifiedTags = await resolveRouteHeadTagsBlock({
+      url: new URL(`/person/p-sidney?og=${encodeURIComponent(personKey)}`, ORIGIN),
+      siteConfig: SITE_CONFIG,
+      entityStore: ports.repository,
+      clock: CLOCK,
+      mode: 'private',
+      principal: { kind: 'anonymous' },
+      sessionSecret: SECRET,
+    });
+    expect(verifiedTags).toContain('Sidney Jones');
+
+    const renderedWithRssFallback = renderRouteOgHeadTags({
+      metadata: {
+        title: 'Podcast',
+        description: 'Archive audio',
+        imagePath: '/og/podcast.png',
+        imageAlt: 'Podcast',
+        ogType: 'website',
+        redacted: false,
+      },
+      siteName: 'Jones Family Archive',
+      canonicalUrl: `${ORIGIN}/podcast`,
+      absoluteImageUrl: `${ORIGIN}/og/podcast.png`,
+      rssFeed: { href: `${ORIGIN}/podcast/feed.xml`, title: '   ' },
+      prerenderedStaticOg: true,
+    });
+    expect(renderedWithRssFallback).toContain('Jones Family Archive Podcast');
+    expect(renderedWithRssFallback).toContain('kinloom-prerendered-og');
+
+    // Invite with revoked status falls back to generic invite head tags
+    const revokedInviteTags = await resolveRouteHeadTagsBlock({
+      url: new URL('/invite/tok-revoked?next=%2Fperson%2Fp-sidney', ORIGIN),
+      siteConfig: SITE_CONFIG,
+      entityStore: ports.repository,
+      clock: CLOCK,
+      mode: 'private',
+      principal: { kind: 'anonymous' },
+      sessionSecret: SECRET,
+      previewInvite: async () => ({ status: 'revoked' }),
+    });
+    expect(revokedInviteTags).toContain('You&#39;re invited to Jones Family Archive');
+
+    // Private unauthenticated route without ?og= falls back to generic site metadata
+    const privateNoKeyTags = await resolveRouteHeadTagsBlock({
+      url: new URL('/person/p-sidney', ORIGIN),
+      siteConfig: SITE_CONFIG,
+      entityStore: ports.repository,
+      clock: CLOCK,
+      mode: 'private',
+      principal: { kind: 'anonymous' },
+      sessionSecret: SECRET,
+    });
+    expect(privateNoKeyTags).not.toContain('Sidney Jones');
+
+    // Unmapped public SPA route falls back to generic site metadata
+    const unmappedTags = await resolveRouteHeadTagsBlock({
+      url: new URL('/unmapped-route/foo', ORIGIN),
+      siteConfig: SITE_CONFIG,
+      entityStore: ports.repository,
+      clock: CLOCK,
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+    });
+    expect(unmappedTags).toContain('Jones Family Archive');
+
+    // Public route with malformed canonicalUrl falls back to request origin
+    const malformedOriginConfig: KinloomSiteConfig = {
+      ...SITE_CONFIG,
+      site: { ...SITE_CONFIG.site, canonicalUrl: 'not-a-valid-url' },
+    };
+    const malformedOriginTags = await resolveRouteHeadTagsBlock({
+      url: new URL('/places', ORIGIN),
+      siteConfig: malformedOriginConfig,
+      entityStore: ports.repository,
+      clock: CLOCK,
+      mode: 'public',
+      principal: { kind: 'anonymous' },
+    });
+    expect(malformedOriginTags).toContain(ORIGIN);
+  });
+
+  it('covers HEAD forbidden response and private dynamic OG pre-verification edge branches in ogAuth', async () => {
+    const headForbidden = buildPrivateForbiddenOgResponse(true, true);
+    expect(headForbidden.status).toBe(403);
+    expect(await headForbidden.text()).toBe('');
+
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    const validMediaCalloutKey = await signOgPreviewKey(
+      { kind: 'media', id: 'm-1', callout: 'face-1' },
+      SECRET
+    );
+    const badMediaRes = await authorizePrivateDynamicOgRequest({
+      parsed: { kind: 'media', id: 'm-1', ext: 'png' },
+      options: {
+        pathname: '/og/media/m-1.png',
+        repository: ports.repository,
+        siteConfig: SITE_CONFIG,
+        clock: CLOCK,
+        sessionSecret: SECRET,
+        ogPreviewKey: validMediaCalloutKey,
+        searchParams: new URLSearchParams({ callout: 'wrong-callout' }),
+        headOnly: true,
+        isSecure: true,
+      },
+      mode: 'private',
+      origin: ORIGIN,
+    });
+    expect(badMediaRes.ok).toBe(false);
+
+    const noCalloutMediaRes = await authorizePrivateDynamicOgRequest({
+      parsed: { kind: 'media', id: 'm-1', ext: 'png' },
+      options: {
+        pathname: '/og/media/m-1.png',
+        repository: ports.repository,
+        siteConfig: SITE_CONFIG,
+        clock: CLOCK,
+        sessionSecret: SECRET,
+        ogPreviewKey: validMediaCalloutKey,
+        headOnly: false,
+        isSecure: true,
+      },
+      mode: 'private',
+      origin: ORIGIN,
+    });
+    expect(noCalloutMediaRes.ok).toBe(false);
+
+    const evidenceKeyWithPage = await signOgPreviewKey({ kind: 'evidence', read: 'doc-1', page: 2 }, SECRET);
+    const invalidPageRes = await authorizePrivateDynamicOgRequest({
+      parsed: { kind: 'evidence', ext: 'png' },
+      options: {
+        pathname: '/og/evidence.png',
+        repository: ports.repository,
+        siteConfig: SITE_CONFIG,
+        clock: CLOCK,
+        sessionSecret: SECRET,
+        ogPreviewKey: evidenceKeyWithPage,
+        searchParams: new URLSearchParams({ read: 'doc-1', page: 'not-a-page' }),
+        headOnly: false,
+        isSecure: true,
+      },
+      mode: 'private',
+      origin: ORIGIN,
+    });
+    expect(invalidPageRes.ok).toBe(false);
+
+    const wrongPageRes = await authorizePrivateDynamicOgRequest({
+      parsed: { kind: 'evidence', ext: 'png' },
+      options: {
+        pathname: '/og/evidence.png',
+        repository: ports.repository,
+        siteConfig: SITE_CONFIG,
+        clock: CLOCK,
+        sessionSecret: SECRET,
+        ogPreviewKey: evidenceKeyWithPage,
+        searchParams: new URLSearchParams({ read: 'doc-1', page: '3' }),
+        headOnly: false,
+        isSecure: true,
+      },
+      mode: 'private',
+      origin: ORIGIN,
+    });
+    expect(wrongPageRes.ok).toBe(false);
+
+    const noPageEvidenceRes = await authorizePrivateDynamicOgRequest({
+      parsed: { kind: 'evidence', ext: 'png' },
+      options: {
+        pathname: '/og/evidence.png',
+        repository: ports.repository,
+        siteConfig: SITE_CONFIG,
+        clock: CLOCK,
+        sessionSecret: SECRET,
+        ogPreviewKey: evidenceKeyWithPage,
+        searchParams: new URLSearchParams({ read: 'doc-1' }),
+        headOnly: false,
+        isSecure: true,
+      },
+      mode: 'private',
+      origin: ORIGIN,
+    });
+    expect(noPageEvidenceRes.ok).toBe(false);
+
+    const emptyTitleConfig: KinloomSiteConfig = {
+      ...SITE_CONFIG,
+      site: { ...SITE_CONFIG.site, title: '   ' },
+    };
+    const previewHandler = createOgPreviewRouteHandler({
+      entityStore: ports.repository,
+      siteConfig: emptyTitleConfig,
+      clock: CLOCK,
+      sessionSecret: SECRET,
+      mode: 'private',
+    });
+    const booksKey = await signOgPreviewKey({ kind: 'books' }, SECRET);
+    const makeCtx = (url: URL) => ({
+      request: new Request(url.toString()),
+      url,
+      pathname: url.pathname,
+      method: 'GET',
+      isSecure: true,
+      segments: url.pathname.split('/').filter(Boolean),
+      auth: { principal: { kind: 'anonymous' as const }, authMethod: 'none' as const, inviteToken: null },
+    });
+    const booksUrl = new URL(
+      `/api/og/preview?path=${encodeURIComponent('/books')}&og=${encodeURIComponent(booksKey)}`,
+      ORIGIN
+    );
+    const booksRes = await previewHandler(makeCtx(booksUrl));
+    expect(booksRes?.status).toBe(200);
+    const booksBody = (await booksRes?.json()) as { destination: { kind: string } | null };
+    expect(booksBody.destination?.kind).toBe('book');
+
+    for (const rawPath of ['/media/..', '/media/bad id', '/media/m-1/', '/evidence?read=doc-1']) {
+      const badUrl = new URL(
+        `/api/og/preview?path=${encodeURIComponent(rawPath)}&og=${encodeURIComponent(booksKey)}`,
+        ORIGIN
+      );
+      const res = await previewHandler(makeCtx(badUrl));
+      expect(res?.status).toBe(200);
+      expect(await res?.json()).toEqual({ destination: null });
     }
   });
 });

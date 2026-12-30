@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  formatArchivalEdtfDate,
-  formatPublicEdtfDate,
-  normalizeEraDesignations,
-} from './edtfArchivalFormat.js';
+import { formatArchivalEdtfDate, normalizeEraDesignations } from './edtfArchivalFormat.js';
 
 describe('edtfArchivalFormat', () => {
   it('preserves standard archival EDTF formatting contracts', () => {
@@ -20,18 +16,18 @@ describe('edtfArchivalFormat', () => {
   });
 
   it('formats plain-English epistemic qualifiers for public labels', () => {
-    expect(formatPublicEdtfDate('1781~')).toBe('about 1781');
-    expect(formatPublicEdtfDate('1781?')).toBe('estimated 1781');
-    expect(formatPublicEdtfDate('/1820')).toBe('before 1820');
-    expect(formatPublicEdtfDate('1840/')).toBe('after 1840');
-    expect(formatPublicEdtfDate('1840/1845')).toBe('1840–1845');
+    expect(formatArchivalEdtfDate('1781~', { register: 'public' })).toBe('about 1781');
+    expect(formatArchivalEdtfDate('1781?', { register: 'public' })).toBe('estimated 1781');
+    expect(formatArchivalEdtfDate('/1820', { register: 'public' })).toBe('before 1820');
+    expect(formatArchivalEdtfDate('1840/', { register: 'public' })).toBe('after 1840');
+    expect(formatArchivalEdtfDate('1840/1845', { register: 'public' })).toBe('1840–1845');
   });
 
   it('preserves Old Style double-dating and Julian/Gregorian dual dates verbatim', () => {
     expect(formatArchivalEdtfDate('1731/2')).toBe('1731/2');
     expect(formatArchivalEdtfDate('1731/32')).toBe('1731/32');
     expect(formatArchivalEdtfDate('1731/2~')).toBe('c. 1731/2');
-    expect(formatPublicEdtfDate('1731/2~')).toBe('about 1731/2');
+    expect(formatArchivalEdtfDate('1731/2~', { register: 'public' })).toBe('about 1731/2');
     expect(formatArchivalEdtfDate('1731/2-02-11')).toBe('11 Feb 1731/2');
     expect(formatArchivalEdtfDate('1564/5-01')).toBe('Jan 1564/5');
     expect(formatArchivalEdtfDate('February 11, 1731/2')).toBe('February 11, 1731/2');

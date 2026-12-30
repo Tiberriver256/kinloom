@@ -14,6 +14,7 @@ import {
   resolveLocalhostCdpEndpoint,
   validateLocalhostCdpUrl,
 } from '../runtime/cdp.js';
+import { resolveBridgeSocketPathForDir } from '../runtime/cdpBridge.js';
 import { createRecordContext, type RecordCommandContext } from '../runtime/types.js';
 import {
   callGrplBridgeRpc,
@@ -24,7 +25,6 @@ import {
   readGrplBridgeMetadata,
   resolveGrplBridgeCliEntry,
   resolveGrplBridgeMetadataPath,
-  resolveGrplBridgeSocketPath,
   startGrplBridgeServer,
   stopGrplBridge,
 } from './grpl/bridge.js';
@@ -591,7 +591,9 @@ describe('GRPL session, CDP browser factory, and local mode-0600 bridge daemon',
   it('runs a real localhost Unix-socket GRPL CDP bridge daemon with auth token checks and clean stop', async () => {
     const tmp = await makeTempDir('kinloom-grpl-bridge-');
     const env: NodeJS.ProcessEnv = { KINLOOM_GRPL_CONFIG_DIR: tmp };
-    expect(resolveGrplBridgeSocketPath(env, 'win32')).toMatch(/^\\\\\.\\pipe\\kinloom-grpl-/);
+    expect(resolveBridgeSocketPathForDir(tmp, 'kinloom-grpl-', 'win32')).toMatch(
+      /^\\\\\.\\pipe\\kinloom-grpl-/
+    );
     expect(await inspectGrplBridgeStatus(env)).toMatchObject({ active: false, pid: null });
 
     const mockHandle = makeMockBrowserHandle({ hasCookie: true });

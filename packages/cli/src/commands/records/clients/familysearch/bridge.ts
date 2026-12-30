@@ -16,15 +16,11 @@ import {
   parseBridgePageState,
   probeCdpBridge,
   readBridgeMetadataFile,
-  resolveBridgeLockPathForDir,
   resolveBridgeMetadataPathForDir,
-  resolveBridgeSocketPathForDir,
   resolveCdpBridgeCliEntry,
   spawnDetachedBridgeDaemon,
   startCdpBridgeServer,
   stopCdpBridge,
-  verifyCdpBridgeAuthToken,
-  writeBridgeMetadataFile,
 } from '../../runtime/cdpBridge.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import { resolveBrowserProfileDir, resolveConfigDir } from './session.js';
@@ -179,19 +175,8 @@ export interface StopRunningBridgeResult {
   readonly pid: number | null;
 }
 
-export function resolveBridgeSocketPath(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform
-): string {
-  return resolveBridgeSocketPathForDir(resolveConfigDir(env), FAMILYSEARCH_PIPE_PREFIX, platform);
-}
-
 export function resolveBridgeMetadataPath(env: NodeJS.ProcessEnv): string {
   return resolveBridgeMetadataPathForDir(resolveConfigDir(env));
-}
-
-export function resolveBridgeLockPath(env: NodeJS.ProcessEnv): string {
-  return resolveBridgeLockPathForDir(resolveConfigDir(env));
 }
 
 export function resolveBridgeIdleTimeoutMs(env: NodeJS.ProcessEnv, injectableMs?: number): number {
@@ -262,10 +247,6 @@ export function isBridgeDisabled(env: NodeJS.ProcessEnv): boolean {
   return env[BRIDGE_ENV_NO_BRIDGE_VAR]?.trim() === '1';
 }
 
-export function verifyBridgeAuthToken(expected: string, received: string): boolean {
-  return verifyCdpBridgeAuthToken(expected, received);
-}
-
 function parseFamilySearchEnvValue(raw: unknown): FamilySearchEnv | null {
   if (typeof raw !== 'string' || !VALID_ENVS.has(raw)) {
     return null;
@@ -278,10 +259,6 @@ export function readBridgeMetadata(env: NodeJS.ProcessEnv): BridgeMetadata | nul
     const fsEnv = parseFamilySearchEnvValue(parsed['env']);
     return fsEnv ? { env: fsEnv } : null;
   });
-}
-
-export function writeBridgeMetadata(env: NodeJS.ProcessEnv, metadata: BridgeMetadata): string {
-  return writeBridgeMetadataFile(resolveBridgeMetadataPath(env), metadata);
 }
 
 export function cleanupBridgeFiles(

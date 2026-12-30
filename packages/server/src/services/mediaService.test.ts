@@ -1145,4 +1145,135 @@ describe('MediaService core upload EXIF/metadata stripping', () => {
     expect(peakByUrl).toBeGreaterThan(1);
     expect(peakByUrl).toBeLessThanOrEqual(8);
   });
+
+  it('enforces MIME-before-empty check order, exact MediaUploadRejectionInfo payloads, and preserveOrientation: true', async () => {
+    const { ports, siteConfig } = await setupServerWithEditor();
+    const smallLimitConfig = {
+      ...siteConfig,
+      wiki: {
+        allowTalk: true,
+        allowWatchlists: true,
+        ...siteConfig.wiki,
+        maxUploadBytes: 64,
+      },
+    };
+    const wikiWriteService = new WikiWriteService({
+      repository: ports.repository,
+      bundleCache: ports.bundleCache,
+      clock: ports.clock,
+      siteConfig: smallLimitConfig,
+    });
+    const mediaService = new MediaService({
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      wikiWriteService,
+      siteConfig: smallLimitConfig,
+    });
+    const author = {
+      author_id: 'editor@example.com',
+      author_name: 'Sidney Jones',
+      author_type: 'human' as const,
+    };
+    const rejections: MediaUploadRejectionInfo[] = [];
+    const onUploadRejected = (info: MediaUploadRejectionInfo) => {
+      rejections.push(info);
+    };
+
+    // Empty file with unsupported MIME -> 415 unsupported_media_type (MIME checked before empty)
+    await expect(
+      mediaService.uploadMedia({
+        bytes: new Uint8Array(0),
+        contentType: 'IMAGE/SVG+XML; charset=utf-8',
+        metadata: { kind: 'family_photo', caption: 'Empty SVG' },
+        summary: 'addition: Upload empty SVG',
+        author,
+        onUploadRejected,
+      })
+    ).rejects.toMatchObject({ status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' });
+
+    // Empty file with allowed MIME -> 400 empty_file
+    await expect(
+      mediaService.uploadMedia({
+        bytes: new Uint8Array(0),
+        contentType: 'image/jpeg; charset=binary',
+        metadata: { kind: 'family_photo', caption: 'Empty JPEG' },
+        summary: 'addition: Upload empty JPEG',
+        author,
+        onUploadRejected,
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+
+    // Oversized file -> 413 file_too_large with maxBytes
+    await expect(
+      mediaService.uploadMedia({
+        bytes: new Uint8Array(100).fill(0xff),
+        contentType: 'image/jpeg',
+        metadata: { kind: 'family_photo', caption: 'Oversized JPEG' },
+        summary: 'addition: Upload oversized JPEG',
+        author,
+        onUploadRejected,
+      })
+    ).rejects.toMatchObject({ status: 413, code: 'PAYLOAD_TOO_LARGE' });
+
+    // Spoofed magic bytes -> 415 magic_bytes_mismatch
+    await expect(
+      mediaService.uploadMedia({
+        bytes: ascii('not-a-jpeg'),
+        contentType: 'image/jpeg',
+        metadata: { kind: 'family_photo', caption: 'Spoofed JPEG' },
+        summary: 'addition: Upload spoofed JPEG',
+        author,
+        onUploadRejected,
+      })
+    ).rejects.toMatchObject({ status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' });
+
+    expect(rejections).toEqual([
+      {
+        reason: 'unsupported_media_type',
+        status: 415,
+        contentType: 'image/svg+xml',
+        sizeBytes: 0,
+      },
+      {
+        reason: 'empty_file',
+        status: 400,
+        contentType: 'image/jpeg',
+        sizeBytes: 0,
+      },
+      {
+        reason: 'file_too_large',
+        status: 413,
+        contentType: 'image/jpeg',
+        sizeBytes: 100,
+        maxBytes: 64,
+      },
+      {
+        reason: 'magic_bytes_mismatch',
+        status: 415,
+        contentType: 'image/jpeg',
+        sizeBytes: 10,
+      },
+    ]);
+
+    // Valid JPEG with EXIF Orientation 6 -> preserves minimal orientation APP1 segment
+    const defaultMediaService = new MediaService({
+      repository: ports.repository,
+      mediaStore: ports.mediaStore,
+      wikiWriteService,
+      siteConfig,
+    });
+    const orientedJpeg = buildJpegWithExifOrientation(6, 'GPS_CANARY_42');
+    const uploaded = await defaultMediaService.uploadMedia({
+      bytes: orientedJpeg,
+      contentType: 'image/jpeg',
+      metadata: { kind: 'family_photo', caption: 'Portrait orientation 6' },
+      summary: 'addition: Upload oriented JPEG',
+      author,
+    });
+    const stored = await ports.mediaStore.get(uploaded.url.slice(1));
+    expect(stored).not.toBeNull();
+    const storedBytes = new Uint8Array(await new Response(stored!.body).arrayBuffer());
+    expect(new TextDecoder('latin1').decode(storedBytes)).not.toContain('GPS_CANARY_42');
+    expect(stripImageMetadata(storedBytes, 'image/jpeg').orientation).toBe(6);
+  });
 });

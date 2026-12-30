@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { parseCommandArgs } from '../../runtime/args.js';
 import { createRecordContext } from '../../runtime/types.js';
-import { parseFamilySearchArgs, parseFamilySearchArgsOrHelp, STATUS_SPEC } from './commandArgs.js';
+import { parseFamilySearchArgsOrHelp, STATUS_SPEC } from './commandArgs.js';
 import {
   type FamilySearchBatchFailure,
   readFamilySearchRuntimeOptions,
@@ -392,7 +393,7 @@ describe('parseFamilySearchArgsOrHelp', () => {
 
 describe('readFamilySearchRuntimeOptions', () => {
   it('defaults mode to auto, cdpUrl to undefined, and asJson to false', () => {
-    const parsed = parseFamilySearchArgs([], { options: [], allowPositionals: false });
+    const parsed = parseCommandArgs([], { options: [], allowPositionals: false });
     expect(readFamilySearchRuntimeOptions(parsed)).toEqual({
       mode: 'auto',
       cdpUrl: undefined,
@@ -401,7 +402,7 @@ describe('readFamilySearchRuntimeOptions', () => {
   });
 
   it('reads explicit mode, cdpUrl, and asJson flags', () => {
-    const parsed = parseFamilySearchArgs(
+    const parsed = parseCommandArgs(
       ['--mode', 'browser', '--cdp-url', 'http://127.0.0.1:9222', '--json'],
       STATUS_SPEC
     );
@@ -419,7 +420,7 @@ describe('resolveAuthenticatedTransportFromArgs', () => {
       KINLOOM_FAMILYSEARCH_ACCESS_TOKEN: 'env-test-token-123',
       KINLOOM_FAMILYSEARCH_SESSION_FILE: '/tmp/nonexistent-kinloom-fs-session.json',
     });
-    const parsed = parseFamilySearchArgs(['--mode', 'oauth', '--json'], STATUS_SPEC);
+    const parsed = parseCommandArgs(['--mode', 'oauth', '--json'], STATUS_SPEC);
     const tracked: (string | undefined)[] = [];
 
     const resolved = resolveAuthenticatedTransportFromArgs({
@@ -440,7 +441,7 @@ describe('resolveAuthenticatedTransportFromArgs', () => {
     const { ctx } = createCaptureCtx({
       KINLOOM_FAMILYSEARCH_SESSION_FILE: '/tmp/nonexistent-kinloom-fs-session.json',
     });
-    const parsed = parseFamilySearchArgs(['--mode', 'browser'], STATUS_SPEC);
+    const parsed = parseCommandArgs(['--mode', 'browser'], STATUS_SPEC);
 
     const resolved = resolveAuthenticatedTransportFromArgs({
       parsed,

@@ -15,6 +15,7 @@ import remarkMdx from 'remark-mdx';
 import { ALLOWED_DOC_EMAIL_DOMAINS } from './check-docs.mjs';
 import { lintMarkdownProse, maskInlineCode, UI_ONLY_PROSE_RULES } from './check-prose.mjs';
 import { GENERIC_HEADINGS, splitSentences, USER_GUIDE_SHARED_PROSE_RULES } from './prose-rules.mjs';
+import { scanSiteUpdateDriftLines, scanSiteUpdateDriftText } from './site-update-drift.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -1545,6 +1546,32 @@ export function lintUserGuidePage({
       1,
       "Podcast guide frontmatter `route` must be '/podcast' to match the shipped Family Podcast showcase page."
     );
+  }
+
+  // 10. Site-update stale UI label and removed data-snapshot rollback drift checks
+  for (const frontmatterText of [fm.title, fm.description]) {
+    if (typeof frontmatterText !== 'string') {
+      continue;
+    }
+    for (const match of scanSiteUpdateDriftText({
+      text: frontmatterText,
+      line: 1,
+      staleUiRule: 'user-guide/site-update-stale-ui-label',
+      dataRollbackRule: 'user-guide/site-update-data-rollback-drift',
+    })) {
+      add('error', match.rule, match.line, match.message);
+    }
+  }
+
+  for (const match of scanSiteUpdateDriftLines({
+    lines: bodyLines,
+    lineOffset: bodyLineOffset,
+    disabledLines: disabledBodyLines,
+    stripMdxComments: true,
+    staleUiRule: 'user-guide/site-update-stale-ui-label',
+    dataRollbackRule: 'user-guide/site-update-data-rollback-drift',
+  })) {
+    add('error', match.rule, match.line, match.message);
   }
 
   return issues;

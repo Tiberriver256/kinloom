@@ -2,8 +2,12 @@ import type { MediaStore, Sha256Hex } from '@kinloom/core';
 import { matchesIfNoneMatch, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 import { MEDIA_CONTENT_SECURITY_POLICY } from '../http/securityHeaders.js';
-import { type StrippableImageMime, stripImageMetadata } from './imageMetadataStripper.js';
-import { type MediaUploadRejectionInfo, matchesMagicBytesForMime } from './mediaService.js';
+import type { StrippableImageMime } from './imageMetadataStripper.js';
+import {
+  type MediaUploadRejectionInfo,
+  toOwnedArrayBuffer,
+  validateAndSanitizeImageUpload,
+} from './mediaUploadValidation.js';
 
 export const DEFAULT_PLUGIN_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_PLUGIN_IMAGE_MIMES: readonly StrippableImageMime[] = [
@@ -31,10 +35,6 @@ function assertValidSegment(value: string, label: string): string {
     );
   }
   return trimmed;
-}
-
-function isStrippableImageMime(mime: string): mime is StrippableImageMime {
-  return mime === 'image/jpeg' || mime === 'image/png' || mime === 'image/webp';
 }
 
 export interface PluginMediaServiceOptions {
@@ -119,98 +119,22 @@ export class PluginMediaService {
 
   async storeImage(params: StorePluginImageParams): Promise<StoredPluginImageResult> {
     const notifyRejected = params.onUploadRejected ?? this.defaultOnUploadRejected;
-    const normalizedMime = params.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
     const maxBytes = params.maxBytesOverride ?? this.defaultMaxBytes;
 
-    // 1. Reject empty payloads
-    if (params.bytes.byteLength === 0) {
-      notifyRejected?.({
-        reason: 'empty_file',
-        status: 400,
-        contentType: normalizedMime,
-        sizeBytes: 0,
-      });
-      throw new KinloomHttpError(400, 'VALIDATION_ERROR', 'Uploaded image file is empty.');
-    }
+    const { normalizedMime, stripped } = validateAndSanitizeImageUpload({
+      bytes: params.bytes,
+      contentType: params.contentType,
+      maxBytes,
+      allowedMimes: this.allowedMimes,
+      preserveOrientation: false,
+      onUploadRejected: notifyRejected,
+    });
 
-    // 2. Reject oversized payloads before parsing binary containers
-    if (params.bytes.byteLength > maxBytes) {
-      notifyRejected?.({
-        reason: 'file_too_large',
-        status: 413,
-        contentType: normalizedMime,
-        sizeBytes: params.bytes.byteLength,
-        maxBytes,
-      });
-      throw new KinloomHttpError(
-        413,
-        'PAYLOAD_TOO_LARGE',
-        `Uploaded image exceeds maximum allowed size of ${Math.round(maxBytes / (1024 * 1024))} MB.`
-      );
-    }
-
-    // 3. Enforce strict image MIME allowlist
-    if (!isStrippableImageMime(normalizedMime) || !this.allowedMimes.has(normalizedMime)) {
-      notifyRejected?.({
-        reason: 'unsupported_media_type',
-        status: 415,
-        contentType: normalizedMime,
-        sizeBytes: params.bytes.byteLength,
-      });
-      throw new KinloomHttpError(
-        415,
-        'UNSUPPORTED_MEDIA_TYPE',
-        `Unsupported image media type '${normalizedMime || 'unknown'}'. Allowed types: JPEG, PNG, WebP.`
-      );
-    }
-
-    // 4. Verify real magic-byte header matches declared MIME
-    if (!matchesMagicBytesForMime(normalizedMime, params.bytes)) {
-      notifyRejected?.({
-        reason: 'magic_bytes_mismatch',
-        status: 415,
-        contentType: normalizedMime,
-        sizeBytes: params.bytes.byteLength,
-      });
-      throw new KinloomHttpError(
-        415,
-        'UNSUPPORTED_MEDIA_TYPE',
-        `Uploaded file bytes do not match declared image type '${normalizedMime}'.`
-      );
-    }
-
-    // 5. Strip EXIF/XMP/IPTC metadata and parse dimensions in pure TypeScript
-    let stripped: ReturnType<typeof stripImageMetadata>;
-    try {
-      stripped = stripImageMetadata(params.bytes, normalizedMime);
-    } catch (err) {
-      notifyRejected?.({
-        reason: 'magic_bytes_mismatch',
-        status: 415,
-        contentType: normalizedMime,
-        sizeBytes: params.bytes.byteLength,
-      });
-      if (err instanceof KinloomHttpError) {
-        throw err;
-      }
-      throw new KinloomHttpError(
-        415,
-        'UNSUPPORTED_MEDIA_TYPE',
-        `Uploaded image container failed structural verification for '${normalizedMime}'.`
-      );
-    }
-
-    // 6. Hash stripped bytes so stored bytes and digest match
+    // Hash stripped bytes so stored bytes and digest match
     const sha256 = await sha256Hex(stripped.bytes);
     const ext = EXTENSION_BY_IMAGE_MIME[normalizedMime];
     const key = this.buildObjectKey(params.resourceId, params.assetId, ext);
-    const bufferCopy =
-      stripped.bytes !== params.bytes &&
-      stripped.bytes.byteOffset === 0 &&
-      stripped.bytes.byteLength === stripped.bytes.buffer.byteLength &&
-      stripped.bytes.buffer instanceof ArrayBuffer
-        ? stripped.bytes.buffer
-        : new Uint8Array(stripped.bytes).buffer;
+    const bufferCopy = toOwnedArrayBuffer(stripped.bytes, params.bytes);
 
     await this.mediaStore.put({
       key,

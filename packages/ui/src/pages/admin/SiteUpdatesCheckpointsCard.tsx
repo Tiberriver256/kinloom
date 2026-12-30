@@ -135,8 +135,8 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
                           <div>
                             <strong>Restore Kinloom to v{cp.from_version}?</strong> This rolls back the
                             Kinloom app version only so your recent family archive edits stay intact. Archive
-                            database rows are not changed; use Export or D1 Time Travel to restore archive
-                            data.
+                            database rows are not changed; use off-site backups, D1 SQL exports, or Cloudflare
+                            D1 Time Travel to restore archive data.
                           </div>
                           <div className={cx(styles, 'updates-btn-row')}>
                             <button

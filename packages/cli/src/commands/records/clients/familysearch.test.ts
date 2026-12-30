@@ -7,12 +7,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../../cli/runCli.js';
 import { FAMILYSEARCH_GUIDE } from '../../../guides/records/familysearch.js';
 import { getCliPackageVersion } from '../../../version.js';
+import { validateLocalhostCdpUrl } from '../runtime/cdp.js';
 import { detectAntiBotChallenge } from '../runtime/http.js';
 import { detectBotChallengeHtml } from '../runtime/primitives.js';
 import { createRecordContext, type RecordCommandContext, RecordRuntimeError } from '../runtime/types.js';
 import { createFamilySearchCommand, type FamilySearchOverrides, runFamilySearchCommand } from './familysearch.js';
 import { createBrowserTransport } from './familysearch/browserTransport.js';
-import { DEFAULT_CDP_CONNECT_TIMEOUT_MS, getDefaultDevToolsActivePortPaths, resolveCdpEndpoint, validateCdpUrl } from './familysearch/cdpDiscovery.js';
+import { DEFAULT_CDP_CONNECT_TIMEOUT_MS, getDefaultDevToolsActivePortPaths, resolveCdpEndpoint } from './familysearch/cdpDiscovery.js';
 import { suggestFamilySearchOption } from './familysearch/commandArgs.js';
 import { defaultHeadedBrowserFactory, isReusableFamilySearchPageUrl, type PlaywrightHeadedModule } from './familysearch/playwrightLifecycle.js';
 import { assembleFilmResult, assertDasFilmFramesAvailable, assertDasFilmNodeAccessible, buildDasFilmErrorHint, buildFilmFrameViewerUrl, buildFilmViewerUrl, buildRecordImageDirectDownloadUrl, classifyDasErrorPayload, extractAccessControlRestriction, extractDasFrameIdentityFromName, extractDasFrameIdentityFromNode, extractDasNodeArk, extractRecordImageNavigation, MAX_DIRECT_OFFSET_LINK_HOPS, parseDasFilmChildrenResponse, parseDasFilmNodeResponse, parseDasParentsResponse, parseFilmTarget, parseMemoryDownloadTarget, resolveAdjacentRecordImageArkByLinks, resolveDasNodeDownload, resolveDownloadFrameIdentity, resolveDownloadTargetWithImage, resolveFamilySearchFilm, resolveRecordImageDownload } from './familysearch/dasFilm.js';
@@ -491,11 +492,11 @@ describe('familysearch pure domain helpers & anti-bot detection', () => {
     expect(() => assertAllowedFamilySearchUrl('http://www.familysearch.org/a.jpg')).toThrow(/scheme/);
     expect(() => assertAllowedFamilySearchUrl('https://evil.example.org/a.jpg')).toThrow(/allowlist/);
 
-    expect(validateCdpUrl('http://127.0.0.1:9222')).toBe('http://127.0.0.1:9222/');
-    expect(validateCdpUrl('ws://localhost:9222/devtools/browser/1')).toContain('ws://localhost:9222');
-    expect(() => validateCdpUrl('not a url')).toThrow(/Malformed --cdp-url/);
-    expect(() => validateCdpUrl('ftp://127.0.0.1:9222')).toThrow(/Unsupported --cdp-url scheme/);
-    expect(() => validateCdpUrl('http://192.168.1.25:9222')).toThrow(/Refused remote --cdp-url/);
+    expect(validateLocalhostCdpUrl('http://127.0.0.1:9222')).toBe('http://127.0.0.1:9222/');
+    expect(validateLocalhostCdpUrl('ws://localhost:9222/devtools/browser/1')).toContain('ws://localhost:9222');
+    expect(() => validateLocalhostCdpUrl('not a url')).toThrow(/Malformed --cdp-url/);
+    expect(() => validateLocalhostCdpUrl('ftp://127.0.0.1:9222')).toThrow(/Unsupported --cdp-url scheme/);
+    expect(() => validateLocalhostCdpUrl('http://192.168.1.25:9222')).toThrow(/Refused remote --cdp-url/);
 
     expect(normalizeMemoryType('Audio', null)).toBe('audio');
     expect(normalizeMemoryType('Story', 'text/plain')).toBe('story');

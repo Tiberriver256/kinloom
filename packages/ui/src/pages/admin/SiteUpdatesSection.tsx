@@ -72,7 +72,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
           <p className={cx(styles, 'updates-subtitle')}>
             {updates && !updates.supports_live_apply
               ? 'Inspect verified Kinloom releases and preflight checks. Configure a self-update adapter or deploy hook to install from this panel.'
-              : 'Upgrade Kinloom from this panel without GitHub write tokens. Before each update, Kinloom records a version checkpoint so you can roll back the app version. Use Export or D1 Time Travel for full archive data backups.'}
+              : 'Upgrade Kinloom from this panel without GitHub write tokens. Before each update, Kinloom records a version checkpoint so you can roll back the app version. Use off-site backups, D1 SQL exports, or Cloudflare D1 Time Travel for full archive data backups.'}
           </p>
         </div>
         <div className={cx(styles, 'updates-actions')}>

@@ -21,11 +21,7 @@ import {
   resolveInitialTreePreferences,
   resolveSemanticZoomLevel,
 } from './archivalTreeModel.js';
-import {
-  formatArchivalEdtfDate,
-  formatPublicEdtfDate,
-  normalizeEraDesignations,
-} from './edtfArchivalFormat.js';
+import { formatArchivalEdtfDate, normalizeEraDesignations } from './edtfArchivalFormat.js';
 import {
   computeLifespanOverlapSparkline,
   formatKinshipPresentation,
@@ -72,7 +68,6 @@ import {
   buildTimeSearchParams,
   cleanTimeActivityNote,
   computeRangeValueFromPointer,
-  ensureTerminalPunctuation,
   extractFirstSentence,
   formatArchivalProse,
   formatCountWithUnit,
@@ -688,7 +683,7 @@ describe('Archival Tree, Diagram Layout & Kinship Loom Hegel properties', () => 
 });
 
 describe('edtfArchivalFormat Hegel properties', () => {
-  it('formatArchivalEdtfDate and formatPublicEdtfDate are total, deterministic, and leak-free on arbitrary strings and structured EDTF inputs', () => {
+  it('formatArchivalEdtfDate is total, deterministic, and leak-free in archival and public registers on arbitrary strings and structured EDTF inputs', () => {
     hegel.test((tc) => {
       const input = tc.draw(
         gs.oneOf<string | number | null | undefined>(
@@ -726,7 +721,7 @@ describe('edtfArchivalFormat Hegel properties', () => {
 
       const archival1 = formatArchivalEdtfDate(input);
       const archival2 = formatArchivalEdtfDate(input, { register: 'archival' });
-      const pub1 = formatPublicEdtfDate(input);
+      const pub1 = formatArchivalEdtfDate(input, { register: 'public' });
       const pub2 = formatArchivalEdtfDate(input, { register: 'public' });
 
       expect(archival1).toBe(archival2);
@@ -838,9 +833,6 @@ describe('timeFormatting Hegel properties', () => {
       const prose = formatArchivalProse(text);
       expect(prose).toBe(formatArchivalProse(text));
       expect(containsLeakToken(prose, [text])).toBe(false);
-
-      const punctuated = ensureTerminalPunctuation(text);
-      expect(containsLeakToken(punctuated, [text])).toBe(false);
 
       const truncated = truncateAtWordBoundary(text, maxLen);
       expect(truncated.length).toBeLessThanOrEqual(maxLen);

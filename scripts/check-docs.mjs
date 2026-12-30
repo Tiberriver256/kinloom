@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { isArchivedOrHistoricalDoc, scanSiteUpdateDriftLines } from './site-update-drift.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -2314,6 +2315,30 @@ export function checkCompanionGuideDrift(rootDir = DEFAULT_ROOT) {
           break;
         }
       }
+    }
+  }
+
+  return violations;
+}
+
+export function checkSiteUpdateDocsDrift(rootDir = DEFAULT_ROOT) {
+  const docFiles = collectCheckedDocFiles(rootDir).filter((relFile) => !isArchivedOrHistoricalDoc(relFile));
+  const violations = [];
+
+  for (const relFile of docFiles) {
+    const content = fs.readFileSync(path.join(rootDir, relFile), 'utf8');
+    const matches = scanSiteUpdateDriftLines({
+      lines: content.split(/\r?\n/),
+      staleUiRule: 'site-update-stale-ui-label',
+      dataRollbackRule: 'site-update-data-rollback-drift',
+    });
+    for (const match of matches) {
+      violations.push({
+        rule: match.rule,
+        file: relFile,
+        line: match.line,
+        message: match.message,
+      });
     }
   }
 
@@ -4661,6 +4686,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const cliFlagViolations = checkCliFlagParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
+  const siteUpdateDocsViolations = checkSiteUpdateDocsDrift(rootDir);
   const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
   const adminRunbookViolations = checkAdminRunbookParity(rootDir);
   const adminConfigViolations = checkAdminConfigParity(rootDir);
@@ -4680,6 +4706,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...cliFlagViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,
+    ...siteUpdateDocsViolations,
     ...securityAndAccessViolations,
     ...adminRunbookViolations,
     ...adminConfigViolations,

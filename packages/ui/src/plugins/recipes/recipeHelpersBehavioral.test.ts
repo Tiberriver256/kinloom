@@ -5,7 +5,6 @@ import type { UiRecipeComment } from '../../lib/recipes/comments.js';
 import type { RecipeEditorDraft } from '../../lib/recipes/editorDraft.js';
 import type { UiRecipeDetail, UiRecipePhoto, UiRecipeSummary } from '../../lib/recipes/schemas.js';
 import {
-  formatCulinaryIngredientLine,
   formatCulinaryIngredientParts,
   formatCulinaryServingsLabel,
   formatRecipePhotoAlt,
@@ -101,26 +100,6 @@ describe('culinaryFormat', () => {
         group: '',
       })
     ).toEqual({ measure: '2 cups', rest: 'flour, sifted' });
-    expect(
-      formatCulinaryIngredientLine({
-        id: 'i2',
-        quantity: '',
-        unit: '',
-        item: 'salt to taste',
-        note: '',
-        group: '',
-      })
-    ).toBe('salt to taste');
-    expect(
-      formatCulinaryIngredientLine({
-        id: 'i3',
-        quantity: '1',
-        unit: 'loaf',
-        item: 'rye bread',
-        note: '',
-        group: '',
-      })
-    ).toBe('1 loaf rye bread');
 
     expect(formatCulinaryServingsLabel('   ', 2)).toBe('');
     expect(formatCulinaryServingsLabel('2 loaves', 0.5)).toBe('1\u00A0loaf');

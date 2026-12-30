@@ -72,7 +72,7 @@ const SAMPLE_UPDATES: AdminSiteUpdatesResponse = {
       status: 'pass',
       detail: 'Healthy at 0009_site_updates.sql.',
     },
-    { id: 'backup', label: 'Pre-update backup snapshot', status: 'warn', detail: 'Low disk warning.' },
+    { id: 'backup', label: 'R2 pre-update checkpoint storage', status: 'warn', detail: 'Low disk warning.' },
   ],
   checkpoints: [
     {
@@ -151,6 +151,10 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     expect(c.textContent).toContain('No GitHub write-back required');
     expect(c.textContent).toContain('Update Available: v0.91.1');
     expect(c.textContent).toContain('WARN');
+    expect(c.textContent).toContain(
+      'Use off-site backups, D1 SQL exports, or Cloudflare D1 Time Travel for full archive data backups.'
+    );
+    expect(c.textContent).not.toContain('Use Export or D1 Time Travel');
 
     // Check for Updates
     const checkBtn = Array.from(c.querySelectorAll('button')).find(
@@ -219,6 +223,10 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
       restoreBtnAgain.click();
     });
     expect(c.textContent).not.toContain('Also restore family archive data');
+    expect(c.textContent).toContain(
+      'use off-site backups, D1 SQL exports, or Cloudflare D1 Time Travel to restore archive data.'
+    );
+    expect(c.textContent).not.toContain('use Export or D1 Time Travel');
     const confirmBtn = Array.from(c.querySelectorAll('button')).find(
       (b) => b.textContent === 'Restore v0.90.0'
     )!;

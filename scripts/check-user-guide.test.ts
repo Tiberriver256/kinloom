@@ -901,4 +901,143 @@ Inspect multidimensional genealogical configurations.
     });
     expect(issues.filter((i) => i.rule === 'user-guide/description-single-sentence')).toEqual([]);
   });
+
+  it('flags site-update stale UI labels and data-snapshot rollback claims in frontmatter title, description, alt text, steps, and callouts with exact counts and lines', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const driftedPage = VALID_PAGE.replace(
+      'title: Explore the Family Tree',
+      'title: Manage pre-update backup checkpoints'
+    )
+      .replace(
+        'description: Switch tree layouts, filter family branches, and inspect lineage details.',
+        'description: Restore an optional archive-data snapshot after updates.'
+      )
+      .replace(
+        '![Family Tree chart view showing toolbar toggles and lineage branches](/images/family-tree.png)',
+        '![Admin Updates tab showing Safety Checkpoints & Rollback](/images/family-tree.png)'
+      )
+      .replace(
+        '1. In the top bar, select **Tree**.',
+        '1. Keep **Save a backup checkpoint before updating** checked.'
+      )
+      .replace(
+        '2. Choose **List**, **Chart**, or **Loom**.',
+        '2. Select **Confirm Restore v1.6.9** and leave **Also restore family archive data** unchecked.'
+      )
+      .replace(
+        '## Related tasks',
+        `<Callout type="tip">
+Keep **Always create a data backup checkpoint before updating** checked. Use **Export** or Cloudflare D1 Time Travel for recovery.
+</Callout>
+
+## Related tasks`
+      );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/updates-and-backups.mdx',
+      rawSource: driftedPage,
+      rootDir: dir,
+      knownRoutes,
+    });
+
+    const driftErrors = issues.filter(
+      (i) =>
+        i.severity === 'error' &&
+        (i.rule === 'user-guide/site-update-stale-ui-label' ||
+          i.rule === 'user-guide/site-update-data-rollback-drift')
+    );
+
+    const driftedLines = driftedPage.split('\n');
+    const lineOf = (needle: string) => driftedLines.findIndex((l) => l.includes(needle)) + 1;
+
+    expect(driftErrors).toHaveLength(8);
+    expect(driftErrors).toEqual([
+      expect.objectContaining({
+        rule: 'user-guide/site-update-stale-ui-label',
+        line: 1,
+        message: expect.stringContaining('pre-update version checkpoint'),
+      }),
+      expect.objectContaining({
+        rule: 'user-guide/site-update-data-rollback-drift',
+        line: 1,
+        message: expect.stringContaining('optional archive-data snapshot'),
+      }),
+      expect.objectContaining({
+        rule: 'user-guide/site-update-stale-ui-label',
+        line: lineOf('Safety Checkpoints & Rollback'),
+        message: expect.stringContaining('Version Checkpoints & Rollback'),
+      }),
+      expect.objectContaining({
+        rule: 'user-guide/site-update-stale-ui-label',
+        line: lineOf('Save a backup checkpoint before updating'),
+        message: expect.stringContaining('Record a version checkpoint before updating'),
+      }),
+      expect.objectContaining({
+        rule: 'user-guide/site-update-stale-ui-label',
+        line: lineOf('Confirm Restore v1.6.9'),
+        message: expect.stringContaining('Confirm Restore v…'),
+      }),
+      expect.objectContaining({
+        rule: 'user-guide/site-update-stale-ui-label',
+        line: lineOf('Also restore family archive data'),
+        message: expect.stringContaining('Also restore family archive data'),
+      }),
+      expect.objectContaining({
+        rule: 'user-guide/site-update-stale-ui-label',
+        line: lineOf('Always create a data backup checkpoint before updating'),
+        message: expect.stringContaining('Always record a version checkpoint before updating'),
+      }),
+      expect.objectContaining({
+        rule: 'user-guide/site-update-stale-ui-label',
+        line: lineOf('Use **Export** or Cloudflare D1 Time Travel'),
+        message: expect.stringContaining("Nonexistent Admin UI 'Export' button"),
+      }),
+    ]);
+  });
+
+  it('ignores inline code non-bridging, unrelated Confirm Restore, MDX comments, disabled lines, link destinations, and tilde fences in site-update drift checks', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const safePage = VALID_PAGE.replace(
+      'Select any relative card to open the **Focus Drawer**.',
+      [
+        'Pass optional `--flag` data snapshot without bridging across inline code.',
+        'Select **Confirm Restore** to recover an item from Trash.',
+        'See [Updates](/admin/members-and-roles#pre-update-backup-checkpoints) for details.',
+        'Inline code like `Safety Checkpoints & Rollback` and `optional data snapshot` stays ignored.',
+        '{/* Safety Checkpoints & Rollback */}',
+        '{/*',
+        'Always create a data backup checkpoint before updating',
+        'Optional (with data snapshot)',
+        '*/}',
+        '{/* check-prose-disable */}',
+        'Save a backup checkpoint before updating and Confirm Restore v1.6.9',
+        '{/* check-prose-enable */}',
+        '```md',
+        'Safety Checkpoints & Rollback inside backtick fence.',
+        '```',
+        '~~~md',
+        'Optional (with data snapshot) and data-snapshot rollback inside tilde fence.',
+        '~~~',
+      ].join('\n')
+    );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/updates-and-backups.mdx',
+      rawSource: safePage,
+      rootDir: dir,
+      knownRoutes,
+    });
+
+    expect(
+      issues.filter(
+        (i) =>
+          i.rule === 'user-guide/site-update-stale-ui-label' ||
+          i.rule === 'user-guide/site-update-data-rollback-drift'
+      )
+    ).toEqual([]);
+  });
 });

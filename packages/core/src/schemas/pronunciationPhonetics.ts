@@ -122,12 +122,6 @@ export function hasIpaGlyphsInPhonetic(phonetic?: string | null): boolean {
   return findIpaGlyphsInPhonetic(phonetic).length > 0;
 }
 
-/**
- * Merge a base pronunciation lexicon with live overrides, resolving case-insensitive
- * key collisions so an override always supersedes any differently cased base key.
- */
-export { mergePronunciationLexicons } from './pronunciationLexiconMerge.js';
-
 export function mergePronunciationEntry(
   shared: Pronunciation | undefined,
   own: Pronunciation | undefined

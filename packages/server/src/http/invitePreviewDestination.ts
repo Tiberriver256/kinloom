@@ -9,12 +9,15 @@ import {
   type Narrative,
   parseEntityPayload,
   resolveBrandSpec,
-  resolveRouteOgMetadata,
   scrubLivingNames,
   storedRecordToEntityPayload,
 } from '@kinloom/core';
 import { compileLivingNamePatternFromStore, type LivingNamePatternStore } from '../services/livingPrivacy.js';
-import { type OgPreviewTarget, resolveOgPreviewTargetForPath } from './ogPreviewKey.js';
+import {
+  type OgPreviewTarget,
+  resolveOgMetadataFromPreviewTarget,
+  resolveOgPreviewTargetForPath,
+} from './ogPreviewKey.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from './pluginLifecycle.js';
 
 export { compileLivingNamePatternFromStore, type LivingNamePatternStore };
@@ -210,22 +213,9 @@ export async function resolveInvitePreviewDestination(params: {
       return null;
     }
 
-    const metadata = resolveRouteOgMetadata({
+    const metadata = resolveOgMetadataFromPreviewTarget({
+      resolved,
       siteConfig,
-      route: resolved.target,
-      person: resolved.person ?? null,
-      place: resolved.place ?? null,
-      focusPerson: resolved.focusPerson ?? null,
-      anchorPerson: resolved.anchorPerson ?? null,
-      fromPerson: resolved.fromPerson ?? null,
-      toPerson: resolved.toPerson ?? null,
-      kinship: resolved.kinship ?? null,
-      story: resolved.story ?? null,
-      recipe: resolved.recipe ?? null,
-      media: resolved.media ?? null,
-      readingDocument: resolved.readingDocument ?? null,
-      book: resolved.book ?? null,
-      audioEpisode: resolved.audioEpisode ?? null,
       referenceYear,
     });
 

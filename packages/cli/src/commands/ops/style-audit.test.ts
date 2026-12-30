@@ -18,7 +18,6 @@ import {
   lintMarkdownProse,
   lintYamlBiographyProse,
   loadStyleAuditConfig,
-  maskVerbatimQuotes,
   maskVerbatimQuotesInLines,
   runStyleAuditEngine,
   slugifyHeading,
@@ -636,8 +635,6 @@ describe('quote-aware style-audit', () => {
     expect(masked[1]).toBe(' '.repeat(lines[1]?.length ?? 0));
     expect(masked[2]).toBe("John's diary notes A.D. 1831.");
     expect(masked[3]).toBe('See `quote"` and A.D. 1831 and `end"`.');
-
-    expect(maskVerbatimQuotes('She wrote "A.D. 1831" clearly.')).toBe('She wrote             clearly.');
   });
 
   it('skips gravestone inscription in straight single quotes by default and flags it with includeQuotes', () => {

@@ -1,7 +1,7 @@
 <!-- kinloom-admin-doc
 id: core-automatic-updates
 title: Automatic Updates and Rollback
-summary: Admin Panel updates with zero GitHub write-back, TUF-inspired release verification, pre-update backup checkpoints, additive migrations, rollback, and static GitHub Pages auto-PR updates.
+summary: Admin Panel updates with zero GitHub write-back, TUF-inspired release verification, pre-update version checkpoints, additive migrations, rollback, and static GitHub Pages auto-PR updates.
 external_url: https://github.com/Tiberriver256/kinloom/blob/main/docs/admin/automatic-updates.md
 -->
 
@@ -13,26 +13,26 @@ Kinloom (`Tiberriver256/kinloom`, the open-source, privacy-first, local-first co
 
 | Deployment mode | How updates run | GitHub write token on live server | Rollback path | Description |
 | --- | --- | --- | --- | --- |
-| **Live server** (Cloudflare Workers + D1/R2 or Node) | From the Admin Panel (**Updates & Rollback**) or on a scheduled auto-update policy | Never (reads signed release metadata over HTTPS only) | Automatic rollback on health-probe failure, plus single-action **Restore** from any saved checkpoint | Full-stack deployment backed by `SiteUpdateService` and D1/R2 checkpoints. |
+| **Live server** (Cloudflare Workers + D1/R2 or Node) | From the Admin Panel (**Updates & Rollback**) or on a scheduled auto-update policy | Never (reads signed release metadata over HTTPS only) | Automatic rollback on health-probe failure, plus two-step inline **Restore v…** confirmation from any saved version checkpoint | Full-stack deployment backed by `SiteUpdateService` and D1/R2 checkpoints. |
 | **Static site** (GitHub Pages without backend) | Weekly GitHub Actions workflow (`.github/workflows/kinloom-auto-update.yml`) opens a verified Pull Request | None (no live backend) | Select **Revert** on the merged Pull Request in GitHub (`data/*.yaml` stays untouched) | Static bundle rebuilt by GitHub Actions on branch `kinloom/auto-update`. |
 
 ## How live server updates run in the Admin Panel
 
 Every update applied from the Admin Panel or scheduled policy runs through a six-stage pipeline in `SiteUpdateService` (`packages/server/src/services/siteUpdateService.ts`), backed in production by `D1SiteUpdateAdapter` (`packages/worker/src/adapters/d1SiteUpdateStore.ts`) wired into `createCloudflareWorker`.
 
-1. **Preflight checks:** Verifies database and storage health, backup readiness, zero GitHub write-back posture, and release metadata.
+1. **Preflight checks:** Verifies database and storage health, R2 pre-update checkpoint storage, zero GitHub write-back posture, and release metadata.
 2. **TUF-inspired release verification (`verifyReleaseSafety`):**
    - Rejects non-HTTPS or non-allowlisted release and provenance origins (SSRF and MITM protection).
    - Enforces strictly monotonic SemVer upgrades on apply (blocks downgrade attacks).
    - Enforces release metadata freshness (blocks freeze attacks).
    - Validates SHA-256 digests and SLSA v1 provenance (`*.intoto.jsonl`) across Worker scripts, WASM modules, bundled D1 migrations (`kinloom-migrations-vX.Y.Z.json`), and SPA asset bundles (`kinloom-spa-assets-vX.Y.Z.json`).
-3. **Automatic pre-update safety checkpoint:** Saves a checkpoint record in `site_update_checkpoints` (created by D1 migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql`) and writes a JSON snapshot into R2 at `backups/updates/CHECKPOINT_ID.json` capturing the installed version, target version, head revision ID, entity count, schema migration level, and D1 Time Travel bookmark before any change runs.
+3. **Automatic pre-update version checkpoint:** Saves a checkpoint record in `site_update_checkpoints` (created by D1 migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql`) and writes version metadata JSON into R2 at `backups/updates/CHECKPOINT_ID.json` capturing the installed version, target version, head revision ID, entity count, schema migration level, and Worker version metadata before any change runs.
 4. **Additive expand-and-contract migrations:** Schema updates remain backward-compatible (`CREATE TABLE IF NOT EXISTS` and additive columns) so rolling back application code never breaks your database. Before parsing JSON or executing SQL from bundled D1 migrations (`kinloom-migrations-vX.Y.Z.json`), `CloudflareWorkersSelfUpdateAdapter` fails closed unless `provenance_url` is present and allowlisted, the downloaded bytes match `migrations_sha256` when provided, and SLSA v1 provenance attestation succeeds. If verification or a migration fails, the update halts before swapping the runtime.
 5. **Apply release:** Switches the runtime to the verified target version through the host's `SiteUpdatePort` adapter (or `siteUpdateDeployHook` on Cloudflare Workers). On Cloudflare Workers, `CloudflareWorkersSelfUpdateAdapter` selects between two signed release variants recorded in `kinloom-release-manifest-vX.Y.Z.json`:
    - **Standard (`kinloom-worker-vX.Y.Z.mjs`, ~0.26 MiB gzipped):** Selected when `brand.dynamicOg` is `false`, uploading a single ESM module with zero WASM bytes.
    - **Dynamic-OG (`kinloom-worker-dynamic-og-vX.Y.Z.mjs` + `kinloom-resvg-vX.Y.Z.wasm`, ~1.28 MiB gzipped):** Selected when `brand.dynamicOg: true` is active. Verifies SHA-256 digests and SLSA provenance for both modules before uploading a multi-module `FormData` payload (`application/javascript+module` and `application/wasm`) to Cloudflare Workers `/versions`. If a target release manifest omits `dynamic-og` metadata, self-update fails closed instead of silently stripping `ogImageRasterizer`. Turning `brand.dynamicOg` back to `false` returns subsequent self-updates to the standard variant. Both variants fit within the 3 MiB Free Tier compressed upload limit; uncached WASM rasterization can exceed the Free Tier 10 ms CPU limit, so Cloudflare Workers Paid is recommended for `dynamic-og` archives.
    - **SPA asset bundles (`kinloom-spa-assets-vX.Y.Z.json`):** When a release includes SPA assets, a missing `spa_assets_sha256` fails closed and halts the update, and `spa_assets_sha256` is verified in `expectedProvenanceDigests` against the SLSA v1 provenance attestation before uploading. During release packaging, `scripts/package-worker-release.mjs` (`buildDefaultReleaseRasterIcons` and `mergeDefaultReleaseRasterIcons`) bundles five default raster icons (`/icon-192.png`, `/icon-512.png`, `/icon-maskable-512.png`, `/apple-touch-icon.png`, and `/favicon.ico`) into `kinloom-spa-assets-vX.Y.Z.json` whenever the built SPA omits them, while preserving custom icons already present in the built SPA.
-6. **Post-update health check and automatic rollback:** Verifies API, bundle, and auth health immediately after apply. If the probe fails and **Automatically roll back on health failure** is turned on (enabled by default), Kinloom restores the previous version from the pre-update checkpoint and records every step in `site_update_runs`.
+6. **Post-update health check and automatic rollback:** Verifies API, bundle, and auth health immediately after apply. If the probe fails and **Automatically roll back if the post-update health check fails** is turned on (enabled by default), Kinloom restores the previous version from the pre-update checkpoint and records every step in `site_update_runs`.
 
 ### Admin update API endpoints
 
@@ -44,7 +44,7 @@ All update endpoints require an authenticated `admin` session (enforced by `requ
 | `/api/admin/updates/check` | `POST` | Polls the configured release feed for a newer compatible release. |
 | `/api/admin/updates/policy` | `PUT` | Saves the automatic update cadence, channel, and auto-rollback settings. |
 | `/api/admin/updates/apply` | `POST` | Runs the six-stage verification, checkpoint, migration, and apply pipeline. |
-| `/api/admin/updates/rollback` | `POST` | Restores a previous version (and optional data snapshot) from a saved checkpoint. |
+| `/api/admin/updates/rollback` | `POST` | Restores a previous Kinloom application version from a saved version checkpoint. On Cloudflare Workers, `restore_data_snapshot` is ignored and rollback only promotes the recorded `workerVersionId`, leaving archive database rows intact. |
 
 ### Configure automatic update policies
 
@@ -71,12 +71,12 @@ npx wrangler secret put CLOUDFLARE_WORKER_SCRIPT_NAME
 npx wrangler secret put CLOUDFLARE_WORKERS_API_TOKEN
 ```
 
-### Roll back from a safety checkpoint
+### Roll back from a version checkpoint
 
-In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Safety Checkpoints & Rollback**. Each checkpoint card provides a **Restore vX.Y.Z** action with a two-step inline confirmation:
+In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Version Checkpoints & Rollback**. Keep **Record a version checkpoint before updating** (on each apply) and **Always record a version checkpoint before updating** (under **Automatic Update Policy**) checked so every update saves a rollback target. Each checkpoint row provides a **Restore vX.Y.Z** action with a two-step inline confirmation (**Restore vX.Y.Z** → **Restore vX.Y.Z**):
 
-- **Default (code only):** Rolls back the Kinloom application version while keeping all recent family archive edits intact.
-- **Optional (with data snapshot):** Also restores archive data to the checkpoint's revision snapshot if a migration or edit corrupted data.
+- **Application version only:** Rollback restores the Kinloom application version to the recorded release while leaving archive database rows and recent family edits intact.
+- **Archive data recovery:** Checkpoints do not snapshot or overwrite D1 archive tables. To restore family archive data, use off-site backups, D1 SQL exports (`wrangler d1 export`), YAML archive exports (`kinloom export-yaml`), or Cloudflare D1 Time Travel (see [Operate, back up, and upgrade a Kinloom archive](./operations.md)).
 
 ### Verify health after an update or rollback
 
@@ -118,7 +118,7 @@ For full error runbooks and live edge log streaming with `npx wrangler tail`, se
 
 ### "Live in-panel updates are not enabled" on `POST /api/admin/updates/apply`
 
-- **Symptom:** Selecting **Apply update** in **Updates & Rollback** fails with `"Live in-panel updates are not enabled"`.
+- **Symptom:** Selecting **Update to vX.Y.Z** in **Updates & Rollback** fails with `"Live in-panel updates are not enabled"`.
 - **Cause:** Your Cloudflare Worker host does not have self-update credentials (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_WORKER_SCRIPT_NAME`, and `CLOUDFLARE_WORKERS_API_TOKEN`) or `siteUpdateDeployHook` configured, or the instance runs in a read-only static mode where `supportsLiveApply` is `false`.
 - **Resolution:** Configure the Cloudflare Workers API token credentials above or `siteUpdateDeployHook` in your Worker entry file (see [Configure a Kinloom archive](./configuration.md)), or upgrade manually via CLI using the steps in [Operate, back up, and upgrade a Kinloom archive](./operations.md).
 
@@ -130,6 +130,6 @@ For full error runbooks and live edge log streaming with `npx wrangler tail`, se
 
 ### Post-update health probe triggered automatic rollback
 
-- **Symptom:** **Safety Checkpoints & Rollback** shows a completed run that rolled back to the prior version after apply.
+- **Symptom:** The run banner at the top of **Updates & Rollback** (`SiteUpdateRunBanner`) shows a completed run that rolled back to the prior version after apply.
 - **Cause:** The post-update probe detected an API, bundle, or auth failure on the new release.
 - **Resolution:** Stream live Worker logs with `npx wrangler tail`, inspect `recent_errors` in `/admin` **Core Application Settings & Diagnostics**, and confirm migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql` are applied with `npx kinloom migrate --remote --dry-run`.

@@ -50,9 +50,8 @@ export function compileAndAttachMedia(params: {
     const portraitFromMedia = new Map<string, string>();
     const eventPhotoFromMedia = new Map<string, MediaItem>();
 
-    for (let i = 0; i < media.length; i += 1) {
-      const item = media[i];
-      if (!item || !ALLOWED_MANUAL_MEDIA_KINDS.has(item.kind) || !item.file || seenMediaIds.has(item.id)) {
+    for (const item of media) {
+      if (!ALLOWED_MANUAL_MEDIA_KINDS.has(item.kind) || !item.file || seenMediaIds.has(item.id)) {
         continue;
       }
       seenMediaIds.add(item.id);
@@ -74,9 +73,8 @@ export function compileAndAttachMedia(params: {
         }
       } else if (personIds) {
         let blocked = false;
-        for (let j = 0; j < personIds.length; j += 1) {
-          const pid = personIds[j];
-          const person = pid ? peopleById.get(pid) : undefined;
+        for (const pid of personIds) {
+          const person = peopleById.get(pid);
           if (!person || (stripLivingPortraits && person.is_living)) {
             blocked = true;
             break;
@@ -91,9 +89,8 @@ export function compileAndAttachMedia(params: {
         const ev = eventsById.get(item.event_id);
         if (ev) {
           let evBlocked = false;
-          for (let j = 0; j < ev.participants.length; j += 1) {
-            const pt = ev.participants[j];
-            if (pt && livingIds.has(pt.person_id)) {
+          for (const pt of ev.participants) {
+            if (livingIds.has(pt.person_id)) {
               evBlocked = true;
               break;
             }
@@ -124,11 +121,7 @@ export function compileAndAttachMedia(params: {
           portraitFromMedia.set(singlePid, clone.file);
         }
       } else if (personIds) {
-        for (let j = 0; j < personIds.length; j += 1) {
-          const pid = personIds[j];
-          if (!pid) {
-            continue;
-          }
+        for (const pid of personIds) {
           mediaCounts.set(pid, (mediaCounts.get(pid) ?? 0) + 1);
           if (clone.kind === 'portrait' && !portraitFromMedia.has(pid)) {
             portraitFromMedia.set(pid, clone.file);
@@ -144,11 +137,7 @@ export function compileAndAttachMedia(params: {
       }
     }
 
-    for (let i = 0; i < compiledPeople.length; i += 1) {
-      const person = compiledPeople[i];
-      if (!person) {
-        continue;
-      }
+    for (const person of compiledPeople) {
       if (person.is_living && stripLivingPortraits) {
         person.portrait_url = null;
         person.thumb_url = null;
@@ -174,9 +163,8 @@ export function compileAndAttachMedia(params: {
           }
           if (hasLivingSet && stripLivingPortraits) {
             let hasLiving = false;
-            for (let j = 0; j < ev.participants.length; j += 1) {
-              const pt = ev.participants[j];
-              if (pt && livingIds.has(pt.person_id)) {
+            for (const pt of ev.participants) {
+              if (livingIds.has(pt.person_id)) {
                 hasLiving = true;
                 break;
               }
@@ -191,9 +179,8 @@ export function compileAndAttachMedia(params: {
           }
         }
       } else {
-        for (let i = 0; i < sortedEvents.length; i += 1) {
-          const ev = sortedEvents[i];
-          if (!ev || ev.photo_url) {
+        for (const ev of sortedEvents) {
+          if (ev.photo_url) {
             continue;
           }
           const mediaPhoto = eventPhotoFromMedia.get(ev.id);
@@ -202,9 +189,8 @@ export function compileAndAttachMedia(params: {
           }
           if (hasLivingSet && stripLivingPortraits) {
             let hasLiving = false;
-            for (let j = 0; j < ev.participants.length; j += 1) {
-              const pt = ev.participants[j];
-              if (pt && livingIds.has(pt.person_id)) {
+            for (const pt of ev.participants) {
+              if (livingIds.has(pt.person_id)) {
                 hasLiving = true;
                 break;
               }

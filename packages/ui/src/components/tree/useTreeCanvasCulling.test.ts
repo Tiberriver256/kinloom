@@ -1,9 +1,20 @@
 /** @vitest-environment jsdom */
 import type { Person } from '@kinloom/core';
-import React, { act } from 'react';
+import React, { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { ArchivalDiagramLayout, DiagramBounds } from '../../lib/archivalTreeModel.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ArchivalDiagramLayout,
+  DiagramBounds,
+  DiagramEarlyLossStrip,
+  DiagramUnionHub,
+} from '../../lib/archivalTreeModel.js';
+import {
+  areCanvasEarlyLossStripsEqual,
+  CanvasEarlyLossStrip,
+  CanvasUnionHub,
+} from './TreeCanvasOverlaysLayer.js';
+import { TreeOrthogonalCanvas } from './TreeOrthogonalCanvas.js';
 import {
   areFocusedTargetsEqual,
   type FocusedCanvasTarget,
@@ -49,7 +60,9 @@ const FocusHarness: React.FC<{
 }> = ({ enabled, onSnapshot }) => {
   const cullRect = useQuantizedCullRect(undefined, undefined);
   const { focusedTarget, handleSvgFocusCapture, handleSvgBlurCapture } = useFocusedCanvasTarget(enabled);
-  onSnapshot(focusedTarget, cullRect);
+  useEffect(() => {
+    onSnapshot(focusedTarget, cullRect);
+  }, [cullRect, focusedTarget, onSnapshot]);
   return React.createElement(
     'div',
     null,
@@ -95,7 +108,9 @@ const CullingHarness: React.FC<{
     kinshipPathPersonIds,
     focusedTarget,
   });
-  onResult(result);
+  useEffect(() => {
+    onResult(result);
+  }, [onResult, result]);
   return null;
 };
 
@@ -390,6 +405,211 @@ describe('useTreeCanvasCulling helpers and hooks', () => {
       );
     });
     expect(resultBox.current?.visibleNodes.map((n) => n.node.person.id)).toEqual(['p_1']);
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  it('compares CanvasEarlyLossStrip props accurately in areCanvasEarlyLossStripsEqual', () => {
+    const child = makePerson('p_child', 'Baby Jones');
+    const strip: DiagramEarlyLossStrip = {
+      unionId: 'u_eq',
+      parentIds: ['p_parent'],
+      stemFromX: 150,
+      stemFromY: 100,
+      x: 100,
+      y: 200,
+      width: 160,
+      height: 60,
+      chips: [{ person: child, unionId: 'u_eq', x: 110, y: 220, width: 120, height: 34 }],
+    };
+    const onSelect = vi.fn();
+    const base = {
+      strip,
+      selectedPersonId: null as string | null,
+      highlightedIds: null as ReadonlySet<string> | null,
+      onSelect,
+      onFocusRect: undefined,
+    };
+
+    expect(areCanvasEarlyLossStripsEqual(base, { ...base })).toBe(true);
+    expect(areCanvasEarlyLossStripsEqual(base, { ...base, onSelect: vi.fn() })).toBe(false);
+    expect(areCanvasEarlyLossStripsEqual(base, { ...base, highlightedIds: new Set(['p_parent']) })).toBe(
+      false
+    );
+    expect(areCanvasEarlyLossStripsEqual(base, { ...base, selectedPersonId: 'p_child' })).toBe(false);
+    expect(areCanvasEarlyLossStripsEqual(base, { ...base, highlightedIds: new Set(['p_child']) })).toBe(
+      false
+    );
+    expect(
+      areCanvasEarlyLossStripsEqual(
+        { ...base, highlightedIds: new Set(['p_parent', 'p_child']), selectedPersonId: 'p_child' },
+        { ...base, highlightedIds: new Set(['p_parent', 'p_child']), selectedPersonId: 'p_child' }
+      )
+    ).toBe(true);
+  });
+
+  it('renders CanvasEarlyLossStrip connectors, keyboard/pointer interactions, CanvasUnionHub remarriages, and TreeOrthogonalCanvas kinshipPath', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const noGivenChild: Person = { ...makePerson('p_e1', 'Infant Jones'), given_name: '' };
+    const selectedChild = makePerson('p_e2', 'Clara Jones');
+    const makeStrip = (unionId: string, stemFromX: number, chipPerson: Person): DiagramEarlyLossStrip => ({
+      unionId,
+      parentIds: ['p_1'],
+      stemFromX,
+      stemFromY: 160,
+      x: 100,
+      y: 220,
+      width: 160,
+      height: 60,
+      chips: [{ person: chipPerson, unionId, x: 110, y: 240, width: 120, height: 34 }],
+    });
+
+    const leftStemStrip = makeStrip('u_left', 40, noGivenChild);
+    const rightStemStrip = makeStrip('u_right', 320, selectedChild);
+    const remarriageHub: DiagramUnionHub = {
+      union: {
+        id: 'u_remarry',
+        kind: 'couple',
+        primaryPartnerId: 'p_1',
+        secondaryPartnerId: 'p_2',
+        partnerIds: ['p_1', 'p_2'],
+        marriageOrder: 2,
+        totalMarriagesForPrimary: 2,
+        gen: 0,
+        isDirect: true,
+        allChildIds: [],
+        visibleChildIds: [],
+        hangingChildIds: [],
+        collapsedSiblingIds: [],
+        earlyLossChildIds: [],
+        isExpanded: false,
+      },
+      x: 200,
+      y: 130,
+      leftX: 180,
+      rightX: 220,
+      connectorY: 130,
+      leftPartnerId: 'p_1',
+      rightPartnerId: 'p_2',
+    };
+
+    const onSelect = vi.fn();
+    const onFocusRect = vi.fn();
+
+    act(() => {
+      root.render(
+        React.createElement(
+          'svg',
+          null,
+          React.createElement(CanvasEarlyLossStrip, {
+            strip: leftStemStrip,
+            selectedPersonId: null,
+            highlightedIds: new Set(['p_1']),
+            onSelect,
+            onFocusRect,
+          }),
+          React.createElement(CanvasEarlyLossStrip, {
+            strip: rightStemStrip,
+            selectedPersonId: 'p_e2',
+            highlightedIds: new Set(['p_e2']),
+            onSelect,
+            onFocusRect,
+          }),
+          React.createElement(CanvasUnionHub, { hub: remarriageHub, isLit: true }),
+          React.createElement(CanvasUnionHub, { hub: remarriageHub, isLit: false })
+        )
+      );
+    });
+
+    const chip1 = container.querySelector('[data-person-id="p_e1"]') as SVGGElement;
+    const chip2 = container.querySelector('[data-person-id="p_e2"]') as SVGGElement;
+    expect(chip1).not.toBeNull();
+    expect(chip2.getAttribute('aria-pressed')).toBe('true');
+    expect(container.textContent).toContain('II');
+
+    act(() => {
+      chip1.focus();
+      chip1.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      chip1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      chip1.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      chip1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      chip1.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true }));
+      chip1.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+    });
+    expect(onSelect).toHaveBeenCalledTimes(3);
+    expect(onSelect).toHaveBeenNthCalledWith(1, noGivenChild, false);
+    expect(onSelect).toHaveBeenNthCalledWith(2, noGivenChild, true);
+    expect(onSelect).toHaveBeenNthCalledWith(3, noGivenChild, true);
+
+    // Render TreeOrthogonalCanvas with kinshipPath to exercise kinshipPath highlight branches
+    const p1 = makePerson('p_1', 'Sidney Jones');
+    const p2 = makePerson('p_2', 'Alex Garcia');
+    const layout: ArchivalDiagramLayout = {
+      bounds: { minX: 0, minY: 0, maxX: 600, maxY: 400 },
+      byId: new Map(),
+      genBands: [],
+      nodes: [
+        {
+          person: p1,
+          x: 40,
+          y: 80,
+          width: 160,
+          height: 54,
+          gen: 0,
+          isDirect: true,
+          placement: 'rank',
+          unionId: 'u_remarry',
+        },
+        {
+          person: p2,
+          x: 240,
+          y: 80,
+          width: 160,
+          height: 54,
+          gen: 0,
+          isDirect: true,
+          placement: 'rank',
+          unionId: 'u_remarry',
+        },
+      ],
+      buses: [],
+      hangingRails: [],
+      earlyLossStrips: [],
+      siblingToggles: [],
+      hubs: [remarriageHub],
+    };
+
+    act(() => {
+      root.render(
+        React.createElement(TreeOrthogonalCanvas, {
+          layout,
+          spotlight: null,
+          kinshipPath: {
+            people: [p1, p2],
+            personIds: new Set(['p_1', 'p_2']),
+            busUnionIds: new Set(['u_remarry']),
+            hubUnionIds: new Set(['u_remarry']),
+            collapsedUnionIds: [],
+            hasPersonOutsideModel: false,
+          },
+          selectedPersonId: 'p_1',
+          anchorPersonId: 'p_1',
+          semanticZoom: 'detail',
+          activeBranchLabel: 'Alder',
+          personThumbMap: new Map(),
+          baseUrl: '/',
+          onSelectPerson: onSelect,
+          onToggleUnionSiblings: vi.fn(),
+          onFocusRect,
+        })
+      );
+    });
+    expect(container.querySelector('.tree-union-hub.is-lit')).not.toBeNull();
 
     act(() => {
       root.unmount();

@@ -15,6 +15,7 @@ import {
   checkPluginRegistryParity,
   checkSecurityAndAccessDocsParity,
   checkServerPluginHookParity,
+  checkSiteUpdateDocsDrift,
   checkSyntheticEmailDomains,
   checkUiPluginSlotParity,
   collectArchitectureRuleIds,
@@ -446,6 +447,149 @@ describe('scripts/check-docs.mjs', () => {
         expect.objectContaining({ rule: 'companion-guide-stale-ui-label' }),
       ])
     );
+  });
+
+  it('passes site-update drift guard on accurate docs and ignores fences, inline code, links, unrelated Confirm Restore, and historical docs', () => {
+    const repoDir = createTempRepo({
+      'README.md': 'Automatic updates use pre-update version checkpoints and two-step Restore v1.6.9.',
+      'docs/README.md':
+        '| [Automatic updates](admin/automatic-updates.md) | Reference | Pre-update version checkpoints and rollback. |',
+      'docs/admin/automatic-updates.md': [
+        '# Automatic updates',
+        'Go to **Updates & Rollback** > **Version Checkpoints & Rollback** and select **Restore v1.6.9**.',
+        'Keep **Record a version checkpoint before updating** and **Always record a version checkpoint before updating** checked.',
+        'Pass optional `--flag` data snapshot without bridging across inline code.',
+        'Select **Confirm Restore** to recover a deleted person from Trash.',
+        'Inline code like `Safety Checkpoints & Rollback` and `optional data snapshot` is ignored.',
+        'Link destinations like [Updates](./pre-update-backup-checkpoints.md) and https://example.com/optional-data-snapshot are ignored.',
+        '```md',
+        'Safety Checkpoints & Rollback and Optional (with data snapshot) inside a backtick fence are ignored.',
+        '```',
+        '~~~md',
+        'Save a backup checkpoint before updating and data-snapshot rollback inside a tilde fence are ignored.',
+        '~~~',
+      ].join('\n'),
+      'docs/plans/v1.6.9-checkpoints.md': [
+        '# Historical plan',
+        'Replaced Safety Checkpoints & Rollback and Optional (with data snapshot).',
+      ].join('\n'),
+      'docs/architecture-scorecard.md': [
+        '# Historical scorecard',
+        'Pre-update backup checkpoints and Confirm Restore v1.0.0.',
+      ].join('\n'),
+      'docs/ux-audit-wave-50.md': [
+        '# Historical UX audit',
+        'Old UI showed Safety Checkpoints & Rollback and Confirm Restore v1.0.0.',
+      ].join('\n'),
+    });
+
+    expect(checkSiteUpdateDocsDrift(repoDir)).toEqual([]);
+    expect(checkSiteUpdateDocsDrift()).toEqual([]);
+  });
+
+  it('flags every stale site-update UI label and removed data-snapshot claim independently with exact counts and line numbers across checked docs', () => {
+    const repoDir = createTempRepo({
+      'README.md': 'Uses pre-update backup checkpoints for safety.',
+      'docs/admin/automatic-updates.md': [
+        '# Automatic updates',
+        'Open **Safety Checkpoints & Rollback**.',
+        'Keep **Save a backup checkpoint before updating** checked.',
+        'Keep **Always create a data backup checkpoint before updating** checked.',
+        'Select **Confirm Restore v1.6.9**.',
+        'Leave **Also restore family archive data** unchecked.',
+        'Use **Export** or Cloudflare D1 Time Travel for data recovery.',
+        'Supports an optional local archive-data snapshot.',
+        'Supports Optional (with data snapshot) recovery.',
+        'Rollback restores archive data to the checkpoint revision snapshot.',
+        'Run data-snapshot rollback after a failed edit.',
+        'Saves a local rollback snapshot of core structured archive records.',
+      ].join('\n'),
+    });
+
+    const violations = checkSiteUpdateDocsDrift(repoDir);
+    expect(violations).toHaveLength(12);
+    expect(violations).toEqual([
+      expect.objectContaining({
+        rule: 'site-update-stale-ui-label',
+        file: 'README.md',
+        line: 1,
+        message: expect.stringContaining('pre-update version checkpoint'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-stale-ui-label',
+        file: 'docs/admin/automatic-updates.md',
+        line: 2,
+        message: expect.stringContaining('Version Checkpoints & Rollback'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-stale-ui-label',
+        file: 'docs/admin/automatic-updates.md',
+        line: 3,
+        message: expect.stringContaining('Record a version checkpoint before updating'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-stale-ui-label',
+        file: 'docs/admin/automatic-updates.md',
+        line: 4,
+        message: expect.stringContaining('Always record a version checkpoint before updating'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-stale-ui-label',
+        file: 'docs/admin/automatic-updates.md',
+        line: 5,
+        message: expect.stringContaining('Confirm Restore v…'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-stale-ui-label',
+        file: 'docs/admin/automatic-updates.md',
+        line: 6,
+        message: expect.stringContaining('Also restore family archive data'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-stale-ui-label',
+        file: 'docs/admin/automatic-updates.md',
+        line: 7,
+        message: expect.stringContaining("Nonexistent Admin UI 'Export' button"),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-data-rollback-drift',
+        file: 'docs/admin/automatic-updates.md',
+        line: 8,
+        message: expect.stringContaining('optional archive-data snapshot'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-data-rollback-drift',
+        file: 'docs/admin/automatic-updates.md',
+        line: 9,
+        message: expect.stringContaining('Optional (with data snapshot)'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-data-rollback-drift',
+        file: 'docs/admin/automatic-updates.md',
+        line: 10,
+        message: expect.stringContaining('restores archive data to a checkpoint snapshot'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-data-rollback-drift',
+        file: 'docs/admin/automatic-updates.md',
+        line: 11,
+        message: expect.stringContaining('archive-data snapshot rollback'),
+      }),
+      expect.objectContaining({
+        rule: 'site-update-data-rollback-drift',
+        file: 'docs/admin/automatic-updates.md',
+        line: 12,
+        message: expect.stringContaining('local rollback snapshot of archive records'),
+      }),
+    ]);
+
+    const result = runDocsCheck({ rootDir: repoDir });
+    expect(result.ok).toBe(false);
+    expect(
+      result.violations.filter(
+        (v) => v.rule === 'site-update-stale-ui-label' || v.rule === 'site-update-data-rollback-drift'
+      )
+    ).toHaveLength(12);
   });
 
   it('collects core exports, plugin-sdk subpaths, and architecture rule IDs and passes when documented', () => {

@@ -1,13 +1,21 @@
 import { z } from 'zod';
-import { PronunciationSchema } from './pronunciation.js';
+import { PronunciationSchema } from './pronunciationSchema.js';
 import { isValidMediaCalloutBbox } from './pureHelpers.js';
 
+export { mergePronunciationLexicons } from './pronunciationLexiconMerge.js';
 export {
   findIpaGlyphsInPhonetic,
   hasIpaGlyphsInPhonetic,
-  type InspectedPersonPronunciationToken,
+  stripIpaDelimiters,
+  tokenizePersonName,
+} from './pronunciationPhonetics.js';
+export {
   inspectPersonPronunciationTokens,
-  mergePronunciationLexicons,
+  resolvePersonPronunciation,
+  resolvePlacePronunciation,
+} from './pronunciationResolve.js';
+export {
+  type InspectedPersonPronunciationToken,
   type PersonPronunciationInspection,
   type PersonPronunciationTokenRole,
   type Pronunciation,
@@ -17,11 +25,7 @@ export {
   type PronunciationVariant,
   PronunciationVariantSchema,
   type ResolvedPersonPronunciation,
-  resolvePersonPronunciation,
-  resolvePlacePronunciation,
-  stripIpaDelimiters,
-  tokenizePersonName,
-} from './pronunciation.js';
+} from './pronunciationSchema.js';
 export { getMediaPersonIds, isValidMediaCalloutBbox, type MediaCalloutBbox } from './pureHelpers.js';
 
 const CoercedEdtfStringSchema = z
