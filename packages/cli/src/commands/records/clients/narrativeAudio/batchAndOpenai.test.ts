@@ -13,6 +13,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRecordContext, type ExecFileFn, type RecordCommandContext } from '../../runtime/index.js';
 import { runNarrativeAudioCommand } from '../narrative-audio.js';
 import { type NarrativeBatchManifest, narrativeMarkdownToSpokenScript } from './batch.js';
+import { synthesizeWithOpenAiSpeech } from './openaiSynthesis.js';
+import { assembleSynthesizedChunks } from './synthesis.js';
 
 const tempDirs: string[] = [];
 
@@ -858,5 +860,132 @@ describe('narrative-audio markdown prep and archive batch mode', () => {
     const lazySummary = JSON.parse(lazyBatch.stdout) as { synthesized: number; skipped_existing: number };
     expect(lazySummary.synthesized).toBe(0);
     expect(lazySummary.skipped_existing).toBe(1);
+  });
+});
+
+describe('assembleSynthesizedChunks shared PCM helper', () => {
+  it('skips leading silence, pads inter-chunk silence, records first notesStartSec only, and formats stderr lines', async () => {
+    const stderrLines: string[] = [];
+    const ctx = createRecordContext({
+      io: {
+        stdout: () => {},
+        stderr: (line) => stderrLines.push(line),
+      },
+    });
+    const observedRates: number[] = [];
+
+    const outcome = await assembleSynthesizedChunks({
+      chunks: [
+        { text: 'Opening story line', voice: 'Charon', pauseBefore: 2.0, isNotes: false },
+        { text: 'Second story line here', voice: 'Charon', pauseBefore: 0.5, isNotes: false },
+        { text: 'First editor note', voice: 'Kore', pauseBefore: 1.0, isNotes: true },
+        { text: 'Second editor note', voice: 'Kore', pauseBefore: 0.5, isNotes: true },
+      ],
+      ctx,
+      usageUnit: 'chars',
+      synthesizeChunk: async (chunk, currentRate) => {
+        observedRates.push(currentRate);
+        const sampleRate = 16000;
+        // 0.25s of 16-bit mono PCM at 16kHz = 8000 bytes
+        return {
+          pcm: Buffer.alloc(8000, 1),
+          sampleRate,
+          label: `provider:${chunk.voice}`,
+          usage: chunk.text.length,
+        };
+      },
+    });
+
+    expect(observedRates).toEqual([24000, 16000, 16000, 16000]);
+    expect(outcome.sampleRate).toBe(16000);
+    // Chunk 1: 0.25s (no leading silence)
+    // Chunk 2: +0.5s silence + 0.25s PCM = 1.0s
+    // Chunk 3 (first notes): +1.0s silence => notesStartSec = 2.0s, +0.25s PCM = 2.25s
+    // Chunk 4 (second notes): +0.5s silence + 0.25s PCM = 3.0s total (notesStartSec unchanged)
+    expect(outcome.notesStartSec).toBe(2);
+    expect(outcome.combinedPcm.length).toBe(3 * 16000 * 2);
+    expect(outcome.usageStr).toBe(`${18 + 22 + 17 + 18} chars`);
+    expect(stderrLines).toEqual([
+      '  section 1/4 [provider:Charon]: 3 words, 0.3s, 18 chars',
+      '  section 2/4 [provider:Charon]: 4 words, 0.3s, 22 chars',
+      '  section 3/4 [provider:Kore]: 3 words, 0.3s, 17 chars',
+      '  section 4/4 [provider:Kore]: 3 words, 0.3s, 18 chars',
+    ]);
+  });
+
+  it('keeps fallback rate 24000 for empty chunks and propagates chunk errors before logging', async () => {
+    const stderrLines: string[] = [];
+    const ctx = createRecordContext({
+      io: {
+        stdout: () => {},
+        stderr: (line) => stderrLines.push(line),
+      },
+    });
+
+    const emptyOutcome = await assembleSynthesizedChunks({
+      chunks: [],
+      ctx,
+      usageUnit: 'tokens',
+      synthesizeChunk: async () => {
+        throw new Error('should not be called');
+      },
+    });
+    expect(emptyOutcome.combinedPcm.length).toBe(0);
+    expect(emptyOutcome.sampleRate).toBe(24000);
+    expect(emptyOutcome.notesStartSec).toBeUndefined();
+    expect(emptyOutcome.usageStr).toBe('0 tokens');
+    expect(stderrLines).toEqual([]);
+
+    await expect(
+      assembleSynthesizedChunks({
+        chunks: [
+          { text: 'First chunk', voice: 'Charon', pauseBefore: 0, isNotes: false },
+          { text: 'Failing chunk', voice: 'Kore', pauseBefore: 0.5, isNotes: true },
+        ],
+        ctx,
+        usageUnit: 'tokens',
+        synthesizeChunk: async (chunk) => {
+          if (chunk.isNotes) {
+            throw new Error('provider boom');
+          }
+          return { pcm: Buffer.alloc(4800), sampleRate: 24000, label: chunk.voice, usage: 12 };
+        },
+      })
+    ).rejects.toThrow('provider boom');
+    expect(stderrLines).toEqual(['  section 1/2 [Charon]: 2 words, 0.1s, 12 tokens']);
+  });
+
+  it('wraps both Error and non-Error failures from synthesizeWithOpenAiSpeech into RecordRuntimeError', async () => {
+    const errCtx = createRecordContext({
+      fetchImpl: async () => {
+        throw new Error('error instance failure');
+      },
+      sleepFn: async () => {},
+    });
+    await expect(
+      synthesizeWithOpenAiSpeech({
+        chunks: [{ text: 'Hello world', voice: 'Charon', pauseBefore: 0, isNotes: false }],
+        endpoint: 'http://127.0.0.1:8000',
+        model: 'fishaudio/drama-3',
+        ctx: errCtx,
+      })
+    ).rejects.toThrow('error instance failure');
+
+    const rawCtx = createRecordContext({
+      fetchImpl: async () => {
+        throw new Error('transient network failure');
+      },
+      sleepFn: async () => {
+        throw 'raw transport failure';
+      },
+    });
+    await expect(
+      synthesizeWithOpenAiSpeech({
+        chunks: [{ text: 'Hello world', voice: 'Charon', pauseBefore: 0, isNotes: false }],
+        endpoint: 'http://127.0.0.1:8000',
+        model: 'fishaudio/drama-3',
+        ctx: rawCtx,
+      })
+    ).rejects.toThrow('raw transport failure');
   });
 });
