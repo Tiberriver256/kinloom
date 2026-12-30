@@ -9,7 +9,6 @@ import {
   LIGHTBOX_ITEM_QUERY_PARAM,
   parseReadingDocumentPathSegment,
   resolveBrandSpec,
-  resolveRouteOgMetadata,
   scrubLivingNames,
 } from '@kinloom/core';
 import { z } from 'zod';
@@ -25,7 +24,6 @@ import {
   sanitizeOgReadingSourceId,
 } from '../../ogContentResolvers.js';
 import { hasPrivateArchiveViewerAccess } from '../../ogHeadRewrite.js';
-import { resolveKinshipOgSummary } from '../../ogKinshipResolver.js';
 import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
@@ -33,6 +31,7 @@ import {
   type OgPreviewTarget,
   ogPreviewTargetToSearchParams,
   resolveOgPreviewTargetForPath,
+  resolveVerifiedOgPreviewMetadata,
   signOgPreviewKey,
   verifyOgPreviewKey,
 } from '../../ogPreviewKey.js';
@@ -532,33 +531,10 @@ export function createOgPreviewRouteHandler(deps: OgPreviewRouteHandlerDeps): Ht
       }
 
       const referenceYear = siteConfig.privacy.referenceYear ?? clock.currentYear();
-      const kinship =
-        resolved.target.kind === 'kinship' && resolved.fromPerson && resolved.toPerson
-          ? await resolveKinshipOgSummary({
-              fromPerson: resolved.fromPerson,
-              toPerson: resolved.toPerson,
-              entityStore,
-              siteConfig,
-              refYear: referenceYear,
-            })
-          : (resolved.kinship ?? null);
-
-      const metadata = resolveRouteOgMetadata({
+      const metadata = await resolveVerifiedOgPreviewMetadata({
+        resolved,
+        entityStore,
         siteConfig,
-        route: resolved.target,
-        person: resolved.person ?? null,
-        place: resolved.place ?? null,
-        focusPerson: resolved.focusPerson ?? null,
-        anchorPerson: resolved.anchorPerson ?? null,
-        fromPerson: resolved.fromPerson ?? null,
-        toPerson: resolved.toPerson ?? null,
-        kinship,
-        story: resolved.story ?? null,
-        recipe: resolved.recipe ?? null,
-        media: resolved.media ?? null,
-        audioEpisode: resolved.audioEpisode ?? null,
-        readingDocument: resolved.readingDocument ?? null,
-        book: resolved.book ?? null,
         referenceYear,
       });
 
