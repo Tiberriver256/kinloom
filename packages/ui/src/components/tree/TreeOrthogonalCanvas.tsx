@@ -12,6 +12,7 @@ import type {
 import { formatCardLifespan, formatEarlyLossAgeLabel, toRomanNumeral } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../../lib/personPortrait.js';
+import type { TreeKinshipPathHighlight } from '../../lib/tree/treeKinshipPath.js';
 import { fitTreeCardNameToWidth } from '../../lib/treeNodeDisplay.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import { initialsOf, resolveAssetUrl } from '../Atoms.js';
@@ -162,9 +163,18 @@ function useCulledDiagramLayers(params: {
   readonly cullRect: DiagramBounds | null;
   readonly selectedPersonId: string | null;
   readonly anchorPersonId: string | null;
+  readonly kinshipPathPersonIds: ReadonlySet<string> | null;
   readonly focusedTarget: FocusedCanvasTarget | null;
 }) {
-  const { layout, preparedNodes, cullRect, selectedPersonId, anchorPersonId, focusedTarget } = params;
+  const {
+    layout,
+    preparedNodes,
+    cullRect,
+    selectedPersonId,
+    anchorPersonId,
+    kinshipPathPersonIds,
+    focusedTarget,
+  } = params;
   const spatialIndex = useMemo(() => buildLayoutSpatialIndex(layout), [layout]);
 
   const visibleBuses = useMemo(
@@ -266,6 +276,7 @@ function useCulledDiagramLayers(params: {
         pid === selectedPersonId ||
         pid === anchorPersonId ||
         pid === focusedPersonId ||
+        kinshipPathPersonIds?.has(pid) ||
         pinnedNeighborIds.has(pid)
       ) {
         return true;
@@ -277,7 +288,15 @@ function useCulledDiagramLayers(params: {
       return [preparedNodes[0]];
     }
     return filtered;
-  }, [preparedNodes, spatialIndex.nodeBounds, cullRect, selectedPersonId, anchorPersonId, focusedPersonId]);
+  }, [
+    preparedNodes,
+    spatialIndex.nodeBounds,
+    cullRect,
+    selectedPersonId,
+    anchorPersonId,
+    kinshipPathPersonIds,
+    focusedPersonId,
+  ]);
 
   return {
     visibleBuses,
@@ -539,6 +558,7 @@ const CanvasUnionHub: React.FC<{
 export interface TreeOrthogonalCanvasProps {
   readonly layout: ArchivalDiagramLayout;
   readonly spotlight: LineageSpotlight | null;
+  readonly kinshipPath?: TreeKinshipPathHighlight | null | undefined;
   readonly selectedPersonId: string | null;
   readonly anchorPersonId?: string | null;
   readonly semanticZoom: SemanticZoomLevel;
@@ -556,6 +576,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
   ({
     layout,
     spotlight,
+    kinshipPath = null,
     selectedPersonId,
     anchorPersonId = null,
     semanticZoom,
@@ -568,8 +589,13 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
     getViewportSnapshot,
     subscribeTransform,
   }) => {
-    const highlightedIds = spotlight?.highlightedPersonIds ?? null;
-    const highlightedUnionIds = spotlight?.highlightedUnionIds ?? null;
+    const highlightedIds = kinshipPath ? kinshipPath.personIds : (spotlight?.highlightedPersonIds ?? null);
+    const highlightedBusUnionIds = kinshipPath
+      ? kinshipPath.busUnionIds
+      : (spotlight?.highlightedUnionIds ?? null);
+    const highlightedHubUnionIds = kinshipPath
+      ? kinshipPath.hubUnionIds
+      : (spotlight?.highlightedUnionIds ?? null);
     const hasSelection = highlightedIds !== null;
     const cullRect = useQuantizedCullRect(getViewportSnapshot, subscribeTransform);
     const { focusedTarget, handleSvgFocusCapture, handleSvgBlurCapture } = useFocusedCanvasTarget(
@@ -641,6 +667,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
       cullRect,
       selectedPersonId,
       anchorPersonId,
+      kinshipPathPersonIds: kinshipPath?.personIds ?? null,
       focusedTarget,
     });
 
@@ -694,7 +721,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
               key={bus.unionId}
               bus={bus}
               highlightedIds={highlightedIds}
-              isUnionLit={Boolean(highlightedUnionIds?.has(bus.unionId))}
+              isUnionLit={Boolean(highlightedBusUnionIds?.has(bus.unionId))}
             />
           ))}
         </g>
@@ -723,7 +750,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
             <SiblingToggleItem
               key={`toggle-${toggle.unionId}`}
               toggle={toggle}
-              isLit={Boolean(highlightedUnionIds?.has(toggle.unionId))}
+              isLit={Boolean(highlightedBusUnionIds?.has(toggle.unionId))}
               onToggle={onToggleUnionSiblings}
               onFocusRect={onFocusRect}
             />
@@ -736,8 +763,10 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
               key={`hub-${hub.union.id}`}
               hub={hub}
               isLit={Boolean(
-                highlightedUnionIds?.has(hub.union.id) ||
-                  (highlightedIds && hub.union.partnerIds.some((pid) => highlightedIds.has(pid)))
+                highlightedHubUnionIds?.has(hub.union.id) ||
+                  (!kinshipPath &&
+                    highlightedIds &&
+                    hub.union.partnerIds.some((pid) => highlightedIds.has(pid)))
               )}
             />
           ))}
@@ -759,6 +788,7 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
                 isSelected={selectedPersonId === pid}
                 isLit={Boolean(highlightedIds?.has(pid))}
                 isAnchor={anchorPersonId === pid}
+                isOnKinshipPath={Boolean(kinshipPath?.personIds.has(pid))}
                 semanticZoom={semanticZoom}
                 sharedCardClipId={prepared.cardClipId}
                 sharedAvatarClipId={SHARED_AVATAR_CLIP_ID}

@@ -116,6 +116,9 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
     activeTopBarHeightSyncCount += 1;
     let cancelled = false;
     let lastMeasured = -1;
+    let pendingFrame = false;
+    let rafId: number | null = null;
+    let pendingHeight: number | null = null;
     const applyHeight = (rawHeight: number): void => {
       if (cancelled) {
         return;
@@ -151,17 +154,39 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
         window.removeEventListener('resize', syncTopbarHeight);
       };
     }
-    const observer = new ResizeObserver((entries) => {
-      const observedHeight = readObservedBorderBoxHeight(entries[0]);
-      if (observedHeight !== null) {
-        applyHeight(observedHeight);
+    const flushObservedHeight = (): void => {
+      pendingFrame = false;
+      rafId = null;
+      const nextHeight = pendingHeight;
+      pendingHeight = null;
+      if (nextHeight !== null) {
+        applyHeight(nextHeight);
       } else {
         syncTopbarHeight();
+      }
+    };
+    const observer = new ResizeObserver((entries) => {
+      pendingHeight = readObservedBorderBoxHeight(entries[0]);
+      if (typeof window.requestAnimationFrame !== 'function') {
+        flushObservedHeight();
+        return;
+      }
+      if (pendingFrame) {
+        return;
+      }
+      pendingFrame = true;
+      const id = window.requestAnimationFrame(flushObservedHeight);
+      if (pendingFrame) {
+        rafId = id;
       }
     });
     observer.observe(headerEl, { box: 'border-box' });
     return (): void => {
       cancelled = true;
+      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       activeTopBarHeightSyncCount = Math.max(0, activeTopBarHeightSyncCount - 1);
       if (activeTopBarHeightSyncCount === 0) {
         syncedTopbarHeightPx = null;

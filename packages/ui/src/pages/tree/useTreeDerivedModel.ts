@@ -12,6 +12,7 @@ import {
   isTreeSearchEligible,
 } from '../../lib/archivalTreeModel.js';
 import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanFocalPerson.js';
+import { resolveTreeKinshipPath } from '../../lib/tree/treeKinshipPath.js';
 import {
   buildNextTreeSearchParams,
   computeTreeBranchCounts,
@@ -207,6 +208,16 @@ export function useTreeDerivedModel({
     [selectedPerson, model, bundle, placesById]
   );
 
+  const kinshipPath = useMemo(
+    () =>
+      resolveTreeKinshipPath({
+        tokens: initialPrefs.kinshipPathTokens,
+        bundle,
+        model,
+      }),
+    [initialPrefs.kinshipPathTokens, bundle, model]
+  );
+
   return {
     personThumbMap,
     defaultBranchId,
@@ -235,5 +246,6 @@ export function useTreeDerivedModel({
     diagramLayout,
     selectedPerson,
     spotlight,
+    kinshipPath,
   };
 }

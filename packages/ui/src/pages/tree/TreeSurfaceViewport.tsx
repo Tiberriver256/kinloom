@@ -14,6 +14,7 @@ import type {
   TreeViewSurface,
 } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
+import type { TreeKinshipPathHighlight } from '../../lib/tree/treeKinshipPath.js';
 import controlStyles from '../../styles/Controls.module.css';
 import treePageStyles from '../TreePage.module.css';
 import { TreeMinimap } from './TreeMinimap.js';
@@ -90,6 +91,7 @@ export interface TreeSurfaceViewportProps {
   readonly model: ArchivalTreeModel;
   readonly diagramLayout: ArchivalDiagramLayout;
   readonly spotlight: LineageSpotlight | null;
+  readonly kinshipPath?: TreeKinshipPathHighlight | null | undefined;
   readonly selectedPersonId: string | null;
   readonly totalArchivePeople: number;
   readonly allPeople: readonly Person[];
@@ -122,6 +124,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   model,
   diagramLayout,
   spotlight,
+  kinshipPath = null,
   selectedPersonId,
   totalArchivePeople,
   allPeople,
@@ -216,6 +219,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
           kinship={allKinship}
           focalPersonId={fanFocalPersonId}
           selectedPersonId={selectedPersonId}
+          kinshipPathIds={kinshipPath?.personIds ?? null}
           familyLabel={activeBranchLabel}
           onSelectPerson={onSelectPerson}
           onChangeFocalPerson={onChangeFanFocalPerson}
@@ -230,6 +234,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
         <TreeOrthogonalCanvas
           layout={diagramLayout}
           spotlight={spotlight}
+          kinshipPath={kinshipPath}
           selectedPersonId={selectedPersonId}
           anchorPersonId={model.anchorPersonId}
           semanticZoom={viewport.semanticZoom}
@@ -249,6 +254,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
           minimapRef={minimapRef}
           layout={diagramLayout}
           spotlight={spotlight}
+          kinshipPath={kinshipPath}
           selectedPersonId={selectedPersonId}
           anchorPersonId={model.anchorPersonId}
           getViewportSnapshot={viewport.getViewportSnapshot}

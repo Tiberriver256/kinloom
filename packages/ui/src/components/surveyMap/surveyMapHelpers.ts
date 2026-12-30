@@ -142,12 +142,51 @@ export function selectInteractiveMarkerIds(
   pinSeparation: number
 ): Set<string> {
   const selected = new Set<string>();
-  const acceptedPoints: { readonly x: number; readonly y: number }[] = [];
+  if (!(pinSeparation > 0)) {
+    for (const m of markers) {
+      selected.add(m.place.id);
+    }
+    return selected;
+  }
+
+  const cellSize = pinSeparation;
+  const grid = new Map<number, Map<number, Array<{ readonly x: number; readonly y: number }>>>();
+
   for (const m of markers) {
-    const tooClose = acceptedPoints.some((pt) => Math.hypot(pt.x - m.x, pt.y - m.y) < pinSeparation);
+    const cx = Math.floor(m.x / cellSize);
+    const cy = Math.floor(m.y / cellSize);
+    let tooClose = false;
+    for (let ny = cy - 1; ny <= cy + 1 && !tooClose; ny += 1) {
+      const row = grid.get(ny);
+      if (!row) {
+        continue;
+      }
+      for (let nx = cx - 1; nx <= cx + 1 && !tooClose; nx += 1) {
+        const bucket = row.get(nx);
+        if (!bucket) {
+          continue;
+        }
+        for (const pt of bucket) {
+          if (Math.hypot(pt.x - m.x, pt.y - m.y) < pinSeparation) {
+            tooClose = true;
+            break;
+          }
+        }
+      }
+    }
     if (!tooClose) {
       selected.add(m.place.id);
-      acceptedPoints.push({ x: m.x, y: m.y });
+      let row = grid.get(cy);
+      if (!row) {
+        row = new Map<number, Array<{ readonly x: number; readonly y: number }>>();
+        grid.set(cy, row);
+      }
+      const bucket = row.get(cx);
+      if (bucket) {
+        bucket.push({ x: m.x, y: m.y });
+      } else {
+        row.set(cx, [{ x: m.x, y: m.y }]);
+      }
     }
   }
   return selected;

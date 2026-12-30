@@ -78,6 +78,7 @@ export const DiagramNodeCard: React.FC<{
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly isAnchor?: boolean;
+  readonly isOnKinshipPath?: boolean;
   readonly semanticZoom: SemanticZoomLevel;
   readonly sharedCardClipId?: string;
   readonly sharedAvatarClipId?: string;
@@ -95,6 +96,7 @@ export const DiagramNodeCard: React.FC<{
     isSelected,
     isLit,
     isAnchor = false,
+    isOnKinshipPath = false,
     semanticZoom,
     sharedCardClipId,
     sharedAvatarClipId,
@@ -114,6 +116,7 @@ export const DiagramNodeCard: React.FC<{
       isSelected,
       isLit,
       isAnchor,
+      isOnKinshipPath,
     });
     const safeId = !sharedCardClipId || !sharedAvatarClipId ? person.id.replace(/[^a-zA-Z0-9_-]/g, '_') : '';
     const clipId = sharedAvatarClipId ?? `tree-avatar-clip-${safeId}`;
@@ -136,6 +139,7 @@ export const DiagramNodeCard: React.FC<{
           className={visuals.className}
           data-person-id={person.id}
           data-anchor={visuals.dataAnchor}
+          data-kinship-path={visuals.dataKinshipPath}
           tabIndex={0}
           aria-label={nodeAriaLabel}
           aria-pressed={isSelected}

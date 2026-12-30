@@ -417,6 +417,71 @@ export function projectAdaptiveSurveyPlaces(params: {
   return result;
 }
 
+function createSurveyBoxGrid(cellW: number, cellH: number) {
+  const grid = new Map<number, Map<number, SurveyBox[]>>();
+  const largeBoxes: SurveyBox[] = [];
+  const maxCellsPerBox = 64;
+
+  const insert = (box: SurveyBox): void => {
+    const minGX = Math.floor(box.x1 / cellW);
+    const maxGX = Math.floor(box.x2 / cellW);
+    const minGY = Math.floor(box.y1 / cellH);
+    const maxGY = Math.floor(box.y2 / cellH);
+    const cellCount = (maxGX - minGX + 1) * (maxGY - minGY + 1);
+    if (!(cellCount > 0 && cellCount <= maxCellsPerBox)) {
+      largeBoxes.push(box);
+      return;
+    }
+    for (let gy = minGY; gy <= maxGY; gy += 1) {
+      let row = grid.get(gy);
+      if (!row) {
+        row = new Map<number, SurveyBox[]>();
+        grid.set(gy, row);
+      }
+      for (let gx = minGX; gx <= maxGX; gx += 1) {
+        const bucket = row.get(gx);
+        if (bucket) {
+          bucket.push(box);
+        } else {
+          row.set(gx, [box]);
+        }
+      }
+    }
+  };
+
+  const overlaps = (box: SurveyBox): boolean => {
+    for (const existing of largeBoxes) {
+      if (boxesOverlap(box, existing)) {
+        return true;
+      }
+    }
+    const minGX = Math.floor(box.x1 / cellW);
+    const maxGX = Math.floor(box.x2 / cellW);
+    const minGY = Math.floor(box.y1 / cellH);
+    const maxGY = Math.floor(box.y2 / cellH);
+    for (let gy = minGY; gy <= maxGY; gy += 1) {
+      const row = grid.get(gy);
+      if (!row) {
+        continue;
+      }
+      for (let gx = minGX; gx <= maxGX; gx += 1) {
+        const bucket = row.get(gx);
+        if (!bucket) {
+          continue;
+        }
+        for (const existing of bucket) {
+          if (boxesOverlap(box, existing)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  return { insert, overlaps };
+}
+
 export function computeEdgeBadgeLayouts(params: {
   readonly edgeIndicators: readonly SurveyEdgeIndicator[];
   readonly width: number;
@@ -426,11 +491,15 @@ export function computeEdgeBadgeLayouts(params: {
   readonly exclusionBoxes?: readonly SurveyBox[];
 }): readonly SurveyEdgeBadgeLayout[] {
   const { edgeIndicators, width, height, fontSize, compassBox, exclusionBoxes = [] } = params;
-  const placed: SurveyBox[] = [compassBox, ...exclusionBoxes];
   const layouts: SurveyEdgeBadgeLayout[] = [];
   const badgeH = Math.max(24, Math.ceil(fontSize + 10));
   const framePad = width <= 400 ? 10 : 6;
   const boxGap = 4; // >= 8px spacing between adjacent 24px+ edge badges
+  const placedGrid = createSurveyBoxGrid(Math.max(64, badgeH * 3), Math.max(32, badgeH + boxGap * 2));
+  placedGrid.insert(compassBox);
+  for (const excl of exclusionBoxes) {
+    placedGrid.insert(excl);
+  }
 
   for (const ind of edgeIndicators) {
     const abbreviated = abbreviateSurveyLabel(ind.place.name);
@@ -467,8 +536,8 @@ export function computeEdgeBadgeLayouts(params: {
         y1: ry - boxGap,
         y2: ry + badgeH + boxGap,
       };
-      if (!placed.some((p) => boxesOverlap(box, p))) {
-        placed.push(box);
+      if (!placedGrid.overlaps(box)) {
+        placedGrid.insert(box);
         chosen = { x: rx, y: ry };
         break;
       }

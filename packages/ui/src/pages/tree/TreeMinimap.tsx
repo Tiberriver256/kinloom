@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from '
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import type { ArchivalDiagramLayout, LineageSpotlight } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
+import type { TreeKinshipPathHighlight } from '../../lib/tree/treeKinshipPath.js';
 import controlStyles from '../../styles/Controls.module.css';
 import treePageStyles from '../TreePage.module.css';
 import type { ViewportSnapshot } from './useTreeViewportTransform.js';
@@ -74,6 +75,7 @@ export interface TreeMinimapProps {
   readonly minimapRef?: React.RefObject<HTMLElement | null>;
   readonly layout: ArchivalDiagramLayout;
   readonly spotlight: LineageSpotlight | null;
+  readonly kinshipPath?: TreeKinshipPathHighlight | null | undefined;
   readonly selectedPersonId: string | null;
   readonly anchorPersonId?: string | null;
   readonly getViewportSnapshot: () => ViewportSnapshot;
@@ -87,6 +89,7 @@ export const TreeMinimap = memo(function TreeMinimap({
   minimapRef,
   layout,
   spotlight,
+  kinshipPath = null,
   selectedPersonId,
   anchorPersonId = null,
   getViewportSnapshot,
@@ -129,7 +132,7 @@ export const TreeMinimap = memo(function TreeMinimap({
     if (!expanded) {
       return null;
     }
-    const highlightedIds = spotlight?.highlightedPersonIds ?? null;
+    const highlightedIds = kinshipPath ? kinshipPath.personIds : (spotlight?.highlightedPersonIds ?? null);
     return (
       <>
         {layout.genBands.map((band) => (
@@ -171,7 +174,7 @@ export const TreeMinimap = memo(function TreeMinimap({
         })}
       </>
     );
-  }, [anchorPersonId, expanded, layout, selectedPersonId, spotlight]);
+  }, [anchorPersonId, expanded, kinshipPath, layout, selectedPersonId, spotlight]);
 
   const initialViewportRect = expanded ? computeMinimapViewportRect(getViewportSnapshot(), bounds) : null;
 

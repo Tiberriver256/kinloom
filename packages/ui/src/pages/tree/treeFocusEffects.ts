@@ -15,7 +15,7 @@ import {
 import type { TreeSearchParamsPatch } from './treePageHelpers.js';
 
 export const TREE_INTERACTIVE_SELECTOR =
-  'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-node-card, .tree-diagram-sibling-btn';
+  'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-kinship-path-banner, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-node-card, .tree-diagram-sibling-btn';
 
 export function isUrlSerializableFocusPerson(person: Person): boolean {
   return !(person.is_living || isRedactedLivingPlaceholder(person));

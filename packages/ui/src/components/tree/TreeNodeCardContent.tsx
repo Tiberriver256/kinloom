@@ -12,6 +12,7 @@ export interface NodeCardVisuals {
   readonly secondaryTextFill: string;
   readonly className: string;
   readonly dataAnchor: 'true' | undefined;
+  readonly dataKinshipPath: 'true' | undefined;
 }
 
 export function resolveNodeCardVisuals(params: {
@@ -19,14 +20,15 @@ export function resolveNodeCardVisuals(params: {
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly isAnchor: boolean;
+  readonly isOnKinshipPath?: boolean | undefined;
 }): NodeCardVisuals {
-  const { isDirect, isSelected, isLit, isAnchor } = params;
+  const { isDirect, isSelected, isLit, isAnchor, isOnKinshipPath = false } = params;
   let stroke = 'var(--border-control)';
   let strokeWidth = 1.15;
   if (isSelected) {
     stroke = 'var(--accent-primary)';
     strokeWidth = 2.6;
-  } else if (isAnchor) {
+  } else if (isAnchor || isOnKinshipPath) {
     stroke = 'var(--accent-primary)';
     strokeWidth = 2.4;
   } else if (isLit) {
@@ -40,12 +42,13 @@ export function resolveNodeCardVisuals(params: {
   return {
     stroke,
     strokeWidth,
-    strokeDasharray: isDirect || isSelected || isLit || isAnchor ? undefined : '4 2',
+    strokeDasharray: isDirect || isSelected || isLit || isAnchor || isOnKinshipPath ? undefined : '4 2',
     fill: isSelected ? 'var(--surface-action-primary)' : 'var(--surface-card)',
     primaryTextFill: isSelected ? 'var(--text-on-action-primary)' : 'var(--surface-header)',
     secondaryTextFill: isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)',
-    className: `tree-node-card${isDirect ? ' is-direct' : ' is-collateral'}${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}${isAnchor ? ' is-anchor' : ''}`,
+    className: `tree-node-card${isDirect ? ' is-direct' : ' is-collateral'}${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}${isAnchor ? ' is-anchor' : ''}${isOnKinshipPath ? ' is-kinship-path' : ''}`,
     dataAnchor: isAnchor ? 'true' : undefined,
+    dataKinshipPath: isOnKinshipPath ? 'true' : undefined,
   };
 }
 

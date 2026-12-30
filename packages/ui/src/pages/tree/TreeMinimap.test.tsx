@@ -425,4 +425,112 @@ describe('TreeMinimap ref-driven viewport updates and memoization', () => {
       accessibleNameSpy.mockRestore();
     }
   });
+
+  it('highlights kinshipPath nodes and dims non-path nodes when expanded', () => {
+    const layout = makeLayout(6);
+    const snapshot: ViewportSnapshot = {
+      pan: { x: 0, y: 0 },
+      zoom: 1,
+      viewportWidth: 800,
+      viewportHeight: 600,
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeCleanup = () => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    };
+
+    act(() => {
+      root.render(
+        <TreeMinimap
+          layout={layout}
+          spotlight={null}
+          kinshipPath={{
+            people: [layout.nodes[0]!.person, layout.nodes[1]!.person],
+            personIds: new Set(['p_0', 'p_1']),
+            hubUnionIds: new Set(),
+            busUnionIds: new Set(),
+            collapsedUnionIds: [],
+            hasPersonOutsideModel: false,
+          }}
+          selectedPersonId={null}
+          anchorPersonId={null}
+          getViewportSnapshot={() => snapshot}
+          subscribeTransform={() => () => {}}
+          onNavigateToPoint={() => {}}
+          onPanBy={() => {}}
+          onFit={() => {}}
+        />
+      );
+    });
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>('.tree-minimap-toggle');
+    act(() => {
+      toggleBtn?.click();
+    });
+
+    const nodeRects = [
+      ...container.querySelectorAll<SVGRectElement>('.tree-minimap-svg rect:not(.tree-minimap-viewport)'),
+    ];
+    expect(nodeRects).toHaveLength(6);
+    expect(nodeRects[0]?.getAttribute('fill')).toBe('var(--accent-primary)');
+    expect(nodeRects[0]?.getAttribute('opacity')).toBe('0.9');
+    expect(nodeRects[2]?.getAttribute('opacity')).toBe('0.3');
+
+    // Exercise pointerdown/move/cancel, click stopPropagation, and '0' keyboard Fit + ArrowLeft/ArrowUp
+    const onNavigate = vi.fn();
+    const onPan = vi.fn();
+    const onFit = vi.fn();
+    act(() => {
+      root.render(
+        <TreeMinimap
+          layout={layout}
+          spotlight={null}
+          selectedPersonId="p_0"
+          anchorPersonId="p_1"
+          getViewportSnapshot={() => snapshot}
+          subscribeTransform={() => () => {}}
+          onNavigateToPoint={onNavigate}
+          onPanBy={onPan}
+          onFit={onFit}
+        />
+      );
+    });
+    const surface = container.querySelector<HTMLButtonElement>('.tree-minimap-surface');
+    const svg = container.querySelector<SVGSVGElement>('.tree-minimap-svg');
+    if (svg) {
+      svg.getBoundingClientRect = () =>
+        ({
+          left: 0,
+          top: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+    act(() => {
+      surface?.dispatchEvent(new MouseEvent('pointermove', { clientX: 55, clientY: 55, bubbles: true }));
+      surface?.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      surface?.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }));
+      surface?.dispatchEvent(new MouseEvent('pointerdown', { clientX: 50, clientY: 50, bubbles: true }));
+      surface?.dispatchEvent(new MouseEvent('pointermove', { clientX: 60, clientY: 60, bubbles: true }));
+      surface?.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true }));
+      surface?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      surface?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      surface?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      surface?.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
+      surface?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(onPan).toHaveBeenCalledTimes(2);
+    expect(onFit).toHaveBeenCalledTimes(1);
+  });
 });

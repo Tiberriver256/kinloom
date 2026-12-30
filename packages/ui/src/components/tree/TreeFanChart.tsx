@@ -14,6 +14,7 @@ export interface TreeFanChartProps {
   readonly kinship: readonly KinshipEdge[];
   readonly focalPersonId: string | null;
   readonly selectedPersonId: string | null;
+  readonly kinshipPathIds?: ReadonlySet<string> | null | undefined;
   readonly familyLabel: string;
   readonly onSelectPerson: (person: Person, fromKeyboard?: boolean) => void;
   readonly onChangeFocalPerson: (person: Person) => void;
@@ -42,6 +43,7 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
   kinship,
   focalPersonId,
   selectedPersonId,
+  kinshipPathIds = null,
   familyLabel,
   onSelectPerson,
   onChangeFocalPerson,
@@ -130,8 +132,9 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
             {fanModel.wedges.map((wedge) => {
               const person = wedge.person;
               const isSelected = Boolean(person && selectedPersonId === person.id);
-              const isLit = Boolean(person && hoveredPathIds?.has(person.id));
-              const isDimmed = Boolean(hoveredPathIds && (!person || !hoveredPathIds.has(person.id)));
+              const activePathIds = hoveredPathIds ?? kinshipPathIds;
+              const isLit = Boolean(person && activePathIds?.has(person.id));
+              const isDimmed = Boolean(activePathIds && (!person || !activePathIds.has(person.id)));
               const wedgeClass = [
                 'fan-wedge',
                 person ? `fan-wedge-${wedge.quadrant}` : 'fan-wedge-empty',

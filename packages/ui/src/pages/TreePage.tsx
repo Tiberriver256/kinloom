@@ -5,6 +5,7 @@ import { useLocation, useNavigationType, useSearchParams } from 'react-router-do
 import canvasSurfaceStyles from '../components/CanvasSurfacePrimitives.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { lazyImport } from '../components/lazyImport.js';
+import { TreeKinshipPathBanner } from '../components/tree/TreeKinshipPathBanner.js';
 import { TreeToolbar } from '../components/tree/TreeToolbar.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useOptionalOnboarding } from '../context/OnboardingContext.js';
@@ -244,11 +245,16 @@ function TreeMainContent({
         shareIsLiving={shareMeta.isLiving}
       />
 
+      {state.kinshipPath && (
+        <TreeKinshipPathBanner kinshipPath={state.kinshipPath} onClearPath={actions.handleClearKinshipPath} />
+      )}
+
       <TreeSurfaceViewport
         surface={state.surface}
         model={state.model}
         diagramLayout={state.diagramLayout}
         spotlight={state.spotlight}
+        kinshipPath={state.kinshipPath}
         selectedPersonId={state.selectedPerson?.id ?? null}
         totalArchivePeople={bundle.people.length}
         allPeople={bundle.people}

@@ -49,6 +49,7 @@ export function useTreePageActions({
     diagramLayout,
     expandedUnionIds,
     fullPeopleById,
+    kinshipPath,
     maxGenerations,
     mode,
     model,
@@ -100,6 +101,11 @@ export function useTreePageActions({
     }
     lastFocusedNodeRef.current = null;
   }, [setSelectedPersonId, commitTreeSearchParams]);
+
+  const handleClearKinshipPath = useCallback((): void => {
+    commitTreeSearchParams({ kinshipPath: null });
+    setLiveAnnouncement('Kinship path highlight cleared.');
+  }, [commitTreeSearchParams]);
 
   useEffect(() => {
     if (!selectedPersonId || createPersonOpen || wallPrintOpen) {
@@ -339,6 +345,20 @@ export function useTreePageActions({
   ]);
 
   useEffect(() => {
+    if (!bundle || !kinshipPath) {
+      return;
+    }
+    if (branchFilter !== 'all' && kinshipPath.hasPersonOutsideModel) {
+      setBranchFilter('all');
+      return;
+    }
+    const missingCollapsed = kinshipPath.collapsedUnionIds.filter((uid) => !expandedUnionIds.has(uid));
+    if (missingCollapsed.length > 0) {
+      setExpandedUnionIds((prev) => new Set([...prev, ...missingCollapsed]));
+    }
+  }, [bundle, kinshipPath, branchFilter, expandedUnionIds, setBranchFilter, setExpandedUnionIds]);
+
+  useEffect(() => {
     if (!isReady || surface !== 'diagram' || !containerRef.current) {
       return undefined;
     }
@@ -354,6 +374,7 @@ export function useTreePageActions({
     liveAnnouncement,
     drawerFocusRequestSeq,
     handleClearFocus,
+    handleClearKinshipPath,
     handleToggleUnionSiblings,
     handleSelectPerson,
     handleFocusAndCenterPerson,

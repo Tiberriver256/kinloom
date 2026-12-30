@@ -1,7 +1,10 @@
 import type { ArchiveBundle } from '@kinloom/core';
 import type { TreeLineageMode, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { isRedactedLivingPlaceholder } from '../../lib/archivalTreeModel.js';
+import { parseTreeKinshipPathParam } from '../../lib/tree/treeKinshipPath.js';
 import type { CanvasTransform } from '../../lib/treeGestures.js';
+
+export { parseTreeKinshipPathParam };
 
 export const INITIAL_TREE_TRANSFORM: CanvasTransform = {
   pan: { x: 40, y: 40 },
@@ -32,6 +35,7 @@ export function readInitialTreePreferences(
   readonly maxGenerations: number | null;
   readonly branchFilter: string;
   readonly focusSlug: string | null;
+  readonly kinshipPathTokens: readonly string[];
 } {
   const surfaceParam = searchParams.get('surface');
   const viewAlias = searchParams.get('view');
@@ -39,6 +43,7 @@ export function readInitialTreePreferences(
   const branchFilter = rawBranch && rawBranch.length > 0 ? rawBranch : 'all';
   const rawFocus = searchParams.get('focus')?.trim();
   const focusSlug = rawFocus && rawFocus.length > 0 ? rawFocus : null;
+  const kinshipPathTokens = parseTreeKinshipPathParam(searchParams.get('path'));
 
   // Primary view is always the interactive Tree ('diagram'); secondary view is 'fan'.
   // Legacy ?surface=roll, ?surface=loom, ?view=list, ?view=loom gracefully fall back to 'diagram'.
@@ -49,7 +54,7 @@ export function readInitialTreePreferences(
 
   const maxGenerations = parseTreeGenerationDepthParam(searchParams.get('depth') ?? searchParams.get('gens'));
 
-  return { surface, mode, maxGenerations, branchFilter, focusSlug };
+  return { surface, mode, maxGenerations, branchFilter, focusSlug, kinshipPathTokens };
 }
 
 export interface TreeSearchParamsPatch {
@@ -59,6 +64,7 @@ export interface TreeSearchParamsPatch {
   readonly maxGenerations?: number | null | undefined;
   readonly branch?: string | null | undefined;
   readonly focusSlug?: string | null | undefined;
+  readonly kinshipPath?: readonly string[] | null | undefined;
 }
 
 export function buildNextTreeSearchParams(
@@ -112,6 +118,14 @@ export function buildNextTreeSearchParams(
       next.set('focus', trimmedFocus);
     } else {
       next.delete('focus');
+    }
+  }
+
+  if (patch.kinshipPath !== undefined) {
+    if (patch.kinshipPath && patch.kinshipPath.length > 0) {
+      next.set('path', patch.kinshipPath.join(','));
+    } else {
+      next.delete('path');
     }
   }
 
