@@ -44,6 +44,66 @@ const SHORT_MONTH_NAMES = [
 
 const inlineTokenRegexPool: RegExp[] = [];
 
+const NO_PRONUNCIATIONS: Readonly<Record<string, Pronunciation>> = Object.freeze({});
+
+interface CachedPlacePronunciations {
+  readonly size: number;
+  readonly resolvedEntries: readonly (readonly [id: string, entry: Pronunciation])[];
+  readonly idsByPredicate: WeakMap<(entry: Pronunciation | null) => boolean, readonly string[]>;
+}
+
+const pronouncedPlacesCache = new WeakMap<
+  ReadonlyMap<string, Place>,
+  WeakMap<Readonly<Record<string, Pronunciation>>, CachedPlacePronunciations>
+>();
+
+function getPronouncedPlaceIds(
+  placesById: ReadonlyMap<string, Place>,
+  pronunciations: Readonly<Record<string, Pronunciation>> | undefined,
+  hasPronunciation: (entry: Pronunciation | null) => boolean
+): readonly string[] {
+  const lexiconKey = pronunciations ?? NO_PRONUNCIATIONS;
+  let byLexicon = pronouncedPlacesCache.get(placesById);
+  if (!byLexicon) {
+    byLexicon = new WeakMap();
+    pronouncedPlacesCache.set(placesById, byLexicon);
+  }
+
+  let cached = byLexicon.get(lexiconKey);
+  if (!cached || cached.size !== placesById.size) {
+    const resolvedEntries: (readonly [id: string, entry: Pronunciation])[] = [];
+    for (const [id, place] of placesById) {
+      const resolved = resolvePlacePronunciation(place, pronunciations);
+      if (resolved !== null) {
+        resolvedEntries.push([id, resolved]);
+      }
+    }
+    cached = {
+      size: placesById.size,
+      resolvedEntries,
+      idsByPredicate: new WeakMap(),
+    };
+    byLexicon.set(lexiconKey, cached);
+  }
+
+  let ids = cached.idsByPredicate.get(hasPronunciation);
+  if (!ids) {
+    if (cached.resolvedEntries.length < placesById.size && hasPronunciation(null)) {
+      ids = Array.from(placesById.keys());
+    } else {
+      const matching: string[] = [];
+      for (const [id, entry] of cached.resolvedEntries) {
+        if (hasPronunciation(entry)) {
+          matching.push(id);
+        }
+      }
+      ids = matching;
+    }
+    cached.idsByPredicate.set(hasPronunciation, ids);
+  }
+  return ids;
+}
+
 export function createInlineMarkdownTokenRegex(): RegExp {
   return new RegExp(INLINE_MARKDOWN_TOKEN_TEMPLATE.source, 'g');
 }
@@ -122,10 +182,8 @@ export function buildEntityRenderContext(params: {
 
   if (placesById) {
     const candidatePlaceIds = new Set<string>(linkedPlaceIds ?? []);
-    for (const [id, place] of placesById) {
-      if (hasPronunciation(resolvePlacePronunciation(place, pronunciations))) {
-        candidatePlaceIds.add(id);
-      }
+    for (const id of getPronouncedPlaceIds(placesById, pronunciations, hasPronunciation)) {
+      candidatePlaceIds.add(id);
     }
     for (const id of candidatePlaceIds) {
       const place = placesById.get(id);
