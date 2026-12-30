@@ -251,8 +251,13 @@ test.describe('Wave 50B UX regression suite', () => {
     expect(archiveBtnBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 
     await archiveMenuBtn.click();
-    const menuItems = page.locator('.topbar-account-menu ul li > a, .topbar-account-menu ul li > button');
+    const menuItems = page.locator(
+      '.topbar-account-menu > ul > li > a, .topbar-account-menu > ul > li > button'
+    );
     await expect(menuItems).toHaveCount(6);
+    await expect(
+      page.locator('.topbar-account-menu [data-testid="account-menu-viewer-perspective"]')
+    ).toBeVisible();
     await expect(
       page.locator('.topbar-account-menu').getByRole('button', { name: 'Source Reader', exact: true })
     ).toBeVisible();
@@ -851,13 +856,13 @@ test.describe('Wave 50B UX regression suite', () => {
 
     // EvidencePage tablist keyboard navigation (ArrowRight/ArrowLeft/Home/End)
     const evTabs = page.locator('.evidence-tabs[role="tablist"] [role="tab"]');
-    await expect(evTabs).toHaveCount(4);
+    await expect(evTabs).toHaveCount(5);
     await evTabs.first().focus();
     await page.keyboard.press('ArrowRight');
     await expect(evTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
     await expect(evTabs.nth(1)).toBeFocused();
     await page.keyboard.press('End');
-    await expect(evTabs.nth(3)).toHaveAttribute('aria-selected', 'true');
+    await expect(evTabs.nth(4)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Home');
     await expect(evTabs.nth(0)).toHaveAttribute('aria-selected', 'true');
 

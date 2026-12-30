@@ -193,7 +193,24 @@
     overscroll-behavior: contain;
   }
 
-  .kl-select option {
+  .kl-select selectedcontent option {
+    display: block;
+    min-height: 0;
+    padding: 0;
+    background-color: transparent;
+    font: inherit;
+    color: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .kl-select selectedcontent option::checkmark {
+    display: none;
+  }
+
+  .kl-select > option,
+  .kl-select > optgroup > option {
     display: flex;
     align-items: flex-start;
     gap: 8px;
@@ -211,23 +228,27 @@
     cursor: pointer;
   }
 
-  .kl-select option:checked {
+  .kl-select > option:checked,
+  .kl-select > optgroup > option:checked {
     background-color: var(--surface-linen);
     font-weight: 600;
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .kl-select option:hover {
+    .kl-select > option:hover,
+    .kl-select > optgroup > option:hover {
       background-color: var(--surface-tint-hover);
     }
   }
 
-  .kl-select option:focus-visible {
+  .kl-select > option:focus-visible,
+  .kl-select > optgroup > option:focus-visible {
     outline: var(--border-width-emphasis) solid var(--action-focus);
     outline-offset: -2px;
   }
 
-  .kl-select option::checkmark {
+  .kl-select > option::checkmark,
+  .kl-select > optgroup > option::checkmark {
     content: "✓";
     color: var(--accent-primary);
     font-weight: 700;

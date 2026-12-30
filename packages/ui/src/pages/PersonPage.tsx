@@ -15,7 +15,7 @@ import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
-import { useViewerKinshipLabel } from '../context/ViewerPerspectiveContext.js';
+import { useViewerKinshipLabel } from '../context/viewerKinshipBadge.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';

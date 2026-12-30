@@ -18,17 +18,19 @@ import { KinloomApp } from '../KinloomApp.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { ArchiveProvider } from './ArchiveProvider.js';
 import {
-  formatViewerRelationshipChipText,
   isEligibleViewerPerspectivePerson,
   readStoredViewerPersonId,
-  resolveViewerKinshipBadge,
   useOptionalViewerPerspective,
-  useViewerKinshipLabel,
   useViewerPerspective,
   VIEWER_PERSPECTIVE_STORAGE_KEY,
   ViewerPerspectiveProvider,
   writeStoredViewerPersonId,
 } from './ViewerPerspectiveContext.js';
+import {
+  formatViewerRelationshipChipText,
+  resolveViewerKinshipBadge,
+  useViewerKinshipLabel,
+} from './viewerKinshipBadge.js';
 
 (globalThis as Record<string, unknown>)['IS_REACT_ACT_ENVIRONMENT'] = true;
 
