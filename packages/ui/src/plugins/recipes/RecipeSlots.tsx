@@ -16,6 +16,11 @@ import recipeStyles from './Recipes.module.css';
 import { useRecipesPlugin } from './RecipesContext.js';
 
 const RECIPES_SERVER_PLUGIN_ID = 'kinloom-recipes';
+const EMPTY_RECIPES: readonly UiRecipeSummary[] = [];
+const EMPTY_PERSON_RECIPES_STATE: {
+  readonly personId: string;
+  readonly items: readonly UiRecipeSummary[];
+} = { personId: '', items: EMPTY_RECIPES };
 
 export interface PersonRecipesSlotProps {
   readonly person: Person;
@@ -34,19 +39,18 @@ export const PersonRecipesSlot: React.FC<PersonRecipesSlotProps> = ({ person }) 
   const sessionKey = session
     ? `${session.principal_kind}:${session.authenticated ? 'auth' : 'anon'}`
     : 'pending';
-  const [recipes, setRecipes] = useState<readonly UiRecipeSummary[]>([]);
+  const [recipesState, setRecipesState] = useState(EMPTY_PERSON_RECIPES_STATE);
   const isLiving = person.is_living || person.full_name === 'Living';
 
   useEffect(() => {
     if (isLiving) {
-      setRecipes([]);
       return undefined;
     }
     if (hasSessionLoader && sessionKey === 'pending') {
       return undefined;
     }
     if (hasSessionLoader && session?.principal_kind === 'anonymous' && canReadArchive === false) {
-      setRecipes([]);
+      setRecipesState((prev) => (prev.items.length === 0 ? prev : EMPTY_PERSON_RECIPES_STATE));
       return undefined;
     }
     const controller = new AbortController();
@@ -55,12 +59,15 @@ export const PersonRecipesSlot: React.FC<PersonRecipesSlotProps> = ({ person }) 
       .listRecipesByPerson(person.id, { limit: 6, signal: controller.signal })
       .then((res) => {
         if (!cancelled) {
-          setRecipes(res?.recipes ?? []);
+          const next = res?.recipes ?? EMPTY_RECIPES;
+          setRecipesState((prev) =>
+            next.length === 0 && prev.items.length === 0 ? prev : { personId: person.id, items: next }
+          );
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setRecipes([]);
+          setRecipesState((prev) => (prev.items.length === 0 ? prev : EMPTY_PERSON_RECIPES_STATE));
         }
       });
     return (): void => {
@@ -68,6 +75,8 @@ export const PersonRecipesSlot: React.FC<PersonRecipesSlotProps> = ({ person }) 
       controller.abort();
     };
   }, [client, person.id, isLiving, hasSessionLoader, sessionKey, session?.principal_kind, canReadArchive]);
+
+  const recipes = !isLiving && recipesState.personId === person.id ? recipesState.items : EMPTY_RECIPES;
 
   if (isLiving || recipes.length === 0) {
     return null;

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import type { ArchiveBundle, KinloomSiteConfig } from '@kinloom/core';
+import type { ArchiveBundle, KinloomSiteConfig, Person } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
 import type React from 'react';
 import { act, useLayoutEffect, useState } from 'react';
@@ -20,8 +20,9 @@ import {
 } from '../components/ArchivalPrimitives.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomApp } from '../KinloomApp.js';
+import type { UiRecipeListResponse } from '../lib/recipes/apiSchemas.js';
 import type { UiRecipeComment } from '../lib/recipes/comments.js';
-import type { UiRecipeDetail, UiRecipePhoto } from '../lib/recipes/schemas.js';
+import type { UiRecipeDetail, UiRecipePhoto, UiRecipeSummary } from '../lib/recipes/schemas.js';
 import { KinloomPluginProvider, useKinloomPluginContext, useKinloomPlugins } from './PluginContext.js';
 import { IndexRecipesWidget, PersonRecipesSlot } from './recipes/RecipeSlots.js';
 import { useRecipesPlugin } from './recipes/RecipesContext.js';
@@ -62,6 +63,31 @@ function must<T>(val: T | undefined, label = 'value'): T {
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
 }
+
+const RecipesNullSnapshotBusHarness: React.FC<{ onBind: (fn: () => void) => void }> = ({ onBind }) => {
+  const { notifyPluginSettingsUpdated } = useKinloomPlugins();
+  useLayoutEffect(() => {
+    onBind(() => {
+      notifyPluginSettingsUpdated({
+        pluginId: 'kinloom-recipes',
+        source: 'plugin-settings-section',
+        snapshot: {
+          plugin_id: 'kinloom-recipes',
+          plugin_name: 'Family Recipe Sharing',
+          plugin_version: '0.59.0',
+          status: 'active',
+          schema: { sections: [] },
+          values: {},
+          secrets: {},
+          readonly_values: {},
+          updated_at: '2026-11-27T12:00:00.000Z',
+          updated_by: 'admin@archive.example',
+        },
+      });
+    });
+  }, [notifyPluginSettingsUpdated, onBind]);
+  return null;
+};
 
 const RecipesBusHarness: React.FC<{ onBind: (fn: (show: boolean) => void) => void }> = ({ onBind }) => {
   const { notifyPluginSettingsUpdated } = useKinloomPlugins();
@@ -3154,6 +3180,319 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
       expect(listSpy.mock.calls.length).toBe(callsAfterModalOpen);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('avoids wasted renders on living PersonRecipesSlot mounts/transitions and covers slot edge branches', async () => {
+    const { Profiler } = await import('react');
+    const { MemoryRouter } = await import('react-router-dom');
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const livingByFlag: Person = {
+      ...must(TEST_BUNDLE.people[0]),
+      id: 'p_living_flag',
+      full_name: 'Living Person',
+      is_living: true,
+    };
+    const livingByName: Person = {
+      ...livingByFlag,
+      id: 'p_living_name',
+      full_name: 'Living',
+      is_living: false,
+    };
+    const deceasedA: Person = {
+      ...livingByFlag,
+      id: 'p_dec_a',
+      full_name: 'Ada Lovelace',
+      is_living: false,
+    };
+    const deceasedB: Person = {
+      ...livingByFlag,
+      id: 'p_dec_b',
+      full_name: 'Grace Hopper',
+      is_living: false,
+    };
+
+    const minimalStarredRecipe: UiRecipeSummary = {
+      ...must(SAMPLE_RECIPES[0]),
+      id: 'rec_min',
+      slug: 'min-card',
+      title: 'Minimal Card',
+      prep_minutes: null,
+      cook_minutes: null,
+      source_era: '',
+      attributed_person_id: 'p_dec_a',
+      attributed_person: null,
+      star_count: 1,
+      viewer_has_starred: true,
+    };
+
+    type PersonDeferred = {
+      promise: Promise<{ person_id: string; recipes: UiRecipeSummary[]; total: number } | null>;
+      resolve: (v: { person_id: string; recipes: UiRecipeSummary[]; total: number } | null) => void;
+      reject: (e: unknown) => void;
+    };
+    const makePersonDeferred = (): PersonDeferred => {
+      let resolve!: (v: { person_id: string; recipes: UiRecipeSummary[]; total: number } | null) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<{ person_id: string; recipes: UiRecipeSummary[]; total: number } | null>(
+        (res, rej) => {
+          resolve = res;
+          reject = rej;
+        }
+      );
+      return { promise, resolve, reject };
+    };
+
+    const pendingPersonCalls: PersonDeferred[] = [];
+    const listRecipesByPerson = vi.fn(() => {
+      const d = makePersonDeferred();
+      pendingPersonCalls.push(d);
+      return d.promise;
+    });
+
+    type ListDeferred = {
+      promise: Promise<UiRecipeListResponse | null>;
+      resolve: (v: UiRecipeListResponse | null) => void;
+      reject: (e: unknown) => void;
+    };
+    const makeListDeferred = (): ListDeferred => {
+      let resolve!: (v: UiRecipeListResponse | null) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<UiRecipeListResponse | null>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const pendingListCalls: ListDeferred[] = [];
+    const listRecipes = vi.fn(() => {
+      const d = makeListDeferred();
+      pendingListCalls.push(d);
+      return d.promise;
+    });
+
+    const slotClient: RecipesClient = {
+      listRecipes,
+      getRecipe: async () => null,
+      listRecipesByPerson,
+    };
+
+    let slotCommits = 0;
+    const onRender = () => {
+      slotCommits += 1;
+    };
+
+    let triggerNullSnapshot: (() => void) | null = null;
+    const bindNullSnapshot = (fn: () => void) => {
+      triggerNullSnapshot = fn;
+    };
+
+    let sessionOpts = { authenticated: true, canReadArchive: true };
+    const stableDataSource = {
+      loadArchive: async () => ({ bundle: TEST_BUNDLE, etag: null, notModified: false }),
+      loadReadings: async () => ({ version: 1, documents: {}, event_page_map: {} }),
+      getSession: async () => ({
+        session: {
+          authenticated: sessionOpts.authenticated,
+          principal_kind: sessionOpts.authenticated ? ('user' as const) : ('anonymous' as const),
+          ...(sessionOpts.authenticated
+            ? {
+                role: 'editor' as const,
+                email: 'member@archive.example',
+                displayName: 'Family Member',
+              }
+            : {}),
+        },
+        capabilities: {
+          canEdit: sessionOpts.authenticated,
+          canUploadMedia: sessionOpts.authenticated,
+          hasRevisionHistory: sessionOpts.authenticated,
+          hasTalk: sessionOpts.authenticated,
+          canManageSite: false,
+          canReadArchive: sessionOpts.canReadArchive,
+        },
+        authProviders: { google: false, magicLink: true },
+      }),
+    };
+    const stableReadings = { version: 1, documents: {}, event_page_map: {} };
+    const pluginShowTrue = [createRecipesUiPlugin({ client: slotClient, showIndexWidget: true })];
+    const pluginShowFalse = [createRecipesUiPlugin({ client: slotClient, showIndexWidget: false })];
+
+    const renderSlot = async (
+      person: Person,
+      opts: {
+        readonly canReadArchive?: boolean;
+        readonly authenticated?: boolean;
+        readonly showIndexWidget?: boolean;
+        readonly dataSource?: typeof stableDataSource;
+      } = {}
+    ) => {
+      sessionOpts = {
+        authenticated: opts.authenticated ?? true,
+        canReadArchive: opts.canReadArchive ?? true,
+      };
+      const plugins = opts.showIndexWidget === false ? pluginShowFalse : pluginShowTrue;
+      const ds = opts.dataSource ?? stableDataSource;
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <ArchiveProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              initialReadings={stableReadings}
+              dataSource={ds}
+            >
+              <KinloomPluginProvider plugins={plugins}>
+                <RecipesNullSnapshotBusHarness onBind={bindNullSnapshot} />
+                <Profiler id="person-recipes-slot" onRender={onRender}>
+                  <PersonRecipesSlot person={person} />
+                </Profiler>
+                <IndexRecipesWidget />
+              </KinloomPluginProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+    };
+
+    try {
+      // 1. Living by flag mounts with zero effect setState renders (1 commit) and 0 fetches under static session
+      slotCommits = 0;
+      const staticPlugin = createRecipesUiPlugin({ client: slotClient, showIndexWidget: false });
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <ArchiveProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              initialReadings={{ version: 1, documents: {}, event_page_map: {} }}
+            >
+              <KinloomPluginProvider plugins={[staticPlugin]}>
+                <Profiler id="person-recipes-slot" onRender={onRender}>
+                  <PersonRecipesSlot person={livingByFlag} />
+                </Profiler>
+              </KinloomPluginProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      await flushUi();
+      expect(slotCommits).toBe(1);
+      expect(listRecipesByPerson).not.toHaveBeenCalled();
+      expect(container.textContent).toBe('');
+
+      // 1b. Living by flag under session-loading ArchiveProvider also triggers 0 fetches
+      await renderSlot(livingByFlag, { authenticated: false, canReadArchive: false });
+      await flushUi();
+      expect(listRecipesByPerson).not.toHaveBeenCalled();
+      expect(container.textContent).toBe('');
+
+      // 2. Switching to living by name also performs 0 fetches
+      await renderSlot(livingByName, { showIndexWidget: false });
+      await flushUi();
+      expect(listRecipesByPerson).not.toHaveBeenCalled();
+      // Fire settings event with null snapshot while showIndexWidget is false
+      await act(async () => {
+        triggerNullSnapshot?.();
+      });
+
+      // 3. Deceased A loads 1 starred recipe with no era/time (after signing in with a fresh dataSource)
+      const signedInDs = { ...stableDataSource };
+      await renderSlot(deceasedA, { showIndexWidget: true, dataSource: signedInDs });
+      await flushUi();
+      expect(listRecipesByPerson).toHaveBeenCalledWith(deceasedA.id, expect.objectContaining({ limit: 6 }));
+      await act(async () => {
+        pendingPersonCalls[pendingPersonCalls.length - 1]?.resolve({
+          person_id: deceasedA.id,
+          recipes: [minimalStarredRecipe],
+          total: 1,
+        });
+        pendingListCalls[pendingListCalls.length - 1]?.resolve({
+          recipes: [minimalStarredRecipe],
+          total: 1,
+          limit: 4,
+          offset: 0,
+          facets: { courses: [], tags: [] },
+        });
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain('Minimal Card');
+      expect(container.textContent).toContain('1\u00A0star');
+      expect(container.textContent).toContain('Family recipe card');
+
+      // 4. Transition deceased A (with recipes) -> living causes exactly 1 commit (no effect setState)
+      slotCommits = 0;
+      await renderSlot(livingByFlag, { showIndexWidget: true, dataSource: signedInDs });
+      expect(slotCommits).toBe(1);
+      expect(container.querySelector('#person-heirloom-recipes-heading')).toBeNull();
+
+      // 5. Switch deceased A -> deceased B before A settles (cancelled resolve + cancelled reject)
+      await renderSlot(deceasedA, { showIndexWidget: true, dataSource: signedInDs });
+      await flushUi();
+      const idxBeforeB = pendingPersonCalls.length - 1;
+      await renderSlot(deceasedB, { showIndexWidget: true, dataSource: signedInDs });
+      await flushUi();
+      await act(async () => {
+        pendingPersonCalls[idxBeforeB]?.resolve({
+          person_id: deceasedA.id,
+          recipes: [minimalStarredRecipe],
+          total: 1,
+        });
+        pendingListCalls[pendingListCalls.length - 2]?.resolve(null);
+        await Promise.resolve();
+      });
+      expect(container.querySelector('#person-heirloom-recipes-heading')).toBeNull();
+
+      // Resolve deceased B with null, then reject after loading a recipe
+      await act(async () => {
+        pendingPersonCalls[pendingPersonCalls.length - 1]?.resolve(null);
+        pendingListCalls[pendingListCalls.length - 1]?.resolve(null);
+        await Promise.resolve();
+      });
+      expect(container.querySelector('#person-heirloom-recipes-heading')).toBeNull();
+
+      // Switch back to deceased A, load, then switch to anon with canReadArchive: false to clear non-empty state
+      await renderSlot(deceasedA, { showIndexWidget: true, dataSource: signedInDs });
+      await flushUi();
+      const loadIdx = pendingPersonCalls.length - 1;
+      await act(async () => {
+        pendingPersonCalls[loadIdx]?.resolve({
+          person_id: deceasedA.id,
+          recipes: [minimalStarredRecipe],
+          total: 1,
+        });
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain('Minimal Card');
+
+      await renderSlot(deceasedA, {
+        authenticated: false,
+        canReadArchive: false,
+        showIndexWidget: true,
+        dataSource: { ...stableDataSource },
+      });
+      await flushUi();
+      expect(container.querySelector('#person-heirloom-recipes-heading')).toBeNull();
+
+      // Trigger cancelled reject by unmounting while pending
+      await renderSlot(deceasedB, { showIndexWidget: true, dataSource: { ...stableDataSource } });
+      await flushUi();
+      const abortPersonIdx = pendingPersonCalls.length - 1;
+      const abortListIdx = pendingListCalls.length - 1;
+      act(() => {
+        root.unmount();
+      });
+      await act(async () => {
+        pendingPersonCalls[abortPersonIdx]?.reject(new Error('aborted person'));
+        pendingListCalls[abortListIdx]?.reject(new Error('aborted list'));
+        await Promise.resolve();
+      });
+    } finally {
+      container.remove();
     }
   });
 });

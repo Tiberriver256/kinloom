@@ -9,6 +9,12 @@ import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
 import { formatStoryUnitCount } from './storyDraftHelpers.js';
 
+const EMPTY_STORIES: readonly StoryManifestEntry[] = [];
+const EMPTY_STORIES_STATE: {
+  readonly personId: string;
+  readonly items: readonly StoryManifestEntry[];
+} = { personId: '', items: EMPTY_STORIES };
+
 export interface StoriesPersonSlotProps {
   readonly person: Person;
 }
@@ -19,12 +25,11 @@ export interface StoriesPersonSlotProps {
  */
 export const StoriesPersonSlot: React.FC<StoriesPersonSlotProps> = ({ person }) => {
   const { client, basePath } = useStoriesPlugin();
-  const [stories, setStories] = useState<readonly StoryManifestEntry[]>([]);
+  const [storiesState, setStoriesState] = useState(EMPTY_STORIES_STATE);
   const isLiving = person.is_living || person.full_name === 'Living';
 
   useEffect(() => {
     if (isLiving) {
-      setStories([]);
       return undefined;
     }
     const controller = new AbortController();
@@ -33,12 +38,14 @@ export const StoriesPersonSlot: React.FC<StoriesPersonSlotProps> = ({ person }) 
       .listStories({ personId: person.id, signal: controller.signal })
       .then((items) => {
         if (!cancelled) {
-          setStories(items);
+          setStoriesState((prev) =>
+            items.length === 0 && prev.items.length === 0 ? prev : { personId: person.id, items }
+          );
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setStories([]);
+          setStoriesState((prev) => (prev.items.length === 0 ? prev : EMPTY_STORIES_STATE));
         }
       });
     return (): void => {
@@ -46,6 +53,8 @@ export const StoriesPersonSlot: React.FC<StoriesPersonSlotProps> = ({ person }) 
       controller.abort();
     };
   }, [client, person.id, isLiving]);
+
+  const stories = !isLiving && storiesState.personId === person.id ? storiesState.items : EMPTY_STORIES;
 
   if (isLiving || stories.length === 0) {
     return null;

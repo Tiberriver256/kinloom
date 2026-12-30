@@ -4,6 +4,7 @@ import type {
   DocumentaryStory,
   KinloomSiteConfig,
   MapStory,
+  Person,
   ScrollStory,
 } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
@@ -1922,5 +1923,156 @@ describe('storiesUiPlugin behavioral rendering', () => {
     } finally {
       globalThis.IntersectionObserver = origIo;
     }
+  });
+
+  it('avoids wasted renders on living StoriesPersonSlot mounts/transitions and ignores cancelled requests', async () => {
+    const { Profiler } = await import('react');
+    const { MemoryRouter } = await import('react-router-dom');
+    const { bindStoriesProvider } = await import('./stories/StoriesContext.js');
+    const { StoriesPersonSlot } = await import('./stories/StoriesPersonSlot.js');
+
+    const livingByFlag: Person = {
+      id: 'p_liv',
+      slug: 'liv',
+      full_name: 'Sam Living',
+      given_name: 'Sam',
+      surname: 'Living',
+      alt_names: [],
+      sex: 'U',
+      is_living: true,
+      lineage_group: 'living',
+      branch: 'primary',
+      birth_year: 1990,
+      death_year: null,
+      birth_edtf: '1990',
+      death_edtf: '',
+      portrait_url: null,
+      event_count: 0,
+      primary_place_id: null,
+    };
+    const livingByName: Person = { ...livingByFlag, id: 'p_liv_name', full_name: 'Living', is_living: false };
+    const deceasedA: Person = {
+      ...livingByFlag,
+      id: 'p_dec_a',
+      full_name: 'Ada Alder',
+      is_living: false,
+      death_year: 1920,
+      death_edtf: '1920',
+    };
+    const deceasedB: Person = { ...deceasedA, id: 'p_dec_b', full_name: 'Grace Alder' };
+
+    const sampleStory = {
+      id: 'st_slot',
+      slug: 'river-crossing',
+      personId: 'p_dec_a',
+      title: 'River Crossing',
+      summary: 'Crossing',
+      format: 'scroll' as const,
+      beatCount: 1,
+      citationCount: 1,
+      durationMs: 0,
+      publishedAt: '2026-01-01T00:00:00Z',
+    };
+
+    type Deferred = {
+      promise: Promise<(typeof sampleStory)[]>;
+      resolve: (v: (typeof sampleStory)[]) => void;
+      reject: (e: unknown) => void;
+    };
+    const makeDeferred = (): Deferred => {
+      let resolve!: (v: (typeof sampleStory)[]) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<(typeof sampleStory)[]>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const calls: Deferred[] = [];
+    const listStories = vi.fn(() => {
+      const d = makeDeferred();
+      calls.push(d);
+      return d.promise;
+    });
+    const BoundProvider = bindStoriesProvider({
+      client: { listStories, getStory: vi.fn(async () => null) },
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    let commits = 0;
+    const onRender = () => {
+      commits += 1;
+    };
+
+    const renderPerson = async (person: Person) => {
+      await act(async () => {
+        root?.render(
+          <MemoryRouter>
+            <BoundProvider>
+              <Profiler id="stories-person-slot" onRender={onRender}>
+                <StoriesPersonSlot person={person} />
+              </Profiler>
+            </BoundProvider>
+          </MemoryRouter>
+        );
+      });
+    };
+
+    // 1. Living by flag: exactly 1 commit and 0 fetches
+    commits = 0;
+    await renderPerson(livingByFlag);
+    expect(commits).toBe(1);
+    expect(listStories).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('');
+
+    // 2. Living by name: 0 fetches
+    await renderPerson(livingByName);
+    expect(listStories).not.toHaveBeenCalled();
+
+    // 3. Deceased A loads a story, then transitions to living with exactly 1 commit
+    await renderPerson(deceasedA);
+    await act(async () => {
+      calls[0]?.resolve([sampleStory]);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('River Crossing');
+
+    commits = 0;
+    await renderPerson(livingByFlag);
+    expect(commits).toBe(1);
+    expect(container.textContent).toBe('');
+
+    // 4. Deceased A -> deceased B hides A's stories immediately and ignores cancelled resolve
+    await renderPerson(deceasedA);
+    const idxA = calls.length - 1;
+    await renderPerson(deceasedB);
+    expect(container.textContent).toBe('');
+    await act(async () => {
+      calls[idxA]?.resolve([sampleStory]);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toBe('');
+
+    // 5. Reject after having loaded stories clears them, then unmount while pending ignores cancelled reject
+    await act(async () => {
+      calls[calls.length - 1]?.reject(new Error('load failed'));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toBe('');
+
+    await renderPerson(deceasedA);
+    const abortIdx = calls.length - 1;
+    act(() => {
+      root?.unmount();
+    });
+    root = null;
+    await act(async () => {
+      calls[abortIdx]?.reject(new Error('aborted'));
+      await Promise.resolve();
+    });
   });
 });

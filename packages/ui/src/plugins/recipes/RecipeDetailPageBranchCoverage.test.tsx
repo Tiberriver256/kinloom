@@ -13,9 +13,10 @@ import type { RecipesClient } from '../../adapters/recipesClient.js';
 import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import type { UiRecipeDetailResponse } from '../../lib/recipes/apiSchemas.js';
 import type { UiRecipePhoto } from '../../lib/recipes/schemas.js';
-import { KinloomPluginProvider } from '../PluginContext.js';
+import { KinloomPluginProvider, useKinloomPluginContext } from '../PluginContext.js';
 import { RecipeDetailPage } from './RecipeDetailPage.js';
-import { RecipesPluginProvider } from './RecipesContext.js';
+import { RecipesPluginProvider, useRecipesPlugin } from './RecipesContext.js';
+import { useRecipeDetail } from './useRecipeDetail.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -161,6 +162,34 @@ function makeClient(overrides: Partial<RecipesClient> = {}): RecipesClient {
     reorderRecipePhotos: async () => ({ photos: [PHOTO_2, PHOTO_1] }),
     ...overrides,
   } as RecipesClient;
+}
+
+function RecipeDetailProbe({
+  slug,
+  onResetSlug,
+  onRender,
+}: {
+  readonly slug: string | undefined;
+  readonly onResetSlug: () => void;
+  readonly onRender: (value: ReturnType<typeof useRecipeDetail>) => void;
+}) {
+  const latest = useRecipeDetail(slug, onResetSlug);
+  onRender(latest);
+  return (
+    <div
+      data-loading={String(latest.loading)}
+      data-not-found={String(latest.notFound)}
+      data-scale={String(latest.scaleFactor)}
+      data-checked={String(latest.checkedIds.size)}
+    />
+  );
+}
+
+function SiblingRenderCounter({ onRender }: { readonly onRender: () => void }) {
+  useKinloomPluginContext();
+  useRecipesPlugin();
+  onRender();
+  return null;
 }
 
 describe('RecipeDetailPage behavioral interactions and error recovery', () => {
@@ -349,5 +378,174 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
       confirmDelBtn2?.click();
     });
     expect(dom.querySelector('[data-testid="recipes-list-page"]')).not.toBeNull();
+  });
+
+  it('performs zero synchronous state updates on mount or slug change and covers fallback error paths', async () => {
+    type Deferred = {
+      promise: Promise<UiRecipeDetailResponse | null>;
+      resolve: (v: UiRecipeDetailResponse | null) => void;
+      reject: (e: unknown) => void;
+    };
+    const makeDeferred = (): Deferred => {
+      let resolve!: (v: UiRecipeDetailResponse | null) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<UiRecipeDetailResponse | null>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const requests: { slug: string; deferred: Deferred }[] = [];
+    const client = makeClient({
+      getRecipe: vi.fn((slug: string) => {
+        const deferred = makeDeferred();
+        requests.push({ slug, deferred });
+        return deferred.promise;
+      }),
+      starRecipe: vi.fn(async () => {
+        throw 'non-error star failure';
+      }),
+      deleteRecipe: vi.fn(async () => {
+        throw 'non-error delete failure';
+      }),
+    });
+
+    const onResetSlug = vi.fn();
+    let renders = 0;
+    let siblingRenders = 0;
+    let latest!: ReturnType<typeof useRecipeDetail>;
+    const handleProbeRender = (value: ReturnType<typeof useRecipeDetail>) => {
+      renders += 1;
+      latest = value;
+    };
+    const handleSiblingRender = () => {
+      siblingRenders += 1;
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const renderSlug = async (slug: string | undefined) => {
+      await act(async () => {
+        root?.render(
+          <MemoryRouter>
+            <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE}>
+              <KinloomPluginProvider plugins={[]}>
+                <RecipesPluginProvider
+                  client={client}
+                  basePath="/recipes"
+                  pageTitle="Recipes"
+                  pageDescription="Desc"
+                  showIndexWidget={false}
+                >
+                  <SiblingRenderCounter onRender={handleSiblingRender} />
+                  <RecipeDetailProbe slug={slug} onResetSlug={onResetSlug} onRender={handleProbeRender} />
+                </RecipesPluginProvider>
+              </KinloomPluginProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+    };
+
+    // 1. Mount with undefined slug -> zero extra renders beyond provider renders, notFound=true, loading=false, no reset callback
+    await renderSlug(undefined);
+    expect(renders).toBe(siblingRenders);
+    expect(latest.loading).toBe(false);
+    expect(latest.notFound).toBe(true);
+    expect(onResetSlug).not.toHaveBeenCalled();
+
+    // 2. Switch to slug-a -> zero extra renders before async settlement
+    renders = 0;
+    siblingRenders = 0;
+    await renderSlug('slug-a');
+    expect(renders).toBe(siblingRenders);
+    expect(latest.loading).toBe(true);
+    expect(latest.notFound).toBe(false);
+    expect(onResetSlug).toHaveBeenCalledTimes(1);
+
+    // 3. Resolve slug-a and exercise interactive setters + comment count + non-Error failures
+    await act(async () => {
+      requests[0]?.deferred.resolve(DETAIL_RESPONSE);
+      await Promise.resolve();
+    });
+    expect(latest.loading).toBe(false);
+    expect(latest.detail?.recipe.slug).toBe('oatmeal-biscuits');
+
+    act(() => {
+      latest.toggleIngredient('ing-1');
+      latest.setScaleFactor(2);
+      latest.setError('manual error');
+      latest.setStarError('manual star error');
+      latest.setConfirmDeleteOpen(true);
+      latest.handleCommentCountChange(4);
+      latest.handleCommentCountChange(4);
+      latest.setDetail((prev) => prev);
+    });
+    expect(latest.checkedIds.has('ing-1')).toBe(true);
+    expect(latest.scaleFactor).toBe(2);
+    expect(latest.error).toBe('manual error');
+    expect(latest.starError).toBe('manual star error');
+    expect(latest.confirmDeleteOpen).toBe(true);
+    expect(latest.detail?.recipe.comment_count).toBe(4);
+
+    act(() => {
+      latest.setDetail(DETAIL_RESPONSE);
+      latest.setStarError(null);
+      latest.setError(null);
+    });
+    expect(latest.starError).toBeNull();
+    expect(latest.error).toBeNull();
+
+    await act(async () => {
+      await latest.handleToggleStar();
+    });
+    expect(latest.starError).toBe('Unable to update recipe star right now.');
+
+    await act(async () => {
+      await latest.handleConfirmDeleteRecipe();
+    });
+    expect(latest.error).toBe('Unable to delete this recipe.');
+    expect(latest.confirmDeleteOpen).toBe(false);
+
+    // 4. Switch to slug-b -> resets scope-derived state on the single prop-change render
+    renders = 0;
+    siblingRenders = 0;
+    await renderSlug('slug-b');
+    expect(renders).toBe(siblingRenders);
+    expect(latest.loading).toBe(true);
+    expect(latest.detail).toBeNull();
+    expect(latest.checkedIds.size).toBe(0);
+    expect(latest.scaleFactor).toBe(1);
+    expect(latest.error).toBeNull();
+    expect(latest.starError).toBeNull();
+    expect(latest.confirmDeleteOpen).toBe(false);
+
+    // 5. Switch to slug-c before slug-b settles, then settle slug-b (cancelled resolve)
+    await renderSlug('slug-c');
+    await act(async () => {
+      requests[1]?.deferred.resolve(DETAIL_RESPONSE);
+      await Promise.resolve();
+    });
+    expect(latest.loading).toBe(true);
+    expect(latest.detail).toBeNull();
+
+    // 6. Switch to slug-d before slug-c rejects, verify cancelled reject is ignored, then reject slug-d with non-Error
+    await renderSlug('slug-d');
+    await act(async () => {
+      requests[2]?.deferred.reject(new Error('stale failure'));
+      await Promise.resolve();
+    });
+    expect(latest.loading).toBe(true);
+    expect(latest.error).toBeNull();
+
+    await act(async () => {
+      requests[3]?.deferred.reject('non-error load failure');
+      await Promise.resolve();
+    });
+    expect(latest.loading).toBe(false);
+    expect(latest.error).toBe('Unable to load this recipe.');
   });
 });
