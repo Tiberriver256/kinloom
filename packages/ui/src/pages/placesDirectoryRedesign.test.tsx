@@ -533,6 +533,7 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     const container = mountEl(
       <MemoryRouter initialEntries={['/places?view=era&stage=europe&q=Hingham']}>
         <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <LocationSpy />
           <PlacesIndexPage />
         </ArchiveProvider>
       </MemoryRouter>
@@ -544,6 +545,15 @@ describe('PlacesIndexPage redesigned directory UI (#78)', () => {
     expect(byEraBtn?.getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelectorAll('article').length).toBe(1);
     expect(container.textContent).toContain('Hingham');
+
+    const eraChip = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Era:')
+    );
+    expect(eraChip).toBeDefined();
+    act(() => {
+      eraChip?.click();
+    });
+    expect(container.querySelector('[data-testid="places-url"]')?.textContent).not.toContain('stage=');
 
     const regionContainer = mountEl(
       <MemoryRouter initialEntries={['/places?region=norfolk']}>

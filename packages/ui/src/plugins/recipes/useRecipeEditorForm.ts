@@ -214,17 +214,7 @@ export function useRecipeEditorForm({
     }
   };
 
-  const handleKeepDraftOverLatest = (): void => {
-    if (!conflict) {
-      return;
-    }
-    setExpectedVersion(conflict.server_version);
-    setConflict(null);
-    setFormError(null);
-  };
-
-  const handleSubmit = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
+  const submitDraft = async (overrideExpectedVersion?: number): Promise<void> => {
     if (submitting) {
       return;
     }
@@ -236,6 +226,7 @@ export function useRecipeEditorForm({
       return;
     }
 
+    const versionToSave = overrideExpectedVersion ?? expectedVersion;
     setSubmitting(true);
     setFormError(null);
     setFieldErrors({});
@@ -248,7 +239,7 @@ export function useRecipeEditorForm({
               ? onSubmitCreate(validation.payload)
               : Promise.reject(new Error('Recipe creation is unavailable in this archive.')))
           : await (onSubmitUpdate
-              ? onSubmitUpdate({ ...validation.payload, expected_version: expectedVersion })
+              ? onSubmitUpdate({ ...validation.payload, expected_version: versionToSave })
               : Promise.reject(new Error('Recipe editing is unavailable in this archive.')));
       const savedDraft = recipeDetailToEditorDraft(saved);
       setBaseline(savedDraft);
@@ -276,6 +267,20 @@ export function useRecipeEditorForm({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleKeepDraftOverLatest = (): void => {
+    if (!conflict) {
+      return;
+    }
+    const serverVersion = conflict.server_version;
+    setExpectedVersion(serverVersion);
+    void submitDraft(serverVersion);
+  };
+
+  const handleSubmit = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    await submitDraft();
   };
 
   return {

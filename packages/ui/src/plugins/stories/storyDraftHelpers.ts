@@ -176,8 +176,22 @@ export function storyBeatProseFieldKey(index: number): `beat.${number}.prose` {
   return `beat.${index}.prose`;
 }
 
-export function validateStoryEditorDraftFields(draft: StoryEditorDraft): FieldErrorMap<StoryDraftFieldKey> {
+export function formatStoryUnitCount(format: SpecialtyStory['format'], count: number): string {
+  const [singular, plural] =
+    format === 'map'
+      ? (['stop', 'stops'] as const)
+      : format === 'scroll'
+        ? (['chapter', 'chapters'] as const)
+        : (['beat', 'beats'] as const);
+  return `${count}\u00A0${count === 1 ? singular : plural}`;
+}
+
+export function validateStoryEditorDraftFields(
+  draft: StoryEditorDraft,
+  storyFormat?: SpecialtyStory['format']
+): FieldErrorMap<StoryDraftFieldKey> {
   const errors: MutableFieldErrorMap<StoryDraftFieldKey> = {};
+  const unit = storyFormat === 'map' ? 'stop' : 'chapter';
   if (draft.title.trim().length < 2) {
     errors.title = 'Enter a story title of at least 2 characters.';
   }
@@ -188,17 +202,20 @@ export function validateStoryEditorDraftFields(draft: StoryEditorDraft): FieldEr
     const beat = draft.beats[i];
     if (!beat) continue;
     if (beat.title.trim().length === 0) {
-      errors[storyBeatTitleFieldKey(i)] = `Enter a heading for chapter ${i + 1}.`;
+      errors[storyBeatTitleFieldKey(i)] = `Enter a heading for ${unit} ${i + 1}.`;
     }
     if (beat.prose.trim().length === 0) {
-      errors[storyBeatProseFieldKey(i)] = `Enter narrative prose for chapter ${i + 1}.`;
+      errors[storyBeatProseFieldKey(i)] = `Enter narrative prose for ${unit} ${i + 1}.`;
     }
   }
   return errors;
 }
 
-export function validateStoryEditorDraft(draft: StoryEditorDraft): string | null {
-  return getFirstFieldError(validateStoryEditorDraftFields(draft));
+export function validateStoryEditorDraft(
+  draft: StoryEditorDraft,
+  storyFormat?: SpecialtyStory['format']
+): string | null {
+  return getFirstFieldError(validateStoryEditorDraftFields(draft, storyFormat));
 }
 
 export function applyStoryEditorDraft(story: SpecialtyStory, draft: StoryEditorDraft): SpecialtyStory {

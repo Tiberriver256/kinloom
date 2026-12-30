@@ -109,9 +109,10 @@ export const RecipeEditorReferenceSidebar: React.FC<PhotoReferenceCardProps> = (
 
 export const RecipeEditorConflictBanner: React.FC<{
   readonly conflict: UiRecipeVersionConflictDetails;
+  readonly submitting?: boolean;
   readonly onReloadLatest: () => void;
   readonly onKeepDraft: () => void;
-}> = ({ conflict, onReloadLatest, onKeepDraft }) => (
+}> = ({ conflict, submitting = false, onReloadLatest, onKeepDraft }) => (
   <div role="alert" className={cx(recipeStyles, 'recipe-conflict-banner')}>
     <h2 className={cx(recipeStyles, 'recipe-conflict-title')}>
       Newer version saved by {conflict.server_updated_by_name}
@@ -121,11 +122,21 @@ export const RecipeEditorConflictBanner: React.FC<{
       {formatArchivalTimestamp(conflict.server_updated_at)}. Your unsaved edits remain in the form below.
     </p>
     <div className={cx(recipeStyles, 'recipe-conflict-actions')}>
-      <button type="button" className={cx(recipeStyles, 'recipe-action-btn')} onClick={onReloadLatest}>
-        Reload Latest Version
+      <button
+        type="button"
+        disabled={submitting}
+        className={cx(recipeStyles, 'recipe-action-btn')}
+        onClick={onReloadLatest}
+      >
+        Discard My Edits &amp; Reload v{conflict.server_version}
       </button>
-      <button type="button" className={cx(recipeStyles, 'recipe-clear-btn')} onClick={onKeepDraft}>
-        Keep My Edits & Save Over v{conflict.server_version}
+      <button
+        type="button"
+        disabled={submitting}
+        className={cx(recipeStyles, 'recipe-clear-btn')}
+        onClick={onKeepDraft}
+      >
+        {submitting ? 'Saving…' : `Keep My Edits & Save Over v${conflict.server_version}`}
       </button>
     </div>
   </div>

@@ -30,7 +30,11 @@ type UploadOutcome =
     }
   | { readonly ok: false; readonly error: string };
 
-function summarizeUploadOutcomes(outcomes: readonly UploadOutcome[]) {
+function summarizeUploadOutcomes(
+  outcomes: readonly UploadOutcome[],
+  skippedCount: number,
+  maxPhotosPerRecipe: number
+) {
   const uploadedPhotos: UiRecipePhoto[] = [];
   let latestCoverId: string | null | undefined;
   let latestCoverUrl: string | null | undefined;
@@ -48,23 +52,30 @@ function summarizeUploadOutcomes(outcomes: readonly UploadOutcome[]) {
     }
   }
 
+  const skippedSuffix =
+    skippedCount > 0
+      ? ` ${skippedCount} ${skippedCount === 1 ? 'file was' : 'files were'} skipped because the ${maxPhotosPerRecipe}-photo limit was reached.`
+      : '';
+
   let feedback: PhotoFeedbackBanner | null = null;
   if (failureMessages.length > 0) {
     const count = uploadedPhotos.length;
     feedback = {
       tone: 'error',
-      message:
+      message: `${
         count > 0
           ? `Uploaded ${count} ${count === 1 ? 'photo' : 'photos'}, but failed on: ${failureMessages.join(' ')}`
-          : failureMessages.join(' '),
+          : failureMessages.join(' ')
+      }${skippedSuffix}`,
     };
   } else if (uploadedPhotos.length > 0) {
     feedback = {
       tone: 'success',
-      message:
+      message: `${
         uploadedPhotos.length === 1
           ? 'Recipe card photo uploaded.'
-          : `Uploaded ${uploadedPhotos.length} recipe card photos.`,
+          : `Uploaded ${uploadedPhotos.length} recipe card photos.`
+      }${skippedSuffix}`,
     };
   }
 
@@ -124,6 +135,7 @@ export function useRecipePhotosManager(
     const uploadPhoto = client.uploadRecipePhoto;
     const targetSlug = detail.recipe.slug;
     const filesToUpload = files.slice(0, Math.max(1, remainingPhotoSlots));
+    const skippedCount = Math.max(0, files.length - filesToUpload.length);
     setUploading(true);
     setPhotoFeedback(null);
     setUploadProgress(
@@ -150,7 +162,7 @@ export function useRecipePhotosManager(
         })
       );
 
-      const summary = summarizeUploadOutcomes(outcomes);
+      const summary = summarizeUploadOutcomes(outcomes, skippedCount, maxPhotosPerRecipe);
       if (summary.uploadedPhotos.length > 0) {
         setDetail((prev) =>
           prev

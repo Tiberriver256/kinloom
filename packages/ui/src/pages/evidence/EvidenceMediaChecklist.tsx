@@ -40,6 +40,7 @@ export function formatTombstoneCaption(raw: string): string {
 export interface EvidenceMediaEmptyStateProps {
   readonly allMediaCount: number;
   readonly canEdit: boolean;
+  readonly livingMediaExcluded?: boolean;
   readonly mediaKindFilter: MediaKindFilter;
   readonly mediaQuery: string;
   readonly onClearMediaFilters: () => void;
@@ -48,6 +49,7 @@ export interface EvidenceMediaEmptyStateProps {
 export const EvidenceMediaEmptyState: React.FC<EvidenceMediaEmptyStateProps> = ({
   allMediaCount,
   canEdit,
+  livingMediaExcluded = true,
   mediaKindFilter,
   mediaQuery,
   onClearMediaFilters,
@@ -61,7 +63,7 @@ export const EvidenceMediaEmptyState: React.FC<EvidenceMediaEmptyStateProps> = (
     </button>
   ) : isArchiveEmpty && canEdit ? (
     <Link to="/" className={cx(controlStyles, 'pill-btn active')}>
-      Upload scan from a profile
+      Choose a profile to upload media
     </Link>
   ) : undefined;
 
@@ -71,7 +73,9 @@ export const EvidenceMediaEmptyState: React.FC<EvidenceMediaEmptyStateProps> = (
       title={isArchiveEmpty ? 'No archival scans or photographs yet' : KINLOOM_VOCABULARY.evidence.mediaEmpty}
       body={
         isArchiveEmpty
-          ? 'No photos or documents have been added yet. Portraits, family photographs, headstones, and document scans attached to deceased ancestors appear here.'
+          ? livingMediaExcluded
+            ? 'No photos, documents, videos, or oral histories have been added yet. Media attached to deceased ancestors appears here.'
+            : 'No photos, documents, videos, or oral histories have been added yet. Uploaded family media appears here.'
           : 'Clear the category or search filter to view all archival scans and photographs.'
       }
       action={action}
@@ -261,7 +265,7 @@ export const EvidenceMediaChecklist: React.FC<EvidenceMediaChecklistProps> = ({
       </p>
       {missingChecklistItems.length === 0 ? (
         <p className={cx(evidenceStyles, 'evidence-checklist-done')}>
-          All cataloged deceased-ancestor archival photos have been digitized.
+          All cataloged deceased-ancestor photos and documents have been digitized.
         </p>
       ) : (
         <div className={cx(evidenceStyles, 'evidence-checklist-list')}>

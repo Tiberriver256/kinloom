@@ -92,8 +92,10 @@ export const StoryPlayerPage: React.FC = () => {
   const [publishedStory, setPublishedStory] = useState<SpecialtyStory | null>(null);
   const [story, setStory] = useState<SpecialtyStory | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
-  const storyPageTitle = story?.title ?? (!loading ? 'Story Not Found' : undefined);
+  const storyPageTitle = story?.title ?? (!loading ? 'Story Unavailable' : undefined);
   useDocumentTitle(storyPageTitle, {
     siteTitle: siteConfig.site.title,
     enabled: !loading && Boolean(storyPageTitle),
@@ -107,7 +109,7 @@ export const StoryPlayerPage: React.FC = () => {
   const [draftFieldErrors, setDraftFieldErrors] =
     useState<FieldErrorMap<StoryDraftFieldKey>>(EMPTY_STORY_FIELD_ERRORS);
   const [draftToast, setDraftToast] = useState<string | null>(null);
-  const [leaveTarget, setLeaveTarget] = useState<'index' | 'close_editor' | null>(null);
+  const [leaveTarget, setLeaveTarget] = useState<'index' | 'close_editor' | 'reset_published' | null>(null);
   const [printBookletMounted, setPrintBookletMounted] = useState(isPrintMediaActive);
   const mainRef = useRef<HTMLElement | null>(null);
   const editorFormRef = useRef<HTMLFormElement | null>(null);
@@ -117,6 +119,7 @@ export const StoryPlayerPage: React.FC = () => {
   const invalidFocusTimer = useManagedTimeout();
 
   useEffect(() => {
+    void reloadNonce;
     printAbortControllerRef.current?.abort();
     printAbortControllerRef.current = null;
     printingRef.current = false;
@@ -127,6 +130,7 @@ export const StoryPlayerPage: React.FC = () => {
     setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setDraftToast(null);
     setLeaveTarget(null);
+    setLoadError(null);
     if (!slug) {
       setPublishedStory(null);
       setStory(null);
@@ -145,6 +149,7 @@ export const StoryPlayerPage: React.FC = () => {
         if (cancelled) {
           return;
         }
+        setLoadError(null);
         setPublishedStory(res);
         if (res) {
           const stored = loadStoredStoryDraft(slug);
@@ -169,13 +174,14 @@ export const StoryPlayerPage: React.FC = () => {
         }
         setLoading(false);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
           setPublishedStory(null);
           setStory(null);
           setDraftBaseline(null);
           setDraft(null);
           setHasSavedLocalDraft(false);
+          setLoadError(err instanceof Error ? err.message : 'Unable to load this story right now.');
           setLoading(false);
         }
       });
@@ -183,7 +189,7 @@ export const StoryPlayerPage: React.FC = () => {
       cancelled = true;
       controller.abort();
     };
-  }, [client, slug]);
+  }, [client, slug, reloadNonce]);
 
   const editorDirty = useMemo(
     () => Boolean(editing && draft && draftBaseline && isStoryDraftDirty(draft, draftBaseline)),
@@ -228,7 +234,7 @@ export const StoryPlayerPage: React.FC = () => {
     if (!story || !publishedStory || !draft || !slug) {
       return;
     }
-    const fieldErrors = validateStoryEditorDraftFields(draft);
+    const fieldErrors = validateStoryEditorDraftFields(draft, story.format);
     const firstError = getFirstFieldError(fieldErrors);
     if (firstError) {
       setDraftFieldErrors(fieldErrors);
@@ -248,10 +254,12 @@ export const StoryPlayerPage: React.FC = () => {
     setDraftValidationError(null);
     setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setEditing(false);
-    setDraftToast('Story draft saved locally for preview.');
+    setDraftToast(
+      'Preview updated for this browser tab. Closing the tab discards these edits; nothing was published.'
+    );
   };
 
-  const handleResetToPublished = (): void => {
+  const applyResetToPublished = (): void => {
     if (!publishedStory || !slug) {
       return;
     }
@@ -265,6 +273,14 @@ export const StoryPlayerPage: React.FC = () => {
     setDraftFieldErrors(EMPTY_STORY_FIELD_ERRORS);
     setEditing(false);
     setDraftToast('Restored published story.');
+  };
+
+  const handleResetToPublished = (): void => {
+    if (editorDirty) {
+      setLeaveTarget('reset_published');
+      return;
+    }
+    applyResetToPublished();
   };
 
   const handleRequestCloseEditor = (): void => {
@@ -283,6 +299,10 @@ export const StoryPlayerPage: React.FC = () => {
   const handleConfirmDiscard = (): void => {
     const target = leaveTarget;
     setLeaveTarget(null);
+    if (target === 'reset_published') {
+      applyResetToPublished();
+      return;
+    }
     if (draftBaseline) {
       setDraft(draftBaseline);
     }
@@ -388,7 +408,7 @@ export const StoryPlayerPage: React.FC = () => {
           </Link>
           {story ? (
             <div className={cx(styles, 'player-topbar-actions')}>
-              {hasSavedLocalDraft && <span className={cx(styles, 'story-draft-badge')}>Draft</span>}
+              {hasSavedLocalDraft && <span className={cx(styles, 'story-draft-badge')}>Tab Preview</span>}
               <span className={cx(styles, 'story-format-badge')}>{formatStoryFormatLabel(story.format)}</span>
               <SharePageButton
                 shareKind="story"
@@ -414,7 +434,7 @@ export const StoryPlayerPage: React.FC = () => {
                   }
                 }}
               >
-                {editing ? 'Close Editor' : 'Edit Story'}
+                {editing ? 'Close Preview Editor' : 'Preview Edits'}
               </button>
             </div>
           ) : null}
@@ -433,10 +453,24 @@ export const StoryPlayerPage: React.FC = () => {
 
         {loading ? (
           <p className={cx(styles, 'player-summary')}>Loading story…</p>
+        ) : loadError ? (
+          <ArchivalEmptyState
+            title="Unable to load story"
+            description={loadError}
+            action={
+              <button
+                type="button"
+                className={cx(styles, 'player-btn')}
+                onClick={() => setReloadNonce((n) => n + 1)}
+              >
+                Try again
+              </button>
+            }
+          />
         ) : !story ? (
           <ArchivalEmptyState
-            title="Story not found"
-            description="We could not find this story in the archive."
+            title="Story unavailable"
+            description="This story could not be found or failed to load. Return to Family Stories or refresh to try again."
           />
         ) : (
           <>
@@ -485,13 +519,21 @@ export const StoryPlayerPage: React.FC = () => {
 
         <ArchivalModal
           open={leaveTarget !== null}
-          title="Discard unsaved changes?"
+          title={
+            leaveTarget === 'reset_published'
+              ? 'Discard preview and restore published?'
+              : 'Discard unsaved edits?'
+          }
           onClose={() => {
             setLeaveTarget(null);
           }}
         >
           <p className={cx(styles, 'player-summary')}>
-            You have unsaved edits to this story draft. Leaving now will discard them.
+            {leaveTarget === 'reset_published'
+              ? 'You have unapplied edits in the preview editor. Restoring the published story will discard both your unapplied edits and your tab preview.'
+              : leaveTarget === 'close_editor'
+                ? 'You have unapplied edits in the preview editor. Closing the editor will discard them.'
+                : 'You have unapplied edits in the preview editor. Leaving this page will discard them.'}
           </p>
           <div className={cx(styles, 'story-editor-actions story-modal-actions')}>
             <button
@@ -499,7 +541,7 @@ export const StoryPlayerPage: React.FC = () => {
               className={cx(styles, 'player-btn player-btn-danger')}
               onClick={handleConfirmDiscard}
             >
-              Discard Changes
+              {leaveTarget === 'reset_published' ? 'Restore Published' : 'Discard Changes'}
             </button>
             <button
               type="button"

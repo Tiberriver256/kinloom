@@ -119,7 +119,7 @@ export const EvidenceDiscrepanciesTab: React.FC<EvidenceDiscrepanciesTabProps> =
                                   onOpenSourceReader({ sourceId: claim.sourceId, eventId: ev.id });
                                 }}
                               >
-                                Read Page ↗
+                                Read Page →
                               </button>
                             )}
                           </li>

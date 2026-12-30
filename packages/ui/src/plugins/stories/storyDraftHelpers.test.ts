@@ -4,6 +4,7 @@ import {
   applyStoryEditorDraft,
   clearStoredStoryDraft,
   formatStoryMediaAlt,
+  formatStoryUnitCount,
   hasStoredStoryDraft,
   isStoryDraftDirty,
   loadStoredStoryDraft,
@@ -176,6 +177,24 @@ describe('storyDraftHelpers', () => {
       })
     ).toBe('Enter narrative prose for chapter 1.');
     expect(validateStoryEditorDraft(docDraft)).toBeNull();
+    expect(
+      validateStoryEditorDraftFields(
+        {
+          ...docDraft,
+          beats: [{ ...docDraft.beats[0]!, title: '', prose: '' }],
+        },
+        'map'
+      )
+    ).toEqual({
+      'beat.0.title': 'Enter a heading for stop 1.',
+      'beat.0.prose': 'Enter narrative prose for stop 1.',
+    });
+    expect(formatStoryUnitCount('map', 1)).toBe('1\u00A0stop');
+    expect(formatStoryUnitCount('map', 3)).toBe('3\u00A0stops');
+    expect(formatStoryUnitCount('scroll', 1)).toBe('1\u00A0chapter');
+    expect(formatStoryUnitCount('scroll', 2)).toBe('2\u00A0chapters');
+    expect(formatStoryUnitCount('documentary', 1)).toBe('1\u00A0beat');
+    expect(formatStoryUnitCount('documentary', 4)).toBe('4\u00A0beats');
     expect(
       validateStoryEditorDraftFields({
         title: 'A',

@@ -30,11 +30,15 @@ export const EvidenceUncitedAllClear: React.FC<EvidenceUncitedAllClearProps> = (
 }) => (
   <EmptyStateNotice
     eyebrow="Citation Audit"
-    title="All events cite an original or archival source."
+    title={
+      totalSourceCount === 0
+        ? 'No imported tree entries awaiting citation.'
+        : 'No unverified GEDCOM tree entries remain.'
+    }
     body={
       totalSourceCount === 0
         ? 'Add dated milestones and catalog original sources to track citation coverage here.'
-        : 'Every documented event links to at least one original or archival source.'
+        : 'No personal or family events rely solely on an unverified GEDCOM tree placeholder.'
     }
     action={
       onOpenSourceRegistry && totalSourceCount > 0 ? (

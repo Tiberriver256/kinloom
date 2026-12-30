@@ -24,6 +24,7 @@ import recipeStyles from './Recipes.module.css';
 type DraftUpdater = (updater: (prev: RecipeEditorDraft) => RecipeEditorDraft) => void;
 
 interface RecipeDetailsFieldsetProps {
+  readonly mode: 'create' | 'edit';
   readonly draft: RecipeEditorDraft;
   readonly fieldErrors: Readonly<RecipeFieldErrors>;
   readonly titleInputRef: React.RefObject<HTMLInputElement | null>;
@@ -34,6 +35,7 @@ interface RecipeDetailsFieldsetProps {
 }
 
 export const RecipeDetailsFieldset: React.FC<RecipeDetailsFieldsetProps> = ({
+  mode,
   draft,
   fieldErrors,
   titleInputRef,
@@ -120,7 +122,9 @@ export const RecipeDetailsFieldset: React.FC<RecipeDetailsFieldsetProps> = ({
             URL Slug (Optional)
           </label>
           <span id={`${slugInputId}-hint`} className={cx(recipeStyles, 'recipe-editor-hint')}>
-            Leave blank to generate automatically from the title.
+            {mode === 'edit'
+              ? "Leave blank to keep the current URL. Changing this changes the recipe's link."
+              : 'Leave blank to generate automatically from the title.'}
           </span>
           <input
             ref={slugInputRef}
@@ -432,7 +436,7 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
               className={cx(recipeStyles, 'recipe-filter-input')}
               onChange={(e) => setAncestorQuery(e.target.value)}
             />
-            {ancestorMatches.length > 0 && (
+            {ancestorMatches.length > 0 ? (
               <ul
                 className={cx(recipeStyles, 'recipe-ancestor-results')}
                 aria-label="Matching deceased ancestors"
@@ -458,7 +462,9 @@ export const RecipeTimingProvenanceFieldset: React.FC<RecipeTimingProvenanceFiel
                   </li>
                 ))}
               </ul>
-            )}
+            ) : ancestorQuery.trim().length > 0 ? (
+              <p className={cx(recipeStyles, 'recipe-editor-hint')}>No matching deceased ancestors found.</p>
+            ) : null}
           </>
         )}
       </div>

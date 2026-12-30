@@ -13,6 +13,7 @@ import {
   compileHighlightMatcher,
   type HighlightMatcher,
   normalizeEllipsis,
+  normalizeSouthernCoordinateSubtitle,
   renderHighlightedTextWithMatcher,
 } from './searchModalHelpers.js';
 
@@ -36,39 +37,50 @@ const ITEM_SNIPPET_CLASS = cx(searchModalStyles, 'global-search-item-snippet');
 export const SearchEmptyState: React.FC<{
   readonly trimmedQuery: string;
   readonly quickQueries: readonly string[];
+  readonly readingsLoading?: boolean;
+  readonly readingsError?: string | null;
   readonly onReset: () => void;
   readonly onSelectQuery: (q: string) => void;
-}> = memo(({ trimmedQuery, quickQueries, onReset, onSelectQuery }) => (
-  <div className={cx(searchModalStyles, 'global-search-empty')}>
-    <p className={cx(searchModalStyles, 'global-search-empty-title')}>
-      {KINLOOM_VOCABULARY.search.emptyPrefix} “{trimmedQuery}”.
-    </p>
-    <p className={cx(searchModalStyles, 'global-search-empty-hint')}>
-      Check the spelling, try a surname, town, or year, or jump to a suggested search below.
-    </p>
-    <div className="kl-cluster">
-      <button
-        type="button"
-        className={cx(searchModalStyles, 'global-search-suggestion-chip is-reset')}
-        onClick={onReset}
-      >
-        Clear search
-      </button>
-      {quickQueries.slice(0, 4).map((q) => (
+}> = memo(
+  ({ trimmedQuery, quickQueries, readingsLoading = false, readingsError = null, onReset, onSelectQuery }) => (
+    <div className={cx(searchModalStyles, 'global-search-empty')}>
+      <p className={cx(searchModalStyles, 'global-search-empty-title')}>
+        {KINLOOM_VOCABULARY.search.emptyPrefix} “{trimmedQuery}”.
+      </p>
+      <p className={cx(searchModalStyles, 'global-search-empty-hint')}>
+        Check the spelling, try a surname, town, or year, or jump to a suggested search below.
+      </p>
+      {readingsLoading ? (
+        <div className={cx(searchModalStyles, 'global-search-loading-note')}>Still loading source pages…</div>
+      ) : readingsError ? (
+        <div className={cx(searchModalStyles, 'global-search-loading-note')}>
+          Source pages unavailable right now.
+        </div>
+      ) : null}
+      <div className="kl-cluster">
         <button
-          key={`empty-${q}`}
           type="button"
-          className={cx(searchModalStyles, 'global-search-suggestion-chip')}
-          onClick={() => {
-            onSelectQuery(q);
-          }}
+          className={cx(searchModalStyles, 'global-search-suggestion-chip is-reset')}
+          onClick={onReset}
         >
-          {q}
+          Clear search
         </button>
-      ))}
+        {quickQueries.slice(0, 4).map((q) => (
+          <button
+            key={`empty-${q}`}
+            type="button"
+            className={cx(searchModalStyles, 'global-search-suggestion-chip')}
+            onClick={() => {
+              onSelectQuery(q);
+            }}
+          >
+            {q}
+          </button>
+        ))}
+      </div>
     </div>
-  </div>
-));
+  )
+);
 
 SearchEmptyState.displayName = 'SearchEmptyState';
 
@@ -102,7 +114,9 @@ export const SearchPreviewPanel: React.FC<{
 
     {previewSlip.primaryPlace && (
       <div className={cx(searchModalStyles, 'global-search-preview-place')}>
-        <span className={cx(searchModalStyles, 'global-search-preview-label')}>Primary place</span>
+        <span className={cx(searchModalStyles, 'global-search-preview-label')}>
+          {previewSlip.kind === 'event' ? 'Place' : 'Primary place'}
+        </span>
         <span>{previewSlip.primaryPlace}</span>
       </div>
     )}
@@ -144,7 +158,7 @@ export const SearchPreviewPanel: React.FC<{
             }}
           >
             <kbd translate="no" className="kl-kbd">
-              {action.key === 'Enter' || singleKeyShortcutsEnabled ? action.key : `Alt+${action.key}`}
+              {action.key === 'Enter' ? action.key : `Alt+${action.key}`}
             </kbd>
             <span>{action.label}</span>
           </button>
@@ -182,7 +196,11 @@ const SearchResultOption: React.FC<{
       {renderHighlightedTextWithMatcher(item.title, matcher, MARK_CLASS)}
     </div>
     <div className={ITEM_SUB_CLASS}>
-      {renderHighlightedTextWithMatcher(item.subtitle, matcher, MARK_CLASS)}
+      {renderHighlightedTextWithMatcher(
+        normalizeSouthernCoordinateSubtitle(item.subtitle),
+        matcher,
+        MARK_CLASS
+      )}
     </div>
     {item.snippet && (
       <div className={ITEM_SNIPPET_CLASS}>
@@ -202,6 +220,8 @@ export const SearchResultsSplitPane: React.FC<{
   readonly query: string;
   readonly previewSlip: SearchPreviewSlipData | null;
   readonly baseUrl: string;
+  readonly readingsLoading?: boolean;
+  readonly readingsError?: string | null;
   readonly singleKeyShortcutsEnabled?: boolean;
   readonly onHoverIndex: (idx: number) => void;
   readonly onActivateResult: (item: ArchiveSearchResult) => void;
@@ -214,6 +234,8 @@ export const SearchResultsSplitPane: React.FC<{
     query,
     previewSlip,
     baseUrl,
+    readingsLoading = false,
+    readingsError = null,
     singleKeyShortcutsEnabled = true,
     onHoverIndex,
     onActivateResult,
@@ -232,7 +254,8 @@ export const SearchResultsSplitPane: React.FC<{
             return (
               <div key={group.kind} role="group" aria-labelledby={groupTitleId} className={GROUP_CLASS}>
                 <div id={groupTitleId} role="presentation" className={GROUP_TITLE_CLASS}>
-                  {SEARCH_KIND_LABELS[group.kind]} ({group.items.length})
+                  {SEARCH_KIND_LABELS[group.kind]} (
+                  {group.items.length >= 6 ? `top ${group.items.length}` : group.items.length})
                 </div>
                 {group.items.map((item, itemIdx) => {
                   const flatIdx = groupStart + itemIdx;
@@ -252,6 +275,15 @@ export const SearchResultsSplitPane: React.FC<{
               </div>
             );
           })}
+          {readingsLoading ? (
+            <div className={cx(searchModalStyles, 'global-search-loading-note')}>
+              Still loading source pages…
+            </div>
+          ) : readingsError ? (
+            <div className={cx(searchModalStyles, 'global-search-loading-note')}>
+              Source pages unavailable right now.
+            </div>
+          ) : null}
         </div>
 
         {previewSlip && (

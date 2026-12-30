@@ -25,7 +25,7 @@ import {
   type SearchPreviewSlip,
   type SearchShortcutAction,
 } from '../lib/searchPreview.js';
-import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
 import overlayStyles from '../styles/Overlays.module.css';
 import searchModalStyles from './GlobalSearchModal.module.css';
@@ -107,9 +107,179 @@ function useSearchKeyboardNavigation(params: {
   }, [searchOpen]);
 }
 
+function groupSearchResults(rawResults: readonly ArchiveSearchResult[]): {
+  readonly grouped: {
+    readonly kind: ArchiveSearchResult['kind'];
+    readonly items: readonly ArchiveSearchResult[];
+    readonly startIndex: number;
+  }[];
+  readonly results: ArchiveSearchResult[];
+} {
+  if (rawResults.length === 0) {
+    return { grouped: [], results: [] };
+  }
+  const buckets = new Map<ArchiveSearchResult['kind'], ArchiveSearchResult[]>();
+  for (const item of rawResults) {
+    const list = buckets.get(item.kind);
+    if (list) {
+      list.push(item);
+    } else {
+      buckets.set(item.kind, [item]);
+    }
+  }
+  const nextGrouped: {
+    readonly kind: ArchiveSearchResult['kind'];
+    readonly items: readonly ArchiveSearchResult[];
+    readonly startIndex: number;
+  }[] = [];
+  const nextResults: ArchiveSearchResult[] = [];
+  for (const kind of RESULT_GROUP_ORDER) {
+    const items = buckets.get(kind);
+    if (!items || items.length === 0) {
+      continue;
+    }
+    nextGrouped.push({ kind, items, startIndex: nextResults.length });
+    for (const item of items) {
+      nextResults.push(item);
+    }
+  }
+  return { grouped: nextGrouped, results: nextResults };
+}
+
+interface GlobalSearchBodyProps {
+  readonly hasBundle: boolean;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly searchable: boolean;
+  readonly trimmedQuery: string;
+  readonly deferredQuery: string;
+  readonly listboxId: string;
+  readonly grouped: ReturnType<typeof groupSearchResults>['grouped'];
+  readonly results: readonly ArchiveSearchResult[];
+  readonly activeIdx: number;
+  readonly previewSlip: ReturnType<typeof buildSearchPreviewSlip>;
+  readonly baseUrl: string;
+  readonly quickQueries: readonly string[];
+  readonly recentlyViewed: readonly RecentlyViewedItem[];
+  readonly totalSourcePages: number;
+  readonly readingsLoading: boolean;
+  readonly readingsError: string | null;
+  readonly singleKeyShortcutsEnabled: boolean;
+  readonly onReloadArchive: () => void;
+  readonly onResetQuery: () => void;
+  readonly onSelectQuery: (q: string) => void;
+  readonly onNavigateRoute: (route: string) => void;
+  readonly onHoverIndex: (idx: number) => void;
+  readonly onActivateTarget: (target: ArchiveSearchResult | SearchShortcutAction) => void;
+}
+
+const GlobalSearchBody: React.FC<GlobalSearchBodyProps> = ({
+  hasBundle,
+  loading,
+  error,
+  searchable,
+  trimmedQuery,
+  deferredQuery,
+  listboxId,
+  grouped,
+  results,
+  activeIdx,
+  previewSlip,
+  baseUrl,
+  quickQueries,
+  recentlyViewed,
+  totalSourcePages,
+  readingsLoading,
+  readingsError,
+  singleKeyShortcutsEnabled,
+  onReloadArchive,
+  onResetQuery,
+  onSelectQuery,
+  onNavigateRoute,
+  onHoverIndex,
+  onActivateTarget,
+}) => {
+  if (!hasBundle && error) {
+    return (
+      <div className={cx(searchModalStyles, 'global-search-empty')}>
+        <p className={cx(searchModalStyles, 'global-search-empty-title')}>
+          {formatReaderLoadError(error, 'Unable to load archive records right now.')}
+        </p>
+        <button
+          type="button"
+          className={cx(searchModalStyles, 'global-search-suggestion-chip is-reset')}
+          onClick={onReloadArchive}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+  if (!hasBundle && loading) {
+    return (
+      <div className={cx(searchModalStyles, 'global-search-loading-note')}>Loading archive records…</div>
+    );
+  }
+  if (!searchable) {
+    return (
+      <SearchZeroQueryView
+        trimmedQuery={trimmedQuery}
+        recentlyViewed={recentlyViewed}
+        totalSourcePages={totalSourcePages}
+        quickQueries={quickQueries}
+        readingsLoading={readingsLoading}
+        readingsError={readingsError}
+        onNavigateRoute={onNavigateRoute}
+        onSelectQuery={onSelectQuery}
+      />
+    );
+  }
+  if (results.length === 0) {
+    return (
+      <SearchEmptyState
+        trimmedQuery={trimmedQuery}
+        quickQueries={quickQueries}
+        readingsLoading={readingsLoading}
+        readingsError={readingsError}
+        onReset={onResetQuery}
+        onSelectQuery={onSelectQuery}
+      />
+    );
+  }
+  return (
+    <SearchResultsSplitPane
+      listboxId={listboxId}
+      grouped={grouped}
+      results={results}
+      activeIdx={activeIdx}
+      query={deferredQuery}
+      previewSlip={previewSlip}
+      baseUrl={baseUrl}
+      readingsLoading={readingsLoading}
+      readingsError={readingsError}
+      singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+      onHoverIndex={onHoverIndex}
+      onActivateResult={onActivateTarget}
+      onActivateAction={onActivateTarget}
+    />
+  );
+};
+
 export const GlobalSearchModal: React.FC = () => {
-  const { bundle, baseUrl, peopleById, placesById, eventsById, readings, readingsLoading, siteConfig } =
-    useArchiveData();
+  const {
+    bundle,
+    baseUrl,
+    peopleById,
+    placesById,
+    eventsById,
+    readings,
+    readingsLoading,
+    readingsError,
+    loading,
+    error,
+    reloadArchive,
+    siteConfig,
+  } = useArchiveData();
   const { searchOpen, singleKeyShortcutsEnabled } = useArchiveUiState();
   const { closeSearch, openSourceReader } = useArchiveUiActions();
   const navigate = useNavigate();
@@ -160,37 +330,7 @@ export const GlobalSearchModal: React.FC = () => {
     [deferredQuery, bundle, placesById, readings]
   );
 
-  const { grouped, results } = useMemo(() => {
-    if (rawResults.length === 0) {
-      return { grouped: [], results: [] as ArchiveSearchResult[] };
-    }
-    const buckets = new Map<ArchiveSearchResult['kind'], ArchiveSearchResult[]>();
-    for (const item of rawResults) {
-      const list = buckets.get(item.kind);
-      if (list) {
-        list.push(item);
-      } else {
-        buckets.set(item.kind, [item]);
-      }
-    }
-    const nextGrouped: {
-      readonly kind: ArchiveSearchResult['kind'];
-      readonly items: readonly ArchiveSearchResult[];
-      readonly startIndex: number;
-    }[] = [];
-    const nextResults: ArchiveSearchResult[] = [];
-    for (const kind of RESULT_GROUP_ORDER) {
-      const items = buckets.get(kind);
-      if (!items || items.length === 0) {
-        continue;
-      }
-      nextGrouped.push({ kind, items, startIndex: nextResults.length });
-      for (const item of items) {
-        nextResults.push(item);
-      }
-    }
-    return { grouped: nextGrouped, results: nextResults };
-  }, [rawResults]);
+  const { grouped, results } = useMemo(() => groupSearchResults(rawResults), [rawResults]);
   const searchable = isSearchableQuery(deferredQuery);
 
   const previewSlip = useMemo(
@@ -340,45 +480,44 @@ export const GlobalSearchModal: React.FC = () => {
         </div>
 
         <div className={cx(searchModalStyles, 'global-search-body')}>
-          {searchable ? (
-            results.length === 0 ? (
-              <SearchEmptyState
-                trimmedQuery={trimmedQuery}
-                quickQueries={quickQueries}
-                onReset={handleResetQuery}
-                onSelectQuery={selectQueryAndFocus}
-              />
-            ) : (
-              <SearchResultsSplitPane
-                listboxId={listboxId}
-                grouped={grouped}
-                results={results}
-                activeIdx={activeIdx}
-                query={deferredQuery}
-                previewSlip={previewSlip}
-                baseUrl={baseUrl}
-                singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
-                onHoverIndex={setActiveIdx}
-                onActivateResult={activateTarget}
-                onActivateAction={activateTarget}
-              />
-            )
-          ) : (
-            <SearchZeroQueryView
-              recentlyViewed={recentlyViewed}
-              totalSourcePages={totalSourcePages}
-              quickQueries={quickQueries}
-              readingsLoading={readingsLoading}
-              onNavigateRoute={navigateAndClose}
-              onSelectQuery={selectQueryAndFocus}
-            />
-          )}
+          <GlobalSearchBody
+            hasBundle={Boolean(bundle)}
+            loading={loading}
+            error={error}
+            searchable={searchable}
+            trimmedQuery={trimmedQuery}
+            deferredQuery={deferredQuery}
+            listboxId={listboxId}
+            grouped={grouped}
+            results={results}
+            activeIdx={activeIdx}
+            previewSlip={previewSlip}
+            baseUrl={baseUrl}
+            quickQueries={quickQueries}
+            recentlyViewed={recentlyViewed}
+            totalSourcePages={totalSourcePages}
+            readingsLoading={readingsLoading}
+            readingsError={readingsError}
+            singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+            onReloadArchive={reloadArchive}
+            onResetQuery={handleResetQuery}
+            onSelectQuery={selectQueryAndFocus}
+            onNavigateRoute={navigateAndClose}
+            onHoverIndex={setActiveIdx}
+            onActivateTarget={activateTarget}
+          />
         </div>
 
         <SearchModalFooter
-          showResultShortcuts={!searchable || results.length > 0}
+          showResultShortcuts={searchable && results.length > 0}
           singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
-          countLabel={buildFooterCountLabel(searchable, results.length, Boolean(readings), totalSourcePages)}
+          countLabel={buildFooterCountLabel(
+            searchable,
+            results.length,
+            Boolean(readings),
+            totalSourcePages,
+            trimmedQuery.length
+          )}
         />
       </div>
     </dialog>

@@ -104,6 +104,11 @@ const RecipePhotoControls: React.FC<RecipePhotoControlsProps> = ({
   if (isConfirmingDelete) {
     return (
       <div className={cx(recipeStyles, 'recipe-photo-controls recipe-print-hide')}>
+        <p className={cx(recipeStyles, 'recipe-editor-hint')}>
+          {isCover && totalPhotos > 1
+            ? 'Permanently delete cover photo? The next photo becomes cover.'
+            : 'Permanently delete this image?'}
+        </p>
         <div className={cx(recipeStyles, 'recipe-photo-action-row')}>
           <button
             type="button"
@@ -111,7 +116,7 @@ const RecipePhotoControls: React.FC<RecipePhotoControlsProps> = ({
             className={cx(recipeStyles, 'recipe-photo-mini-btn recipe-photo-mini-btn-danger')}
             onClick={() => onConfirmDelete(photo.id)}
           >
-            Confirm Delete
+            Delete Photo
           </button>
           <button
             type="button"
@@ -358,11 +363,13 @@ export const RecipePhotosSection: React.FC<RecipePhotosSectionProps> = ({
             <label className={cx(recipeStyles, 'recipe-upload-cover-check')}>
               <input
                 type="checkbox"
-                checked={uploadSetCover}
-                disabled={uploadDisabled}
+                checked={photos.length === 0 ? true : uploadSetCover}
+                disabled={uploadDisabled || photos.length === 0}
                 onChange={(e) => onChangeUploadSetCover(e.target.checked)}
               />
-              <span>Set as cover photo</span>
+              <span>
+                {photos.length === 0 ? 'First uploaded photo becomes the cover photo' : 'Set as cover photo'}
+              </span>
             </label>
           </div>
 

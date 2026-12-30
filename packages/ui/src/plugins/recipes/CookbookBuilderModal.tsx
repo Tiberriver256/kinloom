@@ -8,6 +8,7 @@ import type {
   UiCookbookGroupBy,
 } from '../../adapters/recipesClient.js';
 import { triggerBlobDownload } from '../../browser/download.js';
+import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import type { UiRecipeSummary } from '../../lib/recipes/schemas.js';
@@ -54,7 +55,7 @@ const FORMAT_CARDS: readonly {
   {
     id: 'json',
     title: 'Portable JSON',
-    detail: 'Structured backup of ingredients & stories',
+    detail: 'Structured recipe data (text and photo metadata; no image files)',
     ctaLabel: 'Generate Cookbook JSON',
   },
 ];
@@ -90,6 +91,8 @@ function buildFilteredCountQuery(filters: UiCookbookExportFilters): RecipesListQ
   };
 }
 
+const MAX_COOKBOOK_RECIPES = 150;
+
 function resolveActiveRecipeCount(
   scope: UiCookbookExportScope,
   counts: ScopeCounts,
@@ -109,6 +112,8 @@ interface CookbookBuilderFormProps {
   readonly dedicationId: string;
   readonly titleInputRef: React.RefObject<HTMLInputElement | null>;
   readonly familyName: string;
+  readonly hasActiveFilters: boolean;
+  readonly isStaticJsonOnly: boolean;
   readonly scope: UiCookbookExportScope;
   readonly counts: ScopeCounts;
   readonly title: string;
@@ -131,6 +136,8 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
   dedicationId,
   titleInputRef,
   familyName,
+  hasActiveFilters,
+  isStaticJsonOnly,
   scope,
   counts,
   title,
@@ -157,24 +164,28 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
             { id: 'favorites', label: 'My Favorites', count: counts.favorites },
             { id: 'filtered', label: 'Current Filters', count: counts.filtered },
           ] as const
-        ).map((opt) => (
-          <button
-            key={opt.id}
-            type="button"
-            role="radio"
-            aria-checked={scope === opt.id}
-            className={joinClasses(
-              cx(recipeStyles, 'cookbook-segment-btn'),
-              scope === opt.id ? cx(recipeStyles, 'cookbook-segment-btn-active') : ''
-            )}
-            onClick={() => onScopeChange(opt.id)}
-          >
-            <span>{opt.label}</span>
-            <span className={cx(recipeStyles, 'cookbook-count-badge')}>
-              {opt.count !== null ? opt.count : '…'}
-            </span>
-          </button>
-        ))}
+        ).map((opt) => {
+          const disabled = opt.id === 'filtered' && !hasActiveFilters;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={scope === opt.id}
+              disabled={disabled}
+              className={joinClasses(
+                cx(recipeStyles, 'cookbook-segment-btn'),
+                scope === opt.id ? cx(recipeStyles, 'cookbook-segment-btn-active') : ''
+              )}
+              onClick={() => onScopeChange(opt.id)}
+            >
+              <span>{opt.label}</span>
+              <span className={cx(recipeStyles, 'cookbook-count-badge')}>
+                {opt.count !== null ? opt.count : '…'}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </fieldset>
 
@@ -247,7 +258,11 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
           checked={includePhotos}
           onChange={(e) => onIncludePhotosChange(e.target.checked)}
         />
-        <span>Include recipe card photos</span>
+        <span>
+          {format === 'json'
+            ? 'Include photo metadata (captions and dimensions; image files are not embedded)'
+            : 'Include primary recipe photo (1 JPEG/PNG per recipe, <= 1.5 MB and 1200 px, 15 MB total; WebP skipped)'}
+        </span>
       </label>
       <label className={cx(recipeStyles, 'cookbook-checkbox-row')}>
         <input
@@ -255,29 +270,35 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
           checked={includeStories}
           onChange={(e) => onIncludeStoriesChange(e.target.checked)}
         />
-        <span>Include Family Story &amp; Notes</span>
+        <span>Include family stories, provenance notes, and anonymized discussion comments</span>
       </label>
     </fieldset>
 
     <fieldset className={cx(recipeStyles, 'cookbook-fieldset')}>
       <legend className={cx(recipeStyles, 'cookbook-legend')}>5. Export Format</legend>
       <div className={cx(recipeStyles, 'cookbook-format-grid')} role="radiogroup" aria-label="Export format">
-        {FORMAT_CARDS.map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            role="radio"
-            aria-checked={format === card.id}
-            className={joinClasses(
-              cx(recipeStyles, 'cookbook-format-card'),
-              format === card.id ? cx(recipeStyles, 'cookbook-format-card-active') : ''
-            )}
-            onClick={() => onFormatChange(card.id)}
-          >
-            <span className={cx(recipeStyles, 'cookbook-format-title')}>{card.title}</span>
-            <span className={cx(recipeStyles, 'cookbook-format-detail')}>{card.detail}</span>
-          </button>
-        ))}
+        {FORMAT_CARDS.map((card) => {
+          const disabled = isStaticJsonOnly && card.id !== 'json';
+          return (
+            <button
+              key={card.id}
+              type="button"
+              role="radio"
+              aria-checked={format === card.id}
+              disabled={disabled}
+              className={joinClasses(
+                cx(recipeStyles, 'cookbook-format-card'),
+                format === card.id ? cx(recipeStyles, 'cookbook-format-card-active') : ''
+              )}
+              onClick={() => onFormatChange(card.id)}
+            >
+              <span className={cx(recipeStyles, 'cookbook-format-title')}>{card.title}</span>
+              <span className={cx(recipeStyles, 'cookbook-format-detail')}>
+                {disabled ? 'Read-only archives export JSON only' : card.detail}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </fieldset>
 
@@ -295,8 +316,9 @@ const CookbookBuilderForm: React.FC<CookbookBuilderFormProps> = ({
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
       <span>
-        Living family members are automatically redacted from ancestor attributions, stories, notes, comments,
-        and dedications before export.
+        {isStaticJsonOnly
+          ? 'Living family members are already excluded from published recipe data. Custom titles and dedications are exported as entered.'
+          : 'Living family members are automatically redacted from ancestor attributions, stories, notes, comments, and dedications before export.'}
       </span>
     </div>
   </div>
@@ -306,6 +328,8 @@ interface CookbookBuilderFooterProps {
   readonly errorMessage: string | null;
   readonly statusMessage: string | null;
   readonly activeRecipeCount: number;
+  readonly scope: UiCookbookExportScope;
+  readonly isSignedIn: boolean;
   readonly submitting: boolean;
   readonly exportSupported: boolean;
   readonly ctaLabel: string;
@@ -313,86 +337,136 @@ interface CookbookBuilderFooterProps {
   readonly onGenerate: () => void;
 }
 
+function resolveCookbookFooterStatus(params: {
+  readonly errorMessage: string | null;
+  readonly statusMessage: string | null;
+  readonly activeRecipeCount: number;
+  readonly scope: UiCookbookExportScope;
+  readonly isSignedIn: boolean;
+}): { readonly tone: 'error' | 'ok' | 'neutral'; readonly text: string } {
+  const { errorMessage, statusMessage, activeRecipeCount, scope, isSignedIn } = params;
+  if (errorMessage) {
+    return { tone: 'error', text: errorMessage };
+  }
+  if (statusMessage) {
+    return { tone: 'ok', text: statusMessage };
+  }
+  if (activeRecipeCount === 0) {
+    return {
+      tone: 'neutral',
+      text:
+        scope === 'favorites' && !isSignedIn
+          ? 'No starred favorites found. Sign in and star recipes to build a favorites cookbook.'
+          : 'No recipes match this scope yet.',
+    };
+  }
+  if (activeRecipeCount > MAX_COOKBOOK_RECIPES) {
+    return {
+      tone: 'neutral',
+      text: `Exports the first ${MAX_COOKBOOK_RECIPES} of ${activeRecipeCount} matching recipes (alphabetical A–Z limit).`,
+    };
+  }
+  return {
+    tone: 'neutral',
+    text: `Ready to build ${activeRecipeCount} ${activeRecipeCount === 1 ? 'recipe' : 'recipes'}.`,
+  };
+}
+
 const CookbookBuilderFooter: React.FC<CookbookBuilderFooterProps> = ({
   errorMessage,
   statusMessage,
   activeRecipeCount,
+  scope,
+  isSignedIn,
   submitting,
   exportSupported,
   ctaLabel,
   onClose,
   onGenerate,
-}) => (
-  <footer className={cx(recipeStyles, 'cookbook-modal-footer')}>
-    <output aria-live="polite" className={cx(recipeStyles, 'cookbook-footer-status')}>
-      {errorMessage ? (
-        <span className={cx(recipeStyles, 'cookbook-status-error')}>{errorMessage}</span>
-      ) : statusMessage ? (
-        <span className={cx(recipeStyles, 'cookbook-status-ok')}>{statusMessage}</span>
-      ) : activeRecipeCount === 0 ? (
-        <span>No recipes match this scope yet.</span>
-      ) : (
-        <span>
-          Ready to build {activeRecipeCount} {activeRecipeCount === 1 ? 'recipe' : 'recipes'}.
-        </span>
-      )}
-    </output>
-    <div className={cx(recipeStyles, 'cookbook-footer-actions')}>
-      <button type="button" className={cx(recipeStyles, 'recipe-clear-btn')} onClick={onClose}>
-        Cancel
-      </button>
-      <button
-        type="button"
-        className={cx(recipeStyles, 'recipe-primary-btn')}
-        disabled={submitting || !exportSupported || activeRecipeCount === 0}
-        onClick={onGenerate}
-      >
-        {submitting ? 'Generating…' : ctaLabel}
-      </button>
-    </div>
-  </footer>
-);
-
-export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
-  open,
-  onClose,
-  familyName,
-  activeTab,
-  hasActiveFilters,
-  currentFilters,
-  currentTotal,
-  sampleRecipes,
 }) => {
-  const { client } = useRecipesPlugin();
-  const headingId = useId();
-  const titleId = useId();
-  const dedicationId = useId();
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const status = resolveCookbookFooterStatus({
+    errorMessage,
+    statusMessage,
+    activeRecipeCount,
+    scope,
+    isSignedIn,
+  });
+  const statusClassName =
+    status.tone === 'error'
+      ? cx(recipeStyles, 'cookbook-status-error')
+      : status.tone === 'ok'
+        ? cx(recipeStyles, 'cookbook-status-ok')
+        : undefined;
 
-  const [scope, setScope] = useState<UiCookbookExportScope>(() =>
-    resolveInitialScope(activeTab, hasActiveFilters)
+  return (
+    <footer className={cx(recipeStyles, 'cookbook-modal-footer')}>
+      <output aria-live="polite" className={cx(recipeStyles, 'cookbook-footer-status')}>
+        <span className={statusClassName}>{status.text}</span>
+      </output>
+      <div className={cx(recipeStyles, 'cookbook-footer-actions')}>
+        <button type="button" className={cx(recipeStyles, 'recipe-clear-btn')} onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className={cx(recipeStyles, 'recipe-primary-btn')}
+          disabled={submitting || !exportSupported || activeRecipeCount === 0}
+          onClick={onGenerate}
+        >
+          {submitting ? 'Generating…' : ctaLabel}
+        </button>
+      </div>
+    </footer>
   );
-  const [title, setTitle] = useState<string>(() => buildDefaultCookbookTitle(familyName));
-  const [dedication, setDedication] = useState<string>('');
-  const [groupBy, setGroupBy] = useState<UiCookbookGroupBy>('course');
-  const [includePhotos, setIncludePhotos] = useState<boolean>(true);
-  const [includeStories, setIncludeStories] = useState<boolean>(true);
-  const [format, setFormat] = useState<UiCookbookExportFormat>('pdf');
-  const [submitting, setSubmitting] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+};
+
+function formatCookbookDownloadSummary(
+  result: {
+    readonly filename: string;
+    readonly recipeCount: number | null;
+    readonly truncated?: boolean | undefined;
+    readonly embeddedPhotosCount?: number | null | undefined;
+    readonly skippedPhotosCount?: number | null | undefined;
+  },
+  includePhotos: boolean,
+  effectiveFormat: UiCookbookExportFormat
+): string {
+  const summaryParts: string[] = [
+    result.recipeCount !== null
+      ? `${result.recipeCount} ${result.recipeCount === 1 ? 'recipe' : 'recipes'}`
+      : 'your cookbook',
+  ];
+  if (result.truncated) {
+    summaryParts.push(`truncated to first ${MAX_COOKBOOK_RECIPES} recipes (A–Z)`);
+  }
+  const embeddedPhotos = result.embeddedPhotosCount;
+  const skippedPhotos = result.skippedPhotosCount;
+  if (
+    typeof embeddedPhotos === 'number' &&
+    (embeddedPhotos > 0 || (includePhotos && effectiveFormat !== 'json'))
+  ) {
+    summaryParts.push(`${embeddedPhotos} ${embeddedPhotos === 1 ? 'photo' : 'photos'} embedded`);
+  }
+  if (typeof skippedPhotos === 'number' && skippedPhotos > 0) {
+    summaryParts.push(`${skippedPhotos} ${skippedPhotos === 1 ? 'photo' : 'photos'} skipped`);
+  }
+  return `Downloaded ${result.filename} (${summaryParts.join(' · ')}).`;
+}
+
+function useCookbookScopeCounts(params: {
+  readonly open: boolean;
+  readonly activeTab: 'all' | 'favorites';
+  readonly hasActiveFilters: boolean;
+  readonly currentFilters: UiCookbookExportFilters;
+  readonly currentTotal: number;
+  readonly client: ReturnType<typeof useRecipesPlugin>['client'];
+}): ScopeCounts {
+  const { open, activeTab, hasActiveFilters, currentFilters, currentTotal, client } = params;
   const [counts, setCounts] = useState<ScopeCounts>(() => ({
     all: activeTab === 'all' && !hasActiveFilters ? currentTotal : null,
     favorites: activeTab === 'favorites' && !hasActiveFilters ? currentTotal : null,
     filtered: hasActiveFilters ? currentTotal : null,
   }));
-
-  const dialogRef = useDialogFocusTrap({
-    open,
-    onClose,
-    initialFocusRef: titleInputRef,
-  });
 
   const filterQuery = currentFilters.q ?? '';
   const filterCourse = currentFilters.course ?? '';
@@ -444,11 +518,7 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
         const resolvedFiltered = hasActiveFilters
           ? (knownFiltered ?? filteredRes?.total ?? currentTotal)
           : resolvedAll;
-        setCounts({
-          all: resolvedAll,
-          favorites: resolvedFavorites,
-          filtered: resolvedFiltered,
-        });
+        setCounts({ all: resolvedAll, favorites: resolvedFavorites, filtered: resolvedFiltered });
       } catch {
         // Keep initial counts if background count refresh fails.
       }
@@ -470,12 +540,63 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
     open,
   ]);
 
+  return counts;
+}
+
+export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
+  open,
+  onClose,
+  familyName,
+  activeTab,
+  hasActiveFilters,
+  currentFilters,
+  currentTotal,
+  sampleRecipes,
+}) => {
+  const { client } = useRecipesPlugin();
+  const archiveData = useOptionalArchiveData();
+  const isSignedIn = Boolean(archiveData?.session?.authenticated);
+  const isStaticJsonOnly = typeof client.createRecipe !== 'function';
+  const headingId = useId();
+  const titleId = useId();
+  const dedicationId = useId();
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [scope, setScope] = useState<UiCookbookExportScope>(() =>
+    resolveInitialScope(activeTab, hasActiveFilters)
+  );
+  const [title, setTitle] = useState<string>(() => buildDefaultCookbookTitle(familyName));
+  const [dedication, setDedication] = useState<string>('');
+  const [groupBy, setGroupBy] = useState<UiCookbookGroupBy>('course');
+  const [includePhotos, setIncludePhotos] = useState<boolean>(true);
+  const [includeStories, setIncludeStories] = useState<boolean>(true);
+  const [format, setFormat] = useState<UiCookbookExportFormat>(() => (isStaticJsonOnly ? 'json' : 'pdf'));
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const counts = useCookbookScopeCounts({
+    open,
+    activeTab,
+    hasActiveFilters,
+    currentFilters,
+    currentTotal,
+    client,
+  });
+
+  const dialogRef = useDialogFocusTrap({
+    open,
+    onClose,
+    initialFocusRef: titleInputRef,
+  });
+
   if (!open) {
     return null;
   }
 
+  const effectiveFormat: UiCookbookExportFormat = isStaticJsonOnly ? 'json' : format;
   const activeRecipeCount = resolveActiveRecipeCount(scope, counts, currentTotal);
-  const selectedFormatCard = FORMAT_CARDS.find((card) => card.id === format) ?? FORMAT_CARDS[0];
+  const selectedFormatCard = FORMAT_CARDS.find((card) => card.id === effectiveFormat) ?? FORMAT_CARDS[0];
   const exportSupported = typeof client.exportCookbook === 'function';
 
   const handleGenerate = async (): Promise<void> => {
@@ -489,7 +610,7 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
     try {
       const result = await client.exportCookbook({
         scope,
-        format,
+        format: effectiveFormat,
         title: title.trim() || buildDefaultCookbookTitle(familyName),
         dedication: dedication.trim() || undefined,
         group_by: groupBy,
@@ -498,28 +619,7 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
         ...(scope === 'filtered' ? { filters: currentFilters } : {}),
       });
       triggerBlobDownload(result.blob, result.filename);
-      const summaryParts: string[] = [
-        result.recipeCount !== null
-          ? `${result.recipeCount} ${result.recipeCount === 1 ? 'recipe' : 'recipes'}`
-          : 'your cookbook',
-      ];
-      const embeddedPhotos = result.embeddedPhotosCount;
-      const skippedPhotos = result.skippedPhotosCount;
-      if (
-        typeof embeddedPhotos === 'number' &&
-        (embeddedPhotos > 0 || (includePhotos && format !== 'json'))
-      ) {
-        summaryParts.push(`${embeddedPhotos} ${embeddedPhotos === 1 ? 'photo' : 'photos'} embedded`);
-      }
-      if (typeof skippedPhotos === 'number' && skippedPhotos > 0) {
-        summaryParts.push(`${skippedPhotos} ${skippedPhotos === 1 ? 'photo' : 'photos'} skipped`);
-      }
-      if (result.engine === 'pure-ts-folio') {
-        summaryParts.push('Archival PDF');
-      } else if (result.engine === 'typst') {
-        summaryParts.push('Typst PDF');
-      }
-      setStatusMessage(`Downloaded ${result.filename} (${summaryParts.join(' · ')}).`);
+      setStatusMessage(formatCookbookDownloadSummary(result, includePhotos, effectiveFormat));
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to generate cookbook right now.');
     } finally {
@@ -569,6 +669,8 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
             dedicationId={dedicationId}
             titleInputRef={titleInputRef}
             familyName={familyName}
+            hasActiveFilters={hasActiveFilters}
+            isStaticJsonOnly={isStaticJsonOnly}
             scope={scope}
             counts={counts}
             title={title}
@@ -576,14 +678,22 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
             groupBy={groupBy}
             includePhotos={includePhotos}
             includeStories={includeStories}
-            format={format}
-            onScopeChange={setScope}
+            format={effectiveFormat}
+            onScopeChange={(nextScope) => {
+              setScope(nextScope);
+              setStatusMessage(null);
+              setErrorMessage(null);
+            }}
             onTitleChange={setTitle}
             onDedicationChange={setDedication}
             onGroupByChange={setGroupBy}
             onIncludePhotosChange={setIncludePhotos}
             onIncludeStoriesChange={setIncludeStories}
-            onFormatChange={setFormat}
+            onFormatChange={(nextFormat) => {
+              setFormat(nextFormat);
+              setStatusMessage(null);
+              setErrorMessage(null);
+            }}
           />
 
           <CookbookFolioPreview
@@ -591,7 +701,7 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
             dedication={dedication}
             familyName={familyName}
             groupBy={groupBy}
-            format={format}
+            format={effectiveFormat}
             recipeCount={activeRecipeCount}
             includePhotos={includePhotos}
             includeStories={includeStories}
@@ -603,6 +713,8 @@ export const CookbookBuilderModal: React.FC<CookbookBuilderModalProps> = ({
           errorMessage={errorMessage}
           statusMessage={statusMessage}
           activeRecipeCount={activeRecipeCount}
+          scope={scope}
+          isSignedIn={!isStaticJsonOnly && Boolean(isSignedIn)}
           submitting={submitting}
           exportSupported={exportSupported}
           ctaLabel={selectedFormatCard?.ctaLabel ?? 'Generate Cookbook'}

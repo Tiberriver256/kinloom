@@ -381,5 +381,5 @@ svg { width: 100%; height: auto; max-width: 100vw; max-height: 100vh; display: b
     triggerPrintAfterFontsReady(printWin, timeoutMs);
   });
 
-  return `Opened print dialog for ${printResult.physicalSizeLabel}.`;
+  return `Opening print window for ${printResult.physicalSizeLabel}…`;
 }

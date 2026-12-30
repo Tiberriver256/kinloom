@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { EmptyStateNotice } from '../components/Atoms.js';
 import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { KinloomFooter } from '../components/KinloomFooter.js';
@@ -8,7 +9,9 @@ import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 import { useIsMobileViewport } from '../hooks/useIsMobileViewport.js';
 import { cx, joinClasses } from '../lib/cx.js';
+import { formatReaderLoadError } from '../lib/vocabulary.js';
 import { PluginSlot } from '../plugins/PluginContext.js';
+import controlStyles from '../styles/Controls.module.css';
 import layoutStyles from '../styles/Layout.module.css';
 import evidenceStyles from './EvidencePage.module.css';
 import { EvidenceDiscrepanciesTab } from './evidence/EvidenceDiscrepanciesTab.js';
@@ -19,8 +22,76 @@ import { EvidenceSourcesTab } from './evidence/EvidenceSourcesTab.js';
 import { EVIDENCE_BATCH_SIZE } from './evidence/evidenceViewModel.js';
 import { useEvidencePageState } from './evidence/useEvidencePageState.js';
 
+const EvidenceLoadErrorView: React.FC<{
+  readonly error: string;
+  readonly onRetry: () => void;
+}> = ({ error, onRetry }) => (
+  <div>
+    <ExplorerTopBar />
+    <main
+      id="main-content"
+      className={joinClasses(cx(layoutStyles, 'place-page'), cx(evidenceStyles, 'evidence-page'))}
+    >
+      <EmptyStateNotice
+        title="Unable to load evidence and sources"
+        body={formatReaderLoadError(error, 'Unable to load archive records right now.')}
+        action={
+          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onRetry}>
+            Try again
+          </button>
+        }
+      />
+    </main>
+    <KinloomFooter />
+  </div>
+);
+
+const EvidenceLegendSection: React.FC<{
+  readonly legendOpen: boolean;
+  readonly isMobileLegendSheetOpen: boolean;
+  readonly legendPanelId: string;
+  readonly legendCloseBtnRef: React.RefObject<HTMLButtonElement | null>;
+  readonly legendDialogRef: React.RefObject<HTMLDialogElement | null>;
+  readonly onClose: () => void;
+}> = ({
+  legendOpen,
+  isMobileLegendSheetOpen,
+  legendPanelId,
+  legendCloseBtnRef,
+  legendDialogRef,
+  onClose,
+}) => (
+  <>
+    {isMobileLegendSheetOpen && (
+      <div
+        className={cx(evidenceStyles, 'evidence-legend-backdrop')}
+        data-evidence-legend-backdrop="true"
+        aria-hidden="true"
+        onMouseDown={(e) => {
+          e.preventDefault();
+        }}
+        onClick={onClose}
+      />
+    )}
+    {legendOpen && (
+      <EvidenceLegendPanel
+        panelId={legendPanelId}
+        className={cx(
+          evidenceStyles,
+          isMobileLegendSheetOpen ? 'evidence-legend-panel evidence-legend-sheet' : 'evidence-legend-panel'
+        )}
+        asDialog={isMobileLegendSheetOpen}
+        onClose={isMobileLegendSheetOpen ? onClose : undefined}
+        closeButtonRef={isMobileLegendSheetOpen ? legendCloseBtnRef : undefined}
+        dialogRef={isMobileLegendSheetOpen ? legendDialogRef : undefined}
+      />
+    )}
+  </>
+);
+
 export const EvidencePage: React.FC = () => {
   const {
+    siteConfig,
     bundle,
     baseUrl,
     peopleById,
@@ -30,6 +101,8 @@ export const EvidencePage: React.FC = () => {
     capabilities,
     loadMediaChecklist,
     loading,
+    error,
+    reloadArchive,
   } = useArchiveData();
   const { openSourceReader, openSourceInspector } = useArchiveUiActions();
   const tabBaseId = useId();
@@ -67,9 +140,15 @@ export const EvidencePage: React.FC = () => {
     };
   }, [isMobileLegendSheetOpen]);
 
+  if (error && !bundle) {
+    return <EvidenceLoadErrorView error={error} onRetry={reloadArchive} />;
+  }
+
   if (loading || !bundle) {
     return <EvidenceLoadingSkeleton />;
   }
+
+  const livingMediaExcluded = bundle.meta.build_mode === 'public' || siteConfig.privacy.stripLivingPortraits;
 
   const tabpanelId = `${tabBaseId}-panel`;
   const activeTabId = `${tabBaseId}-tab-${state.tab}`;
@@ -99,33 +178,14 @@ export const EvidencePage: React.FC = () => {
           }
         />
 
-        {isMobileLegendSheetOpen && (
-          <div
-            className={cx(evidenceStyles, 'evidence-legend-backdrop')}
-            data-evidence-legend-backdrop="true"
-            aria-hidden="true"
-            onMouseDown={(e) => {
-              e.preventDefault();
-            }}
-            onClick={closeLegend}
-          />
-        )}
-
-        {legendOpen && (
-          <EvidenceLegendPanel
-            panelId={legendPanelId}
-            className={cx(
-              evidenceStyles,
-              isMobileLegendSheetOpen
-                ? 'evidence-legend-panel evidence-legend-sheet'
-                : 'evidence-legend-panel'
-            )}
-            asDialog={isMobileLegendSheetOpen}
-            onClose={isMobileLegendSheetOpen ? closeLegend : undefined}
-            closeButtonRef={isMobileLegendSheetOpen ? legendCloseBtnRef : undefined}
-            dialogRef={isMobileLegendSheetOpen ? legendDialogRef : undefined}
-          />
-        )}
+        <EvidenceLegendSection
+          legendOpen={legendOpen}
+          isMobileLegendSheetOpen={isMobileLegendSheetOpen}
+          legendPanelId={legendPanelId}
+          legendCloseBtnRef={legendCloseBtnRef}
+          legendDialogRef={legendDialogRef}
+          onClose={closeLegend}
+        />
 
         <PluginSlot name="evidenceExtra" />
 
@@ -193,6 +253,7 @@ export const EvidencePage: React.FC = () => {
             <EvidenceMediaTab
               allMedia={state.allMedia}
               canEdit={capabilities.canEdit}
+              livingMediaExcluded={livingMediaExcluded}
               filteredMedia={state.filteredMedia}
               mediaLimit={state.mediaLimit}
               mediaKindFilter={state.mediaKindFilter}

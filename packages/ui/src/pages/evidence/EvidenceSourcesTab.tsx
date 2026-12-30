@@ -128,7 +128,7 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                 </button>
               ) : totalSourceCount === 0 && canEdit ? (
                 <Link to="/" className={cx(controlStyles, 'pill-btn active')}>
-                  Add a source on a record
+                  Browse People to add a source
                 </Link>
               ) : undefined
             }
@@ -150,12 +150,12 @@ export const EvidenceSourcesTab: React.FC<EvidenceSourcesTabProps> = ({
                         <span className={cx(evidenceStyles, 'evidence-source-author')}>{cit.author}</span>
                       )}
                       <span className={cx(evidenceStyles, 'evidence-source-count')}>
-                        {count} citation{count === 1 ? '' : 's'}
+                        {count} event citation{count === 1 ? '' : 's'}
                       </span>
                     </div>
                     <div className={cx(evidenceStyles, 'evidence-source-title')}>{cit.title}</div>
                     <div className={cx(evidenceStyles, 'evidence-source-repo')}>
-                      Repository: {cit.repository || 'Archival collection'} ·{' '}
+                      {cit.repository ? `Repository: ${cit.repository} · ` : ''}
                       {formatDacsSourceTypeLabel(s.source_type)}
                     </div>
                   </div>

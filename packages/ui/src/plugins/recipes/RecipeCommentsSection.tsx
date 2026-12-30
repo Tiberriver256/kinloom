@@ -20,6 +20,142 @@ export interface RecipeCommentsSectionProps {
   readonly onCommentCountChange?: (nextCount: number) => void;
 }
 
+function resolveReadonlyCommentsNotice(hasCreateComment: boolean, isAuthenticated: boolean): string {
+  if (!hasCreateComment) {
+    return 'Comments are read-only in this archive.';
+  }
+  return isAuthenticated
+    ? 'Comments are currently restricted on this archive.'
+    : 'Sign in as a family archive member to join the discussion.';
+}
+
+interface RecipeCommentThreadItemProps {
+  readonly thread: ReturnType<typeof useRecipeComments>['threads'][number];
+  readonly state: ReturnType<typeof useRecipeComments>;
+  readonly canUpdate: boolean;
+  readonly canDelete: boolean;
+  readonly editInputId: string;
+  readonly editErrorId: string;
+  readonly replyInputId: string;
+  readonly replyErrorId: string;
+  readonly onStartReply: (parentId: string, parentAuthorName: string) => void;
+  readonly onStartEdit: (commentId: string, body: string) => void;
+  readonly onRequestDelete: (comment: UiRecipeComment, hasActiveReplies: boolean) => void;
+  readonly onCancelInteraction: () => void;
+}
+
+const RecipeCommentThreadItem: React.FC<RecipeCommentThreadItemProps> = ({
+  thread,
+  state,
+  canUpdate,
+  canDelete,
+  editInputId,
+  editErrorId,
+  replyInputId,
+  replyErrorId,
+  onStartReply,
+  onStartEdit,
+  onRequestDelete,
+  onCancelInteraction,
+}) => {
+  const hasActiveReplies = thread.replies.some((r) => !r.deleted);
+  const isReplyingHere =
+    state.interaction.kind === 'replying' && state.interaction.parentId === thread.root.id;
+
+  return (
+    <li className={cx(recipeStyles, 'recipe-comment-thread')}>
+      <RecipeCommentCard
+        comment={thread.root}
+        isReply={false}
+        hasActiveReplies={hasActiveReplies}
+        canPostComment={state.canPostComment}
+        canUpdate={canUpdate}
+        canDelete={canDelete}
+        busyAction={state.busyAction}
+        interaction={state.interaction}
+        editInputId={editInputId}
+        editErrorId={editErrorId}
+        editInputRef={state.editInputRef}
+        onStartReply={onStartReply}
+        onStartEdit={onStartEdit}
+        onRequestDelete={onRequestDelete}
+        onChangeEditBody={(commentId, body) =>
+          state.setInteraction({ kind: 'editing', commentId, body, error: null })
+        }
+        onSubmitEdit={(e) => {
+          void state.handleSubmitEdit(e);
+        }}
+        onShortcutSubmitEdit={() => {
+          void state.submitEditBody();
+        }}
+        onCancelInteraction={onCancelInteraction}
+      />
+
+      {isReplyingHere && state.interaction.kind === 'replying' && (
+        <RecipeCommentReplyForm
+          parentAuthorName={state.interaction.parentAuthorName}
+          body={state.interaction.body}
+          error={state.interaction.error}
+          busyAction={state.busyAction}
+          replyInputId={replyInputId}
+          replyErrorId={replyErrorId}
+          replyInputRef={state.replyInputRef}
+          onChangeBody={(body) => {
+            if (state.interaction.kind === 'replying') {
+              state.setInteraction({ ...state.interaction, body, error: null });
+            }
+          }}
+          onSubmit={(e) => {
+            void state.handleSubmitReply(e);
+          }}
+          onShortcutSubmit={() => {
+            void state.submitReplyBody();
+          }}
+          onCancel={onCancelInteraction}
+        />
+      )}
+
+      {thread.replies.length > 0 && (
+        <ol
+          aria-label={`Replies to ${thread.root.author_name ?? 'removed comment'}`}
+          className={cx(recipeStyles, 'recipe-comment-replies')}
+        >
+          {thread.replies.map((reply) => (
+            <li key={reply.id}>
+              <RecipeCommentCard
+                comment={reply}
+                isReply
+                hasActiveReplies={false}
+                canPostComment={state.canPostComment}
+                canUpdate={canUpdate}
+                canDelete={canDelete}
+                busyAction={state.busyAction}
+                interaction={state.interaction}
+                editInputId={editInputId}
+                editErrorId={editErrorId}
+                editInputRef={state.editInputRef}
+                onStartReply={onStartReply}
+                onStartEdit={onStartEdit}
+                onRequestDelete={onRequestDelete}
+                onChangeEditBody={(commentId, body) =>
+                  state.setInteraction({ kind: 'editing', commentId, body, error: null })
+                }
+                onSubmitEdit={(e) => {
+                  void state.handleSubmitEdit(e);
+                }}
+                onShortcutSubmitEdit={() => {
+                  void state.submitEditBody();
+                }}
+                onCancelInteraction={onCancelInteraction}
+              />
+            </li>
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+};
+
 export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
   recipeSlug,
   initialCommentCount,
@@ -93,110 +229,31 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
 
       {!state.loading && state.threads.length === 0 && (
         <p className={cx(recipeStyles, 'recipe-comments-empty')}>
-          Share a memory or cooking note about this recipe.
+          {state.canPostComment
+            ? 'Share a memory or cooking note about this recipe.'
+            : 'No comments on this recipe yet.'}
         </p>
       )}
 
       {!state.loading && state.threads.length > 0 && (
         <ol className={cx(recipeStyles, 'recipe-comment-list')}>
-          {state.threads.map((thread) => {
-            const hasActiveReplies = thread.replies.some((r) => !r.deleted);
-            const isReplyingHere =
-              state.interaction.kind === 'replying' && state.interaction.parentId === thread.root.id;
-
-            return (
-              <li key={thread.root.id} className={cx(recipeStyles, 'recipe-comment-thread')}>
-                <RecipeCommentCard
-                  comment={thread.root}
-                  isReply={false}
-                  hasActiveReplies={hasActiveReplies}
-                  canPostComment={state.canPostComment}
-                  canUpdate={canUpdate}
-                  canDelete={canDelete}
-                  busyAction={state.busyAction}
-                  interaction={state.interaction}
-                  editInputId={editInputId}
-                  editErrorId={editErrorId}
-                  editInputRef={state.editInputRef}
-                  onStartReply={handleStartReply}
-                  onStartEdit={handleStartEdit}
-                  onRequestDelete={handleRequestDelete}
-                  onChangeEditBody={(commentId, body) =>
-                    state.setInteraction({ kind: 'editing', commentId, body, error: null })
-                  }
-                  onSubmitEdit={(e) => {
-                    void state.handleSubmitEdit(e);
-                  }}
-                  onShortcutSubmitEdit={() => {
-                    void state.submitEditBody();
-                  }}
-                  onCancelInteraction={handleCancelInteraction}
-                />
-
-                {isReplyingHere && state.interaction.kind === 'replying' && (
-                  <RecipeCommentReplyForm
-                    parentAuthorName={state.interaction.parentAuthorName}
-                    body={state.interaction.body}
-                    error={state.interaction.error}
-                    busyAction={state.busyAction}
-                    replyInputId={replyInputId}
-                    replyErrorId={replyErrorId}
-                    replyInputRef={state.replyInputRef}
-                    onChangeBody={(body) => {
-                      if (state.interaction.kind === 'replying') {
-                        state.setInteraction({ ...state.interaction, body, error: null });
-                      }
-                    }}
-                    onSubmit={(e) => {
-                      void state.handleSubmitReply(e);
-                    }}
-                    onShortcutSubmit={() => {
-                      void state.submitReplyBody();
-                    }}
-                    onCancel={handleCancelInteraction}
-                  />
-                )}
-
-                {thread.replies.length > 0 && (
-                  <ol
-                    aria-label={`Replies to ${thread.root.author_name ?? 'removed comment'}`}
-                    className={cx(recipeStyles, 'recipe-comment-replies')}
-                  >
-                    {thread.replies.map((reply) => (
-                      <li key={reply.id}>
-                        <RecipeCommentCard
-                          comment={reply}
-                          isReply
-                          hasActiveReplies={false}
-                          canPostComment={state.canPostComment}
-                          canUpdate={canUpdate}
-                          canDelete={canDelete}
-                          busyAction={state.busyAction}
-                          interaction={state.interaction}
-                          editInputId={editInputId}
-                          editErrorId={editErrorId}
-                          editInputRef={state.editInputRef}
-                          onStartReply={handleStartReply}
-                          onStartEdit={handleStartEdit}
-                          onRequestDelete={handleRequestDelete}
-                          onChangeEditBody={(commentId, body) =>
-                            state.setInteraction({ kind: 'editing', commentId, body, error: null })
-                          }
-                          onSubmitEdit={(e) => {
-                            void state.handleSubmitEdit(e);
-                          }}
-                          onShortcutSubmitEdit={() => {
-                            void state.submitEditBody();
-                          }}
-                          onCancelInteraction={handleCancelInteraction}
-                        />
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </li>
-            );
-          })}
+          {state.threads.map((thread) => (
+            <RecipeCommentThreadItem
+              key={thread.root.id}
+              thread={thread}
+              state={state}
+              canUpdate={canUpdate}
+              canDelete={canDelete}
+              editInputId={editInputId}
+              editErrorId={editErrorId}
+              replyInputId={replyInputId}
+              replyErrorId={replyErrorId}
+              onStartReply={handleStartReply}
+              onStartEdit={handleStartEdit}
+              onRequestDelete={handleRequestDelete}
+              onCancelInteraction={handleCancelInteraction}
+            />
+          ))}
         </ol>
       )}
 
@@ -225,15 +282,21 @@ export const RecipeCommentsSection: React.FC<RecipeCommentsSectionProps> = ({
         />
       ) : (
         <p className={cx(recipeStyles, 'recipe-comments-readonly-note')}>
-          {session?.authenticated
-            ? 'Comments are currently restricted on this archive.'
-            : 'Sign in as a family archive member to join the discussion.'}
+          {resolveReadonlyCommentsNotice(
+            Boolean(state.client.createRecipeComment),
+            Boolean(session?.authenticated)
+          )}
         </p>
       )}
 
       <RecipeDeleteCommentModal
         open={state.interaction.kind === 'confirm_delete'}
         hasActiveReplies={state.interaction.kind === 'confirm_delete' && state.interaction.hasActiveReplies}
+        isAdminDeletingOther={
+          state.interaction.kind === 'confirm_delete' &&
+          session?.role === 'admin' &&
+          !state.interaction.comment.can_edit
+        }
         busyAction={state.busyAction}
         onConfirm={() => {
           void state.handleConfirmDelete();

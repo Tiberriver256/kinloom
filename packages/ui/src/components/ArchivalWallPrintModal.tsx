@@ -4,6 +4,7 @@ import type {
   ArchivalWallPrintSize,
   ArchiveBundle,
   BranchConfig,
+  Person,
 } from '@kinloom/core';
 import { getArchivalWallPrintPresetMeta, preparePrintArchive, renderArchivalWallPrint } from '@kinloom/core';
 import type React from 'react';
@@ -25,6 +26,7 @@ import {
   resolveArchivalAssetUrl,
   triggerBlobDownload,
   useWallPrintMediaInlining,
+  type WallPrintRenderResult,
   withWallPrintEmbeddedSvg,
 } from './wallPrint/wallPrintExport.js';
 
@@ -206,6 +208,56 @@ function useWallPrintViewport(onResetAnnounce?: () => void, singleKeyShortcutsEn
   };
 }
 
+function isLivingWallPrintFocalPerson(bundle: ArchiveBundle, personId: string | null): boolean {
+  if (!personId) {
+    return false;
+  }
+  const person = bundle.people.find((p) => p.id === personId);
+  return Boolean(person && (person.is_living || REDACTED_NAME_RE.test(person.full_name.trim())));
+}
+
+function formatWallPrintFilename(
+  printResult: WallPrintRenderResult | null,
+  defaultPalette: ArchivalWallPrintPalette,
+  ext: 'svg' | 'png'
+): string {
+  if (!printResult) {
+    return `kinloom-wall-print.${ext}`;
+  }
+  const paletteSuffix = printResult.palette === defaultPalette ? '' : `-${printResult.palette}`;
+  return `kinloom-${printResult.preset}${paletteSuffix}-${printResult.physicalSize}.${ext}`;
+}
+
+function buildWallPrintBranchLabels(branches: readonly BranchConfig[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const b of branches) {
+    map[b.id.toLowerCase()] = b.label;
+  }
+  return map;
+}
+
+function selectEligibleFocalOptions(bundle: ArchiveBundle): readonly Person[] {
+  return bundle.people
+    .filter((p) => !p.is_living && !REDACTED_NAME_RE.test(p.full_name.trim()))
+    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+}
+
+function resolveInitialFocalReset(
+  initialFocalPersonId: string | null,
+  initialFocalIsLiving: boolean
+): { readonly focalPersonId: string | null; readonly status: string } {
+  if (initialFocalIsLiving) {
+    return {
+      focalPersonId: '',
+      status: 'Living relatives are excluded from wall prints; using auto focal person.',
+    };
+  }
+  return {
+    focalPersonId: initialFocalPersonId,
+    status: '',
+  };
+}
+
 export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   open,
   bundle,
@@ -217,13 +269,21 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
 }) => {
   const titleId = useId();
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const initialFocalIsLiving = isLivingWallPrintFocalPerson(bundle, initialFocalPersonId);
+
   const [preset, setPreset] = useState<ArchivalWallPrintPreset>('spacetime-tapestry');
   const [palette, setPalette] = useState<ArchivalWallPrintPalette>('parchment');
   const [size, setSize] = useState<ArchivalWallPrintSize>('48x30');
-  const [focalPersonId, setFocalPersonId] = useState<string>(initialFocalPersonId ?? '');
+  const [focalPersonId, setFocalPersonId] = useState<string>(
+    initialFocalPersonId && !initialFocalIsLiving ? initialFocalPersonId : ''
+  );
   const [includePortraits, setIncludePortraits] = useState<boolean>(true);
   const [includeEvents, setIncludeEvents] = useState<boolean>(true);
-  const [exportStatus, setExportStatus] = useState<string>('');
+  const [exportStatus, setExportStatus] = useState<string>(
+    open && initialFocalIsLiving
+      ? 'Living relatives are excluded from wall prints; using auto focal person.'
+      : ''
+  );
   const [exportingPng, setExportingPng] = useState<boolean>(false);
 
   const singleKeyShortcutsEnabled = useOptionalArchiveUiState()?.singleKeyShortcutsEnabled ?? true;
@@ -241,11 +301,12 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     setPrevOpen(open);
     setPrevInitialFocalPersonId(initialFocalPersonId);
     if (open) {
-      setExportStatus('');
       viewport.resetViewport();
-      if (initialFocalPersonId) {
-        setFocalPersonId(initialFocalPersonId);
+      const reset = resolveInitialFocalReset(initialFocalPersonId, initialFocalIsLiving);
+      if (reset.focalPersonId !== null) {
+        setFocalPersonId(reset.focalPersonId);
       }
+      setExportStatus(reset.status);
     }
   }
 
@@ -262,22 +323,8 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
     }
   }, [open]);
 
-  const branchLabels = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const b of branches) {
-      map[b.id.toLowerCase()] = b.label;
-    }
-    return map;
-  }, [branches]);
-
-  const eligibleFocalOptions = useMemo(
-    () =>
-      bundle.people
-        .filter((p) => !p.is_living && !REDACTED_NAME_RE.test(p.full_name.trim()))
-        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
-    [bundle.people]
-  );
-
+  const branchLabels = useMemo(() => buildWallPrintBranchLabels(branches), [branches]);
+  const eligibleFocalOptions = useMemo(() => selectEligibleFocalOptions(bundle), [bundle]);
   const activePresetMeta = useMemo(() => getArchivalWallPrintPresetMeta(preset), [preset]);
 
   const preparedArchive = useMemo(() => {
@@ -327,14 +374,8 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
   );
 
   const buildExportFilename = useCallback(
-    (ext: 'svg' | 'png'): string => {
-      if (!printResult) {
-        return `kinloom-wall-print.${ext}`;
-      }
-      const paletteSuffix =
-        printResult.palette === activePresetMeta.defaultPalette ? '' : `-${printResult.palette}`;
-      return `kinloom-${printResult.preset}${paletteSuffix}-${printResult.physicalSize}.${ext}`;
-    },
+    (ext: 'svg' | 'png'): string =>
+      formatWallPrintFilename(printResult, activePresetMeta.defaultPalette, ext),
     [printResult, activePresetMeta.defaultPalette]
   );
 
@@ -355,7 +396,7 @@ export const ArchivalWallPrintModal: React.FC<ArchivalWallPrintModalProps> = ({
       return;
     }
     setExportingPng(true);
-    setExportStatus('Rendering high-resolution PNG…');
+    setExportStatus(`Rendering PNG (${printResult.widthPx} × ${printResult.heightPx}\u00A0px)…`);
     const { widthPx, heightPx } = printResult;
     const filename = buildExportFilename('png');
     withWallPrintEmbeddedSvg(printResult.svg, (embeddedSvg) => {

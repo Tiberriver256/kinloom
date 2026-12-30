@@ -564,6 +564,10 @@ export function buildTimeSearchParams(state: {
   return next;
 }
 
+export function hasVerifiedEventCitation(ev: ArchiveEvent | undefined | null): boolean {
+  return Boolean(ev?.sources.some((s) => s.source_id !== 'src_unverified_tree_entry'));
+}
+
 export function filterTimeSnapshotByCategory(params: {
   readonly snapshot: TimeSnapshot;
   readonly category: TimeCategoryFilter;
@@ -581,14 +585,14 @@ export function filterTimeSnapshotByCategory(params: {
     if (category === 'all' || category === 'context') {
       return true;
     }
+    const ev = entry.nearestEventId ? eventsById.get(entry.nearestEventId) : undefined;
     if (category === 'cited') {
-      return entry.tier === 'Confirmed';
+      return hasVerifiedEventCitation(ev);
     }
     if (category === 'milestones') {
       return entry.exactYearMatch;
     }
-    const ev = entry.nearestEventId ? eventsById.get(entry.nearestEventId) : undefined;
-    return ev?.event_kind === 'residence_anchor' || !entry.exactYearMatch;
+    return ev?.event_kind === 'residence_anchor' || entry.activityTitle.startsWith('Residing in ');
   };
 
   const lanes: TimePlaceLane[] = [];
@@ -616,7 +620,9 @@ export function filterTimeSnapshotByCategory(params: {
   }
 
   const unlocatedPeople =
-    era !== 'all' || category === 'context' ? [] : snapshot.unlocatedPeople.filter(matchesCategory);
+    era !== 'all' || category === 'context' || category === 'residence'
+      ? []
+      : snapshot.unlocatedPeople.filter(matchesCategory);
   const locatedCount = lanes.reduce((sum, lane) => sum + lane.people.length, 0);
 
   return {

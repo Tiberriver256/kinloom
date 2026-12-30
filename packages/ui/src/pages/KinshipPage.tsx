@@ -8,7 +8,7 @@ import { KinloomFooter } from '../components/KinloomFooter.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useIsMobileViewport } from '../hooks/useIsMobileViewport.js';
 import { cx, joinClasses } from '../lib/cx.js';
-import { KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
+import { formatReaderLoadError, KINLOOM_VOCABULARY } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
 import layoutStyles from '../styles/Layout.module.css';
 import kinshipStyles from './KinshipPage.module.css';
@@ -112,7 +112,18 @@ function useKinshipFilterControls(params: {
 }
 
 export const KinshipPage: React.FC = () => {
-  const { siteConfig, baseUrl, bundle, peopleById, peopleBySlug, placesById, loading } = useArchiveData();
+  const {
+    siteConfig,
+    baseUrl,
+    bundle,
+    peopleById,
+    peopleBySlug,
+    placesById,
+    capabilities,
+    loading,
+    error,
+    reloadArchive,
+  } = useArchiveData();
   const [searchParams, setSearchParams] = useSearchParams();
   const [personFilter, setPersonFilter] = useState<string>('');
   const isMobile = useIsMobileViewport();
@@ -240,6 +251,33 @@ export const KinshipPage: React.FC = () => {
     setSearchParams,
   ]);
 
+  if (error && !bundle) {
+    return (
+      <div className={cx(layoutStyles, 'page-shell')}>
+        <ExplorerTopBar />
+        <main id="main-content" className={cx(layoutStyles, 'index-page')}>
+          <EmptyStateNotice
+            title="Unable to load kinship archive"
+            body={formatReaderLoadError(error, 'Unable to load archive records right now.')}
+            action={
+              <button
+                type="button"
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn'),
+                  cx(kinshipStyles, 'kinship-empty-action-btn')
+                )}
+                onClick={reloadArchive}
+              >
+                Try again
+              </button>
+            }
+          />
+        </main>
+        <KinloomFooter />
+      </div>
+    );
+  }
+
   if (loading || !bundle) {
     return <KinshipLoadingSkeleton />;
   }
@@ -289,7 +327,11 @@ export const KinshipPage: React.FC = () => {
         {selectablePeople.length < 2 ? (
           <EmptyStateNotice
             title="At least two people are needed to compare kinship."
-            body="Add more family records to trace relationships, lifespan overlap, and shared places."
+            body={
+              capabilities.canEdit
+                ? 'Add more family records to trace relationships, lifespan overlap, and shared places.'
+                : 'This archive needs at least two visible people to trace relationships, lifespan overlap, and shared places.'
+            }
             action={
               <Link
                 to="/"

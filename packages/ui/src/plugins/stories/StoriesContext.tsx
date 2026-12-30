@@ -64,7 +64,7 @@ export function bindStoriesProvider(
     pageTitle: options.pageTitle?.trim() || 'Family Stories',
     pageDescription:
       options.pageDescription?.trim() ||
-      'Interactive documentaries, scroll chapters, and chronological journey maps grounded in original archival sources.',
+      'Interactive documentaries, scroll chapters, and chronological journey maps with linked archive citations.',
   };
 
   return (props: { children: React.ReactNode }) =>

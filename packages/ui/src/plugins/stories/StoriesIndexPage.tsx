@@ -16,6 +16,7 @@ import {
 import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
 import {
+  formatStoryUnitCount,
   isStoryDraftStorageKey,
   loadStoredStoryDraft,
   STORY_DRAFT_CHANGE_EVENT,
@@ -47,6 +48,8 @@ export const StoriesIndexPage: React.FC = () => {
 
   const [stories, setStories] = useState<readonly StoryManifestEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [draftRevision, setDraftRevision] = useState(0);
 
   useEffect(() => {
@@ -97,20 +100,22 @@ export const StoriesIndexPage: React.FC = () => {
   );
 
   useEffect(() => {
+    void reloadNonce;
     const controller = new AbortController();
     let cancelled = false;
-    setLoading(true);
     void client
       .listStories({ signal: controller.signal })
       .then((items) => {
         if (!cancelled) {
           setStories(items);
+          setLoadError(null);
           setLoading(false);
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
           setStories([]);
+          setLoadError(err instanceof Error ? err.message : 'Unable to load family stories right now.');
           setLoading(false);
         }
       });
@@ -118,7 +123,7 @@ export const StoriesIndexPage: React.FC = () => {
       cancelled = true;
       controller.abort();
     };
-  }, [client]);
+  }, [client, reloadNonce]);
 
   const { storiesWithLocalDrafts, draftSlugs } = useMemo(() => {
     void draftRevision;
@@ -198,15 +203,33 @@ export const StoriesIndexPage: React.FC = () => {
 
         {loading ? (
           <p className={cx(styles, 'stories-subtitle')}>Loading family stories…</p>
+        ) : loadError ? (
+          <ArchivalEmptyState
+            title="Unable to load family stories"
+            description={loadError}
+            action={
+              <button
+                type="button"
+                className={cx(styles, 'player-btn')}
+                onClick={() => {
+                  setLoading(true);
+                  setLoadError(null);
+                  setReloadNonce((n) => n + 1);
+                }}
+              >
+                Try again
+              </button>
+            }
+          />
         ) : filtered.length === 0 ? (
           <ArchivalEmptyState
-            title="No family stories found"
+            title={hasQuery ? 'No family stories found' : 'No family stories available'}
             description={
               hasQuery
-                ? `No stories match \u201C${query.trim()}\u201D. Try clearing your search or choosing All Formats.`
+                ? `No stories match \u201C${query.trim()}\u201D. Clear your search or choose All Formats.`
                 : activeFormat === 'all'
-                  ? 'No family stories have been published yet. Published documentaries, scroll chapters, and journey maps will appear here.'
-                  : `No ${formatStoryFormatLabel(activeFormat)} stories have been published yet.`
+                  ? 'No stories are published yet, or the archive could not load them. Refresh to try again.'
+                  : `No ${formatStoryFormatLabel(activeFormat)} stories are available yet.`
             }
             action={
               hasQuery ? (
@@ -215,7 +238,7 @@ export const StoriesIndexPage: React.FC = () => {
                   className={cx(styles, 'player-btn')}
                   onClick={() => updateUrlFilters({ format: 'all', q: '' })}
                 >
-                  Clear search
+                  {activeFormat === 'all' ? 'Clear search' : 'Clear search & filters'}
                 </button>
               ) : undefined
             }
@@ -226,7 +249,7 @@ export const StoriesIndexPage: React.FC = () => {
               const duration = formatStoryDurationLabel(story.durationMs);
               const hasDraft = draftSlugs.has(story.slug);
               const metaParts = [
-                `${story.beatCount}\u00A0${story.beatCount === 1 ? 'beat' : 'beats'}`,
+                formatStoryUnitCount(story.format, story.beatCount),
                 duration || undefined,
                 `${story.citationCount}\u00A0${story.citationCount === 1 ? 'source' : 'sources'}`,
               ].filter(Boolean);
@@ -241,7 +264,7 @@ export const StoriesIndexPage: React.FC = () => {
                       <span className={cx(styles, 'story-format-badge')}>
                         {formatStoryFormatLabel(story.format)}
                       </span>
-                      {hasDraft && <span className={cx(styles, 'story-draft-badge')}>Draft</span>}
+                      {hasDraft && <span className={cx(styles, 'story-draft-badge')}>Tab Preview</span>}
                     </span>
                     <span className={cx(styles, 'story-meta')}>{metaParts.join(' · ')}</span>
                   </span>

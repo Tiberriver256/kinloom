@@ -247,7 +247,7 @@ describe('Issue #112 — /recipes empty-state filter hiding & recovery CTA', () 
     expect(container.querySelector('select')).toBeNull();
 
     const signInCta = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Sign in to add a recipe')
+      b.textContent?.includes('Sign in to contribute')
     );
     expect(signInCta).toBeDefined();
 

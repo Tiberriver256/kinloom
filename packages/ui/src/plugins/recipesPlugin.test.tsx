@@ -1476,7 +1476,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
       deleteBtn?.click();
     });
     const confirmDeleteBtn = [...container.querySelectorAll('button')].find(
-      (b) => b.textContent === 'Confirm Delete'
+      (b) => b.textContent === 'Delete Photo'
     );
     expect(confirmDeleteBtn).toBeDefined();
     await act(async () => {
@@ -1875,8 +1875,8 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
       deleteRecipeBtn?.click();
     });
     expect(container2.textContent).toContain('Delete this recipe?');
-    const confirmDelRecipeBtn = [...container2.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === 'Confirm Delete'
+    const confirmDelRecipeBtn = [...container2.querySelectorAll<HTMLButtonElement>('dialog button')].find(
+      (b) => b.textContent === 'Delete Recipe'
     );
     await act(async () => {
       confirmDelRecipeBtn?.click();
@@ -2192,8 +2192,8 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
       submitEditBtn?.click();
     });
     await flushUi();
-    const reloadBtn = [...c2.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === 'Reload Latest Version'
+    const reloadBtn = [...c2.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      /^Discard My Edits & Reload v\d+$/.test(b.textContent ?? '')
     );
     expect(reloadBtn).toBeDefined();
     act(() => {

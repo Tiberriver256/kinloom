@@ -243,8 +243,8 @@ export const RecipeDeleteConfirmModal: React.FC<{
 }> = ({ open, recipeTitle, deleting, onConfirm, onClose }) => (
   <ArchivalModal open={open} title="Delete this recipe?" onClose={onClose}>
     <p className={cx(recipeStyles, 'recipe-detail-summary')}>
-      Remove <strong>{recipeTitle}</strong> from the Family Recipe Box? This hides the recipe from the
-      catalog.
+      Delete <strong>{recipeTitle}</strong> from the Family Recipe Box? Its page, tags, photos, and discussion
+      will stop working, and it cannot be restored from the archive interface.
     </p>
     <div className={cx(recipeStyles, 'recipe-conflict-actions')}>
       <button
@@ -253,7 +253,7 @@ export const RecipeDeleteConfirmModal: React.FC<{
         className={cx(recipeStyles, 'recipe-photo-mini-btn recipe-photo-mini-btn-danger')}
         onClick={onConfirm}
       >
-        {deleting ? 'Deleting…' : 'Confirm Delete'}
+        {deleting ? 'Deleting…' : 'Delete Recipe'}
       </button>
       <button
         type="button"

@@ -177,7 +177,21 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
       canComment: false,
       authenticated: true,
     });
-    expect(domNoList.textContent).toContain('Comments are currently restricted on this archive.');
+    expect(domNoList.textContent).toContain('Comments are read-only in this archive.');
+
+    act(() => {
+      root?.unmount();
+    });
+    container?.remove();
+
+    const domRestricted = await mountComments({
+      client: makeBaseClient({
+        createRecipeComment: vi.fn(),
+      }),
+      canComment: false,
+      authenticated: true,
+    });
+    expect(domRestricted.textContent).toContain('Comments are currently restricted on this archive.');
 
     act(() => {
       root?.unmount();
@@ -186,6 +200,7 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
 
     const errDom = await mountComments({
       client: makeBaseClient({
+        createRecipeComment: vi.fn(),
         listRecipeComments: async () => {
           throw new Error('discussion offline');
         },
@@ -359,5 +374,177 @@ describe('RecipeCommentsSection behavioral interactions and error paths', () => 
     });
     expect(dom.textContent).toContain('Comment removed.');
     expect(dom.querySelector('[class*="tombstone"]')).not.toBeNull();
+  });
+
+  it('resets scope cleanly on recipeSlug changes without effect setState and shows admin tombstone preview when deleting another member comment', async () => {
+    const otherRoot: UiRecipeComment = {
+      ...ROOT_COMMENT,
+      id: 'c-other',
+      can_edit: false,
+      can_delete: true,
+    };
+    const otherReply: UiRecipeComment = {
+      ...REPLY_COMMENT,
+      id: 'c-other-reply',
+      parent_comment_id: 'c-other',
+    };
+    const listSpy = vi.fn(async (slug: string) =>
+      slug === 'slug-a'
+        ? { comments: [otherRoot, otherReply], comment_count: 2, permissions: { can_comment: true } }
+        : { comments: [], comment_count: 0, permissions: { can_comment: false } }
+    );
+    const client = makeBaseClient({
+      listRecipeComments: listSpy,
+      createRecipeComment: vi.fn(),
+      deleteRecipeComment: vi.fn(async () => {}),
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const renderSlug = async (recipeSlug: string, canComment: boolean) => {
+      await act(async () => {
+        root?.render(
+          <MemoryRouter>
+            <ArchiveProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              session={{
+                authenticated: true,
+                role: 'admin',
+                displayName: 'Admin Steward',
+                email: 'admin@example.org',
+              }}
+            >
+              <KinloomPluginProvider plugins={[]}>
+                <RecipesPluginProvider
+                  client={client}
+                  basePath="/recipes"
+                  pageTitle="Recipes"
+                  pageDescription="Desc"
+                  showIndexWidget={false}
+                >
+                  <RecipeCommentsSection
+                    recipeSlug={recipeSlug}
+                    initialCommentCount={0}
+                    canComment={canComment}
+                  />
+                </RecipesPluginProvider>
+              </KinloomPluginProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+
+    await renderSlug('slug-a', true);
+    const delBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete comment by Clara Baker"]'
+    );
+    act(() => {
+      delBtn?.click();
+    });
+    expect(container.textContent).toContain('[Comment removed by an archive administrator]');
+
+    // Switching recipeSlug immediately resets interaction & comments cleanly
+    await renderSlug('slug-b', false);
+    expect(container.textContent).toContain('No comments on this recipe yet.');
+    expect(container.textContent).toContain('Comments are currently restricted on this archive.');
+
+    // Delete fallback when listRecipeComments returns null prunes locally + static client without listRecipeComments
+    const pruneClient: RecipesClient = {
+      listRecipes: vi.fn(async () => ({
+        recipes: [],
+        total: 0,
+        limit: 24,
+        offset: 0,
+        facets: { courses: [], eras: [], tags: [], ancestors: [] },
+      })),
+      getRecipe: vi.fn(async () => null),
+      listRecipesByPerson: vi.fn(async () => null),
+      listRecipeComments: vi
+        .fn()
+        .mockResolvedValueOnce({
+          comments: [
+            {
+              ...ROOT_COMMENT,
+              id: 'c_prune',
+              body_md: 'Prune me locally',
+              can_delete: true,
+              can_edit: true,
+            },
+          ],
+          comment_count: 1,
+          permissions: { can_comment: true },
+        })
+        .mockResolvedValueOnce(null),
+      createRecipeComment: vi.fn(async () => {
+        throw 'non-error reply fail';
+      }),
+      updateRecipeComment: vi.fn(async () => {
+        throw new Error('update failed');
+      }),
+      deleteRecipeComment: vi.fn(async () => undefined),
+    };
+    const renderWithClient = async (customClient: RecipesClient, slug: string): Promise<void> => {
+      await act(async () => {
+        root?.render(
+          <MemoryRouter initialEntries={['/recipes']}>
+            <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE}>
+              <KinloomPluginProvider plugins={[]}>
+                <RecipesPluginProvider
+                  client={customClient}
+                  basePath="/recipes"
+                  pageTitle="Recipes"
+                  pageDescription="Desc"
+                  showIndexWidget={false}
+                >
+                  <RecipeCommentsSection recipeSlug={slug} initialCommentCount={0} canComment />
+                </RecipesPluginProvider>
+              </KinloomPluginProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+
+    await renderWithClient(pruneClient, 'slug-prune');
+    const delPruneBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete comment by Clara Baker"]'
+    );
+    act(() => {
+      delPruneBtn?.click();
+    });
+    const confirmDel = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Confirm Delete'
+    );
+    await act(async () => {
+      confirmDel?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Comment removed.');
+
+    // Client with no listRecipeComments (read-only static archive)
+    const noCommentsClient: RecipesClient = {
+      listRecipes: vi.fn(async () => ({
+        recipes: [],
+        total: 0,
+        limit: 24,
+        offset: 0,
+        facets: { courses: [], eras: [], tags: [], ancestors: [] },
+      })),
+      getRecipe: vi.fn(async () => null),
+      listRecipesByPerson: vi.fn(async () => null),
+    };
+    await renderWithClient(noCommentsClient, 'slug-static');
+    expect(container.textContent).toContain('No comments on this recipe yet.');
   });
 });

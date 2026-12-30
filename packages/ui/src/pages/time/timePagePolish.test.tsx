@@ -547,16 +547,16 @@ describe('timeFormatting typography, coordinates, pointer range math, and snapsh
       </MemoryRouter>
     );
 
-    expect(container.textContent).toContain('2\u00A0located · 2\u00A0towns');
+    expect(container.textContent).toContain('2\u00A0located · 2\u00A0places');
     expect(container.textContent).toContain('age\u00A050');
     // Curly typography applied to world & local dispatches while preserving coordinates
     expect(container.textContent).toContain('Edison’s lamp patent');
     expect(container.textContent).toContain('Winter storm of ’80');
     expect(container.textContent).toContain(`42°39'00"N, 73°45'00"W`);
 
-    // Filter by Local news (?category=context) -> narrows to Springfield (which has local weather)
+    // Filter by Local history (?category=context) -> narrows to Springfield (which has local weather)
     const contextBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === 'Local news'
+      (b) => b.textContent === 'Local history'
     );
     act(() => {
       contextBtn?.click();
@@ -690,7 +690,7 @@ describe('TimePage mobile milestone sheet dialog and category filter pills', () 
         '[role="group"][aria-label="Filter timeline entries"] button'
       ) ?? []),
     ].map((b) => b.textContent?.trim());
-    expect(filterButtons).toEqual(['All records', 'In 1880', 'Residences', 'Cited only', 'Local news']);
+    expect(filterButtons).toEqual(['All records', 'In 1880', 'Residences', 'Cited only', 'Local history']);
 
     const closeBtn = [...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
       (b) => b.textContent?.trim() === 'Close'

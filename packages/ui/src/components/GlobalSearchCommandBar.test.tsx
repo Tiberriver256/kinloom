@@ -4,12 +4,13 @@ import type {
   ArchiveSearchResult,
   KinloomSiteConfig,
   Person,
+  Place,
   ReadingsBundle,
 } from '@kinloom/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordRecentlyViewed } from '../browser/recentlyViewed.js';
 import { ArchiveDataProvider } from '../context/ArchiveDataContext.js';
 import { ArchiveUiProvider, useArchiveUi } from '../context/ArchiveUiContext.js';
@@ -282,7 +283,7 @@ describe('buildSearchPreviewSlip & findPreviewShortcutAction', () => {
       placesById,
       eventsById,
     });
-    expect(readingSlip?.eyebrow).toBe('Archival Source');
+    expect(readingSlip?.eyebrow).toBe('Source Page');
     expect(readingSlip?.actions[0]?.sourceReaderTarget?.sourceId).toBe('src_deed_book');
 
     // Missing entity fallbacks
@@ -811,5 +812,199 @@ describe('GlobalSearchModal Archival Command Bar (#71)', () => {
     expect(container.querySelector('[data-testid="current-location"]')?.textContent).toBe(
       '/person/thomas-alder'
     );
+  });
+
+  it('formats Southern Hemisphere coordinates with °S, excludes unverified GEDCOM sources from counts, labels event Place and top 6 caps, and surfaces 1-char and load/error states', async () => {
+    const sydney: Place = {
+      id: 'pl_syd',
+      slug: 'sydney-nsw',
+      name: 'Sydney',
+      full_name: 'Sydney, New South Wales, Australia',
+      place_type: 'town',
+      parent_id: null,
+      lat: -33.87,
+      lng: 151.21,
+      historical_names: [],
+      summary: '',
+    };
+    const people = Array.from({ length: 7 }, (_, i) => ({
+      id: `per_syd_${i}`,
+      slug: `sidney-alder-${i}`,
+      full_name: `Sidney Alder ${i + 1}`,
+      given_name: 'Sidney',
+      surname: 'Alder',
+      alt_names: [],
+      sex: 'U' as const,
+      is_living: false,
+      lineage_group: 'ancestor',
+      birth_edtf: '1850',
+      death_edtf: '1920',
+      birth_year: 1850,
+      death_year: 1920,
+      portrait_url: null,
+      event_count: 1,
+      media_count: 0,
+      primary_place_id: 'pl_syd',
+    }));
+    const unverifiedEvent = {
+      id: 'ev_syd_1',
+      title: 'Sydney Harbor Arrival',
+      scope: 'personal' as const,
+      event_kind: 'point_event' as const,
+      category: 'migration',
+      edtf_date: '1882',
+      display_date: '1882',
+      year: 1882,
+      time_min: 1882,
+      time_max: 1882,
+      place_id: 'pl_syd',
+      summary: 'Arrived at harbor.',
+      participants: [{ person_id: 'per_syd_0', role: 'principal' }],
+      sources: [{ source_id: 'src_unverified_tree_entry', confidence: 'low' as const }],
+    };
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: { people: 7, living_redacted: 0, events: 1, residence_spans: 0, places: 1, sources: 0 },
+      },
+      people,
+      places: [sydney],
+      events: [unverifiedEvent],
+      residence_spans: [],
+      place_ancestors: {},
+      sources: [],
+      kinship: [],
+      narratives: [],
+      media: [],
+    };
+    const peopleById = new Map(people.map((p) => [p.id, p]));
+    const placesById = new Map([[sydney.id, sydney]]);
+    const eventsById = new Map([[unverifiedEvent.id, unverifiedEvent]]);
+
+    // Preview slips: °S coordinates, unverified GEDCOM excluded from cited sources & event citations
+    const placeSlip = buildSearchPreviewSlip({
+      item: {
+        id: 'place:pl_syd',
+        kind: 'place',
+        title: 'Sydney',
+        subtitle: '-33.87°N, 151.21°E',
+        route: '/place/sydney-nsw',
+        score: 1,
+      },
+      bundle,
+      peopleById,
+      placesById,
+      eventsById,
+    });
+    expect(placeSlip?.lifespan).toBe('33.87°S, 151.21°E');
+
+    const personSlip = buildSearchPreviewSlip({
+      item: {
+        id: 'person:per_syd_0',
+        kind: 'person',
+        title: 'Sidney Alder 1',
+        subtitle: '1850–1920',
+        route: '/person/sidney-alder-0',
+        score: 1,
+      },
+      bundle,
+      peopleById,
+      placesById,
+      eventsById,
+    });
+    expect(personSlip?.summaryLines[0]).toContain('0 cited sources');
+
+    const eventSlip = buildSearchPreviewSlip({
+      item: {
+        id: 'event:ev_syd_1',
+        kind: 'event',
+        title: 'Sydney Harbor Arrival',
+        subtitle: '1882',
+        route: '/person/sidney-alder-0?event=ev_syd_1',
+        score: 1,
+      },
+      bundle,
+      peopleById,
+      placesById,
+      eventsById,
+    });
+    expect(eventSlip?.summaryLines[0]).toContain('0 citations');
+
+    const sydConfig = TEST_SITE_CONFIG;
+    // Interactive modal checks: 1-char hint, top 6 cap, °S subtitle normalization, event Place label, Alt+ shortcuts
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveDataProvider siteConfig={sydConfig} initialBundle={bundle}>
+            <ArchiveUiProvider>
+              <LocationReadout />
+              <GlobalSearchModal />
+            </ArchiveUiProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+    });
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    expect(container.textContent).toContain('Browse sources, discrepancies & scans');
+
+    setInputValue(input, 'S');
+    expect(container.textContent).toContain('Type at least 2 characters to search');
+
+    setInputValue(input, 'Sidney');
+    expect(container.textContent).toContain('People (top 6)');
+    expect(container.textContent).toContain('Alt+T');
+
+    setInputValue(input, 'Sydney');
+    expect(container.textContent).toContain('33.87°S');
+    expect(container.textContent).not.toContain('-33.87°N');
+
+    setInputValue(input, 'Harbor Arrival');
+    const previewLabel = container.querySelector('[class*="global-search-preview-label"]');
+    expect(previewLabel?.textContent).toBe('Place');
+
+    // Archive load error inside GlobalSearchModal shows error + Try again button
+    const errSource = {
+      loadReadings: vi.fn(async () => null),
+      loadArchive: vi.fn(async () => {
+        throw new Error('Search archive unreachable');
+      }),
+    };
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveDataProvider
+            key="err-archive"
+            siteConfig={sydConfig}
+            dataSource={errSource as unknown as Parameters<typeof ArchiveDataProvider>[0]['dataSource']}
+          >
+            <ArchiveUiProvider>
+              <LocationReadout />
+              <GlobalSearchModal />
+            </ArchiveUiProvider>
+          </ArchiveDataProvider>
+        </MemoryRouter>
+      );
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Try again');
+      expect(container.textContent).toContain('Search archive unreachable');
+    });
+    const retryBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Try again')
+    );
+    expect(retryBtn).toBeTruthy();
+    act(() => {
+      retryBtn!.click();
+    });
+    await vi.waitFor(() => {
+      expect(errSource.loadArchive).toHaveBeenCalledTimes(2);
+    });
   });
 });

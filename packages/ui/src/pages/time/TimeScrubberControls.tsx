@@ -24,7 +24,7 @@ const TIMELINE_CATEGORIES = (activeYear: number): readonly (readonly [TimeCatego
   ['milestones', `In ${activeYear}`],
   ['residence', 'Residences'],
   ['cited', 'Cited only'],
-  ['context', 'Local news'],
+  ['context', 'Local history'],
 ];
 
 interface TimeSliderRowProps {

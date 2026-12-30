@@ -4,13 +4,18 @@ import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.j
 import type { PeopleDirectoryModel, PeopleDirectoryView } from '../../lib/peopleDirectoryModel.js';
 import { trackedImport } from '../../lib/trackedImport.js';
 
-function formatGedcomExportStatus(relativeCount: number, narrativeCount: number): string {
+function formatGedcomExportStatus(
+  relativeCount: number,
+  narrativeCount: number,
+  livingCount: number
+): string {
   const relativeLabel = `${relativeCount} relative${relativeCount === 1 ? '' : 's'}`;
+  const livingSuffix = livingCount > 0 ? ` (including ${livingCount} living, marked confidential)` : '';
   if (narrativeCount > 0) {
     const narrativeLabel = `${narrativeCount} narrative${narrativeCount === 1 ? '' : 's'}`;
-    return `Exported ${relativeLabel} and ${narrativeLabel} to GEDCOM`;
+    return `Exported ${relativeLabel}${livingSuffix} and ${narrativeLabel} to GEDCOM 7.0`;
   }
-  return `Exported ${relativeLabel} to GEDCOM`;
+  return `Exported ${relativeLabel}${livingSuffix} to GEDCOM 7.0`;
 }
 
 export interface RawDirectoryParams {
@@ -44,7 +49,7 @@ export interface ExportFilteredGedcomInput {
   readonly onStatus?: ((status: string) => void) | undefined;
 }
 
-export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string | null {
+export async function exportFilteredGedcom(input: ExportFilteredGedcomInput): Promise<string | null> {
   const {
     bundle,
     model,
@@ -73,40 +78,38 @@ export function exportFilteredGedcom(input: ExportFilteredGedcomInput): string |
   }
 
   const peopleToExport = [...model.filteredPeople];
+  const livingCount = peopleToExport.filter((person) => person.is_living).length;
   const filterDescription = filterParts.join(' · ');
 
-  void trackedImport(() => import('@kinloom/core/gedcom-export')).then(
-    ({ buildFilteredGedcom7, buildGedcomExportFilename, selectGedcomExportNarratives }) => {
-      const { orderedNarratives } = selectGedcomExportNarratives({
-        people: peopleToExport,
-        bundle,
-        siteConfig,
-      });
-      const gedcomText = buildFilteredGedcom7({
-        people: peopleToExport,
-        bundle,
-        placesById,
-        sourcesById,
-        siteConfig,
-        filterDescription,
-      });
-      const filename = buildGedcomExportFilename({
-        familySlug: siteConfig.site.familyName,
-        lineageFilter: branch,
-        selectedEra: 'all',
-        onlyWithMedia: onlyWithPhotos,
-        query,
-        sortBy: 'name_asc',
-        count: peopleToExport.length,
-      });
+  const { buildFilteredGedcom7, buildGedcomExportFilename, selectGedcomExportNarratives } =
+    await trackedImport(() => import('@kinloom/core/gedcom-export'));
 
-      triggerTextDownload(filename, gedcomText, 'text/vnd.familysearch.gedcom;charset=utf-8');
+  const { orderedNarratives } = selectGedcomExportNarratives({
+    people: peopleToExport,
+    bundle,
+    siteConfig,
+  });
+  const gedcomText = buildFilteredGedcom7({
+    people: peopleToExport,
+    bundle,
+    placesById,
+    sourcesById,
+    siteConfig,
+    filterDescription,
+  });
+  const filename = buildGedcomExportFilename({
+    familySlug: siteConfig.site.familyName,
+    lineageFilter: branch,
+    selectedEra: 'all',
+    onlyWithMedia: onlyWithPhotos,
+    query,
+    sortBy: 'name_asc',
+    count: peopleToExport.length,
+  });
 
-      if (orderedNarratives.length > 0 && onStatus) {
-        onStatus(formatGedcomExportStatus(peopleToExport.length, orderedNarratives.length));
-      }
-    }
-  );
+  triggerTextDownload(filename, gedcomText, 'text/vnd.familysearch.gedcom;charset=utf-8');
 
-  return formatGedcomExportStatus(peopleToExport.length, 0);
+  const status = formatGedcomExportStatus(peopleToExport.length, orderedNarratives.length, livingCount);
+  onStatus?.(status);
+  return status;
 }

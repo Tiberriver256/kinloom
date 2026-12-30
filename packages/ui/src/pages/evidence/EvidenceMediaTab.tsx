@@ -32,6 +32,7 @@ import { MEDIA_KIND_FILTER_ORDER } from './evidenceViewModel.js';
 export interface EvidenceMediaTabProps {
   readonly allMedia: readonly MediaItem[];
   readonly canEdit?: boolean;
+  readonly livingMediaExcluded?: boolean;
   readonly filteredMedia: readonly MediaItem[];
   readonly mediaLimit: number;
   readonly mediaKindFilter: MediaKindFilter;
@@ -50,6 +51,7 @@ export interface EvidenceMediaTabProps {
 export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
   allMedia,
   canEdit = false,
+  livingMediaExcluded = true,
   filteredMedia,
   mediaLimit,
   mediaKindFilter,
@@ -96,8 +98,9 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
               {KINLOOM_VOCABULARY.evidence.mediaGalleryHeading} ({filteredMedia.length})
             </h2>
             <p className={cx(evidenceStyles, 'evidence-media-lead')}>
-              Portraits, family photographs, headstones, record scans (strictly excluding living people), and
-              document scans.
+              {livingMediaExcluded
+                ? 'Portraits, family photographs, headstones, record and document scans, videos, and oral histories (living people excluded).'
+                : 'Portraits, family photographs, headstones, record and document scans, videos, and oral histories.'}
             </p>
           </div>
           <div
@@ -194,6 +197,7 @@ export const EvidenceMediaTab: React.FC<EvidenceMediaTabProps> = ({
           <EvidenceMediaEmptyState
             allMediaCount={allMedia.length}
             canEdit={canEdit}
+            livingMediaExcluded={livingMediaExcluded}
             mediaKindFilter={mediaKindFilter}
             mediaQuery={mediaQuery}
             onClearMediaFilters={onClearMediaFilters}
@@ -271,6 +275,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
         const src = resolveAssetUrl(m.file, effectiveBase);
         const thumbUrl = m.thumb_file ? resolveAssetUrl(m.thumb_file, effectiveBase) : src;
         const zoomable = isZoomableImageMedia(m);
+        const isPdf = m.mime_type === 'application/pdf' || /\.pdf(?:[?#]|$)/i.test(m.file);
         const formattedCaption = formatTombstoneCaption(m.caption);
         return {
           id: m.id,
@@ -282,7 +287,7 @@ export const EvidenceMediaLightbox: React.FC<EvidenceMediaLightboxProps> = ({
           kindLabel: MEDIA_KIND_LABELS[m.kind] || m.kind,
           dateLabel: m.date_edtf ? formatMediaDateEdtf(m.date_edtf) : undefined,
           provenance: m.provenance || undefined,
-          downloadUrl: src,
+          downloadUrl: isPdf ? undefined : src,
           transcription: m.transcription || undefined,
           translation: m.translation || undefined,
           callouts: m.callouts,

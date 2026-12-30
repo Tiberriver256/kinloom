@@ -330,8 +330,8 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
     act(() => {
       deleteBtn?.click();
     });
-    const confirmDelBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Confirm Delete'
+    const confirmDelBtn = [...dom.querySelectorAll<HTMLButtonElement>('dialog button')].find(
+      (b) => b.textContent?.trim() === 'Delete Recipe'
     );
     await act(async () => {
       confirmDelBtn?.click();
@@ -342,8 +342,8 @@ describe('RecipeDetailPage behavioral interactions and error recovery', () => {
     act(() => {
       deleteBtn?.click();
     });
-    const confirmDelBtn2 = [...dom.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Confirm Delete'
+    const confirmDelBtn2 = [...dom.querySelectorAll<HTMLButtonElement>('dialog button')].find(
+      (b) => b.textContent?.trim() === 'Delete Recipe'
     );
     await act(async () => {
       confirmDelBtn2?.click();

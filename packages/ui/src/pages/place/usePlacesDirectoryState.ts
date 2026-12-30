@@ -141,6 +141,11 @@ export function usePlacesDirectoryState(options: {
     [clearPendingQueryCommit, setSearchParams]
   );
 
+  const handleClearStage = useCallback(() => {
+    setExpandedSections(new Set());
+    updateQueryState({ stage: 'all' }, false);
+  }, [updateQueryState]);
+
   const handleClearFilters = useCallback(() => {
     setExpandedSections(new Set());
     updateQueryState({ stage: 'all', region: 'all', query: '' }, false);
@@ -155,6 +160,8 @@ export function usePlacesDirectoryState(options: {
   }, []);
 
   const effectiveRegion = view === 'region' ? region : 'all';
+  const activeStageLabel =
+    stage !== 'all' ? (stageFilters.find((f) => f.id === stage)?.label ?? stage) : null;
 
   const filtered = useMemo(
     () => filterPlacesDirectory({ directory, stage, region: effectiveRegion, query }),
@@ -171,6 +178,7 @@ export function usePlacesDirectoryState(options: {
     view,
     query,
     effectiveRegion,
+    activeStageLabel,
     filtered,
     sections,
     expandedSections,
@@ -179,6 +187,7 @@ export function usePlacesDirectoryState(options: {
     handleViewChange,
     handleRegionChange,
     handleQueryChange,
+    handleClearStage,
     handleClearFilters,
     handleExpandSection,
   };

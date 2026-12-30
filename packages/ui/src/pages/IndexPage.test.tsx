@@ -1248,7 +1248,7 @@ describe('IndexPage People Directory (#65)', () => {
     }
   });
 
-  it('cancels the previous GEDCOM export status timeout when a second export runs before 4,000 ms', () => {
+  it('cancels the previous GEDCOM export status timeout when a second export runs before 4,000 ms', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const config = parseKinloomConfig({
@@ -1274,15 +1274,28 @@ describe('IndexPage People Directory (#65)', () => {
       act(() => {
         exportBtn?.click();
       });
-      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+      expect(container.querySelector('.index-export-status')?.textContent).toBe('Preparing GEDCOM export…');
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(container.querySelector('.index-export-status')?.textContent).toContain(
+        'Exported 1 relative to GEDCOM 7.0'
+      );
 
       act(() => {
         vi.advanceTimersByTime(2500);
       });
-      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+      expect(container.querySelector('.index-export-status')?.textContent).toContain(
+        'Exported 1 relative to GEDCOM 7.0'
+      );
 
-      act(() => {
+      await act(async () => {
         exportBtn?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
       });
 
       act(() => {
@@ -1293,7 +1306,9 @@ describe('IndexPage People Directory (#65)', () => {
       act(() => {
         vi.advanceTimersByTime(1000);
       });
-      expect(container.querySelector('.index-export-status')?.textContent).toContain('Exported 1 relative');
+      expect(container.querySelector('.index-export-status')?.textContent).toContain(
+        'Exported 1 relative to GEDCOM 7.0'
+      );
 
       act(() => {
         vi.advanceTimersByTime(2000);
@@ -1627,5 +1642,110 @@ describe('IndexPage People Directory (#65)', () => {
       showAllBtn?.click();
     });
     expect(genSection?.querySelectorAll('.person-card').length).toBe(40);
+  });
+
+  it('discloses living relatives in private GEDCOM export, handles export failures, shows redacted-only public empty state, and hides utility bar when 0 public people exist', async () => {
+    const config = parseKinloomConfig({
+      site: { title: 'Birch Archive', familyName: 'Birch', gedcomSourceName: 'BIRCH' },
+    });
+
+    // 1. Public archive with only redacted Living people shows dedicated notice and hides dead utility bar
+    const redactedOnlyBundle = makeBundle([
+      makePerson({
+        id: 'p_redacted',
+        full_name: 'Living',
+        is_living: true,
+        birth_year: null,
+        death_year: null,
+      }),
+    ]);
+    const redactedContainer = mountElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={redactedOnlyBundle}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(redactedContainer.textContent).toContain('No public profiles yet');
+    expect(redactedContainer.textContent).not.toContain('No people match the active filters.');
+    expect(redactedContainer.querySelector('.index-export-link')).toBeNull();
+
+    // 2. Private archive with named living relative discloses confidential living count on tooltip & status
+    const privateBundle = makeBundle([
+      makePerson({
+        id: 'p_living_named',
+        full_name: 'Alex Birch',
+        is_living: true,
+        birth_year: 1992,
+        death_year: null,
+      }),
+    ]);
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-private-ged');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const privateContainer = mountElement(
+      <MemoryRouter initialEntries={['/']}>
+        <ArchiveProvider siteConfig={config} initialBundle={privateBundle}>
+          <IndexPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const exportBtn = privateContainer.querySelector<HTMLButtonElement>('.index-export-link');
+    expect(exportBtn?.title).toContain('includes 1 living, marked confidential; keep private');
+    await act(async () => {
+      exportBtn?.click();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(privateContainer.querySelector('.index-export-status')?.textContent).toContain(
+        'Exported 1 relative (including 1 living, marked confidential) to GEDCOM 7.0'
+      );
+    });
+
+    // 3. Export failure reports error instead of falsely announcing success
+    createUrlSpy.mockImplementationOnce(() => {
+      throw new Error('Blob failed');
+    });
+    await act(async () => {
+      exportBtn?.click();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(privateContainer.querySelector('.index-export-status')?.textContent).toBe(
+        'Unable to export GEDCOM right now. Try again.'
+      );
+    });
+
+    // 4. Collapsing and re-opening a group while searching + print expand/restore
+    const searchInput = privateContainer.querySelector<HTMLInputElement>('input[type="search"]');
+    if (searchInput) {
+      setInputValue(searchInput, 'Alex');
+    }
+    const livingGroup = privateContainer.querySelector<HTMLDetailsElement>('details[data-directory-group]');
+    expect(livingGroup?.open).toBe(true);
+    if (livingGroup) {
+      act(() => {
+        livingGroup.open = false;
+        livingGroup.dispatchEvent(new Event('toggle'));
+      });
+      act(() => {
+        livingGroup.open = true;
+        livingGroup.dispatchEvent(new Event('toggle'));
+      });
+    }
+    act(() => {
+      window.dispatchEvent(new Event('beforeprint'));
+    });
+    if (livingGroup) {
+      act(() => {
+        livingGroup.open = false;
+        livingGroup.dispatchEvent(new Event('toggle'));
+      });
+    }
+    act(() => {
+      window.dispatchEvent(new Event('afterprint'));
+    });
   });
 });

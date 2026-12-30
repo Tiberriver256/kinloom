@@ -984,7 +984,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       </ArchiveProvider>
     );
     expect(evidenceMount.container.textContent).toContain('No sources have been cataloged yet.');
-    expect(evidenceMount.container.textContent).toContain('Add a source on a record');
+    expect(evidenceMount.container.textContent).toContain('Browse People to add a source');
     const mediaTabBtn = [...evidenceMount.container.querySelectorAll('[role="tab"]')].find((el) =>
       el.textContent?.includes('Photos & Documents')
     ) as HTMLButtonElement | undefined;
@@ -992,7 +992,7 @@ describe('OnboardingChecklistCard, Guide menu, persistence, and contextual empty
       mediaTabBtn?.click();
     });
     expect(evidenceMount.container.textContent).toContain('No archival scans or photographs yet');
-    expect(evidenceMount.container.textContent).toContain('Upload scan from a profile');
+    expect(evidenceMount.container.textContent).toContain('Choose a profile to upload media');
     await evidenceMount.unmount();
 
     // AdminPage renders Admin Setup checklist plus contextual empty states for Invites & Tokens

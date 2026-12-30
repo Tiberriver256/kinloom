@@ -282,7 +282,7 @@ describe('RecipeEditorForm behavioral validation, conflict resolution, photo ref
 
     const form = dom.querySelector<HTMLFormElement>('form')!;
 
-    // 1. 409 RECIPE_VERSION_CONFLICT -> test "Keep my draft" then "Reload latest"
+    // 1. 409 RECIPE_VERSION_CONFLICT -> "Keep My Edits & Save Over v3" immediately submits with expected_version: 3
     nextError = Object.assign(new Error('Conflict'), {
       name: 'ArchiveApiError',
       status: 409,
@@ -299,19 +299,39 @@ describe('RecipeEditorForm behavioral validation, conflict resolution, photo ref
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(dom.textContent).toContain('Other Steward');
-    const keepBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Keep')
+    expect(dom.textContent).toContain('Discard My Edits & Reload v3');
+    expect(dom.textContent).toContain(
+      "Leave blank to keep the current URL. Changing this changes the recipe's link."
     );
-    act(() => {
+    nextError = null;
+    const keepBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Keep My Edits & Save Over v3')
+    );
+    await act(async () => {
       keepBtn?.click();
+      await Promise.resolve();
     });
+    expect(onSubmitUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ expected_version: 3 }));
+    expect(onSaved).toHaveBeenCalledTimes(1);
 
-    // Trigger conflict again and click Reload
+    // Trigger conflict again and click Discard My Edits & Reload v3
+    nextError = Object.assign(new Error('Conflict'), {
+      name: 'ArchiveApiError',
+      status: 409,
+      code: 'RECIPE_VERSION_CONFLICT',
+      details: {
+        expected_version: 4,
+        server_version: 5,
+        server_updated_at: '2026-11-28T00:00:00.000Z',
+        server_updated_by_name: 'Other Steward',
+        server_recipe: { ...SAMPLE_RECIPE, version: 5, title: 'Server Updated Biscuits' },
+      },
+    });
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     const reloadBtn = [...dom.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Reload')
+      b.textContent?.includes('Discard My Edits & Reload v5')
     );
     act(() => {
       reloadBtn?.click();
@@ -354,7 +374,7 @@ describe('RecipeEditorForm behavioral validation, conflict resolution, photo ref
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledTimes(2);
   });
 
   it('avoids orphaned label htmlFor when an ancestor is selected and restores label association when cleared', async () => {
@@ -407,5 +427,170 @@ describe('RecipeEditorForm behavioral validation, conflict resolution, photo ref
     );
     expect(restoredLabel).not.toBeNull();
     expect(restoredLabel?.textContent).toContain('Attributed Ancestor (Deceased Only)');
+
+    // Typing an unmatched query displays an explicit empty message
+    act(() => {
+      setValue(ancestorSearch!, 'zzzz-nobody');
+    });
+    expect(dom.textContent).toContain('No matching deceased ancestors found.');
+  });
+
+  it('covers RecipeEditorReferenceSidebar null/multi-photo/submitting conflict, prep/cook blur errors, row removal to empty, and RecipeEditorPage permission/error guards', async () => {
+    const { RecipeEditorReferenceSidebar, RecipeEditorConflictBanner } = await import(
+      './RecipeEditorReferenceSidebar.js'
+    );
+    const { RecipeEditorPage } = await import('./RecipeEditorPage.js');
+    const { RecipesPluginProvider } = await import('./RecipesContext.js');
+    const { Routes, Route } = await import('react-router-dom');
+
+    // 1. RecipeEditorReferenceSidebar with empty photos + 2 photos (empty caption & recipeTitle) + submitting conflict banner
+    const refDom = mount(
+      <div>
+        <RecipeEditorReferenceSidebar
+          photos={[]}
+          activeIndex={0}
+          recipeTitle=""
+          onSelectIndex={vi.fn()}
+          onOpenLightbox={vi.fn()}
+        />
+        <RecipeEditorReferenceSidebar
+          photos={[{ ...PHOTOS[0]!, caption: '' }, PHOTOS[1]!]}
+          activeIndex={0}
+          recipeTitle=""
+          onSelectIndex={vi.fn()}
+          onOpenLightbox={vi.fn()}
+        />
+        <RecipeEditorConflictBanner
+          conflict={{
+            expected_version: 2,
+            server_version: 5,
+            server_updated_at: '2026-01-01T00:00:00Z',
+            server_updated_by_name: 'Sam',
+            server_recipe: SAMPLE_RECIPE,
+          }}
+          submitting
+          onReloadLatest={vi.fn()}
+          onKeepDraft={vi.fn()}
+        />
+      </div>
+    );
+    expect(refDom.textContent).toContain('Saving…');
+    expect(refDom.textContent).toContain('2. Card Back');
+
+    // 2. Form validation blur on prep_minutes & cook_minutes, remove last ingredient/step, missing onSubmitCreate
+    const formDom = mount(
+      <RecipeEditorForm mode="create" headingId="h-create-edge" onSaved={vi.fn()} onCancel={vi.fn()} />
+    );
+    const prepInput = formDom.querySelector<HTMLInputElement>('input[name="prep_minutes"]')!;
+    const cookInput = formDom.querySelector<HTMLInputElement>('input[name="cook_minutes"]')!;
+    act(() => {
+      setValue(prepInput, '-5');
+      prepInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      setValue(cookInput, 'abc');
+      cookInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(formDom.textContent).toContain('Error:');
+    act(() => {
+      setValue(prepInput, '10');
+      setValue(cookInput, '20');
+    });
+    // Remove sole ingredient & sole step (auto-replaces with empty row)
+    const rmIngBtn = formDom.querySelector<HTMLButtonElement>('button[aria-label^="Remove ingredient"]');
+    const rmStepBtn = formDom.querySelector<HTMLButtonElement>('button[aria-label^="Remove step"]');
+    act(() => {
+      rmIngBtn?.click();
+      rmStepBtn?.click();
+    });
+    expect(formDom.querySelectorAll('button[aria-label^="Remove ingredient"]').length).toBeGreaterThanOrEqual(
+      1
+    );
+    expect(formDom.querySelectorAll('button[aria-label^="Remove step"]').length).toBeGreaterThanOrEqual(1);
+
+    // 3. RecipeEditorPage unauthorized create, edit not-found, edit load error, edit forbidden
+    const baseClient = {
+      listRecipes: vi.fn(async () => ({
+        recipes: [],
+        total: 0,
+        limit: 24,
+        offset: 0,
+        facets: { courses: [], eras: [], tags: [], ancestors: [] },
+      })),
+      listRecipesByPerson: vi.fn(async () => null),
+      getRecipe: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockRejectedValueOnce(new Error('Recipe fetch exploded'))
+        .mockResolvedValueOnce({
+          recipe: SAMPLE_RECIPE,
+          photos: [],
+          permissions: {
+            can_edit: false,
+            can_delete: false,
+            can_upload: false,
+            can_star: false,
+            can_comment: false,
+          },
+          media_limits: { max_photo_mb: 10, max_photos_per_recipe: 12 },
+        }),
+    };
+    const createDeniedDom = mount(
+      <RecipesPluginProvider
+        client={baseClient}
+        basePath="/recipes"
+        pageTitle="Recipes"
+        pageDescription="Desc"
+        showIndexWidget={false}
+      >
+        <RecipeEditorPage mode="create" />
+      </RecipesPluginProvider>
+    );
+    expect(createDeniedDom.textContent).toContain('Editor sign-in required');
+
+    // Edit not found -> load error -> forbidden
+    const editContainer = document.createElement('div');
+    document.body.append(editContainer);
+    const editRoot = createRoot(editContainer);
+    const renderEdit = async (path: string, key: string): Promise<void> => {
+      await act(async () => {
+        editRoot.render(
+          <MemoryRouter key={key} initialEntries={[path]}>
+            <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE}>
+              <KinloomPluginProvider plugins={[]}>
+                <RecipesPluginProvider
+                  client={baseClient}
+                  basePath="/recipes"
+                  pageTitle="Recipes"
+                  pageDescription="Desc"
+                  showIndexWidget={false}
+                >
+                  <Routes>
+                    <Route path="/recipes/:slug/edit" element={<RecipeEditorPage mode="edit" />} />
+                    <Route path="/recipes/edit-missing" element={<RecipeEditorPage mode="edit" />} />
+                  </Routes>
+                </RecipesPluginProvider>
+              </KinloomPluginProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+    try {
+      await renderEdit('/recipes/missing/edit', 'e1');
+      expect(editContainer.textContent).toContain('Recipe not found');
+      await renderEdit('/recipes/err/edit', 'e2');
+      expect(editContainer.textContent).toContain('Recipe fetch exploded');
+      await renderEdit('/recipes/forbidden/edit', 'e3');
+      expect(editContainer.textContent).toContain('Editing is not permitted for your account');
+      await renderEdit('/recipes/edit-missing', 'e4');
+      expect(editContainer.textContent).toContain('Recipe not found');
+    } finally {
+      act(() => {
+        editRoot.unmount();
+      });
+      editContainer.remove();
+    }
   });
 });

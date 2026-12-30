@@ -3,7 +3,7 @@ import { compileArchive, parseGedcomText, parseKinloomConfig } from '@kinloom/co
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { triggerPersonGedcomDownload } from '../../browser/download.js';
 import { buildPeopleDirectoryModel } from '../../lib/peopleDirectoryModel.js';
-import { exportFilteredGedcom } from './indexExportHelpers.js';
+import { exportFilteredGedcom, parseRawDirectoryParams } from './indexExportHelpers.js';
 
 function createArchiveFixture() {
   const siteConfig = parseKinloomConfig({
@@ -128,7 +128,7 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
     });
 
     const statusUpdates: string[] = [];
-    const status = exportFilteredGedcom({
+    const status = await exportFilteredGedcom({
       bundle,
       model,
       siteConfig,
@@ -144,11 +144,8 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
       },
     });
 
-    expect(status).toBe('Exported 2 relatives to GEDCOM');
-
-    await vi.waitFor(() => {
-      expect(statusUpdates).toEqual(['Exported 2 relatives and 2 narratives to GEDCOM']);
-    });
+    expect(status).toBe('Exported 2 relatives and 2 narratives to GEDCOM 7.0');
+    expect(statusUpdates).toEqual(['Exported 2 relatives and 2 narratives to GEDCOM 7.0']);
     expect(capturedBlobs).toHaveLength(1);
     const gedcomText = await capturedBlobs[0]!.text();
     const parsed = parseGedcomText(gedcomText);
@@ -189,5 +186,82 @@ describe('GEDCOM narrative export in indexExportHelpers and triggerPersonGedcomD
     expect(parsed.snotes.get('@N1@')?.text).toContain('William Alder Biography');
     expect(parsed.snotes.get('@N1@')?.sources).toEqual(['@S1@']);
     expect(parsed.snotes.get('@N2@')?.text).toContain('The Alder Mill Years');
+  });
+
+  it('parseRawDirectoryParams and exportFilteredGedcom cover empty, single-relative, photo/query filter, and singular narrative branches', async () => {
+    expect(parseRawDirectoryParams(new URLSearchParams())).toEqual({
+      urlQuery: '',
+      rawView: 'generation',
+      rawBranch: 'all',
+      onlyWithPhotos: false,
+    });
+    expect(parseRawDirectoryParams(new URLSearchParams('q=alder&view=az&branch=primary&photos=1'))).toEqual({
+      urlQuery: 'alder',
+      rawView: 'az',
+      rawBranch: 'primary',
+      onlyWithPhotos: true,
+    });
+    expect(parseRawDirectoryParams(new URLSearchParams('photos=true')).onlyWithPhotos).toBe(true);
+
+    const { siteConfig, bundle, placesById, sourcesById } = createArchiveFixture();
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-gedcom-extra');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const emptyModel = buildPeopleDirectoryModel({
+      bundle,
+      siteConfig,
+      placesById,
+      filter: {
+        view: 'az',
+        branch: 'all',
+        onlyWithPhotos: true,
+        query: 'nonexistent',
+      },
+    });
+    expect(
+      await exportFilteredGedcom({
+        bundle,
+        model: emptyModel,
+        siteConfig,
+        placesById,
+        sourcesById,
+        branch: 'all',
+        activeBranchLabel: null,
+        onlyWithPhotos: true,
+        query: 'nonexistent',
+        view: 'az',
+      })
+    ).toBeNull();
+
+    // Single person with 1 narrative + activeBranchLabel + onlyWithPhotos + query
+    const oneNarrativeBundle = {
+      ...bundle,
+      narratives: (bundle.narratives ?? []).slice(0, 1),
+    };
+    const oneModel = buildPeopleDirectoryModel({
+      bundle: oneNarrativeBundle,
+      siteConfig,
+      placesById,
+      filter: {
+        view: 'az',
+        branch: 'primary',
+        onlyWithPhotos: false,
+        query: 'William',
+      },
+    });
+    const status = await exportFilteredGedcom({
+      bundle: oneNarrativeBundle,
+      model: oneModel,
+      siteConfig,
+      placesById,
+      sourcesById,
+      branch: 'primary',
+      activeBranchLabel: 'Alder Line',
+      onlyWithPhotos: true,
+      query: 'William',
+      view: 'az',
+    });
+    expect(status).toBe('Exported 1 relative and 1 narrative to GEDCOM 7.0');
   });
 });

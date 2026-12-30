@@ -65,11 +65,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
   );
 
   const safeRefPhotoIdx = photos.length > 0 ? Math.min(selectedRefPhotoIdx, photos.length - 1) : 0;
-  const submitLabel = editor.submitting
-    ? 'Saving…'
-    : mode === 'create'
-      ? 'Save New Recipe'
-      : `Save Changes (v${editor.expectedVersion})`;
+  const submitLabel = editor.submitting ? 'Saving…' : mode === 'create' ? 'Save New Recipe' : 'Save Changes';
 
   const handleRequestCancel = (): void => {
     if (editor.isDirty) {
@@ -108,6 +104,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
           {editor.conflict && (
             <RecipeEditorConflictBanner
               conflict={editor.conflict}
+              submitting={editor.submitting}
               onReloadLatest={editor.handleReloadLatestFromConflict}
               onKeepDraft={editor.handleKeepDraftOverLatest}
             />
@@ -122,6 +119,7 @@ export const RecipeEditorForm: React.FC<RecipeEditorFormProps> = ({
           )}
 
           <RecipeDetailsFieldset
+            mode={mode}
             draft={editor.draft}
             fieldErrors={editor.fieldErrors}
             titleInputRef={editor.refs.titleInputRef}

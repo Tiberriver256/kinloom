@@ -1,6 +1,7 @@
 import type { MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { cx } from '../lib/cx.js';
+import { MEDIA_KIND_LABELS } from '../lib/vocabulary.js';
 import controlStyles from '../styles/Controls.module.css';
 import { ArchivalImage, resolveAssetUrl } from './Atoms.js';
 import mediaGalleryStyles from './MediaGallery.module.css';
@@ -27,15 +28,17 @@ const PdfActionLinks: React.FC<{
   readonly openLinkClass: string;
 }> = ({ src, downloadHref, pdfFilename, openLinkClass }) => (
   <>
-    <a
-      href={src}
-      target="_blank"
-      rel="noreferrer"
-      className={openLinkClass}
-      data-testid="media-player-pdf-open-link"
-    >
-      Open PDF in new tab ↗
-    </a>
+    {src && (
+      <a
+        href={src}
+        target="_blank"
+        rel="noreferrer"
+        className={openLinkClass}
+        data-testid="media-player-pdf-open-link"
+      >
+        Open PDF in new tab ↗
+      </a>
+    )}
     {downloadHref && (
       <a
         href={downloadHref}
@@ -78,7 +81,9 @@ const PdfFallbackCard: React.FC<{
       ) : (
         <div className={cx(mediaGalleryStyles, 'media-player-pdf-badge')} aria-hidden="true">
           <span className={cx(mediaGalleryStyles, 'media-audio-glyph')}>PDF</span>
-          <span className={cx(mediaGalleryStyles, 'media-audio-label')}>Archival Document</span>
+          <span className={cx(mediaGalleryStyles, 'media-audio-label')}>
+            {MEDIA_KIND_LABELS[media.kind] ?? 'PDF Document'}
+          </span>
         </div>
       )}
       {media.caption && <p className={cx(mediaGalleryStyles, 'media-player-pdf-caption')}>{media.caption}</p>}
@@ -111,7 +116,9 @@ export const ArchivalPdfViewer: React.FC<ArchivalPdfViewerProps> = ({
         <span className={cx(mediaGalleryStyles, 'media-audio-glyph')} aria-hidden="true">
           PDF
         </span>
-        <span className={cx(mediaGalleryStyles, 'media-audio-label')}>Archival Document</span>
+        <span className={cx(mediaGalleryStyles, 'media-audio-label')}>
+          {MEDIA_KIND_LABELS[media.kind] ?? 'PDF Document'}
+        </span>
       </div>
     );
   }
@@ -146,7 +153,7 @@ export const ArchivalPdfViewer: React.FC<ArchivalPdfViewerProps> = ({
         className={cx(mediaGalleryStyles, 'media-player-pdf-frame')}
       >
         <p className={cx(mediaGalleryStyles, 'media-player-pdf-note')}>
-          Inline PDF preview is unavailable in this browser. Open or download the document below to read it.
+          Unable to display this PDF inline. Open it in a new tab or download it below to check the file.
         </p>
       </object>
       <div className={cx(mediaGalleryStyles, 'media-player-meta')}>

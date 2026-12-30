@@ -38,7 +38,7 @@ export const COMMAND_BAR_QUICK_ACTIONS: readonly CommandBarQuickAction[] = [
     id: 'evidence',
     label: `Open ${KINLOOM_VOCABULARY.nav.evidence}`,
     route: '/evidence',
-    description: 'Browse primary records & citations',
+    description: 'Browse sources, discrepancies & scans',
   },
 ];
 
@@ -122,11 +122,14 @@ function getBundlePreviewStats(bundle: ArchiveBundle): BundlePreviewStats {
       personEventCount.set(pid, (personEventCount.get(pid) ?? 0) + 1);
       if (ev.sources.length > 0) {
         let srcSet = personSources.get(pid);
-        if (!srcSet) {
-          srcSet = new Set<string>();
-          personSources.set(pid, srcSet);
-        }
         for (const src of ev.sources) {
+          if (src.source_id === 'src_unverified_tree_entry') {
+            continue;
+          }
+          if (!srcSet) {
+            srcSet = new Set<string>();
+            personSources.set(pid, srcSet);
+          }
           srcSet.add(src.source_id);
         }
       }
@@ -260,7 +263,7 @@ export function buildSearchPreviewSlip(params: {
     const stats = bundle ? getBundlePreviewStats(bundle) : null;
     const placeEventCount = stats?.placeEventCount.get(place.id) ?? 0;
     const residentCount = stats?.placeResidentCount.get(place.id) ?? 0;
-    const coords = `${place.lat.toFixed(2)}°N, ${Math.abs(place.lng).toFixed(2)}°${place.lng >= 0 ? 'E' : 'W'}`;
+    const coords = `${Math.abs(place.lat).toFixed(2)}°${place.lat >= 0 ? 'N' : 'S'}, ${Math.abs(place.lng).toFixed(2)}°${place.lng >= 0 ? 'E' : 'W'}`;
 
     return {
       kind: 'place',
@@ -309,6 +312,10 @@ export function buildSearchPreviewSlip(params: {
       );
     }
 
+    const verifiedCitationCount = ev.sources.filter(
+      (src) => src.source_id !== 'src_unverified_tree_entry'
+    ).length;
+
     return {
       kind: 'event',
       eyebrow: 'Event',
@@ -316,7 +323,7 @@ export function buildSearchPreviewSlip(params: {
       lifespan: ev.display_date,
       primaryPlace: placeName,
       summaryLines: [
-        `${pluralize(ev.sources.length, 'citation')} · ${pluralize(ev.participants.length, 'participant')}`,
+        `${pluralize(verifiedCitationCount, 'citation')} · ${pluralize(ev.participants.length, 'participant')}`,
       ],
       excerpt: ev.summary || item.snippet,
       actions,
@@ -325,7 +332,7 @@ export function buildSearchPreviewSlip(params: {
 
   return {
     kind: 'reading',
-    eyebrow: 'Archival Source',
+    eyebrow: 'Source Page',
     title: item.title,
     lifespan: item.subtitle,
     summaryLines: ['Opens directly in the Source Reader'],

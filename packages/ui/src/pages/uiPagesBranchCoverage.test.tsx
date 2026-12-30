@@ -1792,9 +1792,9 @@ describe('KinshipPage branch coverage', () => {
     });
     expect(fullMount.container.textContent).toContain('child of');
 
-    // Select person with null dates -> "No lifespan overlap"
+    // Select person with null dates -> "Birth year needed"
     setFieldValue(must(selects[1]), 'per_nodates');
-    expect(fullMount.container.textContent).toContain('No lifespan overlap');
+    expect(fullMount.container.textContent).toContain('Birth year needed');
   });
 });
 
@@ -1912,7 +1912,7 @@ describe('MediaPlayer branch coverage', () => {
     expect(mounted.container.textContent).toContain('2:05');
     expect(mounted.container.textContent).toContain('Oral History · 0:45');
     expect(mounted.container.textContent).toContain('Read transcript');
-    expect(mounted.container.textContent).toContain('Archival Document');
+    expect(mounted.container.textContent).toContain('Family Photo');
     expect(mounted.container.textContent).toContain('Open PDF in new tab');
     expect(mounted.container.querySelector('video source')).toBeTruthy();
     expect(mounted.container.querySelector('audio source')).toBeTruthy();
@@ -2450,10 +2450,18 @@ describe('TreePage, ArchiveDataContext, and IndexPage branch coverage', () => {
       const exportBtn = [...mounted.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
         b.textContent?.includes('Export GEDCOM')
       );
+      await import('./index/indexExportHelpers.js');
+      await import('@kinloom/core/gedcom-export');
       act(() => {
         exportBtn?.click();
       });
-      expect(mounted.container.textContent).toContain('Exported 1 relative to');
+      expect(mounted.container.textContent).toContain('Preparing GEDCOM export…');
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(mounted.container.textContent).toContain('Exported 1 relative to GEDCOM 7.0');
       act(() => {
         vi.advanceTimersByTime(4500);
       });
@@ -3628,7 +3636,7 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       </MemoryRouter>
     );
     expect(emptyMount.container.textContent).toContain('No sources have been cataloged yet.');
-    expect(emptyMount.container.textContent).toContain('All events cite an original or archival source.');
+    expect(emptyMount.container.textContent).toContain('No imported tree entries awaiting citation.');
 
     // Zero unverified events when catalog has sources shows Browse Source Registry CTA
     emptyMount.rerender(
@@ -3736,7 +3744,7 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
         />
       </MemoryRouter>
     );
-    expect(populatedMount.container.textContent).toContain('0 citations');
+    expect(populatedMount.container.textContent).toContain('0 event citations');
     expect(populatedMount.container.textContent).toContain('Show Fewer Entries Needing Citation');
   });
 

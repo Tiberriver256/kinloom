@@ -7,6 +7,7 @@ import { cx } from '../../lib/cx.js';
 import { formatStoryDurationLabel, formatStoryFormatLabel } from '../../lib/storiesModel.js';
 import styles from './Stories.module.css';
 import { useStoriesPlugin } from './StoriesContext.js';
+import { formatStoryUnitCount } from './storyDraftHelpers.js';
 
 export interface StoriesPersonSlotProps {
   readonly person: Person;
@@ -64,7 +65,7 @@ export const StoriesPersonSlot: React.FC<StoriesPersonSlotProps> = ({ person }) 
         {stories.map((story) => {
           const duration = formatStoryDurationLabel(story.durationMs);
           const metaParts = [
-            `${story.beatCount}\u00A0${story.beatCount === 1 ? 'beat' : 'beats'}`,
+            formatStoryUnitCount(story.format, story.beatCount),
             duration || undefined,
           ].filter(Boolean);
           return (
@@ -80,7 +81,7 @@ export const StoriesPersonSlot: React.FC<StoriesPersonSlotProps> = ({ person }) 
                 <span className={cx(styles, 'story-meta')}>{metaParts.join(' · ')}</span>
               </span>
               <span className={cx(styles, 'story-card-title')}>{story.title}</span>
-              <span className={cx(styles, 'story-card-cta')}>Launch story →</span>
+              <span className={cx(styles, 'story-card-cta')}>Open story →</span>
             </Link>
           );
         })}

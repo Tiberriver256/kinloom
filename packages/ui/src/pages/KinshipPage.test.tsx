@@ -889,4 +889,253 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
       'Thomas Lincoln & Abraham Lincoln (Parent)'
     );
   });
+
+  it('renders error retry state on archive load failure, marks synthesized est./Living sparkline end years, omits out-of-range /time links, and adapts Share and empty-state copy', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
+    });
+
+    // 1. Archive load failure renders error state instead of perpetual loading skeleton
+    let shouldFail = true;
+    const failingSource = {
+      loadReadings: vi.fn(async () => null),
+      loadArchive: vi.fn(async () => {
+        if (shouldFail) {
+          throw new Error('Archive fetch timed out');
+        }
+        return {
+          etag: null,
+          notModified: false,
+          bundle: {
+            meta: {
+              build_mode: 'public' as const,
+              generated_at: '2026-01-01T00:00:00Z',
+              counts: { people: 1, living_redacted: 0, events: 0, residence_spans: 0, places: 0, sources: 0 },
+            },
+            people: [
+              makePerson({ id: 'p_only', slug: 'only-alder', full_name: 'Only Alder', birth_year: 1850 }),
+            ],
+            places: [],
+            events: [],
+            residence_spans: [],
+            place_ancestors: {},
+            sources: [],
+            kinship: [],
+            narratives: [],
+            media: [],
+          },
+        };
+      }),
+    } as unknown as kinloomCore.ArchiveDataSource;
+    const errorContainer = mountElement(
+      <MemoryRouter initialEntries={['/kinship']}>
+        <ArchiveProvider siteConfig={siteConfig} dataSource={failingSource}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await vi.waitFor(() => {
+      expect(errorContainer.textContent).toContain('Unable to load kinship archive');
+    });
+    shouldFail = false;
+    const retryBtn = [...errorContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Try again'
+    );
+    expect(retryBtn).toBeDefined();
+    act(() => {
+      retryBtn?.click();
+    });
+    await vi.waitFor(() => {
+      expect(errorContainer.textContent).toContain('This archive needs at least two visible people');
+    });
+
+    // 2. Synthesized death year ("est."), Living end year, out-of-range /time (>1995), and unconnected "Share"
+    const pEst = makePerson({
+      id: 'p_est',
+      slug: 'est-alder',
+      full_name: 'Est Alder',
+      birth_year: 1996,
+      death_year: null,
+      is_living: false,
+    });
+    const pLiving = makePerson({
+      id: 'p_liv',
+      slug: 'liv-alder',
+      full_name: 'Liv Alder',
+      birth_year: 2000,
+      death_year: null,
+      is_living: true,
+    });
+    const modernBundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'private',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: { people: 2, living_redacted: 0, events: 0, residence_spans: 0, places: 0, sources: 0 },
+      },
+      people: [pEst, pLiving],
+      places: [],
+      events: [],
+      residence_spans: [],
+      place_ancestors: {},
+      sources: [],
+      kinship: [],
+      narratives: [],
+      media: [],
+    };
+    const modernContainer = mountElement(
+      <MemoryRouter initialEntries={['/kinship?from=est-alder&to=liv-alder']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={modernBundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(modernContainer.textContent).toContain('est. 2068');
+    expect(modernContainer.textContent).toContain('2000–Living');
+    expect(modernContainer.querySelector('a[href^="/time?year="]')).toBeNull();
+    const shareBtn = modernContainer.querySelector<HTMLButtonElement>('[data-testid="share-page-btn"]');
+    expect(shareBtn?.textContent?.trim()).toBe('Share');
+
+    // 3. Unknown-dates person on path + mobile filter/selector toggles + shared-places anchor click
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((q: string) => ({
+      matches: q.includes('max-width'),
+      media: q,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    const manyPeople: Person[] = [
+      makePerson({
+        id: 'per_a',
+        slug: 'abraham-lincoln',
+        full_name: 'Abraham Lincoln',
+        birth_year: 1809,
+        death_year: 1865,
+      }),
+      makePerson({
+        id: 'per_b',
+        slug: 'robert-lincoln',
+        full_name: 'Robert Todd Lincoln',
+        birth_year: null,
+        death_year: null,
+      }),
+      ...Array.from({ length: 12 }, (_, idx) =>
+        makePerson({
+          id: `per_m_${idx}`,
+          slug: `member-${idx}`,
+          full_name: `Member ${idx} Lincoln`,
+          birth_year: 1800 + idx,
+          death_year: 1870 + idx,
+        })
+      ),
+    ];
+    const sharedPlace: Place = {
+      id: 'pl_spg2',
+      slug: 'springfield',
+      name: 'Springfield',
+      full_name: 'Springfield, Illinois',
+      place_type: 'town',
+      parent_id: null,
+      lat: 39.8,
+      lng: -89.65,
+      historical_names: [],
+      summary: '',
+    };
+    const withUnknownDates: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: manyPeople.length,
+          living_redacted: 0,
+          events: 1,
+          residence_spans: 0,
+          places: 1,
+          sources: 0,
+        },
+      },
+      people: manyPeople,
+      places: [sharedPlace],
+      events: [
+        {
+          id: 'ev_spg',
+          title: 'Springfield residence',
+          scope: 'personal',
+          event_kind: 'point_event',
+          category: 'residence',
+          edtf_date: '1850',
+          display_date: '1850',
+          year: 1850,
+          time_min: 1850,
+          time_max: 1850,
+          place_id: 'pl_spg2',
+          summary: '',
+          participants: [
+            { person_id: 'per_a', role: 'principal' },
+            { person_id: 'per_b', role: 'principal' },
+          ],
+          sources: [],
+        },
+      ],
+      residence_spans: [],
+      place_ancestors: { pl_spg2: [] },
+      sources: [],
+      kinship: [
+        { from: 'per_a', to: 'per_b', relation: 'parent' },
+        { from: 'per_b', to: 'per_a', relation: 'child' },
+      ],
+      narratives: [],
+      media: [],
+    };
+    const mobileContainer = mountElement(
+      <MemoryRouter initialEntries={['/kinship?from=abraham-lincoln&to=robert-lincoln']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={withUnknownDates}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(mobileContainer.textContent).toContain('Dates unknown');
+    const sharedPlacesLink = mobileContainer.querySelector<HTMLAnchorElement>(
+      'a[href="#kinship-shared-places"]'
+    );
+    if (sharedPlacesLink) {
+      act(() => {
+        sharedPlacesLink.click();
+      });
+    }
+    const changePeopleBtn = [...mobileContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.includes('Change people') || b.textContent?.includes('Done')
+    );
+    if (changePeopleBtn) {
+      act(() => {
+        changePeopleBtn.click();
+      });
+    }
+    const filterToggle = mobileContainer.querySelector<HTMLButtonElement>(
+      'button[aria-label*="Filter"], button[aria-controls*="filter"]'
+    );
+    if (filterToggle) {
+      act(() => {
+        filterToggle.click();
+      });
+    }
+    const filterInput = mobileContainer.querySelector<HTMLInputElement>('input[type="search"]');
+    if (filterInput) {
+      setInputValue(filterInput, 'Abraham');
+    }
+    if (filterToggle) {
+      act(() => {
+        filterToggle.click();
+      });
+    }
+    if (changePeopleBtn) {
+      act(() => {
+        changePeopleBtn.click();
+      });
+    }
+    window.matchMedia = origMatchMedia;
+  });
 });

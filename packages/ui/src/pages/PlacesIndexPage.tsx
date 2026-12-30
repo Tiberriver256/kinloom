@@ -32,6 +32,10 @@ export const PlacesIndexPage: React.FC = () => {
     state.directory.length === 0
       ? 'This archive has no documented places yet.'
       : KINLOOM_VOCABULARY.place.emptyPlacesFilter;
+  const emptyBody =
+    state.directory.length === 0
+      ? 'Towns, counties, and homesteads appear here once linked to a family event or residence.'
+      : undefined;
 
   return (
     <div>
@@ -56,7 +60,7 @@ export const PlacesIndexPage: React.FC = () => {
             </Link>
           </div>
           <p className={joinClasses(cx(atomStyles, 'folio-lead'), cx(placesIndexStyles, 'places-lead'))}>
-            Towns, counties, and homesteads: who lived there and when.
+            Towns, counties, and homesteads: who lived or passed through, and when.
           </p>
         </header>
 
@@ -85,12 +89,14 @@ export const PlacesIndexPage: React.FC = () => {
               query={state.query}
               view={state.view}
               effectiveRegion={state.effectiveRegion}
+              activeStageLabel={state.activeStageLabel}
               directoryCount={state.directory.length}
               regionFilters={state.regionFilters}
               showClearButton={state.hasActiveFilters && state.filtered.length > 0}
               onQueryChange={state.handleQueryChange}
               onViewChange={state.handleViewChange}
               onRegionChange={state.handleRegionChange}
+              onClearStage={state.handleClearStage}
               onClearFilters={state.handleClearFilters}
             />
 
@@ -106,6 +112,7 @@ export const PlacesIndexPage: React.FC = () => {
             {state.filtered.length === 0 ? (
               <EmptyStateNotice
                 title={emptyTitle}
+                {...(emptyBody ? { body: emptyBody } : {})}
                 action={
                   state.hasActiveFilters ? (
                     <button

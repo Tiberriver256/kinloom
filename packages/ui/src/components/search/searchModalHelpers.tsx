@@ -15,6 +15,10 @@ export function normalizeEllipsis(text: string): string {
   return text.includes('...') ? text.replaceAll('...', '…') : text;
 }
 
+export function normalizeSouthernCoordinateSubtitle(text: string): string {
+  return text.replace(/-(\d+(?:\.\d+)?)°N/g, '$1°S');
+}
+
 export function compileHighlightMatcher(rawQuery: string): HighlightMatcher | null {
   const normalizedQuery = rawQuery.trim().replace(/\s+/g, ' ');
   if (normalizedQuery.length < 2) {
@@ -121,12 +125,16 @@ export function buildFooterCountLabel(
   searchable: boolean,
   resultsLength: number,
   hasReadings: boolean,
-  totalSourcePages: number
+  totalSourcePages: number,
+  trimmedQueryLength = 0
 ): string {
   if (searchable) {
     return resultsLength === 0
       ? 'No matching results'
       : `${resultsLength} ${resultsLength === 1 ? 'result' : 'results'}`;
+  }
+  if (trimmedQueryLength === 1) {
+    return 'Type at least 2 characters to search';
   }
   return hasReadings && totalSourcePages > 0
     ? `${totalSourcePages} source pages searchable`

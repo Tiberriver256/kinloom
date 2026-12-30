@@ -429,14 +429,15 @@ export const RecipeCommentComposer: React.FC<RecipeCommentComposerProps> = ({
 export const RecipeDeleteCommentModal: React.FC<{
   readonly open: boolean;
   readonly hasActiveReplies: boolean;
+  readonly isAdminDeletingOther?: boolean;
   readonly busyAction: boolean;
   readonly onConfirm: () => void;
   readonly onClose: () => void;
-}> = ({ open, hasActiveReplies, busyAction, onConfirm, onClose }) => (
+}> = ({ open, hasActiveReplies, isAdminDeletingOther = false, busyAction, onConfirm, onClose }) => (
   <ArchivalModal open={open} title="Delete this comment?" onClose={onClose}>
     <p className={cx(recipeStyles, 'recipe-detail-summary')}>
       {hasActiveReplies
-        ? 'This comment has active replies, so removing it will leave a [Comment removed] placeholder to keep the thread intact.'
+        ? `This comment has active replies, so removing it will leave a ${formatDeletedCommentTombstone(isAdminDeletingOther ? 'admin' : 'author')} placeholder to keep the thread intact.`
         : 'Remove this comment from the recipe discussion?'}
     </p>
     <div className={cx(recipeStyles, 'recipe-conflict-actions')}>

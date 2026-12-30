@@ -1,9 +1,14 @@
+import type { ArchiveEvent, Place, TimeSnapshot } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
   extractFirstSentence,
+  filterTimeSnapshotByCategory,
   formatArchivalProse,
+  formatCountWithUnit,
   formatGeographicCoordinates,
+  formatUsNumber,
   formatYearSpan,
+  hasVerifiedEventCitation,
 } from './timeFormatting.js';
 
 describe('timeFormatting institutional editorial rules', () => {
@@ -55,5 +60,146 @@ describe('timeFormatting institutional editorial rules', () => {
     expect(formatArchivalProse('one-two--three---four----five')).toBe('one-two—three---four----five');
     expect(formatArchivalProse('---')).toBe('---');
     expect(formatArchivalProse('--')).toBe('—');
+  });
+
+  it('filters Cited only by verified non-GEDCOM citations and narrows Residences to residence anchors/spans without unlocated people', () => {
+    const place: Place = {
+      id: 'pl_1',
+      slug: 'albany',
+      name: 'Albany',
+      full_name: 'Albany, New York',
+      place_type: 'town',
+      parent_id: null,
+      lat: 42.65,
+      lng: -73.75,
+      historical_names: [],
+      summary: '',
+    };
+    const makeEv = (
+      id: string,
+      kind: ArchiveEvent['event_kind'],
+      sources: ArchiveEvent['sources']
+    ): ArchiveEvent => ({
+      id,
+      title: id,
+      scope: 'personal',
+      event_kind: kind,
+      category: 'life',
+      edtf_date: '1880',
+      display_date: '1880',
+      year: 1880,
+      time_min: 1880,
+      time_max: 1880,
+      place_id: 'pl_1',
+      summary: '',
+      participants: [],
+      sources,
+    });
+    const citedEv = makeEv('ev_cited', 'point_event', [{ source_id: 'src_census_1880', confidence: 'high' }]);
+    const unverifiedEv = makeEv('ev_tree', 'point_event', [
+      { source_id: 'src_unverified_tree_entry', confidence: 'low' },
+    ]);
+    const uncitedResEv = makeEv('ev_res', 'residence_anchor', []);
+    const nearbyEv = makeEv('ev_nearby', 'point_event', []);
+
+    expect(hasVerifiedEventCitation(null)).toBe(false);
+    expect(hasVerifiedEventCitation(unverifiedEv)).toBe(false);
+    expect(hasVerifiedEventCitation(uncitedResEv)).toBe(false);
+    expect(hasVerifiedEventCitation(citedEv)).toBe(true);
+
+    const makeEntry = (
+      id: string,
+      nearestEventId: string | null,
+      activityTitle: string,
+      exactYearMatch: boolean
+    ): TimeSnapshot['lanes'][number]['people'][number] => ({
+      person: {
+        id,
+        slug: id,
+        full_name: id,
+        given_name: id,
+        surname: 'Alder',
+        alt_names: [],
+        sex: 'U',
+        is_living: false,
+        lineage_group: 'ancestor',
+        birth_edtf: '1850',
+        death_edtf: '1920',
+        birth_year: 1850,
+        death_year: 1920,
+        portrait_url: null,
+        event_count: 1,
+        media_count: 0,
+        primary_place_id: 'pl_1',
+      },
+      age: 30,
+      place,
+      tier: 'Confirmed',
+      activityTitle,
+      activityNote: '',
+      nearestEventId,
+      exactYearMatch,
+    });
+
+    const snapshot: TimeSnapshot = {
+      year: 1880,
+      totalAlive: 6,
+      locatedCount: 5,
+      unlocatedCount: 1,
+      macroEvents: [],
+      lanes: [
+        {
+          place,
+          localEvents: [],
+          people: [
+            makeEntry('p_cited', 'ev_cited', 'Census entry', true),
+            makeEntry('p_tree', 'ev_tree', 'Tree import', true),
+            makeEntry('p_res_anchor', 'ev_res', 'Homestead', true),
+            makeEntry('p_res_span', null, 'Residing in Albany', false),
+            makeEntry('p_est', 'ev_nearby', 'Likely in Albany', false),
+          ],
+        },
+      ],
+      unlocatedPeople: [makeEntry('p_unloc', null, 'Location unrecorded', false)],
+    };
+
+    const eventsById = new Map<string, ArchiveEvent>([
+      [citedEv.id, citedEv],
+      [unverifiedEv.id, unverifiedEv],
+      [uncitedResEv.id, uncitedResEv],
+      [nearbyEv.id, nearbyEv],
+    ]);
+    const placesById = new Map<string, Place>([[place.id, place]]);
+
+    const citedOnly = filterTimeSnapshotByCategory({
+      snapshot,
+      category: 'cited',
+      era: 'all',
+      eventsById,
+      placesById,
+      migrationEras: [],
+    });
+    expect(citedOnly.lanes[0]?.people.map((e) => e.person.id)).toEqual(['p_cited']);
+
+    const residencesOnly = filterTimeSnapshotByCategory({
+      snapshot,
+      category: 'residence',
+      era: 'all',
+      eventsById,
+      placesById,
+      migrationEras: [],
+    });
+    expect(residencesOnly.lanes[0]?.people.map((e) => e.person.id)).toEqual(['p_res_anchor', 'p_res_span']);
+    expect(residencesOnly.unlocatedPeople).toEqual([]);
+    expect(hasVerifiedEventCitation(null)).toBe(false);
+    expect(hasVerifiedEventCitation(undefined)).toBe(false);
+    expect(formatUsNumber(Number.NaN)).toBe('0');
+    expect(formatUsNumber(-0)).toBe('-0');
+    expect(formatUsNumber(-12345)).toBe('-12,345');
+    expect(formatUsNumber(12.5)).toBe('12.5');
+    expect(formatCountWithUnit(1, 'place')).toBe('1\u00A0place');
+    expect(formatCountWithUnit(2, 'place')).toBe('2\u00A0places');
+    expect(formatArchivalProse('')).toBe('');
+    expect(formatArchivalProse('33.87°S, 151.21°E')).toBe('33.87°S, 151.21°E');
   });
 });

@@ -52,8 +52,13 @@ export const StoryDraftEditorPanel: React.FC<{
         onSaveDraft();
       }}
     >
+      <p className={cx(styles, 'player-summary')} role="note">
+        Preview only. Edits stay in this browser tab until you close it and are not published to the archive
+        or visible to others.
+      </p>
+
       <fieldset className={cx(styles, 'story-editor-fieldset')}>
-        <legend className={cx(styles, 'story-editor-legend')}>Editorial Story Metadata</legend>
+        <legend className={cx(styles, 'story-editor-legend')}>Story Details</legend>
 
         <div className={cx(styles, 'story-editor-field')}>
           <label htmlFor={titleId} className={cx(styles, 'story-editor-label')}>
@@ -86,7 +91,7 @@ export const StoryDraftEditorPanel: React.FC<{
 
         <div className={cx(styles, 'story-editor-field')}>
           <label htmlFor={summaryId} className={cx(styles, 'story-editor-label')}>
-            Editorial Summary <RequiredMark />
+            Summary <RequiredMark />
           </label>
           <textarea
             id={summaryId}
@@ -199,7 +204,7 @@ export const StoryDraftEditorPanel: React.FC<{
 
               <div className={cx(styles, 'story-editor-field')}>
                 <label htmlFor={`${beatPrefix}-${idx}-caption`} className={cx(styles, 'story-editor-label')}>
-                  Stage Caption
+                  Caption
                 </label>
                 <input
                   id={`${beatPrefix}-${idx}-caption`}
@@ -228,7 +233,7 @@ export const StoryDraftEditorPanel: React.FC<{
 
       <div className={cx(styles, 'story-editor-actions')}>
         <button type="submit" className={cx(styles, 'player-btn player-btn-primary')}>
-          Save Draft Preview
+          Apply Tab Preview
         </button>
         <button type="button" onClick={onRequestCancel} className={cx(styles, 'player-btn')}>
           Cancel
@@ -239,7 +244,7 @@ export const StoryDraftEditorPanel: React.FC<{
             onClick={onResetToPublished}
             className={cx(styles, 'player-btn player-btn-danger')}
           >
-            Reset to Published
+            Discard Preview &amp; Restore Published
           </button>
         )}
         {isDirty && <span className={cx(styles, 'story-editor-dirty-note')}>Unsaved edits</span>}

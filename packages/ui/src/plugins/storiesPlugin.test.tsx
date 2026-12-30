@@ -309,6 +309,11 @@ const ContextOutsideProbe: React.FC = () => {
   return null;
 };
 
+const StoriesBasePathProbe: React.FC = () => {
+  const { basePath } = useStoriesPlugin();
+  return <div data-base={basePath} />;
+};
+
 describe('storiesModel and storiesClient helpers', () => {
   it('formats labels, durations, MM:SS clocks, URL filters, beat clocks, strict half-open word cues, and map projections', async () => {
     expect(parseStoryFormatFilter(null)).toBe('all');
@@ -513,7 +518,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     expect(adaDom.textContent).toContain('Single Beat Film');
     expect(adaDom.textContent).toContain('1\u00A0beat');
     expect(adaDom.textContent).toContain('15s');
-    expect(adaDom.textContent).toContain('Launch story');
+    expect(adaDom.textContent).toContain('Open story');
 
     act(() => {
       root?.unmount();
@@ -600,7 +605,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     await act(async () => {
       scrollBtn?.click();
     });
-    expect(dom.textContent).toContain('No Scroll Story stories have been published yet.');
+    expect(dom.textContent).toContain('No Scroll Story stories are available yet.');
 
     act(() => {
       root?.unmount();
@@ -616,8 +621,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
       },
     };
     const errIndexDom = await renderAt('/stories', { client: errClient });
-    await waitForCondition(() => (errIndexDom.textContent ?? '').includes('No family stories found'));
-    expect(errIndexDom.textContent).toContain('No family stories have been published yet.');
+    await waitForCondition(() => (errIndexDom.textContent ?? '').includes('Unable to load family stories'));
+    expect(errIndexDom.textContent).toContain('offline');
+    expect(errIndexDom.textContent).toContain('Try again');
     expect(errIndexDom.textContent).not.toContain('kinloom stories publish');
     expect(errIndexDom.textContent).not.toContain('`');
   });
@@ -887,7 +893,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
         await act(async () => {
           audioEl.dispatchEvent(new Event('error'));
         });
-        expect(portraitDom.textContent).toContain('Audio track could not be loaded');
+        expect(portraitDom.textContent).toContain(
+          'Audio could not be loaded. You can still read or step through beats below.'
+        );
 
         await act(async () => {
           audioEl.dispatchEvent(new Event('ended'));
@@ -972,7 +980,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
       // Inline Story Draft Editor + Dirty Back-link confirmation modal guard
       const editBtn = Array.from(scrollDom.querySelectorAll('button')).find(
-        (b) => b.textContent === 'Edit Story'
+        (b) => b.textContent === 'Preview Edits'
       );
       await act(async () => {
         editBtn?.click();
@@ -999,7 +1007,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
         backLink?.click();
       });
       const discardModal = Array.from(scrollDom.querySelectorAll('dialog')).find((d) => d.open);
-      expect(discardModal?.textContent).toContain('Discard unsaved changes?');
+      expect(discardModal?.textContent).toContain('Discard unsaved edits?');
       const keepBtn = Array.from(discardModal?.querySelectorAll('button') ?? []).find(
         (b) => b.textContent === 'Keep Editing'
       );
@@ -1008,25 +1016,25 @@ describe('storiesUiPlugin behavioral rendering', () => {
       });
       expect(scrollDom.querySelector('input[name="story_title"]')).not.toBeNull();
 
-      // Save Draft Preview updates heading and displays Draft badge
+      // Apply Tab Preview updates heading and displays Tab Preview badge
       const saveDraftBtn = Array.from(scrollDom.querySelectorAll('button')).find(
-        (b) => b.textContent === 'Save Draft Preview'
+        (b) => b.textContent === 'Apply Tab Preview'
       );
       await act(async () => {
         saveDraftBtn?.click();
       });
       expect(scrollDom.querySelector('h1')?.textContent).toBe('Letters in Iron-Gall Ink');
-      expect(scrollDom.textContent).toContain('Draft');
+      expect(scrollDom.textContent).toContain('Tab Preview');
 
-      // Reopen editor and Reset to Published
+      // Reopen editor and Discard Preview & Restore Published
       const reopenEditBtn = Array.from(scrollDom.querySelectorAll('button')).find(
-        (b) => b.textContent === 'Edit Story'
+        (b) => b.textContent === 'Preview Edits'
       );
       await act(async () => {
         reopenEditBtn?.click();
       });
       const resetBtn = Array.from(scrollDom.querySelectorAll('button')).find(
-        (b) => b.textContent === 'Reset to Published'
+        (b) => b.textContent === 'Discard Preview & Restore Published'
       );
       await act(async () => {
         resetBtn?.click();
@@ -1121,7 +1129,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     container?.remove();
 
     const missingDom = await renderAt('/stories/does-not-exist');
-    await waitForCondition(() => (missingDom.textContent ?? '').includes('Story not found'));
+    await waitForCondition(() => (missingDom.textContent ?? '').includes('Story unavailable'));
 
     act(() => {
       root?.unmount();
@@ -1135,12 +1143,13 @@ describe('storiesUiPlugin behavioral rendering', () => {
       },
     };
     const errStoryDom = await renderAt('/stories/any-slug', { client: failClient });
-    await waitForCondition(() => (errStoryDom.textContent ?? '').includes('Story not found'));
+    await waitForCondition(() => (errStoryDom.textContent ?? '').includes('Unable to load story'));
+    expect(errStoryDom.textContent).toContain('boom');
   });
 
   it('exercises StoryPlayerPage draft editor across scroll and map formats (validation, dirty discard, save, and reset)', async () => {
     const dom = await renderAt('/stories/ada-letters-scroll');
-    await waitForCondition(() => (dom.textContent ?? '').includes('Edit Story'));
+    await waitForCondition(() => (dom.textContent ?? '').includes('Preview Edits'));
 
     const clickBtn = async (label: string) => {
       const btn = Array.from(dom.querySelectorAll('button')).find((b) =>
@@ -1163,7 +1172,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
       });
     };
 
-    await clickBtn('Edit Story');
+    await clickBtn('Preview Edits');
     expect(dom.textContent).toContain('Chapters & Narration');
 
     const titleInput = dom.querySelector<HTMLInputElement>('input[name="story_title"]');
@@ -1200,7 +1209,7 @@ describe('storiesUiPlugin behavioral rendering', () => {
     if (titleInput) {
       await setInputValue(titleInput, '   ');
     }
-    await clickBtn('Save Draft Preview');
+    await clickBtn('Apply Tab Preview');
     expect(dom.querySelector('[role="alert"]')).not.toBeNull();
 
     // Cancel while dirty opens discard confirmation; confirm discard closes editor
@@ -1212,22 +1221,24 @@ describe('storiesUiPlugin behavioral rendering', () => {
     await act(async () => {
       discardBtn?.click();
     });
-    expect(dom.textContent).not.toContain('Save Draft Preview');
+    expect(dom.textContent).not.toContain('Apply Tab Preview');
 
-    // Re-open, edit title, click back link while dirty -> discard to index
-    await clickBtn('Edit Story');
+    // Re-open, edit title, save tab preview
+    await clickBtn('Preview Edits');
     const titleInput2 = dom.querySelector<HTMLInputElement>('input[name="story_title"]');
     if (titleInput2) {
       await setInputValue(titleInput2, 'Valid Saved Draft Title');
     }
-    await clickBtn('Save Draft Preview');
-    expect(dom.textContent).toContain('Story draft saved locally for preview.');
-    expect(dom.textContent).toContain('Draft');
+    await clickBtn('Apply Tab Preview');
+    expect(dom.textContent).toContain(
+      'Preview updated for this browser tab. Closing the tab discards these edits; nothing was published.'
+    );
+    expect(dom.textContent).toContain('Tab Preview');
 
     // Reset to published
-    await clickBtn('Edit Story');
+    await clickBtn('Preview Edits');
     const resetBtn = Array.from(dom.querySelectorAll('button')).find((b) =>
-      /reset|restore/i.test(b.textContent ?? '')
+      /restore published/i.test(b.textContent ?? '')
     );
     if (resetBtn) {
       await act(async () => {
@@ -1242,9 +1253,9 @@ describe('storiesUiPlugin behavioral rendering', () => {
     });
     container?.remove();
     const mapDom = await renderAt('/stories/ada-england-map');
-    await waitForCondition(() => (mapDom.textContent ?? '').includes('Edit Story'));
+    await waitForCondition(() => (mapDom.textContent ?? '').includes('Preview Edits'));
     const editMapBtn = Array.from(mapDom.querySelectorAll('button')).find((b) =>
-      (b.textContent ?? '').includes('Edit Story')
+      (b.textContent ?? '').includes('Preview Edits')
     );
     await act(async () => {
       editMapBtn?.click();
@@ -1364,13 +1375,13 @@ describe('storiesUiPlugin behavioral rendering', () => {
 
       // Saving a draft updates booklet and marks toast print-hide
       const editBtn = Array.from(scrollDom.querySelectorAll('button')).find(
-        (b) => b.textContent === 'Edit Story'
+        (b) => b.textContent === 'Preview Edits'
       );
       await act(async () => {
         editBtn?.click();
       });
       const saveBtn = Array.from(scrollDom.querySelectorAll('button')).find(
-        (b) => b.textContent === 'Save Draft Preview'
+        (b) => b.textContent === 'Apply Tab Preview'
       );
       await act(async () => {
         saveBtn?.click();
@@ -1670,6 +1681,246 @@ describe('storiesUiPlugin behavioral rendering', () => {
         writable: true,
         value: origPrint,
       });
+    }
+  });
+
+  it('covers StoriesContext provider binding, StoriesPersonSlot error/living branches, StoryPlayerPage errors & dirty restore, ScrollStoryPlayer IntersectionObserver, and audio-less DocumentaryPlayer', async () => {
+    const { MemoryRouter, Route, Routes } = await import('react-router-dom');
+    const { ArchiveProvider } = await import('../context/ArchiveProvider.js');
+    const { bindStoriesProvider } = await import('./stories/StoriesContext.js');
+    const { StoriesPersonSlot } = await import('./stories/StoriesPersonSlot.js');
+
+    // 1. bindStoriesProvider trims trailing slashes & defaults; useStoriesPlugin throws outside provider
+    const mockClient = {
+      listStories: vi.fn(async () => {
+        throw new Error('slot failure');
+      }),
+      getStory: vi.fn(async () => null),
+    };
+    const BoundProvider = bindStoriesProvider({ client: mockClient, basePath: '/tales///' });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <BoundProvider>
+          <StoriesBasePathProbe />
+        </BoundProvider>
+      );
+    });
+    expect(container.querySelector('[data-base]')?.getAttribute('data-base')).toBe('/tales');
+
+    // StoriesPersonSlot returns null on error and on living person
+    await act(async () => {
+      root?.render(
+        <MemoryRouter>
+          <BoundProvider>
+            <StoriesPersonSlot
+              person={{
+                id: 'p_dec',
+                slug: 'ada',
+                full_name: 'Ada Alder',
+                given_name: 'Ada',
+                surname: 'Alder',
+                alt_names: [],
+                sex: 'F',
+                is_living: false,
+                lineage_group: 'ancestors',
+                branch: 'primary',
+                birth_year: 1850,
+                death_year: 1920,
+                birth_edtf: '1850',
+                death_edtf: '1920',
+                portrait_url: null,
+                event_count: 0,
+                primary_place_id: null,
+              }}
+            />
+          </BoundProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toBe('');
+
+    const okSlotClient = {
+      listStories: vi.fn(async () => [
+        {
+          id: 'st_1',
+          slug: 'scroll-one',
+          personId: 'p_dec',
+          title: 'River Crossing',
+          summary: 'A crossing',
+          format: 'scroll' as const,
+          beatCount: 1,
+          citationCount: 1,
+          durationMs: 0,
+          publishedAt: '2026-01-01T00:00:00Z',
+        },
+      ]),
+      getStory: vi.fn(async () => null),
+    };
+    const OkProvider = bindStoriesProvider({ client: okSlotClient });
+    await act(async () => {
+      root?.render(
+        <MemoryRouter>
+          <OkProvider>
+            <StoriesPersonSlot
+              person={{
+                id: 'p_dec',
+                slug: 'ada',
+                full_name: 'Ada Alder',
+                given_name: 'Ada',
+                surname: 'Alder',
+                alt_names: [],
+                sex: 'F',
+                is_living: false,
+                lineage_group: 'ancestors',
+                branch: 'primary',
+                birth_year: 1850,
+                death_year: 1920,
+                birth_edtf: '1850',
+                death_edtf: '1920',
+                portrait_url: null,
+                event_count: 0,
+                primary_place_id: null,
+              }}
+            />
+          </OkProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Open story →');
+    expect(container.textContent).toContain('1\u00A0chapter');
+
+    // 2. StoryPlayerPage loadError + Try again + dirty Discard Preview & Restore Published confirmation
+    let playerCalls = 0;
+    const flakyClient = {
+      listStories: vi.fn(async () => []),
+      getStory: vi.fn(async () => {
+        playerCalls += 1;
+        if (playerCalls === 1) {
+          throw new Error('Story fetch failed');
+        }
+        return { ...DOC_STORY, audio: undefined };
+      }),
+    };
+    const { StoryPlayerPage } = await import('./stories/StoryPlayerPage.js');
+    const { KinloomPluginProvider } = await import('./PluginContext.js');
+    const FlakyProvider = bindStoriesProvider({ client: flakyClient });
+    await act(async () => {
+      root?.render(
+        <MemoryRouter key="flaky-player" initialEntries={['/stories/fast-auto-doc']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={TEST_BUNDLE}>
+            <KinloomPluginProvider plugins={[]}>
+              <FlakyProvider>
+                <Routes>
+                  <Route path="/stories/:slug" element={<StoryPlayerPage />} />
+                </Routes>
+              </FlakyProvider>
+            </KinloomPluginProvider>
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    await waitForCondition(() => (container?.textContent ?? '').includes('Story fetch failed'));
+    const retryBtn = [...(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+      (b) => b.textContent === 'Try again'
+    );
+    await act(async () => {
+      retryBtn?.click();
+      await Promise.resolve();
+    });
+    await waitForCondition(() => (container?.textContent ?? '').includes('Story Transcript'));
+
+    // Open Preview Edits, apply draft, reopen, edit dirty, click Discard Preview & Restore Published -> modal confirm
+    const previewBtn = [...(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+      (b) => b.textContent === 'Preview Edits'
+    );
+    await act(async () => {
+      previewBtn?.click();
+    });
+    const titleInput = container.querySelector<HTMLInputElement>('input[type="text"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(titleInput, 'Draft Title Tab');
+      titleInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      titleInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const applyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Apply Tab Preview'
+    );
+    await act(async () => {
+      applyBtn?.click();
+    });
+    expect(container.textContent).toContain('Tab Preview');
+    const reopenBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Preview Edits'
+    );
+    await act(async () => {
+      reopenBtn?.click();
+    });
+    const titleInput2 = container.querySelector<HTMLInputElement>('input[type="text"]');
+    await act(async () => {
+      setter?.call(titleInput2, 'Unsaved Dirty Title');
+      titleInput2?.dispatchEvent(new Event('input', { bubbles: true }));
+      titleInput2?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const restoreBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Discard Preview & Restore Published'
+    );
+    await act(async () => {
+      restoreBtn?.click();
+    });
+    expect(container.textContent).toContain('Discard preview and restore published?');
+    const confirmBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Restore Published'
+    );
+    await act(async () => {
+      confirmBtn?.click();
+    });
+    expect(container.textContent).toContain('Restored published story.');
+
+    // 3. ScrollStoryPlayer with mocked IntersectionObserver & deep-link ?beat=2
+    const origIo = globalThis.IntersectionObserver;
+    let ioCallback: IntersectionObserverCallback | null = null;
+    class MockIo implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '';
+      readonly scrollMargin = '';
+      readonly thresholds = [0.5];
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb;
+      }
+      disconnect(): void {}
+      observe(): void {}
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+      unobserve(): void {}
+    }
+    globalThis.IntersectionObserver = MockIo;
+    try {
+      const scrollDom = await renderAt('/stories/ada-letters-scroll?beat=2');
+      await waitForCondition(() => (scrollDom.textContent ?? '').includes('Chapter 1'));
+      const articles = [...scrollDom.querySelectorAll('article[data-beat-index]')];
+      await act(async () => {
+        ioCallback?.(
+          [{ isIntersecting: true, target: articles[0]! } as unknown as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+        Object.defineProperty(window, 'scrollY', { configurable: true, value: 120 });
+        window.dispatchEvent(new Event('scroll'));
+        ioCallback?.(
+          [{ isIntersecting: true, target: articles[1]! } as unknown as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+    } finally {
+      globalThis.IntersectionObserver = origIo;
     }
   });
 });

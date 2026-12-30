@@ -182,7 +182,7 @@ export const DocumentaryPlayer: React.FC<{
     () =>
       buildSafeMediaSessionArtwork({
         candidateUrl: activeBeat?.media?.asset,
-        isLivingSubject: isVerifiedDeceased ? false : true,
+        isLivingSubject: !isVerifiedDeceased,
         baseUrl: archiveData?.baseUrl,
       }),
     [activeBeat?.media?.asset, isVerifiedDeceased, archiveData?.baseUrl]
@@ -386,7 +386,7 @@ export const DocumentaryPlayer: React.FC<{
           onEnded={() => setPlaying(false)}
           onError={() => {
             setPlaying(false);
-            setAudioError('Audio track could not be loaded for this documentary.');
+            setAudioError('Audio could not be loaded. You can still read or step through beats below.');
           }}
         />
       ) : null}
@@ -487,7 +487,7 @@ export const DocumentaryPlayer: React.FC<{
         <section className={cx(styles, 'doc-transcript-panel')} aria-labelledby="story-transcript-heading">
           <div className={cx(styles, 'doc-transcript-header')}>
             <h2 id="story-transcript-heading" className={cx(styles, 'doc-transcript-heading')}>
-              Interactive Oral History Transcript
+              {story.audio ? 'Narration Transcript' : 'Story Transcript'}
             </h2>
             <span className={cx(styles, 'doc-transcript-hint')}>Select any cue to jump to that moment</span>
           </div>

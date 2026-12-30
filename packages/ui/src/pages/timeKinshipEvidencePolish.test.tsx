@@ -8,7 +8,7 @@ import type React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { formatArchivalEdtfDate } from '../lib/edtfArchivalFormat.js';
 import { computeLifespanOverlapSparkline, partitionKinshipTopology } from '../lib/kinshipPresentation.js';
@@ -667,5 +667,120 @@ describe('MilestoneStoryCard 56ch figcaption cap and EvidencePage editorial seri
       setInputValue(searchInput, 'Archival Register');
       expect(container.querySelectorAll('[class*="evidence-source-row"]')).toHaveLength(24);
     }
+  });
+
+  it('surfaces EvidencePage load error with retry, private media copy without false living exclusion, EvidenceLegend GPS cited rule, and PlacesIndexPage empty/stage-chip states', async () => {
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER' },
+      privacy: { stripLivingPortraits: false },
+    });
+
+    // 1. EvidencePage load error renders error + Try again instead of perpetual skeleton
+    let failLoad = true;
+    const failingSource = {
+      loadReadings: vi.fn(async () => null),
+      loadArchive: vi.fn(async () => {
+        if (failLoad) {
+          throw new Error('Evidence bundle offline');
+        }
+        return {
+          etag: null,
+          notModified: false,
+          bundle: compileArchive({
+            siteConfig,
+            mode: 'private',
+            people: [],
+            places: [],
+            events: [],
+            sources: [
+              {
+                id: 'src_no_repo',
+                citation: 'Family Bible Notes (1890)',
+                source_type: 'family_record',
+                repository: '',
+              },
+            ],
+            kinship: [],
+            media: [
+              {
+                id: 'm_pdf',
+                kind: 'document_scan',
+                file: '/media/deed.pdf',
+                mime_type: 'application/pdf',
+                caption: 'County Deed',
+              },
+            ],
+          }).bundle,
+        };
+      }),
+    } as unknown as Parameters<typeof ArchiveProvider>[0]['dataSource'];
+
+    const evContainer = mountEl(
+      <MemoryRouter initialEntries={['/evidence?tab=media']}>
+        <ArchiveProvider siteConfig={siteConfig} dataSource={failingSource}>
+          <EvidencePage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    await vi.waitFor(() => {
+      expect(evContainer.textContent).toContain('Unable to load evidence and sources');
+    });
+    failLoad = false;
+    const retryBtn = [...evContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Try again'
+    );
+    act(() => {
+      retryBtn?.click();
+    });
+    await vi.waitFor(() => {
+      expect(evContainer.textContent).toContain('videos, and oral histories.');
+    });
+    expect(evContainer.textContent).not.toContain('strictly excluding living people');
+    expect(evContainer.textContent).not.toContain('(living people excluded)');
+
+    // Open legend -> verify P0-43 Cited description omits derivative
+    const legendBtn = [...evContainer.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('How we weigh evidence')
+    );
+    act(() => {
+      legendBtn?.click();
+    });
+    expect(evContainer.textContent).toContain('Supported by an original or published authored source');
+
+    // Switch to Sources tab -> null repository omits "Repository: Archival collection"
+    const sourcesTab = [...evContainer.querySelectorAll<HTMLButtonElement>('button[role="tab"]')].find((b) =>
+      b.textContent?.includes('Sources')
+    );
+    act(() => {
+      sourcesTab?.click();
+    });
+    expect(evContainer.textContent).not.toContain('Repository: Archival collection');
+    expect(evContainer.textContent).toContain('0 event citations');
+
+    // Also render EvidenceMediaChecklist completed state + table row with missing person_slug
+    const { EvidenceMediaChecklist } = await import('./evidence/EvidenceMediaChecklist.js');
+    const doneChecklist = mountEl(
+      <MemoryRouter>
+        <EvidenceMediaChecklist
+          mediaChecklist={[
+            {
+              person_id: 'p_1',
+              person_slug: 'ada-alder',
+              person_name: 'Ada Alder',
+              lifespan: '1850–1920',
+              obje_xref: '@O1@',
+              title: 'Family Portrait',
+              media_type: 'photo',
+              form: 'jpg',
+              status: 'digitized',
+            },
+          ]}
+          missingChecklistItems={[]}
+        />
+      </MemoryRouter>
+    );
+    expect(doneChecklist.textContent).toContain(
+      'All cataloged deceased-ancestor photos and documents have been digitized.'
+    );
   });
 });

@@ -8,7 +8,7 @@ import styles from './EvidenceLegend.module.css';
 
 const GPS_LEGEND_DESCRIPTIONS: Readonly<Record<EpistemicTier, string>> = {
   cited:
-    'Supported by an original, authored, or derivative source (such as a census, vital register, or county history) providing direct or indirect evidence.',
+    'Supported by an original or published authored source (such as a census, vital register, or county history) providing direct or indirect evidence.',
   inferred:
     'Recorded from family memoir or oral tradition (secondary or indeterminate information), or inferred from neighboring dated records without an original source citation.',
   open_question:

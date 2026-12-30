@@ -30,7 +30,9 @@ function resolveEditorCopy(mode: 'create' | 'edit', detail: UiRecipeDetailRespon
     bannerDescription:
       mode === 'create'
         ? 'Record ingredients, preparation steps, provenance notes, and the family story behind an heirloom dish.'
-        : 'Update the structured transcription while comparing against uploaded recipe card scans.',
+        : detail && detail.photos.length > 0
+          ? 'Update the structured transcription while comparing against uploaded recipe card scans.'
+          : 'Update ingredients, preparation steps, provenance notes, and the family story.',
   };
 }
 
@@ -98,7 +100,7 @@ const RecipeEditorCreateBody: React.FC<{
     return (
       <ArchivalEmptyState
         title="Editor sign-in required"
-        description="Only signed-in family archive editors or administrators can add new recipes."
+        description="Only authorized family archive members (editors or administrators, depending on archive settings) can add new recipes."
         action={
           <Link to={basePath} className={cx(recipeStyles, 'recipe-back-link')}>
             Return to Family Recipe Box
@@ -168,7 +170,7 @@ const RecipeEditorEditBody: React.FC<{
     return (
       <ArchivalEmptyState
         title="Editing is not permitted for your account"
-        description="Only authorized family archive editors or administrators can edit this recipe."
+        description="Only authorized family archive editors or administrators (depending on archive settings) can edit this recipe."
         action={
           <Link to={returnPath} className={cx(recipeStyles, 'recipe-back-link')}>
             Return to Recipe Card

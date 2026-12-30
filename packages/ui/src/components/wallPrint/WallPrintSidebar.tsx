@@ -18,6 +18,14 @@ import { Select } from '../Select.js';
 
 const SIZE_OPTIONS: readonly ArchivalWallPrintSize[] = ['48x30', '18x24', '24x36', '36x24', '30x30', 'a2'];
 
+function formatWallPrintPresetSubtitle(id: ArchivalWallPrintPreset, subtitle: string): string {
+  if (id === 'celestial-astrolabe') {
+    const stripped = subtitle.replace(/^Nocturnal indigo & brass\s+/i, '');
+    return stripped.length > 0 ? stripped.charAt(0).toUpperCase() + stripped.slice(1) : subtitle;
+  }
+  return subtitle;
+}
+
 function resolveNextPresetIndex(key: string, currentIdx: number, count: number): number {
   if (key === 'ArrowDown' || key === 'ArrowRight') {
     return (currentIdx + 1) % count;
@@ -121,7 +129,9 @@ export const WallPrintSidebar: React.FC<WallPrintSidebarProps> = ({
                   <span className={cx(styles, 'wall-print-preset-name')}>{item.title}</span>
                   <span className={cx(styles, 'wall-print-preset-plate')}>Plate {item.plateNumber}</span>
                 </span>
-                <span className={cx(styles, 'wall-print-preset-sub')}>{item.subtitle}</span>
+                <span className={cx(styles, 'wall-print-preset-sub')}>
+                  {formatWallPrintPresetSubtitle(item.id, item.subtitle)}
+                </span>
               </button>
             );
           })}
@@ -212,6 +222,9 @@ export const WallPrintSidebar: React.FC<WallPrintSidebarProps> = ({
             </option>
           ))}
         </Select>
+        <span className={cx(styles, 'wall-print-preset-sub')}>
+          Highlights and centers this person within all documented non-living relatives in the archive.
+        </span>
       </div>
 
       <div className={cx(styles, 'wall-print-toggles')}>
@@ -223,18 +236,24 @@ export const WallPrintSidebar: React.FC<WallPrintSidebarProps> = ({
               onTogglePortraits(e.target.checked);
             }}
           />
-          <span>Include archival portraits &amp; place views</span>
+          <span>
+            {preset === 'spacetime-tapestry'
+              ? 'Include archival portraits & place views'
+              : 'Include archival portraits'}
+          </span>
         </label>
-        <label className={cx(styles, 'wall-print-toggle-row')}>
-          <input
-            type="checkbox"
-            checked={includeEvents}
-            onChange={(e) => {
-              onToggleEvents(e.target.checked);
-            }}
-          />
-          <span>Include milestone event annotations</span>
-        </label>
+        {(preset === 'spacetime-tapestry' || preset === 'canterbury-roll') && (
+          <label className={cx(styles, 'wall-print-toggle-row')}>
+            <input
+              type="checkbox"
+              checked={includeEvents}
+              onChange={(e) => {
+                onToggleEvents(e.target.checked);
+              }}
+            />
+            <span>Include milestone event annotations</span>
+          </label>
+        )}
       </div>
     </aside>
   );

@@ -191,4 +191,95 @@ describe('StoriesIndexPage draft memoization and StoryPlayerShared URL sync', ()
     expect(container.textContent).toBe('2');
     expect(observed.every((val) => val === 2)).toBe(true);
   });
+
+  it('handles load errors with retry, empty format/search states, and storage events', async () => {
+    let callCount = 0;
+    const errClient: StoriesClient = {
+      listStories: vi.fn(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          throw new Error('Stories API offline');
+        }
+        if (callCount === 2) {
+          throw 'string-failure';
+        }
+        return [
+          {
+            id: 'story_one',
+            slug: 'single-cite-story',
+            personId: 'p1',
+            title: 'Single Source Story',
+            summary: 'One documentary beat.',
+            format: 'documentary' as const,
+            beatCount: 1,
+            citationCount: 1,
+            durationMs: 0,
+            publishedAt: '2026-01-01T00:00:00Z',
+          },
+        ];
+      }),
+      getStory: vi.fn(async () => null),
+    };
+
+    const container = mountEl(
+      <MemoryRouter initialEntries={['/stories?format=map&q=zzz']}>
+        <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+          <StoriesPluginProvider
+            client={errClient}
+            basePath="/stories"
+            pageTitle="Family Stories"
+            pageDescription="Stories"
+          >
+            <StoriesIndexPage />
+          </StoriesPluginProvider>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Stories API offline');
+    });
+    const retryBtn1 = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Try again'
+    );
+    await act(async () => {
+      retryBtn1?.click();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Unable to load family stories right now.');
+    });
+    const retryBtn2 = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Try again'
+    );
+    await act(async () => {
+      retryBtn2?.click();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Clear search & filters');
+    });
+    // StorageEvent with matching key refreshes without crashing
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'kinloom:story-draft:single-cite-story' }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated-key' }));
+    });
+    const clearAllBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Clear search & filters'
+    );
+    await act(async () => {
+      clearAllBtn?.click();
+    });
+    expect(container.textContent).toContain('Single Source Story');
+    expect(container.textContent).toContain('1\u00A0source');
+
+    // Empty format filter without search query
+    const mapFilterBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Map')
+    );
+    await act(async () => {
+      mapFilterBtn?.click();
+    });
+    expect(container.textContent).toContain('No Journey Map stories are available yet.');
+  });
 });

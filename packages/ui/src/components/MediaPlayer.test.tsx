@@ -391,7 +391,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
       caption: 'Probate Will',
     };
     const pdfPreviewDom = renderMedia(pdfMedia, { variant: 'preview' });
-    expect(pdfPreviewDom.textContent).toContain('Archival Document');
+    expect(pdfPreviewDom.textContent).toContain('Document Scan');
     act(() => root?.unmount());
 
     const pdfFullDom = renderMedia(pdfMedia, { variant: 'full' });
@@ -504,7 +504,7 @@ describe('MediaPlayer and archival audio ergonomics', () => {
       const fallbackCard = mobileBadgeDom.querySelector('[data-testid="media-player-pdf-fallback"]');
       expect(fallbackCard).not.toBeNull();
       expect(fallbackCard?.textContent).toContain('PDF');
-      expect(fallbackCard?.textContent).toContain('Archival Document');
+      expect(fallbackCard?.textContent).toContain('Document Scan');
       expect(fallbackCard?.textContent).toContain('County Land Deed 1884');
       expect(fallbackCard?.querySelector('img')).toBeNull();
 

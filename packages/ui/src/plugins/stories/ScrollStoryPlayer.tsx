@@ -127,7 +127,7 @@ export const ScrollStoryPlayer: React.FC<{
             >
               <div className={cx(styles, 'story-card-top')}>
                 <span className={cx(styles, 'story-meta')}>
-                  {[`Step ${idx + 1}\u00A0/\u00A0${story.beats.length}`, beat.dateLabel, beat.placeLabel]
+                  {[`Chapter ${idx + 1}\u00A0/\u00A0${story.beats.length}`, beat.dateLabel, beat.placeLabel]
                     .filter(Boolean)
                     .join(' · ')}
                 </span>
@@ -141,7 +141,7 @@ export const ScrollStoryPlayer: React.FC<{
                   aria-pressed={isActive}
                   className={joinClasses(cx(styles, 'player-btn scroll-focus-btn'), 'print-hide')}
                 >
-                  {isActive ? 'Viewing' : 'Focus'}
+                  {isActive ? 'Viewing' : 'Show'}
                 </button>
               </div>
               <h2 className={cx(styles, 'doc-stage-beat-title')}>{beat.title}</h2>

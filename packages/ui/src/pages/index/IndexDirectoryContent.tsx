@@ -479,6 +479,15 @@ export const IndexDirectoryContent = memo<IndexDirectoryContentProps>(function I
       );
     }
 
+    if (model.publicPeople.length === 0) {
+      return (
+        <EmptyStateNotice
+          title="No public profiles yet"
+          body="Living relatives are hidden in public view. Sign in or add deceased ancestors to show public profiles."
+        />
+      );
+    }
+
     return (
       <EmptyStateNotice
         title="No people match the active filters."

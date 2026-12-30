@@ -60,15 +60,12 @@ export const WallPrintStage: React.FC<WallPrintStageProps> = ({
           </span>
           {stats.redactedCount > 0 && (
             <span className={cx(styles, 'wall-print-privacy-badge')}>
-              {stats.redactedCount} living redacted
+              {stats.redactedCount} living excluded
             </span>
           )}
         </div>
 
         <div className={cx(styles, 'wall-print-stage-meta')}>
-          <span className={cx(styles, 'wall-print-scale-badge')}>
-            1:1 Print Scale · {printResult.physicalSizeLabel}
-          </span>
           <fieldset className={cx(styles, 'wall-print-zoom-group')} aria-label="Preview zoom">
             <button
               type="button"

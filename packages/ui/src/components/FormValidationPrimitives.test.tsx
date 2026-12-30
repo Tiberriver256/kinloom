@@ -376,7 +376,7 @@ describe('StoryDraftEditorPanel form validation accessibility', () => {
     });
 
     const editBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-      (btn) => btn.textContent?.trim() === 'Edit Story'
+      (btn) => btn.textContent?.trim() === 'Preview Edits'
     );
     expect(editBtn).toBeDefined();
     act(() => {
@@ -408,7 +408,7 @@ describe('StoryDraftEditorPanel form validation accessibility', () => {
     });
 
     const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-      (btn) => btn.textContent?.trim() === 'Save Draft Preview'
+      (btn) => btn.textContent?.trim() === 'Apply Tab Preview'
     );
     await act(async () => {
       saveBtn?.click();

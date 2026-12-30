@@ -102,24 +102,28 @@ export const PlacesIndexToolbar: React.FC<{
   readonly query: string;
   readonly view: PlacesDirectoryView;
   readonly effectiveRegion: string;
+  readonly activeStageLabel?: string | null;
   readonly directoryCount: number;
   readonly regionFilters: readonly PlaceRegionFilterOption[];
   readonly showClearButton: boolean;
   readonly onQueryChange: (nextQuery: string) => void;
   readonly onViewChange: (nextView: PlacesDirectoryView) => void;
   readonly onRegionChange: (nextRegion: string) => void;
+  readonly onClearStage?: () => void;
   readonly onClearFilters: () => void;
 }> = ({
   styles,
   query,
   view,
   effectiveRegion,
+  activeStageLabel = null,
   directoryCount,
   regionFilters,
   showClearButton,
   onQueryChange,
   onViewChange,
   onRegionChange,
+  onClearStage,
   onClearFilters,
 }) => {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -133,7 +137,8 @@ export const PlacesIndexToolbar: React.FC<{
     prefix: 'places-filters',
   });
 
-  const activeSheetFilterCount = (effectiveRegion !== 'all' ? 1 : 0) + (view !== 'region' ? 1 : 0);
+  const activeSheetFilterCount =
+    (effectiveRegion !== 'all' ? 1 : 0) + (view !== 'region' ? 1 : 0) + (activeStageLabel ? 1 : 0);
 
   return (
     <>
@@ -211,6 +216,17 @@ export const PlacesIndexToolbar: React.FC<{
                 </option>
               ))}
             </Select>
+          )}
+
+          {activeStageLabel && onClearStage && (
+            <button
+              type="button"
+              className={joinClasses(cx(controlStyles, 'pill-btn'), cx(styles, 'places-clear-btn'))}
+              onClick={onClearStage}
+              aria-label={`Remove ${activeStageLabel} era filter`}
+            >
+              Era: {activeStageLabel} ×
+            </button>
           )}
 
           {showClearButton && (

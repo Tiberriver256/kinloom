@@ -1,3 +1,4 @@
+import type { Person } from '@kinloom/core';
 import type React from 'react';
 import { cx } from '../../lib/cx.js';
 import type { LifespanOverlapSparkline } from '../../lib/kinshipPresentation.js';
@@ -7,12 +8,23 @@ export interface KinshipOverlapSparklineSvgProps {
   readonly sparkline: LifespanOverlapSparkline;
   readonly personAName: string;
   readonly personBName: string;
+  readonly personA?: Pick<Person, 'death_year' | 'is_living'>;
+  readonly personB?: Pick<Person, 'death_year' | 'is_living'>;
+}
+
+function formatSparklineEndYear(endYear: number, person?: Pick<Person, 'death_year' | 'is_living'>): string {
+  if (!person || person.death_year !== null) {
+    return String(endYear);
+  }
+  return person.is_living ? 'Living' : `est. ${endYear}`;
 }
 
 export const KinshipOverlapSparklineSvg: React.FC<KinshipOverlapSparklineSvgProps> = ({
   sparkline,
   personAName,
   personBName,
+  personA,
+  personB,
 }) => {
   const viewW = 240;
   const viewH = 34;
@@ -23,9 +35,11 @@ export const KinshipOverlapSparklineSvg: React.FC<KinshipOverlapSparklineSvgProp
   const bW = Math.max(4, toX(sparkline.personB.widthPct));
   const overlapX = sparkline.overlap ? toX(sparkline.overlap.leftPct) : 0;
   const overlapW = sparkline.overlap ? Math.max(3, toX(sparkline.overlap.widthPct)) : 0;
+  const endLabelA = formatSparklineEndYear(sparkline.personA.endYear, personA);
+  const endLabelB = formatSparklineEndYear(sparkline.personB.endYear, personB);
   const ariaLabel = sparkline.overlap
-    ? `Lifespan bars for ${personAName} (${sparkline.personA.startYear}–${sparkline.personA.endYear}) and ${personBName} (${sparkline.personB.startYear}–${sparkline.personB.endYear}), overlapping ${sparkline.overlap.startYear}–${sparkline.overlap.endYear}`
-    : `Lifespan bars for ${personAName} (${sparkline.personA.startYear}–${sparkline.personA.endYear}) and ${personBName} (${sparkline.personB.startYear}–${sparkline.personB.endYear}) with no overlap`;
+    ? `Lifespan bars for ${personAName} (${sparkline.personA.startYear}–${endLabelA}) and ${personBName} (${sparkline.personB.startYear}–${endLabelB}), overlapping ${sparkline.overlap.startYear}–${sparkline.overlap.endYear}`
+    : `Lifespan bars for ${personAName} (${sparkline.personA.startYear}–${endLabelA}) and ${personBName} (${sparkline.personB.startYear}–${endLabelB}) with no overlap`;
 
   return (
     <div className={cx(kinshipStyles, 'kinship-overlap-timeline')}>
@@ -34,14 +48,14 @@ export const KinshipOverlapSparklineSvg: React.FC<KinshipOverlapSparklineSvgProp
           <span className={cx(kinshipStyles, 'kinship-overlap-swatch is-a')} aria-hidden="true" />
           <span className={cx(kinshipStyles, 'kinship-overlap-legend-name')}>{personAName}</span>
           <span className={cx(kinshipStyles, 'kinship-overlap-legend-years')}>
-            {sparkline.personA.startYear}–{sparkline.personA.endYear}
+            {sparkline.personA.startYear}–{endLabelA}
           </span>
         </span>
         <span className={cx(kinshipStyles, 'kinship-overlap-legend-item')}>
           <span className={cx(kinshipStyles, 'kinship-overlap-swatch is-b')} aria-hidden="true" />
           <span className={cx(kinshipStyles, 'kinship-overlap-legend-name')}>{personBName}</span>
           <span className={cx(kinshipStyles, 'kinship-overlap-legend-years')}>
-            {sparkline.personB.startYear}–{sparkline.personB.endYear}
+            {sparkline.personB.startYear}–{endLabelB}
           </span>
         </span>
       </div>

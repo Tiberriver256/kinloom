@@ -269,18 +269,18 @@ export const RecipeCatalogEmptyState: React.FC<RecipeCatalogEmptyStateProps> = (
   onClearFilters,
   onOpenSignIn,
 }) => {
-  const title =
-    activeTab === 'favorites'
+  const title = hasActiveFilters
+    ? activeTab === 'favorites'
+      ? 'No favorite recipes match the active filters'
+      : 'No recipes match the active filters'
+    : activeTab === 'favorites'
       ? 'No favorite recipes yet'
-      : hasActiveFilters
-        ? 'No recipes match the active filters'
-        : 'No family recipes yet';
-  const description =
-    activeTab === 'favorites'
+      : 'No family recipes yet';
+  const description = hasActiveFilters
+    ? 'Clear a filter or broaden your search term.'
+    : activeTab === 'favorites'
       ? 'Star recipes you want to keep close at hand and they will appear in this collection.'
-      : hasActiveFilters
-        ? 'Try clearing a filter or broadening your search term.'
-        : 'Once family members transcribe heirloom cards, they will appear in this recipe box.';
+      : 'Once family members transcribe heirloom cards, they will appear in this recipe box.';
 
   let action: React.ReactNode;
   if (hasActiveFilters) {
@@ -298,7 +298,7 @@ export const RecipeCatalogEmptyState: React.FC<RecipeCatalogEmptyStateProps> = (
   } else if (canPromptSignIn && activeTab === 'all') {
     action = (
       <button type="button" className={cx(recipeStyles, 'recipe-primary-btn')} onClick={onOpenSignIn}>
-        Sign in to add a recipe
+        Sign in to contribute
       </button>
     );
   }
@@ -401,7 +401,7 @@ export const RecipeCatalogCard: React.FC<RecipeCatalogCardProps> = ({
               variant="card"
               onToggle={() => onToggleStar(recipe)}
             />
-            <span>{`${recipe.comment_count}\u00A0${recipe.comment_count === 1 ? 'note' : 'notes'}`}</span>
+            <span>{`${recipe.comment_count}\u00A0${recipe.comment_count === 1 ? 'comment' : 'comments'}`}</span>
           </span>
         </div>
       </div>

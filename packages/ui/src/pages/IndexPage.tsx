@@ -118,6 +118,7 @@ const IndexBranchContextBar = memo<{
 const IndexArchiveUtilityBar = memo<{
   readonly filteredCount: number;
   readonly publicCount: number;
+  readonly livingCount: number;
   readonly exportStatus: string;
   readonly onExport: () => void;
   readonly onOpenCalendar?: (() => void) | undefined;
@@ -125,11 +126,18 @@ const IndexArchiveUtilityBar = memo<{
 }>(function IndexArchiveUtilityBar({
   filteredCount,
   publicCount,
+  livingCount,
   exportStatus,
   onExport,
   onOpenCalendar,
   supportsCalendarFeeds = false,
 }) {
+  const relativeLabel = `${filteredCount} matching ${filteredCount === 1 ? 'relative' : 'relatives'}`;
+  const gedcomTitle =
+    livingCount > 0
+      ? `Download a GEDCOM 7.0 (.ged) file of ${relativeLabel} (includes ${livingCount} living, marked confidential; keep private)`
+      : `Download a GEDCOM 7.0 (.ged) file of ${relativeLabel} (living relatives excluded)`;
+
   return (
     <>
       <div className={cx(indexStyles, 'index-archive-utility-bar')}>
@@ -157,7 +165,7 @@ const IndexArchiveUtilityBar = memo<{
             className={joinClasses(cx(atomStyles, 'ink-link-btn'), cx(indexStyles, 'index-export-link'))}
             disabled={filteredCount === 0}
             onClick={onExport}
-            title="Download a family tree file of the relatives currently shown"
+            title={gedcomTitle}
           >
             Export GEDCOM ({filteredCount})
           </button>
@@ -504,22 +512,26 @@ function useIndexGedcomExport(params: {
     if (relativeCount === 0) {
       return;
     }
-    updateExportStatus(`Exported ${relativeCount} relative${relativeCount === 1 ? '' : 's'} to GEDCOM`);
-    void trackedImport(() => import('./index/indexExportHelpers.js')).then(({ exportFilteredGedcom }) => {
-      exportFilteredGedcom({
-        bundle,
-        model,
-        siteConfig,
-        placesById,
-        sourcesById,
-        branch,
-        activeBranchLabel,
-        onlyWithPhotos,
-        query,
-        view,
-        onStatus: updateExportStatus,
+    updateExportStatus('Preparing GEDCOM export…');
+    void trackedImport(() => import('./index/indexExportHelpers.js'))
+      .then(({ exportFilteredGedcom }) =>
+        exportFilteredGedcom({
+          bundle,
+          model,
+          siteConfig,
+          placesById,
+          sourcesById,
+          branch,
+          activeBranchLabel,
+          onlyWithPhotos,
+          query,
+          view,
+          onStatus: updateExportStatus,
+        })
+      )
+      .catch(() => {
+        updateExportStatus('Unable to export GEDCOM right now. Try again.');
       });
-    });
   }, [
     activeBranchLabel,
     branch,
@@ -773,14 +785,17 @@ export const IndexPage: React.FC = () => {
 
             <PluginSlot name="indexWidgets" />
 
-            <IndexArchiveUtilityBar
-              filteredCount={model.filteredPeople.length}
-              publicCount={model.publicPeople.length}
-              exportStatus={exportStatus}
-              onExport={handleExportFilteredGedcom}
-              supportsCalendarFeeds={supportsCalendarFeeds}
-              onOpenCalendar={openCalendar}
-            />
+            {model.publicPeople.length > 0 && (
+              <IndexArchiveUtilityBar
+                filteredCount={model.filteredPeople.length}
+                publicCount={model.publicPeople.length}
+                livingCount={model.filteredPeople.filter((p) => p.is_living).length}
+                exportStatus={exportStatus}
+                onExport={handleExportFilteredGedcom}
+                supportsCalendarFeeds={supportsCalendarFeeds}
+                onOpenCalendar={openCalendar}
+              />
+            )}
           </>
         ) : (
           !loading && <PluginSlot name="indexWidgets" />

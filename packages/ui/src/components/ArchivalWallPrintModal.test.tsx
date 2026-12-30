@@ -238,8 +238,9 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(dialog).not.toBeNull();
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
     expect(container.textContent).toContain('3 lives');
-    expect(container.textContent).toContain('1 living redacted');
-    expect(container.textContent).toContain('1:1 Print Scale');
+    expect(container.textContent).toContain('1 living excluded');
+    expect(container.textContent).not.toContain('1:1 Print Scale');
+    expect(container.textContent).not.toContain('Nocturnal indigo & brass');
     expect(container.textContent).toContain('4800 × 3000\u00A0px');
 
     const preview = container.querySelector('[data-testid="wall-print-svg-preview"]');
@@ -490,8 +491,9 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
       'viewBox="0 0 1800 2400"'
     );
 
+    // Active preset here is Braided Lithograph, which hides the milestone event checkbox
     const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-    expect(checkboxes.length).toBe(2);
+    expect(checkboxes.length).toBe(1);
     for (const cb of checkboxes) {
       act(() => {
         cb.click();
@@ -520,7 +522,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
 
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
     const svgBtn = buttons.find((b) => b.textContent?.includes('Download SVG'));
-    const pngBtn = buttons.find((b) => b.textContent?.includes('Print PNG'));
+    const pngBtn = buttons.find((b) => b.textContent?.includes('Download PNG (100 PPI)'));
     const pdfBtn = buttons.find((b) => b.textContent?.includes('Print / PDF'));
 
     act(() => {
@@ -587,7 +589,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(callOrder.slice(0, 3)).toEqual(['opener=null', 'document.open', 'document.write']);
     expect(mockPrintWin.print).toHaveBeenCalledTimes(1);
     expect(mockPrintWin.document.write).toHaveBeenCalledWith(expect.stringContaining('420mm 594mm'));
-    expect(container.textContent).toContain('Opened print dialog');
+    expect(container.textContent).toContain('Opening print window');
 
     // Reset back to default 48x30 Parchment for PNG export test cases
     const parchmentBtn = [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(
@@ -623,16 +625,16 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     act(() => {
       pngBtn?.click();
     });
-    expect(pngBtn?.textContent).toBe('Print PNG');
+    expect(pngBtn?.textContent).toBe('Download PNG (100 PPI)');
     expect(pngBtn?.getAttribute('aria-busy')).toBe('true');
     expect(pngBtn?.disabled).toBe(true);
-    expect(container.textContent).toContain('Rendering high-resolution PNG…');
+    expect(container.textContent).toContain('Rendering PNG (4800 × 3000\u00A0px)…');
 
     act(() => {
       pendingImgLoad?.();
     });
     expect(drawImage).toHaveBeenCalled();
-    expect(pngBtn?.textContent).toBe('Print PNG');
+    expect(pngBtn?.textContent).toBe('Download PNG (100 PPI)');
     expect(pngBtn?.getAttribute('aria-busy')).toBeNull();
     expect(container.textContent).toContain('Downloaded kinloom-spacetime-tapestry-48x30.png');
 
@@ -795,7 +797,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     // 1. SVG export embeds Newsreader and IBM Plex Mono WOFF2 @font-face rules
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
     const svgBtn = buttons.find((b) => b.textContent?.includes('Download SVG'));
-    const pngBtn = buttons.find((b) => b.textContent?.includes('Print PNG'));
+    const pngBtn = buttons.find((b) => b.textContent?.includes('Download PNG (100 PPI)'));
 
     await act(async () => {
       svgBtn?.click();
@@ -878,7 +880,7 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
         redactedCount: 1,
       },
     });
-    expect(status).toContain('Opened print dialog');
+    expect(status).toContain('Opening print window');
     expect(mockPrintWin.opener).toBeNull();
     expect(writtenHtml).toContain('@font-face{');
     expect(writtenHtml).toContain('data:font/woff2;base64,');
@@ -1299,5 +1301,82 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     });
     expect(zeroEvt.defaultPrevented).toBe(true);
     expect(resetZoomBtn?.textContent).toBe('Fit');
+  });
+
+  it('clears a living initialFocalPersonId with status disclosure and gates place-view and milestone checkboxes by preset', () => {
+    const bundle = createTestBundle(true);
+    act(() => {
+      root.render(
+        <ArchivalWallPrintModal
+          open
+          bundle={bundle}
+          familyName="Mercer"
+          initialFocalPersonId="p_living"
+          onClose={vi.fn()}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain(
+      'Living relatives are excluded from wall prints; using auto focal person.'
+    );
+    expect(container.textContent).toContain('Include archival portraits & place views');
+    expect(container.textContent).toContain('Include milestone event annotations');
+
+    // Switch to Roll of Descent (canterbury-roll): hides place views text, keeps milestone events checkbox
+    const rollBtn = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find((b) =>
+      b.textContent?.includes('Roll of Descent')
+    );
+    act(() => {
+      rollBtn?.click();
+    });
+    expect(container.textContent).not.toContain('& place views');
+    expect(container.textContent).toContain('Include archival portraits');
+    expect(container.textContent).toContain('Include milestone event annotations');
+
+    // Switch to Chart of Biography (priestley-chart): hides milestone events checkbox completely
+    const chartBtn = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find((b) =>
+      b.textContent?.includes('Chart of Biography')
+    );
+    act(() => {
+      chartBtn?.click();
+    });
+    expect(container.textContent).not.toContain('Include milestone event annotations');
+
+    // Pending portrait inlining on non-tapestry preset shows portrait-only status
+    let resolveFetch!: (val: Response) => void;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        })
+    );
+    const portraitBundle = createTestBundle(false);
+    const withPortrait: ArchiveBundle = {
+      ...portraitBundle,
+      people: portraitBundle.people.map((p, i) =>
+        i === 0 ? { ...p, portrait_url: '/media/portrait.jpg' } : p
+      ),
+    };
+    act(() => {
+      root.render(
+        <ArchivalWallPrintModal
+          key="inlining-modal"
+          open
+          bundle={withPortrait}
+          familyName="Mercer"
+          onClose={vi.fn()}
+        />
+      );
+    });
+    const rollBtn2 = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find((b) =>
+      b.textContent?.includes('Roll of Descent')
+    );
+    act(() => {
+      rollBtn2?.click();
+    });
+    expect(container.textContent).toContain('Embedding archival portraits…');
+    resolveFetch(new Response('', { status: 404 }));
+    fetchSpy.mockRestore();
   });
 });

@@ -6,15 +6,31 @@ import { COMMAND_BAR_QUICK_ACTIONS } from '../../lib/searchPreview.js';
 import searchModalStyles from '../GlobalSearchModal.module.css';
 
 export const SearchZeroQueryView: React.FC<{
+  readonly trimmedQuery?: string;
   readonly recentlyViewed: readonly RecentlyViewedItem[];
   readonly totalSourcePages: number;
   readonly quickQueries: readonly string[];
   readonly readingsLoading: boolean;
+  readonly readingsError?: string | null;
   readonly onNavigateRoute: (route: string) => void;
   readonly onSelectQuery: (q: string) => void;
 }> = memo(
-  ({ recentlyViewed, totalSourcePages, quickQueries, readingsLoading, onNavigateRoute, onSelectQuery }) => (
+  ({
+    trimmedQuery = '',
+    recentlyViewed,
+    totalSourcePages,
+    quickQueries,
+    readingsLoading,
+    readingsError = null,
+    onNavigateRoute,
+    onSelectQuery,
+  }) => (
     <div className={cx(searchModalStyles, 'global-search-zero-query')}>
+      {trimmedQuery.length === 1 && (
+        <div className={cx(searchModalStyles, 'global-search-loading-note')}>
+          Type at least 2 characters to search.
+        </div>
+      )}
       {recentlyViewed.length > 0 && (
         <section className={cx(searchModalStyles, 'global-search-zero-section')} aria-label="Recently viewed">
           <div className={cx(searchModalStyles, 'global-search-section-label')}>Recently viewed</div>
@@ -86,11 +102,15 @@ export const SearchZeroQueryView: React.FC<{
         )}
       </section>
 
-      {readingsLoading && (
+      {readingsLoading ? (
         <div className={cx(searchModalStyles, 'global-search-loading-note')}>
           Loading archival source transcriptions…
         </div>
-      )}
+      ) : readingsError ? (
+        <div className={cx(searchModalStyles, 'global-search-loading-note')}>
+          Source pages unavailable right now.
+        </div>
+      ) : null}
     </div>
   )
 );
@@ -101,7 +121,7 @@ export const SearchModalFooter: React.FC<{
   readonly showResultShortcuts: boolean;
   readonly singleKeyShortcutsEnabled?: boolean;
   readonly countLabel: string;
-}> = memo(({ showResultShortcuts, singleKeyShortcutsEnabled = true, countLabel }) => (
+}> = memo(({ showResultShortcuts, countLabel }) => (
   <div className={cx(searchModalStyles, 'global-search-footer')}>
     <span className={cx(searchModalStyles, 'global-search-kbd-hint')}>
       {showResultShortcuts && (
@@ -118,15 +138,15 @@ export const SearchModalFooter: React.FC<{
           </kbd>{' '}
           open ·{' '}
           <kbd translate="no" className="kl-kbd">
-            {singleKeyShortcutsEnabled ? 'T' : 'Alt+T'}
+            Alt+T
           </kbd>
           /
           <kbd translate="no" className="kl-kbd">
-            M
+            Alt+M
           </kbd>
           /
           <kbd translate="no" className="kl-kbd">
-            K
+            Alt+K
           </kbd>{' '}
           jump ·{' '}
         </>

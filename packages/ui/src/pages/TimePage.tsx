@@ -75,7 +75,7 @@ const TimePageHeader: React.FC<TimePageHeaderProps> = ({
                 <>
                   <span aria-live="polite">
                     {locatedCount}
-                    {'\u00A0'}located · {formatCountWithUnit(townCount, 'town')}
+                    {'\u00A0'}located · {formatCountWithUnit(townCount, 'place')}
                   </span>
                   <span className={cx(timeStyles, 'time-header-sep')} aria-hidden="true">
                     {' '}
@@ -411,7 +411,7 @@ export const TimePage: React.FC = () => {
             activeYear={activeYear}
             hasTimelineFilters={hasTimelineFilters}
             rawHasLanes={Boolean(rawSnapshot && rawSnapshot.lanes.length > 0)}
-            hasNoArchiveEvents={Boolean(bundle && bundle.events.length === 0 && suggestedYears.length === 0)}
+            hasNoArchiveEvents={Boolean(bundle && !ridgeline.hasData && suggestedYears.length === 0)}
             canEdit={capabilities.canEdit}
             onboarding={onboarding}
             fallbackAnchorA={fallbackAnchors.a}
