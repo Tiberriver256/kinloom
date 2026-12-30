@@ -5,6 +5,9 @@ import {
   isOgPreviewableRoutePath,
   parseOgRouteTarget,
   resolveOgCardImagePathFromRoute,
+  sanitizeOgRouteEvidenceTab,
+  sanitizeOgRouteYearValue,
+  stripOgBasePrefixFromPathname,
 } from './ogRouteContract.js';
 import { parseKinloomConfig } from './schemas/config.js';
 
@@ -306,5 +309,234 @@ describe('ogRouteContract', () => {
     expect(isAudioEpisodeOgRoutePath('/person/clara-alder?item=m-1&audio=ep1')).toBe(false);
     expect(isAudioEpisodeOgRoutePath('/podcast')).toBe(false);
     expect(isAudioEpisodeOgRoutePath('/evidence/src_census_1850')).toBe(false);
+    expect(isAudioEpisodeOgRoutePath(undefined)).toBe(false);
+    expect(isAudioEpisodeOgRoutePath('//bad')).toBe(false);
+    expect(isOgPreviewableRoutePath(undefined)).toBe(false);
+    expect(isOgPreviewableRoutePath('//bad')).toBe(false);
+  });
+
+  it('covers year/tab sanitizers, base-prefix stripping, lenient mode, explicit searchParams, and all route kinds', () => {
+    expect(sanitizeOgRouteYearValue('1912')).toBe('1912');
+    expect(sanitizeOgRouteYearValue('0')).toBeUndefined();
+    expect(sanitizeOgRouteYearValue('3000')).toBeUndefined();
+    expect(sanitizeOgRouteYearValue('abcd')).toBeUndefined();
+    expect(sanitizeOgRouteYearValue(null)).toBeUndefined();
+
+    expect(sanitizeOgRouteEvidenceTab('Sources')).toBe('sources');
+    expect(sanitizeOgRouteEvidenceTab('conflicts')).toBe('conflicts');
+    expect(sanitizeOgRouteEvidenceTab('unknown-tab')).toBeUndefined();
+    expect(sanitizeOgRouteEvidenceTab('')).toBeUndefined();
+
+    expect(stripOgBasePrefixFromPathname('/kinloom', 'kinloom/')).toBe('/');
+    expect(stripOgBasePrefixFromPathname('/kinloom/', 'kinloom')).toBe('/');
+    expect(stripOgBasePrefixFromPathname('/other/page', '/kinloom')).toBe('/other/page');
+    expect(stripOgBasePrefixFromPathname('/tree', '///')).toBe('/tree');
+    expect(stripOgBasePrefixFromPathname('/tree', '/')).toBe('/tree');
+
+    // Explicit URLSearchParams in strict and lenient modes
+    expect(
+      parseOgRouteTarget('/tree/', new URLSearchParams('surface=fan&focus=per_1&branch=alder'), {
+        siteConfig: TEST_SITE_CONFIG,
+      })?.descriptor
+    ).toEqual({ kind: 'tree', surface: 'fan', focus: 'per_1', branch: 'alder' });
+    expect(
+      parseOgRouteTarget('/tree', new URLSearchParams('branch=unknown-branch'), {
+        siteConfig: TEST_SITE_CONFIG,
+      })?.descriptor
+    ).toEqual({ kind: 'tree' });
+    expect(parseOgRouteTarget('//invalid', new URLSearchParams())).toBeNull();
+    expect(parseOgRouteTarget('/kinloom/tree/', undefined, { baseUrl: '/kinloom' })?.pathname).toBe('/tree');
+
+    // Lenient mode: collapses trailing slashes and passes malformed percent-encoding through
+    expect(parseOgRouteTarget('/tree///', undefined, { strict: false })?.pathname).toBe('/tree');
+    expect(parseOgRouteTarget('/', undefined, { strict: false })?.pathname).toBe('/');
+    expect(parseOgRouteTarget('/person/%E0%A4%A', undefined, { strict: false })?.descriptor).toEqual({
+      kind: 'person',
+      id: '%E0%A4%A',
+    });
+    expect(parseOgRouteTarget('/unknown/seg')).toBeNull();
+    expect(
+      parseOgRouteTarget('/story/harbor-crossing', undefined, { allowLegacyStoryPrefix: false })
+    ).toBeNull();
+    expect(parseOgRouteTarget('/evidence/bad%2fseg')).toBeNull();
+
+    // All static route kinds with and without query parameters
+    expect(parseOgRouteTarget('/map')?.descriptor).toEqual({ kind: 'map' });
+    expect(parseOgRouteTarget('/map?era=1900s')?.descriptor).toEqual({ kind: 'map', era: '1900s' });
+    expect(
+      parseOgRouteTarget('/map?era=unknown', undefined, { siteConfig: TEST_SITE_CONFIG })?.descriptor
+    ).toEqual({
+      kind: 'map',
+    });
+    expect(parseOgRouteTarget('/kinship')?.descriptor).toEqual({ kind: 'kinship' });
+    expect(parseOgRouteTarget('/kinship?from=p1&to=p2')?.descriptor).toEqual({
+      kind: 'kinship',
+      from: 'p1',
+      to: 'p2',
+    });
+    expect(parseOgRouteTarget('/time')?.descriptor).toEqual({ kind: 'time' });
+    expect(parseOgRouteTarget('/time?year=1880&era=1900s')?.descriptor).toEqual({
+      kind: 'time',
+      year: '1880',
+      era: '1900s',
+    });
+    expect(
+      parseOgRouteTarget('/time?era=1900s', undefined, { siteConfig: TEST_SITE_CONFIG })?.descriptor
+    ).toEqual({
+      kind: 'time',
+      era: '1900s',
+    });
+    expect(
+      parseOgRouteTarget('/time?era=bad', undefined, { siteConfig: TEST_SITE_CONFIG })?.descriptor
+    ).toEqual({
+      kind: 'time',
+    });
+    expect(
+      parseOgRouteTarget('/evidence?tab=sources&item=med_1&callout=c1&read=src_1&page=3')?.descriptor
+    ).toEqual({
+      kind: 'evidence',
+      tab: 'sources',
+      item: 'med_1',
+      callout: 'c1',
+      read: 'src_1',
+      page: 3,
+    });
+    expect(parseOgRouteTarget('/evidence?callout=orphan&page=3')?.descriptor).toEqual({
+      kind: 'evidence',
+    });
+    expect(parseOgRouteTarget('/books')?.descriptor).toEqual({ kind: 'books' });
+    expect(parseOgRouteTarget('/books?format=epub&volume=2')?.descriptor).toEqual({
+      kind: 'books',
+      format: 'epub',
+      volume: 2,
+    });
+    expect(parseOgRouteTarget('/places')?.descriptor).toEqual({ kind: 'places' });
+    expect(parseOgRouteTarget('/stories')?.descriptor).toEqual({ kind: 'stories' });
+    expect(parseOgRouteTarget('/recipes')?.descriptor).toEqual({ kind: 'recipes' });
+
+    // Entity route descriptors with/without optional query params
+    expect(parseOgRouteTarget('/place/oak-county')?.descriptor).toEqual({ kind: 'place', id: 'oak-county' });
+    expect(parseOgRouteTarget('/person/clara-alder?item=med_1&callout=c1')?.descriptor).toEqual({
+      kind: 'person',
+      id: 'clara-alder',
+      item: 'med_1',
+      callout: 'c1',
+    });
+    expect(parseOgRouteTarget('/stories/harbor-crossing')?.descriptor).toEqual({
+      kind: 'story',
+      slug: 'harbor-crossing',
+    });
+    expect(parseOgRouteTarget('/recipes/oat-bread?item=med_2&callout=c2')?.descriptor).toEqual({
+      kind: 'recipe',
+      slug: 'oat-bread',
+      item: 'med_2',
+      callout: 'c2',
+    });
+    expect(parseOgRouteTarget('/recipes/oat-bread')?.descriptor).toEqual({
+      kind: 'recipe',
+      slug: 'oat-bread',
+    });
+    expect(parseOgRouteTarget('/media/med_9')?.descriptor).toEqual({ kind: 'media', id: 'med_9' });
+  });
+
+  it('maps every OgRouteDescriptor variant across dynamic and static delivery modes and invalid-ID null guards', () => {
+    // Default options (dynamic) and explicit static for all static kinds
+    expect(buildOgCardImagePathForDescriptor({ kind: 'site' })).toBe('/og/site.png');
+    expect(buildOgCardImagePathForDescriptor({ kind: 'places' })).toBe('/og/places.png');
+    expect(buildOgCardImagePathForDescriptor({ kind: 'stories' })).toBe('/og/stories.png');
+    expect(buildOgCardImagePathForDescriptor({ kind: 'recipes' })).toBe('/og/recipes.png');
+
+    expect(
+      buildOgCardImagePathForDescriptor({
+        kind: 'tree',
+        surface: 'fan',
+        anchor: 'p1',
+        branch: 'alder',
+        focus: 'p2',
+      })
+    ).toBe('/og/tree.png?surface=fan&anchor=p1&branch=alder&focus=p2');
+    expect(
+      buildOgCardImagePathForDescriptor(
+        { kind: 'tree', surface: 'fan', anchor: 'p1' },
+        { delivery: 'static' }
+      )
+    ).toBe('/og/tree.png');
+
+    expect(
+      buildOgCardImagePathForDescriptor({
+        kind: 'map',
+        era: '1900s',
+        person: 'p1',
+        place: 'pl1',
+        year: '1910',
+      })
+    ).toBe('/og/map.png?era=1900s&person=p1&place=pl1&year=1910');
+    expect(buildOgCardImagePathForDescriptor({ kind: 'map' }, { delivery: 'static' })).toBe('/og/map.png');
+
+    expect(buildOgCardImagePathForDescriptor({ kind: 'kinship', from: 'p1', to: 'p2' })).toBe(
+      '/og/kinship.png?from=p1&to=p2'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'kinship' }, { delivery: 'static' })).toBe(
+      '/og/kinship.png'
+    );
+
+    expect(buildOgCardImagePathForDescriptor({ kind: 'time', era: '1900s', year: '1910' })).toBe(
+      '/og/time.png?era=1900s&year=1910'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'time' }, { delivery: 'static' })).toBe('/og/time.png');
+
+    expect(buildOgCardImagePathForDescriptor({ kind: 'books', format: 'epub', volume: 1 })).toBe(
+      '/og/books.png?format=epub&volume=1'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'books' }, { delivery: 'static' })).toBe(
+      '/og/books.png'
+    );
+
+    expect(buildOgCardImagePathForDescriptor({ kind: 'podcast', audio: 'ep-1' })).toBe(
+      '/og/podcast.png?audio=ep-1'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'podcast' })).toBe('/og/podcast.png');
+
+    // Evidence variants
+    expect(buildOgCardImagePathForDescriptor({ kind: 'evidence', item: 'med_1', callout: 'c1' })).toBe(
+      '/og/media/med_1.png?callout=c1'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'evidence', item: '../bad' })).toBeNull();
+    expect(buildOgCardImagePathForDescriptor({ kind: 'evidence', read: 'src_1', tab: 'sources' })).toBe(
+      '/og/evidence.png?read=src_1&tab=sources'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'evidence', read: 'bad source id' })).toBeNull();
+    expect(buildOgCardImagePathForDescriptor({ kind: 'evidence', tab: 'conflicts' })).toBe(
+      '/og/evidence.png?tab=conflicts'
+    );
+    expect(
+      buildOgCardImagePathForDescriptor({ kind: 'evidence', tab: 'conflicts' }, { delivery: 'static' })
+    ).toBe('/og/evidence.png');
+
+    // Entity variants & empty-id/slug guards
+    expect(buildOgCardImagePathForDescriptor({ kind: 'person', id: 'clara', item: 'med_1' })).toBe(
+      '/og/media/med_1.png'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'person', id: '' })).toBeNull();
+    expect(buildOgCardImagePathForDescriptor({ kind: 'place', id: 'oak-county' })).toBe(
+      '/og/place/oak-county.png'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'place', id: '' })).toBeNull();
+    expect(buildOgCardImagePathForDescriptor({ kind: 'story', slug: '' })).toBeNull();
+    expect(
+      buildOgCardImagePathForDescriptor({ kind: 'recipe', slug: 'rolls', item: 'med_2', callout: 'c2' })
+    ).toBe('/og/media/med_2.png?callout=c2');
+    expect(buildOgCardImagePathForDescriptor({ kind: 'recipe', slug: '' })).toBeNull();
+    expect(buildOgCardImagePathForDescriptor({ kind: 'media', id: 'med_1', callout: 'c1' })).toBe(
+      '/og/media/med_1.png?callout=c1'
+    );
+    expect(buildOgCardImagePathForDescriptor({ kind: 'media', id: '' })).toBeNull();
+
+    // resolveOgCardImagePathFromRoute archive mode, omitted targetPath, and invalid path
+    expect(resolveOgCardImagePathFromRoute({ mode: 'archive', dynamicOg: true })).toBe('/og/site.png');
+    expect(resolveOgCardImagePathFromRoute({ mode: 'page', dynamicOg: true })).toBe('/og/site.png');
+    expect(
+      resolveOgCardImagePathFromRoute({ mode: 'page', targetPath: '//invalid', dynamicOg: true })
+    ).toBeNull();
   });
 });

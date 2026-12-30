@@ -1664,4 +1664,148 @@ describe('analyzeRenderedPdfLayout lint rule branches', () => {
     expect(md).toContain('| Status | PASS |');
     expect(md).toContain('n/a / n/a / n/a');
   });
+
+  it('covers computeContinuationTailAdjustments across narrow-portrait skip, lone-exhibit promotion, single-item balance/split, and multi-item colbreak', async () => {
+    const { computeContinuationTailAdjustments } = await import('./layoutLinter.js');
+
+    // 1. Narrow portrait (1-col continuation) returns empty adjustments immediately
+    const narrow = computeContinuationTailAdjustments([], 'trade-6x9', 80);
+    expect(narrow.contColBreakIndexByPersonId).toEqual({});
+
+    const layout = resolveTrimLayout('us-letter-landscape', 120);
+    const topY = layout.topMarginIn * 72;
+    const leftX = layout.innerMarginIn * 72;
+    const rightX = layout.pageWidthIn * 72 * 0.52;
+
+    // 2. Case 1: Sole trailing exhibit in Col 1 with empty Col 2 -> promoted to 'full-width'
+    const case1Probes = [
+      makeProbe('dossier-opener-start', 1, leftX, topY, { id: 'p-ex', name: 'Exhibit Person' }),
+      makeProbe('dossier-cont-prose-start', 2, leftX, topY, { id: 'p-ex', cols: 2 }),
+      makeProbe('cont-item', 2, leftX, topY + 20, { id: 'p-ex', idx: 0, isFloat: true }),
+      makeProbe('exhibit', 2, leftX, topY + 20, { figNum: 7, variant: 'column' }),
+      makeProbe('cont-prose-tail-end', 2, leftX, topY + 200, { id: 'p-ex' }),
+      makeProbe('dossier-cont-prose-end', 2, leftX, topY + 200, { id: 'p-ex' }),
+      makeProbe('dossier-end', 2, leftX, topY + 220, { id: 'p-ex' }),
+    ];
+    const adj1 = computeContinuationTailAdjustments(case1Probes, 'us-letter-landscape', 120);
+    expect(adj1.promotedFullWidthExhibitFigNumsByPersonId['p-ex']).toEqual([7]);
+
+    // 3. Case 2a: Single-item continuation starting at top of finalPage -> contBalancedTailStartIndexByPersonId
+    const case2aProbes = [
+      makeProbe('dossier-opener-start', 1, leftX, topY, { id: 'p-bal', name: 'Balance Person' }),
+      makeProbe('dossier-cont-prose-start', 2, leftX, topY, { id: 'p-bal', cols: 2 }),
+      makeProbe('cont-item', 3, leftX, topY + 10, { id: 'p-bal', idx: 0 }),
+      makeProbe('cont-prose-tail-end', 3, leftX, topY + 180, { id: 'p-bal' }),
+      makeProbe('dossier-cont-prose-end', 3, leftX, topY + 180, { id: 'p-bal' }),
+      makeProbe('dossier-end', 3, leftX, topY + 190, { id: 'p-bal' }),
+    ];
+    const adj2a = computeContinuationTailAdjustments(case2aProbes, 'us-letter-landscape', 120);
+    expect(adj2a.contBalancedTailStartIndexByPersonId['p-bal']).toBe(0);
+
+    // 4. Case 2b: Single prior-page paragraph spilling onto finalPage with prev-page blocking exhibit -> contSplitLastParagraphByPersonId
+    const case2bProbes = [
+      makeProbe('dossier-opener-start', 1, leftX, topY, { id: 'p-split', name: 'Split Person' }),
+      makeProbe('dossier-cont-prose-start', 2, leftX, topY, { id: 'p-split', cols: 2 }),
+      makeProbe('cont-item', 2, leftX, topY + 100, { id: 'p-split', idx: 0 }),
+      makeProbe('exhibit', 2, rightX, topY + 120, { figNum: 3, variant: 'column' }),
+      makeProbe('cont-prose-tail-end', 3, leftX, topY + 160, { id: 'p-split' }),
+      makeProbe('dossier-cont-prose-end', 3, leftX, topY + 160, { id: 'p-split' }),
+      makeProbe('dossier-end', 3, leftX, topY + 180, { id: 'p-split' }),
+    ];
+    const adj2b = computeContinuationTailAdjustments(case2bProbes, 'us-letter-landscape', 120);
+    expect(adj2b.contSplitLastParagraphByPersonId['p-split']).toBeGreaterThan(0.15);
+
+    // 5. Case 3: Multi-item imbalanced final page with sticky heading + float lookback + valid #colbreak() candidate, plus excludePersonIds
+    const case3Probes = [
+      makeProbe('dossier-opener-start', 1, leftX, topY, { id: 'p-brk', name: 'Break Person' }),
+      makeProbe('dossier-cont-prose-start', 2, leftX, topY, { id: 'p-brk', cols: 2 }),
+      makeProbe('dossier-cont-prose-start', 2, leftX, topY + 5, { id: 'p-brk', cols: 2 }),
+      makeProbe('cont-item', 3, leftX, topY + 5, { id: 'p-brk', idx: 0 }),
+      makeProbe('cont-item', 3, leftX, topY + 120, { id: 'p-brk', idx: 1, sticky: true }),
+      makeProbe('cont-item', 3, leftX, topY + 135, { id: 'p-brk', idx: 2, isFloat: true }),
+      makeProbe('cont-item', 3, leftX, topY + 150, { id: 'p-brk', idx: 3 }),
+      makeProbe('cont-item', 3, leftX, topY + 210, { id: 'p-brk', idx: 4 }),
+      makeProbe('cont-prose-tail-end', 3, leftX, topY + 340, { id: 'p-brk' }),
+      makeProbe('dossier-cont-prose-end', 3, leftX, topY + 340, { id: 'p-brk' }),
+      makeProbe('dossier-events-start', 3, leftX, topY + 350, { id: 'p-brk' }),
+      makeProbe('dossier-events-end', 3, leftX, topY + 390, { id: 'p-brk' }),
+      makeProbe('dossier-stub-start', 3, leftX, topY + 392, { id: 'p-brk' }),
+      makeProbe('dossier-stub-end', 3, leftX, topY + 398, { id: 'p-brk' }),
+      makeProbe('dossier-end', 3, leftX, topY + 400, { id: 'p-brk' }),
+      // Extra excluded person and unknown-id probe
+      makeProbe('dossier-opener-start', 4, leftX, topY, { id: 'p-excl', name: 'Excluded' }),
+      makeProbe('dossier-end', 4, leftX, topY + 40, { id: 'p-unknown' }),
+    ];
+    const adj3 = computeContinuationTailAdjustments(
+      case3Probes,
+      'us-letter-landscape',
+      120,
+      new Set(['p-excl'])
+    );
+    expect(adj3.contColBreakIndexByPersonId['p-brk']).toBe(4);
+    expect(adj3.contColBreakIndexByPersonId['p-excl']).toBeUndefined();
+  });
+
+  it('covers typstEmitter drop-cap mixed inline runs, italic citation kerning, and circa subheadings', () => {
+    const vol = makeVolume({
+      chapters: [
+        {
+          id: 'ch-1',
+          number: 1,
+          title: 'Early Generations',
+          people: [
+            makeDossier({
+              id: 'p-dc',
+              registerNumber: '1',
+              displayName: 'Sidney Jones',
+              narrativeBlocks: [
+                {
+                  kind: 'heading',
+                  plainText: 'Early Years c. 1850 (1848–1862)',
+                  runs: [{ kind: 'text', text: 'Early Years c. 1850 (1848–1862)' }],
+                },
+                {
+                  kind: 'paragraph',
+                  dropCap: true,
+                  mentionedPlaceIds: ['plc-1'],
+                  plainText:
+                    'Sidney Jones settled in Cedar County alongside his family and recorded deeds in Vol. 2 (Fig. 1).',
+                  runs: [
+                    { kind: 'text', text: 'Sidney Jones settled in ' },
+                    { kind: 'text', text: 'Cedar County', italic: true },
+                    { kind: 'cite', citationIndices: [1] },
+                    { kind: 'text', text: ', recorded ' },
+                    { kind: 'text', text: 'homestead deeds', bold: true },
+                    { kind: 'text', text: ' in Vol. 2 — RG 15 12-A 1850–1860 ' },
+                    { kind: 'fig-callout', text: '(See Fig. 1)', figNums: [1] },
+                    { kind: 'text', text: ' and preserved parish letters.' },
+                  ],
+                },
+                {
+                  kind: 'paragraph',
+                  plainText: 'Follow-up paragraph with italic cite.',
+                  runs: [
+                    { kind: 'text', text: 'Archival ledger', italic: true },
+                    { kind: 'cite', citationIndices: [2] },
+                    { kind: 'text', text: ' confirms the transfer.' },
+                  ],
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+    });
+    const ir = makeIr({
+      title: 'Alder Chronicle',
+      volumes: [vol],
+    });
+    const out = emitTypstVolumeFromIr(ir, vol, {
+      trimPreset: 'quarto-8.5x11',
+      resolveMediaPath: ALWAYS_RESOLVE_MEDIA,
+    });
+    expect(out).toContain('#kin-dropcap("S"');
+    expect(out).toContain('#h(0.05em)');
+    expect(out).toContain('#emph[c.]');
+  });
 });

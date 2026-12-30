@@ -1275,4 +1275,135 @@ describe('planArchivalBookVolumes & chronological oldest-to-youngest splitting',
     expect(highTierPlan.isMultiVolume).toBe(true);
     expect(highTierPlan.totalVolumes).toBeGreaterThanOrEqual(3);
   });
+
+  it('covers estimateRenderableImageBytes, lineage section branch matching, century chapter titles, and private/branch/media-byte planning', async () => {
+    const { estimateRenderableImageBytes } = await import('./volumePlanner.js');
+
+    expect(estimateRenderableImageBytes('')).toBe(0);
+    expect(estimateRenderableImageBytes('//invalid.example/deed.jpg')).toBe(0);
+    expect(estimateRenderableImageBytes('data:image/png;base64,AAAA')).toBe(3);
+    expect(estimateRenderableImageBytes('data:image/png')).toBe(0);
+    expect(estimateRenderableImageBytes('/media/a.jpg', { '/media/a.jpg': 12345 })).toBe(12345);
+    expect(estimateRenderableImageBytes('/media/b.jpg', { 'media/b.jpg': 54321 })).toBe(54321);
+    expect(estimateRenderableImageBytes('media/c.jpg', { '/media/c.jpg': 6789 })).toBe(6789);
+    expect(estimateRenderableImageBytes('/media/unprobed.jpg', {})).toBeGreaterThan(0);
+
+    // Lineage sections: shared lineageGroup across two branches + branch-only fallback (empty lineageGroups)
+    const multiBranchSections: KinloomSiteConfig['lineageSections'] = [
+      { id: 's1', title: 'Branch A', branchId: 'alpha', lineageGroups: ['ancestor'] },
+      { id: 's2', title: 'Branch B', branchId: 'beta', lineageGroups: ['ancestor'] },
+      { id: 's3', title: 'Branch C Only', branchId: 'gamma', lineageGroups: [] },
+    ];
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'ancestor', branch: 'alpha' },
+        multiBranchSections[0]!,
+        multiBranchSections
+      )
+    ).toBe(true);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'ancestor', branch: 'beta' },
+        multiBranchSections[0]!,
+        multiBranchSections
+      )
+    ).toBe(false);
+    expect(
+      doesPersonMatchLineageSection(
+        { lineage_group: 'other', branch: 'gamma' },
+        multiBranchSections[2]!,
+        multiBranchSections
+      )
+    ).toBe(true);
+
+    // Chronological chapters across centuries 14th..21st + undated + empty list + tiny head/tail merges
+    expect(buildChronologicalChapters([], [], [])).toEqual([]);
+    const multiCenturyPeople: Person[] = [
+      makeTestPerson(1, { id: 'p_1350', full_name: 'A 1350', birth_edtf: '1350', birth_year: 1350 }),
+      makeTestPerson(2, { id: 'p_1420', full_name: 'A 1420', birth_edtf: '1420', birth_year: 1420 }),
+      makeTestPerson(3, { id: 'p_1440', full_name: 'A 1440', birth_edtf: '1440', birth_year: 1440 }),
+      makeTestPerson(4, { id: 'p_1460', full_name: 'A 1460', birth_edtf: '1460', birth_year: 1460 }),
+      makeTestPerson(5, { id: 'p_1520', full_name: 'A 1520', birth_edtf: '1520', birth_year: 1520 }),
+      makeTestPerson(6, { id: 'p_1540', full_name: 'A 1540', birth_edtf: '1540', birth_year: 1540 }),
+      makeTestPerson(7, { id: 'p_1560', full_name: 'A 1560', birth_edtf: '1560', birth_year: 1560 }),
+      makeTestPerson(8, { id: 'p_1620', full_name: 'A 1620', birth_edtf: '1620', birth_year: 1620 }),
+      makeTestPerson(9, { id: 'p_1640', full_name: 'A 1640', birth_edtf: '1640', birth_year: 1640 }),
+      makeTestPerson(10, { id: 'p_1660', full_name: 'A 1660', birth_edtf: '1660', birth_year: 1660 }),
+      makeTestPerson(11, { id: 'p_1720', full_name: 'A 1720', birth_edtf: '1720', birth_year: 1720 }),
+      makeTestPerson(12, { id: 'p_1740', full_name: 'A 1740', birth_edtf: '1740', birth_year: 1740 }),
+      makeTestPerson(13, { id: 'p_1760', full_name: 'A 1760', birth_edtf: '1760', birth_year: 1760 }),
+      makeTestPerson(14, { id: 'p_1820', full_name: 'A 1820', birth_edtf: '1820', birth_year: 1820 }),
+      makeTestPerson(15, { id: 'p_1840', full_name: 'A 1840', birth_edtf: '1840', birth_year: 1840 }),
+      makeTestPerson(16, { id: 'p_1860', full_name: 'A 1860', birth_edtf: '1860', birth_year: 1860 }),
+      makeTestPerson(17, { id: 'p_1920', full_name: 'A 1920', birth_edtf: '1920', birth_year: 1920 }),
+      makeTestPerson(18, { id: 'p_1940', full_name: 'A 1940', birth_edtf: '1940', birth_year: 1940 }),
+      makeTestPerson(19, { id: 'p_1960', full_name: 'A 1960', birth_edtf: '1960', birth_year: 1960 }),
+      makeTestPerson(20, { id: 'p_2005', full_name: 'A 2005', birth_edtf: '2005', birth_year: 2005 }),
+      makeTestPerson(21, { id: 'p_2010', full_name: 'A 2010', birth_edtf: '2010', birth_year: 2010 }),
+      makeTestPerson(22, { id: 'p_2015', full_name: 'A 2015', birth_edtf: '2015', birth_year: 2015 }),
+      makeTestPerson(23, {
+        id: 'p_und1',
+        full_name: 'Undated 1',
+        birth_edtf: '',
+        birth_year: null,
+        death_edtf: '',
+        death_year: null,
+      }),
+      makeTestPerson(24, {
+        id: 'p_und2',
+        full_name: 'Undated 2',
+        birth_edtf: '',
+        birth_year: null,
+        death_edtf: '',
+        death_year: null,
+      }),
+      makeTestPerson(25, {
+        id: 'p_und3',
+        full_name: 'Undated 3',
+        birth_edtf: '',
+        birth_year: null,
+        death_edtf: '',
+        death_year: null,
+      }),
+    ];
+    const chapters = buildChronologicalChapters(multiCenturyPeople, [], []);
+    expect(chapters.some((c) => c.title.includes('Sixteenth-Century'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Seventeenth-Century'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Eighteenth-Century'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Nineteenth-Century'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Twentieth-Century'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Twenty-First-Century'))).toBe(true);
+    expect(chapters.some((c) => c.title.includes('Additional Documented Relatives'))).toBe(true);
+
+    // Branch filter + private edition includeLiving + media-byte forced splitting
+    const { bundle: b10, siteConfig } = makeLargeBundle(10);
+    const withBranchAndLiving: ArchiveBundle = {
+      ...b10,
+      people: b10.people.map((p, idx) => ({
+        ...p,
+        branch: idx < 5 ? 'alpha' : 'beta',
+        is_living: idx === 4,
+        portrait_url: `/media/p_${idx}.jpg`,
+      })),
+    };
+    const branchPublicPlan = planArchivalBookVolumes({
+      bundle: withBranchAndLiving,
+      siteConfig,
+      options: { branchId: 'alpha', edition: 'public', includeLiving: false },
+    });
+    expect(branchPublicPlan.totalPeopleCount).toBe(4);
+
+    const branchPrivatePlan = planArchivalBookVolumes({
+      bundle: withBranchAndLiving,
+      siteConfig,
+      options: { branchId: 'alpha', edition: 'private', includeLiving: true },
+      mediaBytesByFile: Object.fromEntries(
+        Array.from({ length: 5 }, (_, idx) => [`/media/p_${idx}.jpg`, 25_000_000])
+      ),
+      targetVolumeMediaBytes: 30_000_000,
+      maxVolumeMediaBytes: 35_000_000,
+    });
+    expect(branchPrivatePlan.totalPeopleCount).toBe(5);
+    expect(branchPrivatePlan.isMultiVolume).toBe(true);
+  });
 });

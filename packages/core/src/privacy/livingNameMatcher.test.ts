@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   collectLivingNameHitsWithMatcher,
   compileLivingNameMatcher,
+  compileLivingNameRegex,
+  computeSourceMaxYearById,
   extractEarliestEdtfYear,
   extractLatestEdtfYear,
   mayMatchLivingNameMatcher,
+  resolveNarrativeMaxYear,
 } from '../privacy.js';
 
 describe('Unicode year-aware living-name matcher', () => {
@@ -418,5 +421,135 @@ describe('Unicode year-aware living-name matcher', () => {
       },
     ]);
     expect(uncappedRealHit).toEqual([{ location: 'narrative:cap_probe:body', match: 'Abraham Mercer' }]);
+  });
+
+  it('covers computeSourceMaxYearById, resolveNarrativeMaxYear, compileLivingNameRegex, derived minYear clamping, and Unicode lead filters', () => {
+    expect(extractEarliestEdtfYear(123)).toBeNull();
+    expect(extractLatestEdtfYear(null)).toBeNull();
+
+    // computeSourceMaxYearById: string refs, object refs, blank refs, undated null promotion, and max year tracking
+    const sourceMax = computeSourceMaxYearById([
+      { edtf_date: '1880', sources: ['src_a', { source_id: 'src_b' }, { source_id: '  ' }, 42] },
+      { edtf_date: '1905', sources: ['src_a'] },
+      { edtf_date: '', sources: [{ source_id: 'src_b' }] },
+      { edtf_date: '1920', sources: [{ source_id: 'src_b' }] }, // null stays null (undated fail-closed)
+      { edtf_date: '1910', sources: [] },
+    ]);
+    expect(sourceMax.get('src_a')).toBe(1905);
+    expect(sourceMax.get('src_b')).toBeNull();
+
+    // resolveNarrativeMaxYear: empty, living subject, unknown subject death, living participant, unknown participant death, event beyond horizon
+    const deathMap = new Map<string, number | null>([
+      ['p_dec1', 1890],
+      ['p_dec2', 1910],
+      ['p_nodate', null],
+    ]);
+    const eventMap = new Map<string, number | null>([
+      ['ev_old', 1900],
+      ['ev_future', 2025],
+    ]);
+    const livingSet = new Set(['p_liv']);
+
+    expect(
+      resolveNarrativeMaxYear({
+        subjectPersonId: null,
+        personIds: [],
+        eventIds: [],
+        livingIds: livingSet,
+        deathYearByPersonId: deathMap,
+        eventMaxYearById: eventMap,
+      })
+    ).toBeNull();
+    expect(
+      resolveNarrativeMaxYear({
+        subjectPersonId: 'p_liv',
+        personIds: ['p_dec1'],
+        eventIds: [],
+        livingIds: livingSet,
+        deathYearByPersonId: deathMap,
+        eventMaxYearById: eventMap,
+      })
+    ).toBeNull();
+    expect(
+      resolveNarrativeMaxYear({
+        subjectPersonId: 'p_nodate',
+        personIds: ['p_dec1'],
+        eventIds: [],
+        livingIds: livingSet,
+        deathYearByPersonId: deathMap,
+        eventMaxYearById: eventMap,
+      })
+    ).toBeNull();
+    expect(
+      resolveNarrativeMaxYear({
+        subjectPersonId: 'p_dec1',
+        personIds: ['p_liv'],
+        eventIds: [],
+        livingIds: livingSet,
+        deathYearByPersonId: deathMap,
+        eventMaxYearById: eventMap,
+      })
+    ).toBeNull();
+    expect(
+      resolveNarrativeMaxYear({
+        subjectPersonId: 'p_dec1',
+        personIds: ['p_nodate'],
+        eventIds: [],
+        livingIds: livingSet,
+        deathYearByPersonId: deathMap,
+        eventMaxYearById: eventMap,
+      })
+    ).toBeNull();
+    expect(
+      resolveNarrativeMaxYear({
+        subjectPersonId: 'p_dec1',
+        personIds: ['p_dec2'],
+        eventIds: ['ev_old', 'ev_future'],
+        livingIds: livingSet,
+        deathYearByPersonId: deathMap,
+        eventMaxYearById: eventMap,
+      })
+    ).toBe(2025);
+
+    // compileLivingNameMatcher & compileLivingNameRegex: 3-token full_name fallback, short <6 skip, future birth clamped to referenceYear,
+    // duplicate derived keys merging minYear (smaller & null), digit/symbol/non-ASCII lead chars, surrogate pair boundaries
+    const matcher = compileLivingNameMatcher(
+      [
+        { full_name: 'Sam Lee Alder', given_name: 'Sam', surname: 'Alder', birth_edtf: '2035' }, // clamped to referenceYear 2026
+        { full_name: 'Sam Ray Alder', given_name: 'Sam Ray', surname: 'Alder', birth_edtf: '1995' }, // merges smaller minYear
+        { full_name: 'Sam Joe Alder', given_name: 'Sam Joe', surname: 'Alder', birth_edtf: '' }, // merges null minYear
+        { full_name: 'Al Bo', given_name: 'Al X', surname: 'Bo', birth_edtf: '1995' }, // < 6 chars skipped
+        { full_name: '3rd Middle Mercer', given_name: '3rd Middle', surname: 'Mercer', birth_edtf: '1995' }, // digit lead
+        { full_name: "'Otis Ray Alder", given_name: "'Otis Ray", surname: 'Alder', birth_edtf: '1995' }, // punctuation lead
+        {
+          full_name: 'Élodie Claire Vance',
+          given_name: 'Élodie Claire',
+          surname: 'Vance',
+          birth_edtf: '1995',
+        }, // non-ASCII lead
+      ],
+      [
+        { full_name: '   ', given_name: '', surname: '' },
+        { full_name: '3rd Mercer', given_name: '3rd', surname: 'Mercer' }, // digit lead collision
+        { full_name: 'Deceased Person', alt_names: ["'Otis Alder"] }, // alt_name collision
+        { full_name: '🌳 Élodie Vance 🌳', given_name: '🌳 Élodie', surname: 'Vance' }, // surrogate pair boundary around living derived name
+      ],
+      { referenceYear: 2026 }
+    );
+    expect(mayMatchLivingNameMatcher(matcher, 'Visit by Sam Alder')).toBe(true);
+    expect(
+      collectLivingNameHitsWithMatcher(matcher, [{ location: 's', text: 'Met Sam Alder and 3rd Mercer' }])
+    ).toEqual([{ location: 's', match: 'Sam Alder' }]);
+
+    const regex = compileLivingNameRegex(
+      [
+        { full_name: 'Clara Marie Alder', given_name: 'Clara Marie', surname: 'Alder' },
+        { full_name: 'Clara Ann Alder', given_name: 'Clara Ann', surname: 'Alder' },
+      ],
+      [{ full_name: 'Clara Alder', given_name: 'Clara', surname: 'Alder' }]
+    );
+    expect(regex).not.toBeNull();
+    expect(regex?.test('Clara Marie Alder')).toBe(true);
+    expect(regex?.test('Clara Alder')).toBe(false);
   });
 });

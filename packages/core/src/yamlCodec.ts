@@ -99,17 +99,21 @@ function getPreferredOrderMeta(order?: readonly string[]): PreferredOrderMeta | 
       return undefined;
     }
     let dedupedOrder: readonly string[];
+    let effectiveRankMap = rankMap;
     if (rankMap.size === order.length) {
       dedupedOrder = order;
     } else {
       const unique: string[] = [];
+      const dedupedRankMap = new Map<string, number>();
       for (let i = 0; i < order.length; i += 1) {
         const key = order[i];
         if (key !== undefined && rankMap.get(key) === i) {
+          dedupedRankMap.set(key, unique.length);
           unique.push(key);
         }
       }
       dedupedOrder = unique;
+      effectiveRankMap = dedupedRankMap;
     }
     const formattedKeys: string[] = new Array(dedupedOrder.length);
     const d0Scalar: string[] = new Array(dedupedOrder.length);
@@ -131,7 +135,7 @@ function getPreferredOrderMeta(order?: readonly string[]): PreferredOrderMeta | 
     }
     cached = {
       order: dedupedOrder,
-      rankMap,
+      rankMap: effectiveRankMap,
       formattedKeys,
       d0Scalar,
       d0Header,

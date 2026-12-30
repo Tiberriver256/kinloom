@@ -436,4 +436,329 @@ describe('digestFastPath parity with @kinloom/core', () => {
     expect(fastDigest.recipeBox?.[1]?.id).toBe('rec_1');
     expect(fastDigest.recipeBox?.[1]?.summary).toBe('Copied from index card by [Redacted] in 2024.');
   });
+
+  it('handles empty living populations, Unicode-only/Kelvin/punctuation tokens, shared anchor buckets, and all revision entity types', () => {
+    // 1) Zero living people fast path
+    const deceasedOnly: RawPerson[] = [
+      makePerson({ id: 'per_d1', slug: 'sidney-jones', full_name: 'Sidney Jones', is_living: false }),
+    ];
+    const emptyGuard = buildLivingTextGuardFast({ rawPeople: deceasedOnly, referenceYear: 2026 });
+    expect(emptyGuard.livingPersonIds.size).toBe(0);
+    expect(emptyGuard.matches('Sidney Jones')).toBe(false);
+    expect(emptyGuard.matcher.exactPattern).toBeNull();
+
+    // 2) Unicode-only names, Kelvin sign (\u212a -> k), punctuation-only alt, shared surname buckets, cached deceased lookup
+    const trickyPeople: RawPerson[] = [
+      makePerson({
+        id: 'per_d_safe',
+        slug: 'clara-alder',
+        full_name: 'Clara Alder',
+        given_name: 'Clara',
+        surname: 'Alder',
+        is_living: false,
+      }),
+      makePerson({
+        id: 'per_liv_a',
+        slug: 'alex-alder',
+        full_name: 'Alex Alder',
+        given_name: 'Alex',
+        surname: 'Alder',
+        alt_names: ['---', '\u212aen'],
+        is_living: true,
+        birth_edtf: '1992',
+        death_edtf: '',
+      }),
+      makePerson({
+        id: 'per_liv_b',
+        slug: 'taylor-alder',
+        full_name: 'Taylor Alder',
+        given_name: 'Taylor',
+        surname: 'Alder',
+        alt_names: ['Taylor A. Alder'],
+        is_living: true,
+        birth_edtf: '1995',
+        death_edtf: '',
+      }),
+      makePerson({
+        id: 'per_liv_cyr',
+        slug: '',
+        full_name: 'Иван Петров',
+        given_name: 'Иван',
+        surname: 'Петров',
+        alt_names: ['Ваня Петров'],
+        is_living: true,
+        birth_edtf: '1997',
+        death_edtf: '',
+      }),
+    ];
+    const fastTricky = buildLivingTextGuardFast({ rawPeople: trickyPeople, referenceYear: 2026 });
+    const refTricky = buildLivingTextGuard({ rawPeople: trickyPeople, referenceYear: 2026 });
+
+    for (const surface of [
+      'Mentioned Иван Петров in family letter',
+      'Mentioned Ken from Kelvin fold',
+      'Mentioned --- punctuation token',
+      'Mentioned Taylor Alder and Alex Alder',
+      'Plain deceased note about Clara Alder',
+    ]) {
+      expect(fastTricky.matches(surface), surface).toBe(refTricky.matches(surface));
+    }
+
+    // touchedDeceasedPersonIds with unknown ID + repeated lookup hits cache
+    expect(
+      fastTricky.matches('Updated Clara Alder', {
+        touchedDeceasedPersonIds: new Set(['per_missing', 'per_d_safe']),
+      })
+    ).toBe(false);
+    expect(
+      fastTricky.matches('Updated Clara Alder again', {
+        touchedDeceasedPersonIds: new Set(['per_missing', 'per_d_safe']),
+      })
+    ).toBe(false);
+
+    // 3) compileWeeklyDigestFast with event, narrative, kinship_edge, source revisions, living alt_name in recipe source_era, invalid windowEnd
+    const siteConfig = parseKinloomConfig({
+      site: { title: 'Alder Archive', familyName: 'Alder', gedcomSourceName: 'ALDER_SYNTH' },
+    });
+    const publicBundle = compileArchive({
+      mode: 'public',
+      referenceYear: 2026,
+      siteConfig,
+      people: trickyPeople,
+      events: [
+        makeEvent({
+          id: 'evt_liv',
+          participants: [{ person_id: 'per_liv_a', role: 'principal' }],
+        }),
+      ],
+      places: [],
+      sources: [],
+      media: [
+        {
+          id: 'med_1',
+          kind: 'family_photo',
+          file: '/media/p1.jpg',
+          caption: 'Public photo',
+          person_ids: ['per_d_safe'],
+          event_id: 'evt_liv',
+        },
+      ],
+      narratives: [
+        {
+          id: 'nar_1',
+          slug: 'alder-story',
+          title: 'Alder Story',
+          kind: 'family_story',
+          subject_person_id: 'per_d_safe',
+          person_ids: ['per_d_safe'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Story body.',
+        },
+      ],
+      kinship: [],
+    }).bundle;
+
+    const multiRevs: RevisionRecord[] = [
+      {
+        revision_id: asRevisionId(20),
+        parent_revision_id: null,
+        batch_id: null,
+        entity_type: 'event',
+        entity_id: 'evt_liv',
+        action: 'update',
+        summary: 'Event update',
+        author_id: 'editor@example.com',
+        author_name: 'Editor',
+        author_type: 'human',
+        has_primary_source: true,
+        include_in_digest: true,
+        created_at: '2026-06-10T10:00:00.000Z',
+        before_json: { participants: [{ person_id: 'per_liv_a', role: 'principal' }] },
+        after_json: { participants: [{ person_id: 'per_liv_b', role: 'principal' }] },
+        reverted_revision_id: null,
+      },
+      {
+        revision_id: asRevisionId(21),
+        parent_revision_id: null,
+        batch_id: null,
+        entity_type: 'narrative',
+        entity_id: 'nar_1',
+        action: 'update',
+        summary: 'Narrative update',
+        author_id: 'editor@example.com',
+        author_name: 'Editor',
+        author_type: 'human',
+        has_primary_source: true,
+        include_in_digest: true,
+        created_at: '2026-06-11T10:00:00.000Z',
+        before_json: { subject_person_id: 'per_d_safe', person_ids: ['per_liv_a'] },
+        after_json: { subject_person_id: 'per_d_safe', person_ids: ['per_d_safe'] },
+        reverted_revision_id: null,
+      },
+      {
+        revision_id: asRevisionId(22),
+        parent_revision_id: null,
+        batch_id: null,
+        entity_type: 'kinship_edge',
+        entity_id: 'kin_1',
+        action: 'create',
+        summary: 'Kinship edge',
+        author_id: 'editor@example.com',
+        author_name: 'Editor',
+        author_type: 'human',
+        has_primary_source: true,
+        include_in_digest: true,
+        created_at: '2026-06-12T10:00:00.000Z',
+        before_json: null,
+        after_json: { from: 'per_d_safe', to: 'per_liv_a', relation: 'parent' },
+        reverted_revision_id: null,
+      },
+      {
+        revision_id: asRevisionId(23),
+        parent_revision_id: null,
+        batch_id: null,
+        entity_type: 'source',
+        entity_id: 'src_1',
+        action: 'create',
+        summary: 'Added 1900 census source',
+        author_id: 'editor@example.com',
+        author_name: 'Editor',
+        author_type: 'human',
+        has_primary_source: true,
+        include_in_digest: true,
+        created_at: '2026-06-12T12:00:00.000Z',
+        before_json: null,
+        after_json: { id: 'src_1', citation: '1900 Census', source_type: 'census' },
+        reverted_revision_id: null,
+      },
+    ];
+
+    const invalidWindowDigest = compileWeeklyDigestFast({
+      publicBundle,
+      rawPeople: trickyPeople,
+      rawEvents: [
+        makeEvent({ id: 'evt_liv', participants: [{ person_id: 'per_liv_a', role: 'principal' }] }),
+      ],
+      rawNarratives: [
+        {
+          id: 'nar_1',
+          slug: 'alder-story',
+          title: 'Alder Story',
+          kind: 'family_story',
+          subject_person_id: 'per_d_safe',
+          person_ids: ['per_d_safe', 'per_liv_b'],
+          place_ids: [],
+          event_ids: [],
+          source_ids: [],
+          body_md: 'Story body.',
+        },
+      ],
+      siteConfig,
+      referenceYear: 2026,
+      windowStart: '2026-06-08T00:00:00.000Z',
+      windowEnd: 'not-a-valid-iso-date',
+      revisions: multiRevs,
+      batchesById: new Map(),
+      recentRecipes: [
+        {
+          id: 'rec_alt',
+          slug: 'oat-cake',
+          title: 'Oat Cake',
+          summary: '',
+          course: 'dessert',
+          source_era: 'Shared by Taylor A. Alder',
+          attributed_person_id: null,
+          created_at: '2026-06-12T10:00:00.000Z',
+        },
+      ],
+    });
+    expect(invalidWindowDigest.upcomingMilestones).toEqual([]);
+  });
+
+  it('exercises living guard lazy matchers, ID/slug hits, folded diacritic matches, and multi-word given-name deceased masking', () => {
+    const people: RawPerson[] = [
+      makePerson({
+        id: 'per_dec_alex',
+        slug: 'alex-mercer',
+        full_name: 'Alex Mercer',
+        given_name: 'Alex',
+        surname: 'Mercer',
+        is_living: false,
+      }),
+      makePerson({
+        id: 'per_dec_place',
+        slug: 'living',
+        full_name: 'Living',
+        given_name: 'Living',
+        surname: '',
+        is_living: false,
+      }),
+      makePerson({
+        id: 'per_liv_alex',
+        slug: 'alex-garcia-é',
+        full_name: 'Alex Morgan García',
+        given_name: 'Alex Morgan',
+        surname: 'García',
+        alt_names: ['Álex M. García', 'Al'],
+        is_living: true,
+        birth_edtf: '1993',
+        death_edtf: '',
+      }),
+      makePerson({
+        id: 'per_liv_sam',
+        slug: 'sam-rivera',
+        full_name: 'Sam Rivera',
+        given_name: 'Sam',
+        surname: 'Rivera',
+        alt_names: [],
+        is_living: true,
+        birth_edtf: '1998',
+        death_edtf: '',
+      }),
+    ];
+
+    const guard = buildLivingTextGuardFast({ rawPeople: people, referenceYear: 2026 });
+
+    // Empty / whitespace fast exit
+    expect(guard.matches('')).toBe(false);
+    expect(guard.matches('   \t\n  ')).toBe(false);
+
+    // Lazy matcher getters (both cold and cached)
+    expect(guard.matcher).toBe(guard.matcher);
+    expect(guard.foldedMatcher).toBe(guard.foldedMatcher);
+
+    // Direct ID match & folded slug match
+    expect(guard.matches('Linked record per_liv_alex')).toBe(true);
+    expect(guard.matches('Route /person/alex-garcia-e updated')).toBe(true);
+
+    // Folded full & alt name match (accent stripped)
+    expect(guard.matches('Photo of Alex Morgan Garcia')).toBe(true);
+    expect(guard.matches('Note about Alex M. Garcia')).toBe(true);
+
+    // Given-name match without touchedDeceasedPersonIds -> fail-closed true
+    expect(guard.matches('Mentioned Alex in passing')).toBe(true);
+
+    // Given-name match with touchedDeceasedPersonIds containing only placeholder/missing deceased -> true
+    expect(
+      guard.matches('Updated Alex Mercer biography', {
+        touchedDeceasedPersonIds: new Set(['per_dec_place', 'per_nonexistent']),
+      })
+    ).toBe(true);
+
+    // Given-name match masked completely by touched deceased full name -> false
+    expect(
+      guard.matches('Updated Alex Mercer biography', {
+        touchedDeceasedPersonIds: new Set(['per_dec_alex']),
+      })
+    ).toBe(false);
+
+    // Given-name match where a second living given name (Sam) remains after masking deceased Alex Mercer -> true
+    expect(
+      guard.matches('Updated Alex Mercer and Sam biography', {
+        touchedDeceasedPersonIds: new Set(['per_dec_alex']),
+      })
+    ).toBe(true);
+  });
 });

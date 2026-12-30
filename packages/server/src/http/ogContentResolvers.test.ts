@@ -813,4 +813,344 @@ describe('resolvePluginOgContentForRoute', () => {
     });
     expect(livingSlugResult.status).toBe('redacted');
   });
+
+  it('covers resolveSafeAudioEpisodeForOg across slug/id lookup, deleted/malformed rows, batch vs single person fetch, and living-name redaction', async () => {
+    const { resolveSafeAudioEpisodeForOg } = await import('./ogContentResolvers.js');
+
+    const deceased = makePersonData('p-dec', 'Sidney Jones', { slug: 'sidney-jones' });
+    const living = makePersonData('p-liv', 'Alex Garcia', {
+      slug: 'alex-garcia',
+      is_living: true,
+      birth_edtf: '1992-01-01',
+      death_edtf: '',
+    });
+    const audioNarrative = {
+      id: 'nar_audio_1',
+      slug: 'sidney-audio',
+      title: 'Sidney Jones Story with Alex Garcia',
+      summary: 'Recorded memoir of Sidney Jones and Alex Garcia.',
+      kind: 'biography',
+      subject_person_id: 'p-dec',
+      person_ids: ['p-dec'],
+      place_ids: [],
+      event_ids: [],
+      source_ids: [],
+      body_md: 'Full story body.',
+      extensions: {
+        audio: {
+          file: '/media/sidney-story.mp3',
+          mime_type: 'audio/mpeg',
+          size_bytes: 4096,
+          duration_seconds: 90,
+        },
+      },
+    };
+
+    // Blank param -> missing
+    expect(
+      await resolveSafeAudioEpisodeForOg({
+        audioParam: '   ',
+        entityStore: { getEntity: async () => null },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Deleted narrative by slug -> missing
+    expect(
+      await resolveSafeAudioEpisodeForOg({
+        audioParam: 'sidney-audio',
+        entityStore: {
+          getEntity: async () => null,
+          getEntityBySlug: async () =>
+            makeStoredRow('narrative', 'nar_audio_1', audioNarrative, '2026-01-01T00:00:00Z'),
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Deleted narrative by id fallback -> missing
+    expect(
+      await resolveSafeAudioEpisodeForOg({
+        audioParam: 'nar_audio_1',
+        entityStore: {
+          getEntity: async () =>
+            makeStoredRow('narrative', 'nar_audio_1', audioNarrative, '2026-01-01T00:00:00Z'),
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // research_note & missing audio meta -> missing
+    expect(
+      await resolveSafeAudioEpisodeForOg({
+        audioParam: 'nar_note',
+        entityStore: {
+          getEntity: async () =>
+            makeStoredRow('narrative', 'nar_note', {
+              ...audioNarrative,
+              id: 'nar_note',
+              kind: 'research_note',
+            }),
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+    expect(
+      await resolveSafeAudioEpisodeForOg({
+        audioParam: 'nar_no_audio',
+        entityStore: {
+          getEntity: async () =>
+            makeStoredRow('narrative', 'nar_no_audio', {
+              ...audioNarrative,
+              id: 'nar_no_audio',
+              extensions: {},
+            }),
+        },
+        siteConfig: SITE_CONFIG,
+      })
+    ).toEqual({ status: 'missing' });
+
+    // Living participant in narrative -> redacted
+    expect(
+      await resolveSafeAudioEpisodeForOg({
+        audioParam: 'nar_liv',
+        entityStore: {
+          getLivingPersonIds: async () => new Set(['p-liv']),
+          getEntity: async (type, id) => {
+            if (type === 'narrative') {
+              return makeStoredRow('narrative', 'nar_liv', {
+                ...audioNarrative,
+                id: 'nar_liv',
+                person_ids: ['p-dec', 'p-liv'],
+              });
+            }
+            if (type === 'person' && id === 'p-dec') return makeStoredRow('person', 'p-dec', deceased);
+            if (type === 'person' && id === 'p-liv') return makeStoredRow('person', 'p-liv', living);
+            return null;
+          },
+        },
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    // Missing referenced person -> fail-closed redacted
+    expect(
+      await resolveSafeAudioEpisodeForOg({
+        audioParam: 'nar_missing_person',
+        entityStore: {
+          getLivingPersonIds: async () => new Set(),
+          getEntity: async (type) =>
+            type === 'narrative' ? makeStoredRow('narrative', 'nar_missing_person', audioNarrative) : null,
+        },
+        siteConfig: SITE_CONFIG,
+        referenceYear: 2026,
+      })
+    ).toEqual({ status: 'redacted' });
+
+    // Valid audio episode via getEntityBySlug + getEntitiesBatch with living-name scrubbing & timestamp tParam
+    const okBatch = await resolveSafeAudioEpisodeForOg({
+      audioParam: 'sidney-audio',
+      tParam: '45',
+      entityStore: {
+        getLivingPersonIds: async () => new Set(['p-liv']),
+        getEntity: async () => null,
+        getEntityBySlug: async (type) =>
+          type === 'narrative' ? makeStoredRow('narrative', 'nar_audio_1', audioNarrative) : null,
+        getEntitiesBatch: async (keys) => {
+          const out = new Map<string, StoredEntityRecord | null>();
+          for (const k of keys) {
+            if (k.entityId === 'p-dec') out.set('person:p-dec', makeStoredRow('person', 'p-dec', deceased));
+            if (k.entityId === 'p-liv') out.set('person:p-liv', makeStoredRow('person', 'p-liv', living));
+          }
+          return out;
+        },
+      },
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(okBatch.status).toBe('ok');
+    if (okBatch.status === 'ok') {
+      expect(okBatch.episode.startSeconds).toBe(45);
+      expect(okBatch.episode.title).not.toContain('Alex Garcia');
+      expect(okBatch.episode.description).not.toContain('Alex Garcia');
+    }
+
+    // Valid audio episode via fallback getEntity (no getEntitiesBatch, no getLivingPersonIds, zero referenced people)
+    const okStandalone = await resolveSafeAudioEpisodeForOg({
+      audioParam: 'nar_standalone',
+      entityStore: {
+        getEntity: async (type) =>
+          type === 'narrative'
+            ? makeStoredRow('narrative', 'nar_standalone', {
+                ...audioNarrative,
+                id: 'nar_standalone',
+                slug: 'standalone-story',
+                kind: 'family_story',
+                subject_person_id: undefined,
+                person_ids: [],
+                title: 'Harbor Crossing',
+                summary: 'Pure historical story.',
+              })
+            : null,
+      },
+      siteConfig: SITE_CONFIG,
+      referenceYear: 2026,
+    });
+    expect(okStandalone.status).toBe('ok');
+  });
+
+  it('covers ogHeadRewrite canonical query building and viewer access classification across all route kinds', async () => {
+    const { buildCanonicalQueryString, hasPrivateArchiveViewerAccess, parseOgHtmlRoute } = await import(
+      './ogHeadRewrite.js'
+    );
+
+    expect(hasPrivateArchiveViewerAccess({ kind: 'anonymous' })).toBe(false);
+    expect(
+      hasPrivateArchiveViewerAccess({
+        kind: 'user',
+        email: 'u@example.com',
+        display_name: 'Viewer',
+        role: 'viewer',
+      })
+    ).toBe(true);
+    expect(
+      hasPrivateArchiveViewerAccess({ kind: 'invite_viewer', inviteId: 'inv_1', tokenHash: 'h' } as never)
+    ).toBe(true);
+    expect(
+      hasPrivateArchiveViewerAccess({ kind: 'agent', agentId: 'a1', scope: 'write_batch' } as never)
+    ).toBe(true);
+    expect(
+      hasPrivateArchiveViewerAccess({ kind: 'agent', agentId: 'a2', scope: 'read_backup' } as never)
+    ).toBe(true);
+    expect(hasPrivateArchiveViewerAccess({ kind: 'agent', agentId: 'a3', scope: 'other' } as never)).toBe(
+      false
+    );
+
+    expect(buildCanonicalQueryString({ kind: 'kinship', from: 'p1', to: 'p2' }, false)).toBe(
+      '?from=p1&to=p2'
+    );
+    expect(buildCanonicalQueryString({ kind: 'kinship', from: 'p1', to: 'p2' }, true)).toBe('');
+    expect(
+      buildCanonicalQueryString(
+        { kind: 'tree', surface: 'fan', anchor: 'p1', focus: 'p2', branch: 'alder' },
+        false
+      )
+    ).toBe('?surface=fan&anchor=p1&focus=p2&branch=alder');
+    expect(
+      buildCanonicalQueryString(
+        { kind: 'map', person: 'p1', place: 'pl1', era: 'colonial', year: '1880' },
+        false
+      )
+    ).toBe('?person=p1&place=pl1&era=colonial&year=1880');
+    expect(buildCanonicalQueryString({ kind: 'time', year: '1880', era: 'colonial' }, false)).toBe(
+      '?year=1880&era=colonial'
+    );
+    expect(
+      buildCanonicalQueryString({ kind: 'evidence', read: 'src1', page: 2, item: 'm1', callout: 'c1' }, false)
+    ).toBe('?read=src1&page=2&item=m1&callout=c1');
+    expect(buildCanonicalQueryString({ kind: 'evidence', tab: 'photos' }, false)).toBe('?tab=photos');
+    expect(
+      buildCanonicalQueryString(
+        { kind: 'person', id: 'sidney-jones', item: 'm1', callout: 'c1', audio: 'nar1', t: 30 },
+        false
+      )
+    ).toBe('?item=m1&callout=c1&audio=nar1&t=30');
+    expect(buildCanonicalQueryString({ kind: 'podcast', audio: 'nar1', t: 12 }, false)).toBe(
+      '?audio=nar1&t=12'
+    );
+    expect(
+      buildCanonicalQueryString({ kind: 'media', id: 'm1', callout: 'c1' }, false, {
+        evidenceTab: 'photos',
+      })
+    ).toBe('?tab=photos&item=m1&callout=c1');
+    expect(buildCanonicalQueryString({ kind: 'books', format: 'epub', volume: 2 }, false)).toBe(
+      '?format=epub&volume=2'
+    );
+    expect(parseOgHtmlRoute('/person/sidney-jones')).toMatchObject({ kind: 'person', id: 'sidney-jones' });
+  });
+
+  it('covers ogHeadRewrite HTML head scanning, attribute parsing, existing OG/canonical/RSS/JSON-LD stripping, and URL helpers', async () => {
+    const {
+      compileHtmlHeadOgRewriter,
+      renderRouteOgHeadTags,
+      rewriteHtmlHeadWithOgTags,
+      toAbsoluteOriginUrl,
+    } = await import('./ogHeadRewrite.js');
+
+    expect(toAbsoluteOriginUrl('https://archive.example.org', '/media/a.jpg')).toBe(
+      'https://archive.example.org/media/a.jpg'
+    );
+    expect(toAbsoluteOriginUrl('https://archive.example.org', 'https://cdn.example.org/a.jpg')).toBe(
+      'https://cdn.example.org/a.jpg'
+    );
+    expect(toAbsoluteOriginUrl('https://archive.example.org', 'media/a.jpg')).toBe(
+      'https://archive.example.org/media/a.jpg'
+    );
+
+    const headBlock = renderRouteOgHeadTags({
+      siteName: 'Alder Archive',
+      canonicalUrl: 'https://archive.example.org/person/sidney-jones',
+      absoluteImageUrl: 'https://archive.example.org/og/person/sidney-jones.png',
+      metadata: {
+        title: 'Sidney Jones — Alder Archive',
+        description: 'Biographical record of Sidney Jones.',
+        ogType: 'profile',
+        imagePath: '/og/person/sidney-jones.png',
+        imageAlt: 'Sidney Jones card',
+        redacted: false,
+      },
+      rssFeed: {
+        href: 'https://archive.example.org/api/podcast/feed.xml',
+        title: 'Alder Podcast',
+      },
+      jsonLd: { '@context': 'https://schema.org', '@type': 'Person', name: 'Sidney Jones' },
+      prerenderedStaticOg: true,
+    });
+    expect(headBlock).toContain('rel="canonical"');
+    expect(headBlock).toContain('application/rss+xml');
+    expect(headBlock).toContain('application/ld+json');
+
+    // Exercises <header> skip before <head>, single/unquoted/boolean attributes, whitespace in </title >,
+    // <meta> description/og:/twitter:/prerendered/non-OG, <link> canonical/alternate rss/stylesheet,
+    // <script> ld+json/module, and CRLF endings
+    const messyHtml = [
+      '<!doctype html><html><header>ignore</header><head data-x=1 checked>',
+      '  <meta charset="utf-8">',
+      '  <title>Old Title</title \t>',
+      '  <meta name=description content="old desc">\r',
+      "  <meta property='og:title' content='old og'>",
+      '  <meta name="twitter:card" content="summary">',
+      '  <meta name="kinloom-og-prerendered" content="static">',
+      '  <meta name="viewport" content="width=device-width">',
+      '  <link rel="canonical" href="https://old.example.org/">',
+      '  <link rel="alternate" type="application/rss+xml; charset=utf-8" href="/old.xml">',
+      '  <link rel="stylesheet" href="/app.css">',
+      '  <script type="application/ld+json; charset=utf-8">{"@type":"WebSite"}</script>',
+      '  <script type="module" src="/app.js"></script>',
+      '  <meta name="unclosed-quote" content="abc>',
+      '</head><body>ok</body></html>',
+    ].join('\n');
+
+    const rewritten = rewriteHtmlHeadWithOgTags(messyHtml, headBlock);
+    expect(rewritten).toContain('Sidney Jones — Alder Archive');
+    expect(rewritten).not.toContain('Old Title');
+    expect(rewritten).not.toContain('old desc');
+    expect(rewritten).not.toContain('old og');
+    expect(rewritten).not.toContain('old.example.org');
+    expect(rewritten).not.toContain('/old.xml');
+    expect(rewritten).toContain('width=device-width');
+    expect(rewritten).toContain('/app.css');
+    expect(rewritten).toContain('/app.js');
+
+    // Unclosed <title> and <script> and missing </head> fail gracefully without crashing
+    const unclosedHtml = '<head><title>Unclosed<script type="application/ld+json">{"a":1}</head>';
+    const rewrittenUnclosed = compileHtmlHeadOgRewriter(unclosedHtml)(headBlock);
+    expect(rewrittenUnclosed).toContain('Sidney Jones — Alder Archive');
+
+    const noHead = '<html><body>No head section</body></html>';
+    expect(rewriteHtmlHeadWithOgTags(noHead, headBlock)).toBe(noHead);
+    const unclosedHead = '<head><title>No close</title><body>oops</body>';
+    expect(rewriteHtmlHeadWithOgTags(unclosedHead, headBlock)).toBe(unclosedHead);
+  });
 });

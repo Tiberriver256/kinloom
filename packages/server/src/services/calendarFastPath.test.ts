@@ -402,4 +402,142 @@ describe('calendarFastPath byte-for-byte ICS and privacy parity', () => {
       expect(extractUpcomingMilestonesFast(input)).toEqual(extractUpcomingMilestones(input));
     }
   });
+
+  it('handles category filters, invalid fromDate, fallback display names, non-point/non-personal events, and helper edge cases', () => {
+    const people: RawPerson[] = [
+      makePerson({
+        id: 'p_nofull',
+        slug: 'clara-alder',
+        full_name: '   ',
+        given_name: 'Clara',
+        surname: 'Alder',
+        birth_edtf: '1880-06-18',
+        death_edtf: '1950-06-19',
+      }),
+      makePerson({
+        id: 'p_living_placeholder',
+        slug: 'living-1',
+        full_name: 'Living',
+        given_name: 'Living',
+        surname: '',
+        is_living: false,
+        birth_edtf: '1880-06-18',
+        death_edtf: '1950-06-19',
+      }),
+      makePerson({
+        id: 'p_empty_name',
+        slug: 'empty-1',
+        full_name: '',
+        given_name: '',
+        surname: '',
+        birth_edtf: '1880-06-18',
+        death_edtf: '1950-06-19',
+      }),
+      makePerson({
+        id: 'p_liv_short',
+        slug: 'li-wu',
+        full_name: 'Li A Wu',
+        given_name: 'Li',
+        surname: 'Wu',
+        alt_names: ['  ', 'Li Wu'],
+        is_living: true,
+        birth_edtf: '1995-06-18',
+        death_edtf: '',
+      }),
+      makePerson({
+        id: 'p_liv_nosurname',
+        slug: 'only-given',
+        full_name: 'Jordan',
+        given_name: 'Jordan',
+        surname: '',
+        is_living: true,
+        birth_edtf: '1996-06-18',
+        death_edtf: '',
+      }),
+    ];
+    const events: RawEvent[] = [
+      makeEvent({
+        id: 'e_non_point',
+        event_kind: 'residence_anchor',
+        scope: 'personal',
+        category: 'anniversary',
+        edtf_date: '1910-06-18',
+        participants: [{ person_id: 'p_nofull', role: 'spouse' }],
+      }),
+      makeEvent({
+        id: 'e_global_scope',
+        event_kind: 'point_event',
+        scope: 'global',
+        category: 'anniversary',
+        edtf_date: '1910-06-18',
+        participants: [{ person_id: 'p_nofull', role: 'spouse' }],
+      }),
+      makeEvent({
+        id: 'e_non_anniv',
+        event_kind: 'point_event',
+        scope: 'personal',
+        category: 'census',
+        edtf_date: '1910-06-18',
+        participants: [{ person_id: 'p_nofull', role: 'head' }],
+      }),
+      makeEvent({
+        id: 'e_no_exact_day',
+        event_kind: 'point_event',
+        scope: 'family',
+        category: 'marriage',
+        edtf_date: '1910',
+        participants: [{ person_id: 'p_nofull', role: 'spouse' }],
+      }),
+      makeEvent({
+        id: 'e_empty_title',
+        title: '   ',
+        event_kind: 'point_event',
+        scope: 'family',
+        category: 'marriage',
+        edtf_date: '1910-06-20',
+        participants: [{ person_id: 'p_missing_id', role: 'spouse' }],
+      }),
+      makeEvent({
+        id: 'e_valid_nosum',
+        title: 'Alder Homestead Wedding',
+        summary: '',
+        event_kind: 'point_event',
+        scope: 'family',
+        category: 'marriage',
+        edtf_date: '1910-06-21',
+        participants: [{ person_id: 'p_nofull', role: 'spouse' }],
+      }),
+      makeEvent({
+        id: 'e_valid_tie',
+        title: 'Alder Homestead Wedding',
+        summary: '',
+        event_kind: 'point_event',
+        scope: 'family',
+        category: 'marriage',
+        edtf_date: '1910-06-21',
+        participants: [{ person_id: 'p_nofull', role: 'spouse' }],
+      }),
+    ];
+
+    // Category subsets: birthday only, memorial only, anniversary only
+    for (const categories of [['birthday'], ['memorial'], ['anniversary']] as const) {
+      const input = {
+        people,
+        events,
+        referenceYear: 2026,
+        categories: [...categories],
+      };
+      expect(extractCalendarMilestonesFast(input)).toEqual(extractCalendarMilestones(input));
+    }
+
+    // Invalid fromDate returns empty list
+    expect(
+      extractUpcomingMilestonesFast({
+        people,
+        events,
+        referenceYear: 2026,
+        fromDate: new Date(Number.NaN),
+      })
+    ).toEqual([]);
+  });
 });

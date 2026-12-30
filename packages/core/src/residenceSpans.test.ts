@@ -390,4 +390,75 @@ describe('residenceSpans and place ancestors', () => {
       { numRuns: 80 }
     );
   });
+
+  it('covers externally populated pairCache, same-county proximity >15mi, unsorted anchors, null years, and span ID formatting across orders of magnitude', () => {
+    const places = new Map<string, Place>([
+      ['plc_county', makePlace({ id: 'plc_county', place_type: 'county', lat: 40.0, lng: -83.0 })],
+      ['plc_west', makePlace({ id: 'plc_west', parent_id: 'plc_county', lat: 40.0, lng: -83.0 })],
+      ['plc_east', makePlace({ id: 'plc_east', parent_id: 'plc_county', lat: 40.5, lng: -83.0 })], // ~34 miles apart, same county
+      ['plc_state', makePlace({ id: 'plc_state', place_type: 'state', lat: 40.0, lng: -83.0 })],
+      ['plc_far1', makePlace({ id: 'plc_far1', parent_id: 'plc_state', lat: 40.0, lng: -83.0 })],
+      ['plc_far2', makePlace({ id: 'plc_far2', parent_id: 'plc_state', lat: 41.0, lng: -83.0 })],
+    ]);
+
+    expect(samePlaceOrWithin15Miles(places, null, 'plc_west')).toBe(false);
+    expect(samePlaceOrWithin15Miles(places, 'plc_west', 'plc_west')).toBe(true);
+    expect(samePlaceOrWithin15Miles(places, 'plc_west', 'plc_east')).toBe(true);
+    // Repeat call hits nested cache
+    expect(samePlaceOrWithin15Miles(places, 'plc_east', 'plc_west')).toBe(true);
+    expect(samePlaceOrWithin15Miles(places, 'plc_far1', 'plc_far2')).toBe(false);
+
+    // Pre-populated external pairCache exercises flat string-keyed Map branch
+    const externalCache = new Map<string, boolean>([['seed\0entry', true]]);
+    const spansExternal: ResidenceSpan[] = [];
+    // Empty anchors no-op
+    appendResidenceSpansForPerson('per_empty', [], places, externalCache, spansExternal, 0);
+    expect(spansExternal).toEqual([]);
+
+    // Unsorted 2-anchor input with external pairCache + same-county fallback + startOffset >= 1000
+    const twoUnsorted: ResidenceAnchor[] = [
+      makeAnchor('ev_b', 'plc_east', '1860'),
+      makeAnchor('ev_a', 'plc_west', '1855'),
+    ];
+    appendResidenceSpansForPerson('per_two', twoUnsorted, places, externalCache, spansExternal, 1000);
+    expect(spansExternal).toHaveLength(1);
+    expect(spansExternal[0]?.id).toBe('span_1001');
+    expect(spansExternal[0]?.confidence_tier).toBe('Inferred');
+
+    // Second pass with same pairCache hits cached entry; startOffset 10 & 100 cover formatSpanId branches
+    const spansMid: ResidenceSpan[] = [];
+    appendResidenceSpansForPerson(
+      'per_mid',
+      [makeAnchor('ev_c', 'plc_west', '1855'), makeAnchor('ev_d', 'plc_east', '1856')],
+      places,
+      externalCache,
+      spansMid,
+      10
+    );
+    expect(spansMid[0]?.id).toBe('span_0011');
+
+    const spansHun: ResidenceSpan[] = [];
+    appendResidenceSpansForPerson(
+      'per_hun',
+      [
+        makeAnchor('ev_3', 'plc_far1', '1880'),
+        makeAnchor('ev_1', 'plc_west', '1850'),
+        {
+          id: 'ev_2',
+          edtf_date: '',
+          place_id: 'plc_west',
+          time_min: edtfToBounds('1850')?.[0] ?? 0,
+          time_max: edtfToBounds('1850')?.[1] ?? 0,
+          year: null,
+        },
+        makeAnchor('ev_4', 'plc_far2', '1885'),
+      ],
+      places,
+      externalCache,
+      spansHun,
+      100
+    );
+    expect(spansHun[0]?.id).toBe('span_0101');
+    expect(spansHun[0]?.start_year).toBe(1850);
+  });
 });

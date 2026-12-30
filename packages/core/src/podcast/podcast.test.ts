@@ -1045,4 +1045,226 @@ describe('podcast episode extraction and RSS serialization', () => {
     );
     expect(chaptersDoc.chapters[0]?.img).toBe('https://archive.example.org/alder/media/photos/beat-1.jpg');
   });
+
+  it('covers media key validation, audio metadata parsing, episode kind inference, description truncation, and documentary privacy guards', () => {
+    // normalizePodcastMediaKey rejections
+    for (const bad of [
+      '',
+      '   ',
+      'http://example.com/a.mp3',
+      'https://example.com/a.mp3',
+      'data:audio/mpeg;base64,AAAA',
+      '/sources/not-media.mp3',
+      'audio\\bad.mp3',
+      'audio/bad\0.mp3',
+      'audio/../escape.mp3',
+      'audio/./dot.mp3',
+      'audio//empty.mp3',
+    ]) {
+      expect(normalizePodcastMediaKey(bad), bad).toBeNull();
+    }
+    expect(normalizePodcastMediaKey('media/audio/ep.mp3?v=1#t=2')).toBe('audio/ep.mp3');
+    expect(resolveAudioMimeTypeFromPath('audio/clip.unknown')).toBe('audio/mpeg');
+    expect(resolveAudioMimeTypeFromPath('audio/noext')).toBe('audio/mpeg');
+    expect(resolveAudioMimeTypeFromPath('audio/clip.opus?x=1')).toBe('audio/opus');
+
+    // readPodcastAudioMeta edge cases
+    expect(readPodcastAudioMeta(undefined)).toBeNull();
+    expect(
+      readPodcastAudioMeta(
+        makeNarrative({
+          id: 'n-arr',
+          slug: 'n-arr',
+          title: 'Arr',
+          extensions: { narrative_audio: ['not-obj'] },
+        })
+      )
+    ).toBeNull();
+    expect(
+      readPodcastAudioMeta(
+        makeNarrative({
+          id: 'n-ws',
+          slug: 'n-ws',
+          title: 'Ws',
+          extensions: { narrative_audio: { file: '   ' } },
+        })
+      )
+    ).toBeNull();
+    expect(
+      readPodcastAudioMeta(
+        makeNarrative({
+          id: 'n-ext',
+          slug: 'n-ext',
+          title: 'Ext',
+          extensions: { narrative_audio: { file: 'https://example.com/x.mp3' } },
+        })
+      )
+    ).toBeNull();
+    const metaFallbackMime = readPodcastAudioMeta(
+      makeNarrative({
+        id: 'n-ogg',
+        slug: 'n-ogg',
+        title: 'Ogg',
+        extensions: {
+          narrative_audio: {
+            file: 'media/audio/note.ogg',
+            mime_type: 'text/plain',
+            size_bytes: -5,
+            duration_seconds: -1,
+            label: 'Oral Recording',
+          },
+        },
+      })
+    );
+    expect(metaFallbackMime).toEqual({
+      file: 'media/audio/note.ogg',
+      mediaKey: 'audio/note.ogg',
+      mimeType: 'audio/ogg',
+      sizeBytes: 0,
+      label: 'Oral Recording',
+    });
+
+    // resolvePodcastEpisodeKind defaults when kind is omitted
+    expect(
+      resolvePodcastEpisodeKind(makeNarrative({ id: 'n-k1', slug: 'k1', title: 'K1', kind: 'research_note' }))
+    ).toBeNull();
+    expect(
+      resolvePodcastEpisodeKind(
+        makeNarrative({
+          id: 'n-k2',
+          slug: 'k2',
+          title: 'K2',
+          kind: undefined,
+          subject_person_id: 'p1',
+          person_ids: [],
+        })
+      )
+    ).toBe('biography');
+    expect(
+      resolvePodcastEpisodeKind(
+        makeNarrative({ id: 'n-k3', slug: 'k3', title: 'K3', kind: undefined, person_ids: ['p1'] })
+      )
+    ).toBe('biography');
+    expect(
+      resolvePodcastEpisodeKind(
+        makeNarrative({ id: 'n-k4', slug: 'k4', title: 'K4', kind: undefined, person_ids: ['p1', 'p2'] })
+      )
+    ).toBe('family_story');
+
+    const deceased = makePerson({
+      id: 'p-dec',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      portrait_url: '/media/portraits/sidney.jpg',
+    });
+    const living = makePerson({
+      id: 'p-liv',
+      slug: 'alex-garcia',
+      full_name: 'Alex Garcia',
+      is_living: true,
+      birth_edtf: '1994',
+      death_edtf: '',
+    });
+    const longBody = 'Homestead chronicle '.repeat(70);
+
+    const episodes = extractPodcastEpisodes({
+      people: [deceased, living],
+      narratives: [
+        makeNarrative({
+          id: 'n-long',
+          slug: 'long-story',
+          kind: 'family_story',
+          person_ids: ['p-dec', 'p-other'],
+          title: 'Long Family Story',
+          summary: undefined,
+          body_md: longBody,
+          updated_at: 'not-a-date',
+          extensions: { narrative_audio: { file: '/media/audio/long.mp3' } },
+        }),
+        makeNarrative({
+          id: 'n-empty-body',
+          slug: 'empty-body',
+          kind: 'memoir',
+          subject_person_id: 'p-dec',
+          person_ids: ['p-dec'],
+          title: 'Empty Body Memoir',
+          summary: 'Short summary',
+          body_md: '',
+          updated_at: 'not-a-date',
+          extensions: { narrative_audio: { file: '/media/audio/empty.mp3' } },
+        }),
+      ],
+      stories: [
+        // Non-documentary / invalid asset / living-linked stories excluded
+        {
+          schemaVersion: 1,
+          aspectRatio: '16:9',
+          citations: [],
+          id: 's-bad-asset',
+          slug: 'bad-asset',
+          title: 'Bad Asset',
+          summary: 'Summary',
+          format: 'documentary',
+          personId: 'p-dec',
+          audio: { asset: 'https://external.example.com/a.mp3', durationMs: 5000 },
+          beats: [],
+        },
+        {
+          schemaVersion: 1,
+          aspectRatio: '16:9',
+          citations: [],
+          id: 's-living-name',
+          slug: 'living-name',
+          title: 'Living Name Story',
+          summary: 'Summary',
+          format: 'documentary',
+          personId: 'unknown-id',
+          personName: 'Alex Garcia',
+          audio: { asset: '/media/audio/s-liv.mp3', durationMs: 5000 },
+          beats: [],
+        },
+        // Valid documentary with >1000-char summary, portrait fallback artwork, and empty beat narration
+        {
+          schemaVersion: 1,
+          aspectRatio: '16:9',
+          citations: [],
+          id: 's-valid',
+          slug: 'valid-doc',
+          title: 'Sidney Jones & Alex Garcia Documentary',
+          summary: `${'Archival summary '.repeat(75)} Alex Garcia`,
+          format: 'documentary',
+          personId: 'sidney-jones',
+          author: 'Archive Desk',
+          publishedAt: '2026-05-01T00:00:00Z',
+          audio: { asset: '/media/audio/valid.mp3', durationMs: 0 },
+          beats: [
+            {
+              id: 'b1',
+              startMs: 0,
+              durationMs: 2000,
+              title: 'Beat 1',
+              narration: '   ',
+              caption: '',
+              citationIds: [],
+            },
+          ],
+        },
+      ],
+      referenceYear: 2026,
+    });
+
+    expect(episodes.map((e) => e.narrativeId)).toEqual(['s-valid', 'n-empty-body', 'n-long']);
+    const longEp = episodes.find((e) => e.narrativeId === 'n-long');
+    expect(longEp?.description.endsWith('…')).toBe(true);
+    expect(longEp?.canonicalPath).toBe('/stories/long-story');
+    const emptyBodyEp = episodes.find((e) => e.narrativeId === 'n-empty-body');
+    expect(emptyBodyEp?.transcriptFormat).toBeNull();
+    expect(emptyBodyEp?.artworkMediaKey).toBe('portraits/sidney.jpg');
+    const docEp = episodes.find((e) => e.narrativeId === 's-valid');
+    expect(docEp?.description.endsWith('…')).toBe(true);
+    expect(docEp?.title).not.toContain('Alex Garcia');
+    expect(docEp?.artworkMediaKey).toBe('portraits/sidney.jpg');
+    expect(docEp?.durationSeconds).toBeNull();
+    expect(docEp?.transcriptFormat).toBeNull();
+  });
 });

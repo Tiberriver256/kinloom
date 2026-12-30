@@ -2008,4 +2008,122 @@ describe('cookbookExporter', () => {
     expect(epubText).toContain('&lt;organic&gt; &quot;aged&quot; &#39;dark&#39;');
     expect(epubText).toContain('Smørrebrød &amp; 奶奶的家常红烧肉');
   });
+
+  it('exercises long-word surrogate-pair wrapping, title truncation with emoji/CJK/NFKD fallback, null timing, and Typst escaping edge cases', async () => {
+    const longSurrogateWord = `${'🍲'.repeat(18)}SuperlongRecipeTokenWithoutSpaces${'🍲'.repeat(18)}`;
+    const longTitleWithEmoji = `Grandma Clara's Heirloom Feast ${'🍲'.repeat(25)} with 家庭食谱 and ệ ọ 𐐀 special glyphs`;
+    const recipeNoTiming = redactRecipeForCookbookExport({
+      recipe: makeSyntheticRecipe({
+        id: 'rec_unicode_edge',
+        slug: 'unicode-edge',
+        title: longTitleWithEmoji,
+        summary: `Line one\twith\ttabs\nand ${longSurrogateWord} plus ệ ọ 𐐀 and unmapped \u{1D11E} symbol.`,
+        story_md: `${longSurrogateWord}\n\nSpecial Typst chars: #hash $dollar *star* _under_ <lt> >gt> @at \\slash\n\nSecond paragraph with 家庭食谱 and ệ.`,
+        course: 'other',
+        prep_minutes: null,
+        cook_minutes: null,
+        servings: '',
+        source_era: '',
+        provenance_note: '',
+        ingredients: [
+          {
+            id: 'i1',
+            quantity: '',
+            unit: '',
+            item: `${longSurrogateWord}`,
+            note: 'ệ note',
+            group: 'Group A',
+          },
+          { id: 'i2', quantity: '2', unit: 'cups', item: 'Oat flour', note: '', group: 'Group B' },
+        ],
+        steps: [{ id: 's1', instruction: `Mix ${longSurrogateWord} gently.`, note: 'Tip with 🍲 and ệ' }],
+      }),
+      livingIds: new Set(),
+      livingPattern: null,
+      ancestorRef: null,
+      includeStories: true,
+    });
+
+    const doc = buildCookbookDocument({
+      title: `Alder Family Cookbook ${'🍲'.repeat(12)} Edition`,
+      familyName: 'Alder',
+      groupBy: 'ancestor',
+      includePhotos: true,
+      includeStories: true,
+      generatedAt: '2026-04-10T00:00:00Z',
+      livingPattern: null,
+      truncated: true,
+      skippedPhotosCount: 2,
+      recipes: [recipeNoTiming],
+    });
+
+    const pdfRes = await renderCookbookPdfBytes(doc);
+    expect(pdfRes.engine).toBe('pure-ts-folio');
+    const pdfAscii = new TextDecoder('latin1').decode(pdfRes.bytes);
+    expect(pdfAscii.startsWith('%PDF-1.4\n')).toBe(true);
+    expect(pdfAscii.trimEnd().endsWith('%%EOF')).toBe(true);
+    expect(pdfRes.typstSource).toContain('\\#hash');
+    expect(pdfRes.typstSource).toContain('\\$dollar');
+
+    const epubBytes = emitCookbookEpubBytes(doc);
+    expect(epubBytes[0]).toBe(0x50);
+    expect(epubBytes[1]).toBe(0x4b);
+  });
+
+  it('exercises splitTextIntoFontRuns and recordTextCodepoints NFKD, CJK Extension B, lone surrogate, and unmapped BMP fallbacks', async () => {
+    // Include: BMP NFKD-decomposing ligature (\uFB01), unmapped BMP symbol (\u2600 -> ?),
+    // CJK Extension B surrogate pair (\u{20000}), Math Bold surrogate pair (\u{1D400} -> A via NFKD),
+    // lone high surrogate (\uD800), tabs/CR/LF in text runs, and italic/bold styling across runs.
+    const loneHigh = String.fromCharCode(0xd800);
+    const exoticRecipe = redactRecipeForCookbookExport({
+      recipe: makeSyntheticRecipe({
+        id: 'rec_font_runs',
+        slug: 'font-runs',
+        title: `Alder \uFB01ne Stew \u2600 \u{20000} \u{1D400} ${loneHigh}`,
+        summary: `Summary\twith\r\ncntrl \uFB01 \u2600 \u{20000} \u{1D400} ${loneHigh} and 家庭食谱`,
+        story_md: `Paragraph one with \uFB01 ligature, \u2600 sun, \u{20000} ext-B CJK, \u{1D400} math A, and ${loneHigh} lone surrogate.\n\nSecond paragraph.`,
+        course: 'main',
+        ingredients: [
+          {
+            id: 'i_ex1',
+            quantity: '1',
+            unit: 'pot',
+            item: `\uFB01sh broth \u2600 \u{20000} \u{1D400} ${loneHigh}`,
+            note: `seasoned\twith\nherbs \u2600`,
+            group: 'Stock',
+          },
+        ],
+        steps: [
+          {
+            id: 's_ex1',
+            instruction: `Simmer \uFB01nely \u2600 \u{20000} \u{1D400} ${loneHigh} with 家庭食谱.`,
+            note: `Chef note \u2600 ${loneHigh}`,
+          },
+        ],
+      }),
+      livingIds: new Set(),
+      livingPattern: null,
+      ancestorRef: { id: 'per_1', slug: 'zhang-wei', full_name: 'Zhang Wei' },
+      includeStories: true,
+    });
+
+    const doc = buildCookbookDocument({
+      title: `Kitchen \uFB01les \u2600 \u{20000} \u{1D400}`,
+      dedication: `Dedication \uFB01 \u2600 \u{20000} \u{1D400} ${loneHigh}`,
+      familyName: 'Alder',
+      groupBy: 'course',
+      includePhotos: false,
+      includeStories: true,
+      generatedAt: '2026-04-10T00:00:00Z',
+      livingPattern: null,
+      recipes: [exoticRecipe],
+    });
+
+    const pdfRes = await renderCookbookPdfBytes(doc);
+    expect(pdfRes.engine).toBe('pure-ts-folio');
+    const pdfAscii = new TextDecoder('latin1').decode(pdfRes.bytes);
+    expect(pdfAscii.startsWith('%PDF-1.4\n')).toBe(true);
+    expect(pdfAscii.trimEnd().endsWith('%%EOF')).toBe(true);
+    expect(pdfAscii).toContain('/F4 ');
+  });
 });

@@ -612,5 +612,47 @@ describe('Index Collation & Uniform K-Page Balanced Partitioner', () => {
     expect(estimateWrappedLines('   \t\n\u00A0  ', 30)).toBe(0);
     expect(estimateWrappedLines('Alpha\u00A0Beta  Gamma', 10)).toBe(2);
     expect(estimateWrappedLines('01234567890123456789', 10)).toBe(2);
+    expect(
+      estimateWrappedLines(
+        'Short\u1680\u2000\u2028\u2029\u202f\u205f\u3000\ufeffSuperlongunbrokenidentifier0123456789',
+        10
+      )
+    ).toBeGreaterThanOrEqual(5);
+
+    // Additional splitArchivalPlateCaption edge branches: empty + fallback, unbalanced closing paren, street-number rollback
+    expect(splitArchivalPlateCaption('', '')).toEqual({ title: '', context: '' });
+    expect(splitArchivalPlateCaption('', 'Fallback Plate Title')).toEqual({
+      title: 'Fallback Plate Title',
+      context: '',
+    });
+    expect(
+      splitArchivalPlateCaption(
+        'Riverbend Homestead Photograph ) unbalanced marker followed by an extended archival description of the barn and orchard in late autumn 1894'
+      ).title.length
+    ).toBeGreaterThan(10);
+    const streetRollback = splitArchivalPlateCaption(
+      'Riverbend Family Homestead Residence Photograph Standing Near Building 1132 Alpine Avenue Northwest Grand Rapids Michigan Archival Print'
+    );
+    expect(streetRollback.title).not.toMatch(/\s1132$/);
+
+    // packPhotoPlateChunks across all 6 trim presets with opener=true/false, single, odd, and even counts
+    const samplePlates = Array.from({ length: 5 }, (_, idx) => ({
+      id: `pl_${idx}`,
+      file: `/media/plate_${idx}.jpg`,
+      caption: `Archival Plate ${idx + 1}: Homestead view from the south meadow facing the timber barn and orchard during autumn harvest ${1890 + idx}`,
+      date_edtf: `${1890 + idx}`,
+      provenance: `Alder Family Collection, Box ${idx + 1}`,
+    }));
+    for (const preset of BOOK_TRIM_PRESET_IDS) {
+      const g = makeGeom(preset, 120);
+      expect(packPhotoPlateChunks([], g)).toEqual([]);
+      const single = packPhotoPlateChunks([samplePlates[0]!], g, { firstPageIsSectionOpener: true });
+      expect(single[0]?.layout).toBe('hero-1up');
+      const multi = packPhotoPlateChunks(samplePlates, g, {
+        firstPageIsSectionOpener: false,
+        fallbackTitlePrefix: 'Plate',
+      });
+      expect(multi.flatMap((c) => c.items)).toHaveLength(5);
+    }
   });
 });

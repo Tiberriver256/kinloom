@@ -664,5 +664,48 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
         siteConfig: {} as never,
       })
     ).toMatchObject({ recipe_count: 0 });
+
+    // Cookbook export query filters, boolean param parsing, favorites scope, invalid params -> 400
+    const filteredJson = await server.fetch(
+      new Request(
+        `https://archive.example${RECIPES_API_PREFIX}/export/cookbook?scope=filtered&format=json&group_by=ancestor&q=biscuits&course=bread&era=1920s&tag=heirloom&attributed_person_id=p-ada&title=My%20Book&dedication=To%20all&include_photos=no&include_stories=0`
+      )
+    );
+    expect(filteredJson.status).toBe(200);
+
+    const favJson = await server.fetch(
+      new Request(
+        `https://archive.example${RECIPES_API_PREFIX}/export/cookbook?scope=favorites&format=json&include_photos=yes&include_stories=1`,
+        { headers: { cookie: adminCookie } }
+      )
+    );
+    expect(favJson.status).toBe(200);
+
+    const badCourse = await server.fetch(
+      new Request(
+        `https://archive.example${RECIPES_API_PREFIX}/export/cookbook?scope=filtered&course=invalid_course`
+      )
+    );
+    expect(badCourse.status).toBe(400);
+
+    const badFormat = await server.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}/export/cookbook?format=docx`)
+    );
+    expect(badFormat.status).toBe(400);
+
+    // Private archive anonymous cookbook export -> 401
+    const privateServer = createKinloomServer({
+      siteConfig: makeSiteConfig(),
+      mode: 'private',
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo })],
+      },
+    });
+    const privAnonExport = await privateServer.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}/export/cookbook?format=json`)
+    );
+    expect(privAnonExport.status).toBe(401);
   });
 });

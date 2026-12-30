@@ -11,6 +11,7 @@ import {
   inflateBytes,
   MAX_PDF_IMAGE_EDGE_PX,
   parseJpegImage,
+  preparePdfImage,
 } from './pdfImages.js';
 import { createRecipesServerPlugin } from './serverPlugin.js';
 
@@ -424,5 +425,310 @@ describe('pdfImages security & format guards', () => {
       idatPayload: await deflateBytes(new Uint8Array([5, 200, 100, 50, 10, 20, 30])),
     });
     expect(await decodePngImage(badFilterRgb)).toBeNull();
+  });
+
+  it('decodes Grayscale, Gray+Alpha, Palette+tRNS, 16-bit, sub-8-bit, multi-IDAT PNGs and JPEG Gray/CMYK/malformed streams', async () => {
+    const makeCustomPng = (chunksIn: Array<{ type: string; data: Uint8Array }>): Uint8Array => {
+      const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const built = [sig];
+      for (const c of chunksIn) {
+        const out = new Uint8Array(12 + c.data.byteLength);
+        new DataView(out.buffer).setUint32(0, c.data.byteLength, false);
+        for (let i = 0; i < 4; i += 1) out[4 + i] = c.type.charCodeAt(i);
+        out.set(c.data, 8);
+        built.push(out);
+      }
+      const total = built.reduce((a, b) => a + b.byteLength, 0);
+      const merged = new Uint8Array(total);
+      let pos = 0;
+      for (const b of built) {
+        merged.set(b, pos);
+        pos += b.byteLength;
+      }
+      return merged;
+    };
+    const makeIhdr = (
+      w: number,
+      h: number,
+      bitDepth: number,
+      colorType: number,
+      comp = 0,
+      filt = 0,
+      inter = 0
+    ) => {
+      const b = new Uint8Array(13);
+      const v = new DataView(b.buffer);
+      v.setUint32(0, w, false);
+      v.setUint32(4, h, false);
+      b[8] = bitDepth;
+      b[9] = colorType;
+      b[10] = comp;
+      b[11] = filt;
+      b[12] = inter;
+      return b;
+    };
+
+    // JPEG edge cases: empty, bad SOI, non-0xFF, 0xFF padding, standalone markers, EOI before SOF, truncated, Grayscale, CMYK
+    expect(await preparePdfImage({ mimeType: 'image/jpeg', bytes: new Uint8Array(0) })).toBeNull();
+    expect(parseJpegImage(new Uint8Array(5))).toBeNull();
+    expect(parseJpegImage(new Uint8Array([0x00, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 1, 0, 1, 3]))).toBeNull();
+    expect(parseJpegImage(new Uint8Array([0xff, 0xd8, 0x00, 0xc0, 0, 17, 8, 0, 1, 0, 1, 3]))).toBeNull();
+    expect(
+      parseJpegImage(new Uint8Array([0xff, 0xd8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]))
+    ).toBeNull();
+    expect(
+      parseJpegImage(new Uint8Array([0xff, 0xd8, 0xff, 0xd0, 0xff, 0x01, 0xff, 0xd9, 0, 0, 0]))
+    ).toBeNull();
+    expect(parseJpegImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01, 0, 0, 0, 0, 0]))).toBeNull();
+    expect(
+      parseJpegImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0xff, 0xc0, 0]))
+    ).toBeNull();
+    expect(
+      parseJpegImage(makeJpegWithSof({ sofMarker: 0xc0, width: 0, height: 10, components: 3 }))
+    ).toBeNull();
+    expect(parseJpegImage(makeJpegWithSof({ sofMarker: 0xc0, components: 2 }))).toBeNull();
+    expect(parseJpegImage(makeJpegWithSof({ sofMarker: 0xc0, segLenOverride: 6 }))).toBeNull();
+
+    const grayJpeg = await preparePdfImage({
+      mimeType: 'image/jpeg',
+      bytes: makeJpegWithSof({ sofMarker: 0xc0, width: 12, height: 8, components: 1 }),
+    });
+    expect(grayJpeg?.colorSpace).toBe('/DeviceGray');
+    expect(grayJpeg?.decodeArray).toBeUndefined();
+
+    const cmykJpeg = parseJpegImage(
+      makeJpegWithSof({ sofMarker: 0xc0, width: 12, height: 8, components: 4 })
+    );
+    expect(cmykJpeg?.colorSpace).toBe('/DeviceCMYK');
+    expect(cmykJpeg?.decodeArray).toBe('[1 0 1 0 1 0 1 0]');
+
+    // PNG malformed headers/chunks
+    expect(await decodePngImage(new Uint8Array(10))).toBeNull();
+    expect(await decodePngImage(new Uint8Array(40))).toBeNull(); // bad signature
+    expect(await decodePngImage(makeCustomPng([{ type: 'IHDR', data: new Uint8Array(10) }]))).toBeNull();
+    expect(
+      await decodePngImage(makeCustomPng([{ type: 'IHDR', data: makeIhdr(2, 2, 8, 2, 1, 0, 0) }]))
+    ).toBeNull();
+    expect(
+      await decodePngImage(
+        makeCustomPng([
+          { type: 'IHDR', data: makeIhdr(2, 2, 8, 2) },
+          { type: 'IEND', data: new Uint8Array(0) },
+        ])
+      )
+    ).toBeNull();
+    expect(
+      await decodePngImage(
+        makeCustomPng([
+          { type: 'IHDR', data: makeIhdr(2, 2, 8, 7) },
+          { type: 'IDAT', data: new Uint8Array([1]) },
+        ])
+      )
+    ).toBeNull();
+    expect(
+      await decodePngImage(
+        makeCustomPng([
+          { type: 'IHDR', data: makeIhdr(2, 2, 3, 2) },
+          { type: 'IDAT', data: new Uint8Array([1]) },
+        ])
+      )
+    ).toBeNull();
+    expect(
+      await decodePngImage(
+        makeCustomPng([
+          { type: 'IHDR', data: makeIhdr(2, 2, 8, 3) },
+          { type: 'IDAT', data: new Uint8Array([1]) },
+        ])
+      )
+    ).toBeNull();
+
+    // 8-bit Grayscale Predictor 15 pass-through with multi-IDAT chunks
+    const grayIdat = await deflateBytes(new Uint8Array([0, 100, 150, 0, 200, 250]));
+    const multiIdatGray = makeCustomPng([
+      { type: 'IHDR', data: makeIhdr(2, 2, 8, 0) },
+      { type: 'IDAT', data: grayIdat.subarray(0, 3) },
+      { type: 'IDAT', data: grayIdat.subarray(3) },
+      { type: 'IEND', data: new Uint8Array(0) },
+    ]);
+    const grayDecoded = await preparePdfImage({ mimeType: 'image/png', bytes: multiIdatGray });
+    expect(grayDecoded?.colorSpace).toBe('/DeviceGray');
+    expect(grayDecoded?.decodeParms).toBe('<< /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns 2 >>');
+
+    // 8-bit RGB + tRNS bypasses Predictor 15 pass-through and decodes cleanly
+    const rgbWithTrns = makeCustomPng([
+      { type: 'IHDR', data: makeIhdr(2, 1, 8, 2) },
+      { type: 'tRNS', data: new Uint8Array([0, 0, 0, 0, 0, 0]) },
+      { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 10, 20, 30, 40, 50, 60])) },
+      { type: 'IEND', data: new Uint8Array(0) },
+    ]);
+    const rgbTrnsDecoded = await decodePngImage(rgbWithTrns);
+    expect(rgbTrnsDecoded?.colorSpace).toBe('/DeviceRGB');
+    expect(rgbTrnsDecoded?.decodeParms).toBeUndefined();
+
+    // 8-bit Gray + tRNS bypasses Predictor 15 pass-through
+    const grayWithTrns = makeCustomPng([
+      { type: 'IHDR', data: makeIhdr(2, 1, 8, 0) },
+      { type: 'tRNS', data: new Uint8Array([0, 0]) },
+      { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 10, 20])) },
+      { type: 'IEND', data: new Uint8Array(0) },
+    ]);
+    expect((await decodePngImage(grayWithTrns))?.colorSpace).toBe('/DeviceGray');
+
+    // Row-0 filter types 2 (Up), 3 (Average), 4 (Paeth), plus invalid filter 5 on colorType 4 (Gray+Alpha)
+    for (const row0Filter of [2, 3, 4]) {
+      const gaPng = makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(2, 1, 8, 4) },
+        { type: 'IDAT', data: await deflateBytes(new Uint8Array([row0Filter, 80, 255, 10, 100])) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ]);
+      const res = await decodePngImage(gaPng);
+      expect(res?.colorSpace).toBe('/DeviceGray');
+      expect(res?.smask).toBeDefined();
+    }
+    const badFilterGa = makeCustomPng([
+      { type: 'IHDR', data: makeIhdr(2, 1, 8, 4) },
+      { type: 'IDAT', data: await deflateBytes(new Uint8Array([5, 80, 255, 10, 128])) },
+      { type: 'IEND', data: new Uint8Array(0) },
+    ]);
+    expect(await decodePngImage(badFilterGa)).toBeNull();
+
+    // Indexed palette (colorType 3, bitDepth 4) with tRNS alpha
+    const indexedPng = makeCustomPng([
+      { type: 'IHDR', data: makeIhdr(2, 1, 4, 3) },
+      { type: 'PLTE', data: new Uint8Array([255, 0, 0, 0, 255, 0]) },
+      { type: 'tRNS', data: new Uint8Array([120]) },
+      { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 0x01])) }, // px0=0, px1=1
+      { type: 'IEND', data: new Uint8Array(0) },
+    ]);
+    const idxDecoded = await decodePngImage(indexedPng);
+    expect(idxDecoded?.colorSpace).toBe('/DeviceRGB');
+    expect(Array.from(await inflateBytes(idxDecoded?.data ?? new Uint8Array(0)))).toEqual([
+      255, 0, 0, 0, 255, 0,
+    ]);
+    expect(Array.from(await inflateBytes(idxDecoded?.smask?.data ?? new Uint8Array(0)))).toEqual([120, 255]);
+
+    // 16-bit PNGs for colorType 0 (gray), 4 (gray+alpha), 2 (RGB), 6 (RGBA)
+    const g16 = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(1, 1, 16, 0) },
+        { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 0xab, 0xcd])) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(Array.from(await inflateBytes(g16?.data ?? new Uint8Array(0)))).toEqual([0xab]);
+
+    const ga16 = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(1, 1, 16, 4) },
+        { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 0x44, 0x00, 0x80, 0x00])) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(Array.from(await inflateBytes(ga16?.data ?? new Uint8Array(0)))).toEqual([0x44]);
+    expect(Array.from(await inflateBytes(ga16?.smask?.data ?? new Uint8Array(0)))).toEqual([0x80]);
+
+    const rgb16 = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(1, 1, 16, 2) },
+        { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 10, 0, 20, 0, 30, 0])) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(Array.from(await inflateBytes(rgb16?.data ?? new Uint8Array(0)))).toEqual([10, 20, 30]);
+
+    const rgba16 = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(1, 1, 16, 6) },
+        { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 10, 0, 20, 0, 30, 0, 50, 0])) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(Array.from(await inflateBytes(rgba16?.data ?? new Uint8Array(0)))).toEqual([10, 20, 30]);
+    expect(Array.from(await inflateBytes(rgba16?.smask?.data ?? new Uint8Array(0)))).toEqual([50]);
+
+    // Sub-8-bit grayscale (bitDepth 1)
+    const gray1Bit = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(2, 1, 1, 0) },
+        { type: 'IDAT', data: await deflateBytes(new Uint8Array([0, 0x80])) }, // px0=1->255, px1=0->0
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(Array.from(await inflateBytes(gray1Bit?.data ?? new Uint8Array(0)))).toEqual([255, 0]);
+
+    // Multi-row PNG software-unfilter coverage (use colorType 4 Gray+Alpha so PNG predictor passthrough is bypassed):
+    // 3x2 Gray+Alpha (bpp=2, stride=6) exercising filter 2 (y=0 & y>0), filter 3 (y=0 & y>0), filter 4 Paeth (y=0 & y>0 hitting a, b, c)
+    const filter2Rows = new Uint8Array([2, 10, 200, 40, 200, 70, 200, 2, 1, 0, 4, 0, 7, 0]);
+    const f2Png = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(3, 2, 8, 4) },
+        { type: 'IDAT', data: await deflateBytes(filter2Rows) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(Array.from(await inflateBytes(f2Png?.data ?? new Uint8Array(0)))).toEqual([
+      10, 40, 70, 11, 44, 77,
+    ]);
+
+    const filter3Rows = new Uint8Array([3, 10, 200, 10, 0, 10, 0, 3, 2, 0, 1, 0, 4, 0]);
+    const f3Png = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(3, 2, 8, 4) },
+        { type: 'IDAT', data: await deflateBytes(filter3Rows) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(f3Png?.width).toBe(3);
+
+    // Filter 4 (Paeth): row 0 exercises headLimit + left; row 1 pixels choose a, b, and c predictors
+    const filter4Rows = new Uint8Array([4, 100, 200, 0, 0, 100, 0, 4, 10, 0, 5, 0, 5, 0]);
+    const f4Png = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(3, 2, 8, 4) },
+        { type: 'IDAT', data: await deflateBytes(filter4Rows) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(f4Png?.height).toBe(2);
+
+    // Invalid PNG filter type 5 (use colorType 4 so unfilterPngScanlines runs), bad signature, short buffer, bad IHDR length, zero width, interlaced, truncated chunk
+    const badFilter = await decodePngImage(
+      makeCustomPng([
+        { type: 'IHDR', data: makeIhdr(1, 1, 8, 4) },
+        { type: 'IDAT', data: await deflateBytes(new Uint8Array([5, 0, 200])) },
+        { type: 'IEND', data: new Uint8Array(0) },
+      ])
+    );
+    expect(badFilter).toBeNull();
+    expect(await decodePngImage(new Uint8Array(10))).toBeNull();
+    expect(await decodePngImage(new Uint8Array(40))).toBeNull();
+    expect(
+      await decodePngImage(
+        makeCustomPng([
+          { type: 'IHDR', data: new Uint8Array(12) },
+          { type: 'IEND', data: new Uint8Array(0) },
+        ])
+      )
+    ).toBeNull();
+    expect(
+      await decodePngImage(
+        makeCustomPng([
+          { type: 'IHDR', data: makeIhdr(0, 1, 8, 2) },
+          { type: 'IEND', data: new Uint8Array(0) },
+        ])
+      )
+    ).toBeNull();
+    const interlacedIhdr = makeIhdr(1, 1, 8, 2);
+    interlacedIhdr[12] = 1;
+    expect(
+      await decodePngImage(
+        makeCustomPng([
+          { type: 'IHDR', data: interlacedIhdr },
+          { type: 'IEND', data: new Uint8Array(0) },
+        ])
+      )
+    ).toBeNull();
+    const truncatedChunk = makeCustomPng([{ type: 'IHDR', data: makeIhdr(1, 1, 8, 2) }]).slice(0, 34);
+    expect(await decodePngImage(truncatedChunk)).toBeNull();
   });
 });

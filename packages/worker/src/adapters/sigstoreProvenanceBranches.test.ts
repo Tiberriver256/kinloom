@@ -808,5 +808,208 @@ describe('sigstoreProvenance branch coverage', () => {
       ok: false,
       detail: 'SLSA provenance DSSE payload could not be decoded.',
     });
+
+    // Malformed X.509 DER certificates exercising parseX509Certificate, parseAsn1Time, parseSpkiCurve, and extension validators
+    const validSpki = new Uint8Array(await crypto.subtle.exportKey('spki', leafKey.publicKey));
+    const sigAlg = derSeq(derOid('1.2.840.10045.4.3.2'));
+    const dummySig = derTag(0x03, new Uint8Array([0x00, 0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]));
+    const goodValidity = derSeq(
+      derTag(0x17, new TextEncoder().encode('990101000000Z')),
+      derTag(0x17, new TextEncoder().encode('300101000000Z'))
+    );
+    const wrapCert = (tbsChildren: Uint8Array[], sigBit = dummySig, alg = sigAlg) =>
+      derSeq(derSeq(...tbsChildren), alg, sigBit);
+
+    const malformedCerts: Uint8Array[] = [
+      // Not a 3-element sequence
+      derSeq(derInt(1)),
+      // Non-zero unused bits in sigBitString
+      wrapCert(
+        [derInt(1), sigAlg, derDn('I'), goodValidity, derDn('S'), validSpki],
+        derTag(0x03, new Uint8Array([0x01, 0xaa]))
+      ),
+      // Non-OID in sigAlg
+      wrapCert(
+        [derInt(1), sigAlg, derDn('I'), goodValidity, derDn('S'), validSpki],
+        dummySig,
+        derSeq(derInt(1))
+      ),
+      // Missing validity children
+      wrapCert([derInt(1), sigAlg, derDn('I'), derSeq(derInt(1)), derDn('S'), validSpki]),
+      // Invalid UTCTime, invalid GeneralizedTime, invalid time tag
+      wrapCert([
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        derSeq(
+          derTag(0x17, new TextEncoder().encode('badtime')),
+          derTag(0x17, new TextEncoder().encode('260101000000Z'))
+        ),
+        derDn('S'),
+        validSpki,
+      ]),
+      wrapCert([
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        derSeq(
+          derTag(0x18, new TextEncoder().encode('badgen')),
+          derTag(0x18, new TextEncoder().encode('20260101000000Z'))
+        ),
+        derDn('S'),
+        validSpki,
+      ]),
+      wrapCert([derInt(1), sigAlg, derDn('I'), derSeq(derInt(1), derInt(2)), derDn('S'), validSpki]),
+      // Non-EC SPKI (RSA OID 1.2.840.113549.1.1.1) & malformed SPKI
+      wrapCert([
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        derSeq(derSeq(derOid('1.2.840.113549.1.1.1'), derOid('1.2.840.10045.3.1.7')), dummySig),
+      ]),
+      wrapCert([derInt(1), sigAlg, derDn('I'), goodValidity, derDn('S'), derSeq(derInt(1))]),
+      wrapCert([
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        derSeq(derSeq(derInt(1), derInt(2)), dummySig),
+      ]),
+      // Malformed extensions: non-sequence ext, invalid BasicConstraints, negative/non-minimal pathLen, bad KeyUsage, bad EKU, Fulcio V1 issuer + bad DER V2 issuer
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(0xa3, derSeq(derSeq(derInt(1)))),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(0xa3, derSeq(derExt('2.5.29.19', derInt(1)))),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(
+          0xa3,
+          derSeq(
+            derExt(
+              '2.5.29.19',
+              derSeq(derTag(0x01, new Uint8Array([0xff])), derTag(0x02, new Uint8Array([0x80])))
+            )
+          )
+        ),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(
+          0xa3,
+          derSeq(
+            derExt(
+              '2.5.29.19',
+              derSeq(derTag(0x01, new Uint8Array([0xff])), derTag(0x02, new Uint8Array([0x00, 0x01])))
+            )
+          )
+        ),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(0xa3, derSeq(derExt('2.5.29.15', derTag(0x03, new Uint8Array([0x08, 0x80]))))),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(0xa3, derSeq(derExt('2.5.29.15', derInt(1)))),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(0xa3, derSeq(derExt('2.5.29.37', derInt(1)))),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(0xa3, derSeq(derExt('2.5.29.37', derSeq(derInt(1))))),
+      ]),
+      wrapCert([
+        derTag(0xa0, derInt(2)),
+        derInt(1),
+        sigAlg,
+        derDn('I'),
+        goodValidity,
+        derDn('S'),
+        validSpki,
+        derTag(
+          0xa3,
+          derSeq(
+            derExt(
+              '2.5.29.19',
+              derSeq(derTag(0x01, new Uint8Array([0xff])), derTag(0x02, new Uint8Array([0x01])))
+            ),
+            derExt(
+              '1.3.6.1.4.1.57264.1.1',
+              new TextEncoder().encode('https://token.actions.githubusercontent.com')
+            ),
+            derExt('1.3.6.1.4.1.57264.1.8', derInt(1))
+          )
+        ),
+      ]),
+    ];
+
+    for (const badCert of malformedCerts) {
+      const b = structuredClone(validIntotoBundle);
+      b.verificationMaterial.x509CertificateChain.certificates[0] = { rawBytes: toB64(badCert) };
+      const res = await verifySigstoreProvenanceJsonl({
+        jsonlText: JSON.stringify(b),
+        expectedSha256: sampleSha,
+        releaseRepo,
+        trustedRoot,
+      });
+      expect(res.ok).toBe(false);
+    }
   });
 });

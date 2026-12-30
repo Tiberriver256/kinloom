@@ -185,5 +185,67 @@ describe('mediaAndStats behavioral branch coverage', () => {
     expect(evOverlay.photo_url).toBe('/media/ov-ok.jpg');
     expect(evOverlay.photo_placeholder_caption).toBe('Overlay Cap');
     expect(evManual.photo_url).toBe('/media/man-ok.jpg');
+
+    // Multi-person person_ids (both blocked by living member and allowed for 2 deceased) + empty eventsById fallback scanning sortedEvents
+    const decA = {
+      ...makeRawPerson('p-decA', { full_name: 'Arthur Alder', slug: 'arthur-alder' }),
+      birth_year: 1850,
+      death_year: 1920,
+      event_count: 0,
+      media_count: 0,
+      primary_place_id: null,
+    } as unknown as Person;
+    const decB = {
+      ...makeRawPerson('p-decB', { full_name: 'Clara Alder', slug: 'clara-alder' }),
+      birth_year: 1852,
+      death_year: 1924,
+      event_count: 0,
+      media_count: 0,
+      primary_place_id: null,
+    } as unknown as Person;
+    const livC = {
+      ...makeRawPerson('p-livC', { is_living: true }),
+      birth_year: 1995,
+      death_year: null,
+      event_count: 0,
+      media_count: 0,
+      primary_place_id: null,
+    } as unknown as Person;
+    const evScanDec = makeEvent('ev-scan-dec', [{ person_id: 'p-decA' }]);
+    const evScanLiv = makeEvent('ev-scan-liv', [{ person_id: 'p-livC' }]);
+    const evScanSkip = makeEvent('ev-scan-skip', [{ person_id: 'p-decB' }]);
+
+    const multiMedia = compileAndAttachMedia({
+      compiledPeople: [decA, decB, livC],
+      sortedEvents: [evScanDec, evScanLiv, evScanSkip],
+      peopleById: new Map([
+        ['p-decA', decA],
+        ['p-decB', decB],
+        ['p-livC', livC],
+      ]),
+      eventsById: new Map(), // Force sortedEvents fallback loop
+      livingIds: new Set(['p-livC']),
+      stripLivingPortraits: true,
+      media: [
+        makeMedia('m-group-blocked', { kind: 'family_photo', person_ids: ['p-decA', 'p-livC'] }),
+        makeMedia('m-single-pids', { kind: 'portrait', person_ids: ['p-decA'] }),
+        makeMedia('m-multi-portrait', { kind: 'portrait', person_ids: ['p-decA', 'p-decB'] }),
+        makeMedia('m-ev-scan-dec', { kind: 'family_photo', event_id: 'ev-scan-dec', caption: 'Farm' }),
+        makeMedia('m-ev-scan-liv', { kind: 'family_photo', event_id: 'ev-scan-liv', caption: 'Hidden' }),
+      ],
+    });
+    expect(multiMedia.map((m) => m.id)).toEqual([
+      'm-single-pids',
+      'm-multi-portrait',
+      'm-ev-scan-dec',
+      'm-ev-scan-liv',
+    ]);
+    expect(decA.portrait_url).toBe('/media/m-single-pids.jpg');
+    expect(decB.portrait_url).toBe('/media/m-multi-portrait.jpg');
+    expect(decA.media_count).toBe(2);
+    expect(decB.media_count).toBe(1);
+    expect(evScanDec.photo_url).toBe('/media/m-ev-scan-dec.jpg');
+    expect(evScanDec.photo_placeholder_caption).toBe('Farm');
+    expect(evScanLiv.photo_url).toBeNull();
   });
 });

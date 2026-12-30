@@ -102,4 +102,75 @@ describe('fanChartLayout', () => {
     expect(model.maxGenerations).toBeLessThanOrEqual(FAN_MAX_GENERATIONS);
     expect(model.maxGenerations).toBeGreaterThanOrEqual(FAN_MIN_GENERATIONS);
   });
+
+  it('handles empty archives, deep 5-generation radial wedges, 3rd-gen name wrapping, parent ordering ties, and cycle guards', () => {
+    // Empty / all-living-redacted archive returns null focalPerson
+    const emptyModel = buildFanChartModel({ people: [], kinship: [], focalPersonId: null });
+    expect(emptyModel.focalPerson).toBeNull();
+    expect(emptyModel.wedges).toEqual([]);
+
+    // Build a 5-generation ancestor tree (gen 0..5) covering every ring, quadrant, Gen 3 long/short split, Gen 4/5 radial rotation
+    const deepPeople: Person[] = [
+      makePerson('g0', 'Focal Alder', 1950, 2020),
+      makePerson('g1_f', 'Father Alder', 1920, 1990),
+      makePerson('g1_m', 'Mother Shaw', 1922, 1995),
+      makePerson('g2_ff', 'Grandfather Alder', 1890, 1960),
+      makePerson('g2_fm', 'Grandmother Cole', 1892, 1965),
+      makePerson('g2_mf', 'Grandfather Shaw', 1894, 1968),
+      makePerson('g2_mm', 'Grandmother Mead', 1896, 1970),
+      // Gen 3: one long multi-word name (>15 chars -> splits displayName + secondaryName) and one short name
+      makePerson('g3_fff', 'Bartholomew Edward Alder', 1860, 1930),
+      makePerson('g3_ffm', 'Ann Cole', 1862, 1932),
+      makePerson('g3_mmm', 'Elizabeth Caroline Mead', 1864, 1935),
+      // Gen 4: one with unrecorded dates and one with dates
+      makePerson('g4_ffff', 'Nathaniel Alder', null, null),
+      makePerson('g4_mmmm', 'Margaret Mead', 1835, 1905),
+      // Gen 5: left half (midAngle < -90) and right half (midAngle > -90) radial labels
+      makePerson('g5_fffff', 'Christopher Alexander Alder', 1800, 1870),
+      makePerson('g5_mmmmm', 'Catherine Wilhelmina Mead', 1802, 1872),
+    ];
+    const deepKinship: KinshipEdge[] = [
+      // Put mother before father to exercise bMatches && !aMatches swap
+      { from: 'g1_m', to: 'g0', relation: 'parent' },
+      { from: 'g1_f', to: 'g0', relation: 'parent' },
+      // Equal surname tie-break -> fallback to id.localeCompare
+      { from: 'g2_fm', to: 'g1_f', relation: 'parent' },
+      { from: 'g2_ff', to: 'g1_f', relation: 'parent' },
+      { from: 'g2_mf', to: 'g1_m', relation: 'parent' },
+      { from: 'g2_mm', to: 'g1_m', relation: 'parent' },
+      { from: 'g3_fff', to: 'g2_ff', relation: 'parent' },
+      { from: 'g3_ffm', to: 'g2_ff', relation: 'parent' },
+      // Single parent case
+      { from: 'g3_mmm', to: 'g2_mm', relation: 'parent' },
+      { from: 'g4_ffff', to: 'g3_fff', relation: 'parent' },
+      { from: 'g4_mmmm', to: 'g3_mmm', relation: 'parent' },
+      { from: 'g5_fffff', to: 'g4_ffff', relation: 'parent' },
+      { from: 'g5_mmmmm', to: 'g4_mmmm', relation: 'parent' },
+      // Cycle edge back to focal person should be ignored cleanly
+      { from: 'g0', to: 'g5_fffff', relation: 'parent' },
+    ];
+
+    const deepModel = buildFanChartModel({
+      people: deepPeople,
+      kinship: deepKinship,
+      focalPersonId: 'g0',
+      maxGenerations: 5,
+    });
+    expect(deepModel.populatedDepth).toBe(5);
+    expect(deepModel.maxGenerations).toBe(5);
+    expect(deepModel.documentedAncestorCount).toBe(13);
+
+    const g3Long = deepModel.wedges.find((w) => w.person?.id === 'g3_fff');
+    expect(g3Long?.secondaryName).toBe('Alder');
+    const g3Short = deepModel.wedges.find((w) => w.person?.id === 'g3_ffm');
+    expect(g3Short?.secondaryName).toBeNull();
+    const g4NoDates = deepModel.wedges.find((w) => w.person?.id === 'g4_ffff');
+    expect(g4NoDates?.lifespanLabel).toBe('');
+    expect(g4NoDates?.textOrientation).toBe('radial');
+    const g5Left = deepModel.wedges.find((w) => w.person?.id === 'g5_fffff');
+    const g5Right = deepModel.wedges.find((w) => w.person?.id === 'g5_mmmmm');
+    expect(g5Left?.textOrientation).toBe('radial');
+    expect(g5Right?.textOrientation).toBe('radial');
+    expect(g5Left?.lifespanLabel).toBe('');
+  });
 });

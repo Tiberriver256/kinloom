@@ -119,4 +119,72 @@ describe('SpatialRectGrid', () => {
     }
     expect(grid.minSeparation(center)).toBeCloseTo(140, 10);
   });
+
+  it('grows storage past 256 entries, expands dense grid bounds, falls back to sparse map, and honors abortAtOrBelow', () => {
+    // 1) Grow storage (> 256 entries) and expand dense grid in all 4 directions
+    const growing = new SpatialRectGrid(16);
+    for (let i = 0; i < 270; i += 1) {
+      const x = (i - 135) * 4;
+      const y = ((i % 20) - 10) * 4;
+      growing.insertCoords(x, x + 6, y, y + 6, `p_${i % 15}`);
+    }
+    expect(growing.size).toBe(270);
+    // Dense grid resize in negative & positive X/Y
+    growing.insertCoords(-2000, -1980, -2000, -1980, 'p_neg');
+    growing.insertCoords(2000, 2020, 2000, 2020, 'p_pos');
+    expect(growing.hasOverlapCoords(-1995, -1985, -1995, -1985, 0)).toBe(true);
+    expect(growing.hasOverlapCoords(-1995, -1985, -1995, -1985, 0, 'p_neg')).toBe(false);
+
+    // 2) Early abort in ring 0 (overlap and positive separation) and expanding rings (all 4 sides)
+    const abortGrid = new SpatialRectGrid(32);
+    abortGrid.insertCoords(100, 140, 100, 140, 'p_overlap');
+    expect(abortGrid.minSeparationCoords(110, 130, 110, 130, undefined, -5)).toBe(-20);
+    expect(abortGrid.minSeparationCoords(145, 160, 100, 140, undefined, 10)).toBe(5);
+
+    const ringAbortGrid = new SpatialRectGrid(32);
+    ringAbortGrid.insertCoords(100, 120, 10, 30, 'p_north');
+    ringAbortGrid.insertCoords(100, 120, 200, 220, 'p_south');
+    ringAbortGrid.insertCoords(10, 30, 100, 120, 'p_west');
+    ringAbortGrid.insertCoords(200, 220, 100, 120, 'p_east');
+    expect(ringAbortGrid.minSeparationCoords(100, 120, 100, 120, 'p_north', 90)).toBe(80);
+    expect(ringAbortGrid.minSeparationCoords(100, 120, 100, 120, 'p_south', 90)).toBe(70);
+    expect(ringAbortGrid.minSeparationCoords(100, 120, 100, 120, undefined, 200)).toBe(70);
+
+    // Single-side ring aborts for south, west, and east
+    const southOnly = new SpatialRectGrid(32);
+    southOnly.insertCoords(100, 120, 200, 220);
+    expect(southOnly.minSeparationCoords(100, 120, 100, 120, undefined, 100)).toBe(80);
+
+    const westOnly = new SpatialRectGrid(32);
+    westOnly.insertCoords(10, 30, 100, 120);
+    expect(westOnly.minSeparationCoords(100, 120, 100, 120, undefined, 100)).toBe(70);
+
+    const eastOnly = new SpatialRectGrid(32);
+    eastOnly.insertCoords(200, 220, 100, 120);
+    expect(eastOnly.minSeparationCoords(100, 120, 100, 120, undefined, 100)).toBe(80);
+
+    // 3) Sparse fallback on initial insert (cols*rows > 65536) AND on dense-to-sparse migration
+    const sparseInit = new SpatialRectGrid(1);
+    sparseInit.insertCoords(0, 400, 0, 400, 'p_huge');
+    expect(sparseInit.hasOverlapCoords(10, 20, 10, 20, 0)).toBe(true);
+    expect(sparseInit.hasOverlapCoords(10, 20, 10, 20, 0, 'p_huge')).toBe(false);
+    expect(sparseInit.hasOverlapCoords(500, 510, 500, 510, 0)).toBe(false);
+
+    const denseToSparse = new SpatialRectGrid(16);
+    denseToSparse.insertCoords(0, 30, 0, 30, 'p_origin');
+    // Force dense->sparse migration (> 65536 cells)
+    denseToSparse.insertCoords(8000, 8030, 8000, 8030, 'p_far');
+    // Also place multi-cell boxes in sparse mode around (1000, 1000) for ring-0 & ring-N queries
+    denseToSparse.insertCoords(1000, 1040, 1000, 1040, 'p_s1');
+    denseToSparse.insertCoords(1000, 1020, 900, 920, 'p_snorth');
+    denseToSparse.insertCoords(1000, 1020, 1100, 1120, 'p_ssouth');
+    denseToSparse.insertCoords(900, 920, 1000, 1020, 'p_swest');
+    denseToSparse.insertCoords(1100, 1120, 1000, 1020, 'p_seast');
+
+    expect(denseToSparse.hasOverlapCoords(1005, 1035, 1005, 1035, 0)).toBe(true);
+    expect(denseToSparse.hasOverlapCoords(1005, 1035, 1005, 1035, 0, 'p_s1')).toBe(false);
+    expect(denseToSparse.hasOverlapCoords(1050, 1060, 1050, 1060, 0)).toBe(false);
+    expect(denseToSparse.minSeparationCoords(1005, 1025, 1005, 1025, 'p_s1')).toBeCloseTo(75, 10);
+    expect(denseToSparse.minSeparationCoords(5, 15, 5, 15, 'p_origin')).toBeCloseTo(Math.hypot(885, 985), 6);
+  });
 });

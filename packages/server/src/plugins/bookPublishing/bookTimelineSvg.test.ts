@@ -381,4 +381,123 @@ describe('renderBookTimelineSvg', () => {
     expect(svg).not.toContain('Maverick Maritime Line');
     expect(svg).not.toContain('Folsom Exeter Line');
   });
+
+  it('handles diacritics, ligatures, nobiliary particles, suffixes, duplicate IDs, long branch labels, and tight-canvas truncation', () => {
+    const richSiteConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder-Nordic Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_TIMELINE_EDGE',
+      },
+      featuredKinshipPairs: [{ fromId: 'edge-1', toId: 'edge-2', label: 'Founders' }],
+      branches: [
+        {
+          id: 'b1',
+          label: 'Extremely Verbose First Ancestral Settlement Lineage (1600–2028)',
+          surnames: ['van der Laan', 'Högkull'],
+          lineageGroups: ['direct'],
+        },
+        {
+          id: 'b2',
+          label: 'Secondary Extended Maritime Frontier Branch (1700–1990)',
+          surnames: ['Østergaard'],
+          lineageGroups: ['descendant_spouse'],
+        },
+        {
+          id: 'b3',
+          label: 'Tertiary Highland Agricultural Community Family (1750–2027)',
+          surnames: ['Ælfric'],
+          lineageGroups: ['descendant'],
+        },
+        {
+          id: 'b4',
+          label: 'Quaternary Southern Coastal Trading Line (1800–2026)',
+          surnames: ['Œdipus'],
+          lineageGroups: ['ancestor'],
+        },
+      ],
+    });
+
+    const edgePeople: Person[] = [
+      // Duplicate ID (triggers allUniqueIds = false), death-only (no birth_edtf), Hogkull + initial join + surrogate pair
+      makePerson({
+        id: 'edge-1',
+        full_name: 'A.B. Hogkull 🌿',
+        birth_edtf: '',
+        death_edtf: '1820~',
+        branch: 'b1',
+        lineage_group: 'direct',
+      }),
+      makePerson({
+        id: 'edge-1',
+        full_name: 'A.B. Hogkull 🌿',
+        birth_edtf: '1765',
+        death_edtf: '1825',
+        branch: 'b1',
+        lineage_group: 'direct',
+      }),
+      // Nobiliary particle preserved in compact & initialed fallback + suffix Jr.
+      makePerson({
+        id: 'edge-2',
+        full_name: 'Willemina Elisabeth van der Laan Jr.',
+        birth_edtf: '1930',
+        death_edtf: '2027',
+        branch: 'b1',
+        lineage_group: 'descendant_spouse',
+      }),
+      // Wide non-ASCII capitals, ligatures Æ/Œ, narrow non-ASCII lowers, suffix III, middle initials
+      makePerson({
+        id: 'edge-3',
+        full_name: 'Ælfric Östen Åke J. Østergaard III',
+        birth_edtf: '1940',
+        death_edtf: '2026',
+        branch: 'b2',
+        lineage_group: 'descendant',
+      }),
+      // Full-span bar leaving almost zero room on left or right -> triggers truncateLabelToPtWidth
+      makePerson({
+        id: 'edge-4',
+        full_name: 'Œdipus Maximilian Christopher Bartholomew Featherstonehaugh-Montgomery',
+        birth_edtf: '1770',
+        death_edtf: '2020',
+        branch: 'b3',
+        lineage_group: 'descendant',
+      }),
+      // Late-era right-edge bar with middle given names and portrait_url
+      {
+        ...makePerson({
+          id: 'edge-5',
+          full_name: 'Eleanor Catherine Margaret Œdipus',
+          birth_edtf: '1945',
+          death_edtf: '2027',
+          branch: 'b4',
+          lineage_group: 'ancestor',
+        }),
+        portrait_url: '/media/p5.jpg',
+      },
+      // Close-span late-era bar forcing right-side compact/initialed or left-side compact/initialed
+      makePerson({
+        id: 'edge-6',
+        full_name: 'Robert Todd "Bob" Lincoln',
+        birth_edtf: '1950',
+        death_edtf: '2026',
+        branch: 'b4',
+        lineage_group: 'other',
+      }),
+    ];
+
+    const narrowSvg = renderBookTimelineSvg(edgePeople, richSiteConfig, {
+      trimPreset: 'trade-6x9',
+      scopeLabel: 'Vol. I',
+    });
+    expect(narrowSvg).toContain('Högkull');
+    expect(narrowSvg).toContain('IN VOL.');
+    expect(narrowSvg).toContain('…');
+
+    const wideSvg = renderBookTimelineSvg(edgePeople, richSiteConfig, {
+      trimPreset: 'a4-landscape',
+    });
+    expect(wideSvg).toContain('viewBox="0 0 718 220"');
+    expect(wideSvg).toContain('Högkull');
+  });
 });

@@ -1078,4 +1078,69 @@ describe('archiveSearch edge, ranking, conflict, and redaction branches', () => 
     });
     expect(warm.map((r) => r.score)).toEqual([94, 94, 78]);
   });
+
+  it('covers brandkitSvg XML escaping, HSL dark-accent derivation, favicon modes, icon variants, and wide glyph wrapping', async () => {
+    const {
+      deriveDarkModeFaviconAccent,
+      escapeXml,
+      renderDarkFaviconSvg,
+      renderFaviconSvg,
+      renderIconSvg,
+      renderLightFaviconSvg,
+      renderOgCardSvg,
+    } = await import('./brandkitSvg.js');
+
+    expect(escapeXml('Plain ASCII')).toBe('Plain ASCII');
+    expect(escapeXml(`&<"'>`)).toBe('&amp;&lt;&quot;&#39;&gt;');
+    expect(escapeXml('A&B')).toBe('A&amp;B');
+
+    // Already-contrasting bright accent returns unchanged; dark gray (s=0), red-dominant (g<b), green-dominant, blue-dominant trigger HSL binary search
+    expect(deriveDarkModeFaviconAccent('#FFF5E0')).toBe('#FFF5E0');
+    expect(deriveDarkModeFaviconAccent('#222222')).toMatch(/^#[0-9A-F]{6}$/);
+    expect(deriveDarkModeFaviconAccent('#401030')).toMatch(/^#[0-9A-F]{6}$/);
+    expect(deriveDarkModeFaviconAccent('#104020')).toMatch(/^#[0-9A-F]{6}$/);
+    expect(deriveDarkModeFaviconAccent('#102050')).toMatch(/^#[0-9A-F]{6}$/);
+
+    const lightFav = renderLightFaviconSvg({ label: 'Alder & Co', customMarkInnerSvg: '<circle r="4"/>' });
+    expect(lightFav).toContain('aria-label="Alder &amp; Co"');
+    expect(lightFav).toContain('<circle r="4"/>');
+    expect(lightFav).not.toContain('prefers-color-scheme: dark');
+
+    const darkFav = renderDarkFaviconSvg({ accent: '#7A4612', accentDark: '#E6B87A' });
+    expect(darkFav).toContain('#E6B87A');
+    expect(darkFav).not.toContain('prefers-color-scheme: dark');
+
+    const adaptiveFav = renderFaviconSvg({ accent: 'invalid', accentDark: 'invalid' });
+    expect(adaptiveFav).toContain('prefers-color-scheme: dark');
+
+    expect(
+      renderIconSvg({ size: 192, variant: 'any', surface: 'navy', transparentBackground: true })
+    ).not.toContain('<rect');
+    expect(renderIconSvg({ size: 512, variant: 'maskable', surface: 'parchment' })).toContain('<rect x="0"');
+    expect(renderIconSvg({ size: 180, variant: 'apple', customMarkInnerSvg: '<path d="M0 0"/>' })).toContain(
+      '<path d="M0 0"/>'
+    );
+
+    // Exercise OG text wrapping with hyphenated mega-words, surrogate pairs, CJK glyphs, accented characters, and dangling preposition rebalance
+    const ogSvg = renderOgCardSvg({
+      title: 'Chronicle of North-Western-Supercalifragilisticexpialidocious-Valley 漢字 🌿 Éclair',
+      subtitle:
+        'Superlongunhyphenatedtokenwithoutanybreaksatallforoversizedwordtruncationtesting — 1840–1920',
+      kicker: 'Archive 🌿',
+      footerCredit: 'archive.example.com',
+      surface: 'navy',
+      fanChart: { initials: 'AL' },
+    });
+    expect(ogSvg).toContain('<svg');
+    expect(ogSvg).toContain('ARCHIVE.EXAMPLE.COM');
+    expect(ogSvg).toContain('data-og-visual="fan-chart"');
+
+    const kinshipSvg = renderOgCardSvg({
+      title: 'Kinship of Two Relatives',
+      subtitle: 'Generations apart',
+      kinshipPortraits: [{ initials: 'AA', portraitDataUri: 'data:image/png;base64,AA==' }, { initials: '' }],
+    });
+    expect(kinshipSvg).toContain('kl-kinship-clip-0');
+    expect(kinshipSvg).toContain('>?<');
+  });
 });
