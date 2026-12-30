@@ -9,6 +9,10 @@ import type { Fetcher } from '../types.js';
 
 const STATIC_ASSET_EXTENSION_PATTERN = /\.[a-z0-9]{1,8}$/i;
 
+async function cancelResponseBody(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => {});
+}
+
 function notFoundPlainResponse(): Response {
   return new Response('Not Found', {
     status: 404,
@@ -55,6 +59,7 @@ export function createCloudflareAssetHandler(
         if (isValidPublicPwaAssetResponse(assetRes)) {
           return normalizePublicPwaAssetResponse(assetRes, pwaSpec, headOnly);
         }
+        await cancelResponseBody(assetRes);
       }
       const fallback = buildPublicPwaFallbackResponse(pwaSpec, siteConfig, headOnly);
       return fallback ?? notFoundPlainResponse();
@@ -70,6 +75,7 @@ export function createCloudflareAssetHandler(
       if (isValidPublicPwaAssetResponse(directRes)) {
         return directRes;
       }
+      await cancelResponseBody(directRes);
       return notFoundPlainResponse();
     }
 
@@ -77,9 +83,12 @@ export function createCloudflareAssetHandler(
       return directRes;
     }
 
+    await cancelResponseBody(directRes);
+
     const indexUrl = new URL('/index.html', url.origin);
     const indexRes = await assets.fetch(new Request(indexUrl.toString(), { method: request.method }));
     if (!indexRes.ok) {
+      await cancelResponseBody(indexRes);
       return notFoundPlainResponse();
     }
 
