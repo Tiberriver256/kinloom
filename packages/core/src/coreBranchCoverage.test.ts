@@ -132,6 +132,7 @@ import {
   inferCountryCodeFromSegments,
   isBareLexiconEntryCompatibleWithPlace,
 } from './schemas/pronunciationGeo.js';
+import { mergePronunciationLexicons } from './schemas/pronunciationLexiconMerge.js';
 import {
   composeLanguageTag,
   composeProvenance,
@@ -142,7 +143,6 @@ import {
   isLexiconEntryCompatibleWithPerson,
   lookupLexiconMatch,
   mergePronunciationEntry,
-  mergePronunciationLexicons,
   stripIpaDelimiters,
   tokenizePersonName,
 } from './schemas/pronunciationPhonetics.js';
