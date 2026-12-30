@@ -45,6 +45,7 @@ import { useArchiveData } from './context/ArchiveDataContext.js';
 import { ArchiveProvider } from './context/ArchiveProvider.js';
 import { useArchiveUiActions, useArchiveUiState } from './context/ArchiveUiContext.js';
 import { ShellOnboardingDrawerContext, useOptionalOnboarding } from './context/OnboardingContext.js';
+import { ViewerPerspectiveProvider } from './context/ViewerPerspectiveContext.js';
 import { useDocumentTitle } from './hooks/useDocumentTitle.js';
 import { useThemePreference } from './hooks/useThemePreference.js';
 import { cx } from './lib/cx.js';
@@ -681,11 +682,13 @@ export const KinloomApp: React.FC<KinloomAppProps> = ({
           capabilities={capabilities}
           discussionsClient={discussionsClient}
         >
-          {initialEntries ? (
-            <MemoryRouter initialEntries={initialEntries}>{shell}</MemoryRouter>
-          ) : (
-            <BrowserRouter basename={routerBasename}>{shell}</BrowserRouter>
-          )}
+          <ViewerPerspectiveProvider>
+            {initialEntries ? (
+              <MemoryRouter initialEntries={initialEntries}>{shell}</MemoryRouter>
+            ) : (
+              <BrowserRouter basename={routerBasename}>{shell}</BrowserRouter>
+            )}
+          </ViewerPerspectiveProvider>
         </ArchiveProvider>
       </AppErrorBoundary>
     </div>

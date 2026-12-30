@@ -17,21 +17,26 @@ import {
 } from '../../lib/lightboxUrlSync.js';
 import {
   collectConflictEvents,
+  collectResearchLedgerEntries,
   collectUnverifiedEvents,
   computeEvidenceCitationMetrics,
   countMediaByKind,
+  countResearchLedgerByStatus,
   EVIDENCE_BATCH_SIZE,
   type EvidenceTab,
   filterAndSortSources,
   filterMediaItems,
+  filterResearchLedgerEntries,
   type MediaKindFilter,
   parseInitialEvidenceTab,
   parseMediaKindFilterParam,
+  parseResearchLedgerStatusParam,
+  type ResearchLedgerStatusFilter,
 } from './evidenceViewModel.js';
 
 const EVIDENCE_QUERY_URL_COMMIT_MS = 160;
 
-type EvidenceQueryField = 'source' | 'uncited' | 'media';
+type EvidenceQueryField = 'source' | 'uncited' | 'media' | 'ledger';
 
 interface EvidenceQueryDraft {
   readonly field: EvidenceQueryField;
@@ -45,6 +50,8 @@ interface EvidenceParamUpdates {
   readonly uncited?: string;
   readonly kind?: MediaKindFilter;
   readonly media?: string;
+  readonly ledgerStatus?: ResearchLedgerStatusFilter;
+  readonly ledger?: string;
 }
 
 function setOrDeleteParam(params: URLSearchParams, key: string, value: string): void {
@@ -62,9 +69,12 @@ interface EvidenceUrlSnapshot {
   readonly urlUncitedQuery: string;
   readonly mediaKindFilter: MediaKindFilter;
   readonly urlMediaQuery: string;
+  readonly ledgerStatusFilter: ResearchLedgerStatusFilter;
+  readonly urlLedgerQuery: string;
   readonly sourceQuery: string;
   readonly uncitedQuery: string;
   readonly mediaQuery: string;
+  readonly ledgerQuery: string;
 }
 
 function readUrlQueryForField(state: EvidenceUrlSnapshot, field: EvidenceQueryField): string {
@@ -73,6 +83,9 @@ function readUrlQueryForField(state: EvidenceUrlSnapshot, field: EvidenceQueryFi
   }
   if (field === 'uncited') {
     return state.urlUncitedQuery;
+  }
+  if (field === 'ledger') {
+    return state.urlLedgerQuery;
   }
   return state.urlMediaQuery;
 }
@@ -101,6 +114,10 @@ function buildUpdatedEvidenceParams(
   const nextKind = updates.kind !== undefined ? updates.kind : current.mediaKindFilter;
   setOrDeleteParam(nextParams, 'kind', nextKind !== 'all' ? nextKind : '');
   setOrDeleteParam(nextParams, 'media', updates.media !== undefined ? updates.media : current.mediaQuery);
+  const nextLedgerStatus =
+    updates.ledgerStatus !== undefined ? updates.ledgerStatus : current.ledgerStatusFilter;
+  setOrDeleteParam(nextParams, 'ledgerStatus', nextLedgerStatus !== 'all' ? nextLedgerStatus : '');
+  setOrDeleteParam(nextParams, 'ledger', updates.ledger !== undefined ? updates.ledger : current.ledgerQuery);
   return nextParams;
 }
 
@@ -113,6 +130,8 @@ function useEvidenceQuerySync(
   const urlUncitedQuery = searchParams.get('uncited') || '';
   const mediaKindFilter = parseMediaKindFilterParam(searchParams.get('kind'));
   const urlMediaQuery = searchParams.get('media') || '';
+  const ledgerStatusFilter = parseResearchLedgerStatusParam(searchParams.get('ledgerStatus'));
+  const urlLedgerQuery = searchParams.get('ledger') || '';
 
   const [queryDraft, setQueryDraft] = useState<EvidenceQueryDraft | null>(null);
   const queryCommitTimerRef = useRef<number | null>(null);
@@ -120,6 +139,7 @@ function useEvidenceQuerySync(
   const sourceQuery = resolveDraftValue(queryDraft, 'source', urlSourceQuery);
   const uncitedQuery = resolveDraftValue(queryDraft, 'uncited', urlUncitedQuery);
   const mediaQuery = resolveDraftValue(queryDraft, 'media', urlMediaQuery);
+  const ledgerQuery = resolveDraftValue(queryDraft, 'ledger', urlLedgerQuery);
 
   const clearPendingQueryCommit = useCallback(() => {
     if (queryCommitTimerRef.current !== null) {
@@ -137,9 +157,12 @@ function useEvidenceQuerySync(
     urlUncitedQuery,
     mediaKindFilter,
     urlMediaQuery,
+    ledgerStatusFilter,
+    urlLedgerQuery,
     sourceQuery,
     uncitedQuery,
     mediaQuery,
+    ledgerQuery,
   });
   useEffect(() => {
     latestUrlStateRef.current = {
@@ -149,9 +172,12 @@ function useEvidenceQuerySync(
       urlUncitedQuery,
       mediaKindFilter,
       urlMediaQuery,
+      ledgerStatusFilter,
+      urlLedgerQuery,
       sourceQuery,
       uncitedQuery,
       mediaQuery,
+      ledgerQuery,
     };
   }, [
     searchParams,
@@ -160,9 +186,12 @@ function useEvidenceQuerySync(
     urlUncitedQuery,
     mediaKindFilter,
     urlMediaQuery,
+    ledgerStatusFilter,
+    urlLedgerQuery,
     sourceQuery,
     uncitedQuery,
     mediaQuery,
+    ledgerQuery,
   ]);
 
   const updateEvidenceSearchParams = useCallback(
@@ -201,6 +230,8 @@ function useEvidenceQuerySync(
     uncitedQuery,
     mediaKindFilter,
     mediaQuery,
+    ledgerStatusFilter,
+    ledgerQuery,
     updateEvidenceSearchParams,
     scheduleQueryDraftChange,
   };
@@ -338,12 +369,15 @@ export function useEvidencePageState(
     uncitedQuery,
     mediaKindFilter,
     mediaQuery,
+    ledgerStatusFilter,
+    ledgerQuery,
     updateEvidenceSearchParams,
     scheduleQueryDraftChange,
   } = useEvidenceQuerySync(searchParams, setSearchParams);
 
   const [discrepancyLimit, setDiscrepancyLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [sourceLimit, setSourceLimit] = useState(EVIDENCE_BATCH_SIZE);
+  const [ledgerLimit, setLedgerLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [showAllUnverified, setShowAllUnverified] = useState(false);
   const [mediaLimit, setMediaLimit] = useState(36);
   const [mediaChecklist, setMediaChecklist] = useState<MediaChecklistItem[]>([]);
@@ -396,6 +430,27 @@ export function useEvidencePageState(
     updateEvidenceSearchParams({ tab: 'citations', uncited: '' });
   }, [updateEvidenceSearchParams]);
 
+  const handleLedgerStatusFilterChange = useCallback(
+    (ledgerStatus: ResearchLedgerStatusFilter): void => {
+      setLedgerLimit(EVIDENCE_BATCH_SIZE);
+      updateEvidenceSearchParams({ ledgerStatus });
+    },
+    [updateEvidenceSearchParams]
+  );
+
+  const handleLedgerQueryChange = useCallback(
+    (value: string): void => {
+      setLedgerLimit(EVIDENCE_BATCH_SIZE);
+      scheduleQueryDraftChange('ledger', value);
+    },
+    [scheduleQueryDraftChange]
+  );
+
+  const handleClearLedgerFilters = useCallback((): void => {
+    setLedgerLimit(EVIDENCE_BATCH_SIZE);
+    updateEvidenceSearchParams({ ledgerStatus: 'all', ledger: '' });
+  }, [updateEvidenceSearchParams]);
+
   useHorizontalScrollFade(evidenceTabsRef, bundle ? 'evidence-tabs' : '');
   useEvidenceTabAutoScroll(evidenceTabsRef, tab);
 
@@ -441,6 +496,16 @@ export function useEvidencePageState(
   );
   const navMedia = useMemo(() => filteredMedia.filter((m) => m.kind !== 'document_scan'), [filteredMedia]);
 
+  const researchLedgerEntries = useMemo(() => collectResearchLedgerEntries(bundle), [bundle]);
+  const researchLedgerCounts = useMemo(
+    () => countResearchLedgerByStatus(researchLedgerEntries),
+    [researchLedgerEntries]
+  );
+  const filteredResearchLedgerEntries = useMemo(
+    () => filterResearchLedgerEntries(researchLedgerEntries, ledgerStatusFilter, ledgerQuery),
+    [researchLedgerEntries, ledgerStatusFilter, ledgerQuery]
+  );
+
   const { lightboxItem, lightboxInitialCallout, setLightboxItem, handleChangeLightboxCallout } =
     useEvidenceLightboxState({ searchParams, setSearchParams, bundle, allMedia });
 
@@ -455,6 +520,8 @@ export function useEvidencePageState(
     setDiscrepancyLimit,
     sourceLimit,
     setSourceLimit,
+    ledgerLimit,
+    setLedgerLimit,
     showAllUnverified,
     setShowAllUnverified,
     mediaKindFilter,
@@ -463,6 +530,11 @@ export function useEvidencePageState(
     handleMediaQueryChange,
     handleClearMediaFilters,
     handleOpenSourceRegistry,
+    ledgerStatusFilter,
+    handleLedgerStatusFilterChange,
+    ledgerQuery,
+    handleLedgerQueryChange,
+    handleClearLedgerFilters,
     mediaLimit,
     setMediaLimit,
     lightboxItem,
@@ -484,5 +556,8 @@ export function useEvidencePageState(
     filteredMedia,
     missingChecklistItems,
     navMedia,
+    researchLedgerEntries,
+    researchLedgerCounts,
+    filteredResearchLedgerEntries,
   };
 }

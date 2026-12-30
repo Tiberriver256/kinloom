@@ -1,0 +1,181 @@
+.topbar-perspective-details {
+  padding: 2px 0;
+}
+
+.topbar-perspective-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  list-style: none;
+  touch-action: manipulation;
+}
+
+.topbar-perspective-summary::-webkit-details-marker {
+  display: none;
+}
+
+.topbar-perspective-summary:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.topbar-perspective-summary-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-perspective-summary-badge {
+  font-weight: 600;
+  color: var(--accent-primary);
+}
+
+.topbar-perspective-chevron {
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: transform 140ms ease-out;
+}
+
+.topbar-perspective-details[open] > .topbar-perspective-summary .topbar-perspective-chevron {
+  transform: rotate(90deg);
+}
+
+.topbar-perspective-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 4px;
+}
+
+.topbar-perspective-active-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}
+
+.topbar-perspective-reset-btn {
+  padding: 2px 8px;
+  min-height: 28px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.topbar-perspective-reset-btn:focus-visible,
+.topbar-perspective-option:focus-visible,
+.topbar-perspective-input:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.topbar-perspective-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+}
+
+.topbar-perspective-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.topbar-perspective-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.topbar-perspective-option:global(.is-active) {
+  background: var(--surface-linen);
+  color: var(--radar-copresence);
+  font-weight: 600;
+}
+
+.topbar-perspective-option-years {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.topbar-perspective-empty,
+.topbar-perspective-more-hint {
+  margin: 0;
+  padding: 4px 6px;
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .topbar-perspective-summary:hover,
+  .topbar-perspective-option:hover,
+  .topbar-perspective-reset-btn:hover {
+    background: var(--surface-linen);
+    color: var(--surface-header);
+  }
+}
+
+@media (max-width: 1023px) {
+  .topbar-perspective-summary,
+  .topbar-perspective-option,
+  .topbar-perspective-reset-btn {
+    min-height: var(--control-height-touch);
+  }
+
+  .topbar-perspective-input {
+    min-height: var(--control-height-touch);
+    font-size: var(--text-base);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar-perspective-chevron {
+    transition: none;
+  }
+}

@@ -18,6 +18,7 @@ import { EvidenceDiscrepanciesTab } from './evidence/EvidenceDiscrepanciesTab.js
 import { EvidenceBanner, EvidenceLoadingSkeleton, EvidenceTabBar } from './evidence/EvidenceHeader.js';
 import { EvidenceMediaLightbox, EvidenceMediaTab } from './evidence/EvidenceMediaTab.js';
 import { EvidenceNeedsCitationTab } from './evidence/EvidenceNeedsCitationTab.js';
+import { EvidenceResearchLedgerTab } from './evidence/EvidenceResearchLedgerTab.js';
 import { EvidenceSourcesTab } from './evidence/EvidenceSourcesTab.js';
 import { EVIDENCE_BATCH_SIZE } from './evidence/evidenceViewModel.js';
 import { useEvidencePageState } from './evidence/useEvidencePageState.js';
@@ -197,6 +198,7 @@ export const EvidencePage: React.FC = () => {
           sourceCount={bundle.sources.length}
           unverifiedCount={state.unverifiedEvents.length}
           mediaCount={state.allMedia.length}
+          researchLedgerCount={state.researchLedgerEntries.length}
           onSelectTab={state.selectTab}
         />
 
@@ -274,6 +276,22 @@ export const EvidencePage: React.FC = () => {
                 } else {
                   state.setLightboxItem(m);
                 }
+              }}
+            />
+          )}
+          {state.tab === 'ledger' && (
+            <EvidenceResearchLedgerTab
+              entries={state.researchLedgerEntries}
+              filteredEntries={state.filteredResearchLedgerEntries}
+              countsByStatus={state.researchLedgerCounts}
+              statusFilter={state.ledgerStatusFilter}
+              ledgerQuery={state.ledgerQuery}
+              ledgerLimit={state.ledgerLimit}
+              onStatusFilterChange={state.handleLedgerStatusFilterChange}
+              onLedgerQueryChange={state.handleLedgerQueryChange}
+              onClearFilters={state.handleClearLedgerFilters}
+              onLoadMore={() => {
+                state.setLedgerLimit((n) => n + EVIDENCE_BATCH_SIZE);
               }}
             />
           )}

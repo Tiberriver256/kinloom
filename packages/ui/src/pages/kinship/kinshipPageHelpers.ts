@@ -1,5 +1,5 @@
-import type { ArchiveBundle, KinshipPathResult, Person, Place } from '@kinloom/core';
-import { findKinshipPath } from '@kinloom/core';
+import type { ArchiveBundle, KinshipPathResult, MultiKinshipPathResult, Person, Place } from '@kinloom/core';
+import { findAllKinshipPaths, findKinshipPath, formatDisambiguatedKinshipPathSummary } from '@kinloom/core';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
 import {
   computeLifespanOverlapSparkline,
@@ -106,16 +106,57 @@ export function resolveDefaultToId(
   return selectablePeople.find((p) => p.id !== effectiveFromId)?.id ?? selectablePeople[0]?.id ?? '';
 }
 
+export function buildKinshipTreePathUrlForIds(
+  personIds: readonly string[],
+  personA: Person | undefined,
+  peopleById: ReadonlyMap<string, Person>
+): string | null {
+  if (personIds.length <= 1 || !personA) {
+    return null;
+  }
+  const pathParam = personIds.map((id) => peopleById.get(id)?.slug || id).join(',');
+  return `/tree?mode=full&focus=${encodeURIComponent(personA.slug)}&path=${encodeURIComponent(pathParam)}`;
+}
+
 export function buildKinshipTreePathUrl(
   result: KinshipPathResult | null,
   personA: Person | undefined,
   peopleById: ReadonlyMap<string, Person>
 ): string | null {
-  if (!result?.connected || result.personIds.length <= 1 || !personA) {
+  if (!result?.connected) {
     return null;
   }
-  const pathParam = result.personIds.map((id) => peopleById.get(id)?.slug || id).join(',');
-  return `/tree?mode=full&focus=${encodeURIComponent(personA.slug)}&path=${encodeURIComponent(pathParam)}`;
+  return buildKinshipTreePathUrlForIds(result.personIds, personA, peopleById);
+}
+
+export interface KinshipAlternativePathItem {
+  readonly key: string;
+  readonly index: number;
+  readonly isShortest: boolean;
+  readonly relationshipLabel: string;
+  readonly stepCount: number;
+  readonly summary: string;
+  readonly treePathUrl: string | null;
+}
+
+export function buildKinshipAlternativePathItems(
+  multiPathResult: MultiKinshipPathResult | null,
+  personA: Person | undefined,
+  peopleById: ReadonlyMap<string, Person>
+): readonly KinshipAlternativePathItem[] {
+  if (!multiPathResult?.connected || multiPathResult.paths.length <= 1) {
+    return [];
+  }
+  const shortestSteps = multiPathResult.paths[0]?.steps.length ?? 0;
+  return multiPathResult.paths.map((path, idx) => ({
+    key: path.personIds.join('->'),
+    index: idx + 1,
+    isShortest: idx === 0 || path.steps.length === shortestSteps,
+    relationshipLabel: path.relationshipLabel,
+    stepCount: path.steps.length,
+    summary: formatDisambiguatedKinshipPathSummary(path.personIds, peopleById),
+    treePathUrl: buildKinshipTreePathUrlForIds(path.personIds, personA, peopleById),
+  }));
 }
 
 export interface KinshipPairSelection {
@@ -129,6 +170,8 @@ export interface KinshipPairSelection {
 
 export interface KinshipPathPresentation {
   readonly result: KinshipPathResult | null;
+  readonly multiPathResult: MultiKinshipPathResult | null;
+  readonly alternativePaths: readonly KinshipAlternativePathItem[];
   readonly presentation: KinshipSummaryPresentation | null;
   readonly topology: KinshipTopology | null;
   readonly sparkline: LifespanOverlapSparkline | null;
@@ -215,6 +258,13 @@ export function computeKinshipPathPresentation(params: {
       ? findKinshipPath({ fromId: effectiveFromId, toId: effectiveToId, bundle, placesById })
       : null;
 
+  const multiPathResult =
+    bundle && effectiveFromId && effectiveToId && effectiveFromId !== effectiveToId && result?.connected
+      ? findAllKinshipPaths(bundle, effectiveFromId, effectiveToId)
+      : null;
+
+  const alternativePaths = buildKinshipAlternativePathItems(multiPathResult, personA, peopleById);
+
   const presentation =
     result && personA && personB
       ? formatKinshipPresentation({
@@ -240,6 +290,8 @@ export function computeKinshipPathPresentation(params: {
 
   return {
     result,
+    multiPathResult,
+    alternativePaths,
     presentation,
     topology,
     sparkline,

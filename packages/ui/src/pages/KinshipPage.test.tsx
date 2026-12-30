@@ -1139,3 +1139,250 @@ describe('KinshipPage URL persistence, relative filter, and edge states', () => 
     window.matchMedia = origMatchMedia;
   });
 });
+
+describe('KinshipPage multi-path pedigree-collapse disclosure (P1.1)', () => {
+  it('renders expandable multi-path disclosure with disambiguated summaries and per-path Tree links, and hides disclosure on single-path pairs', () => {
+    const ancestor = makePerson({
+      id: 'per_anc',
+      slug: 'thomas-jones-sr',
+      full_name: 'Thomas Jones',
+      given_name: 'Thomas',
+      surname: 'Jones',
+      birth_year: 1780,
+      death_year: 1850,
+    });
+    const branchA = makePerson({
+      id: 'per_mid_a',
+      slug: 'thomas-jones-jr',
+      full_name: 'Thomas Jones',
+      given_name: 'Thomas',
+      surname: 'Jones',
+      birth_year: 1808,
+      death_year: 1879,
+    });
+    const branchB = makePerson({
+      id: 'per_mid_b',
+      slug: 'clara-jones',
+      full_name: 'Clara Jones',
+      given_name: 'Clara',
+      surname: 'Jones',
+      birth_year: 1812,
+      death_year: 1885,
+    });
+    const descendant = makePerson({
+      id: 'per_desc',
+      slug: 'sidney-jones',
+      full_name: 'Sidney Jones',
+      given_name: 'Sidney',
+      surname: 'Jones',
+      birth_year: 1842,
+      death_year: 1916,
+    });
+    const singleBranchLeaf = makePerson({
+      id: 'per_leaf',
+      slug: 'elena-jones',
+      full_name: 'Elena Jones',
+      given_name: 'Elena',
+      surname: 'Jones',
+      birth_year: 1870,
+      death_year: 1940,
+    });
+
+    const siteConfig: KinloomSiteConfig = parseKinloomConfig({
+      site: {
+        title: 'Jones Pedigree Collapse Archive',
+        familyName: 'Jones',
+        gedcomSourceName: 'JONES',
+      },
+    });
+
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-01-01T00:00:00Z',
+        counts: {
+          people: 5,
+          living_redacted: 0,
+          events: 0,
+          residence_spans: 0,
+          places: 0,
+          sources: 0,
+        },
+      },
+      people: [ancestor, branchA, branchB, descendant, singleBranchLeaf],
+      places: [],
+      events: [],
+      residence_spans: [],
+      place_ancestors: {},
+      sources: [],
+      kinship: [
+        // Pedigree collapse diamond: ancestor -> branchA -> descendant AND ancestor -> branchB -> descendant
+        { from: 'per_anc', to: 'per_mid_a', relation: 'parent' },
+        { from: 'per_anc', to: 'per_mid_b', relation: 'parent' },
+        { from: 'per_mid_a', to: 'per_desc', relation: 'parent' },
+        { from: 'per_mid_b', to: 'per_desc', relation: 'parent' },
+        // Single-path leaf off descendant
+        { from: 'per_desc', to: 'per_leaf', relation: 'parent' },
+      ],
+      narratives: [],
+      media: [],
+    };
+
+    // Also verifies ?a= & ?b= query param fallback aliases
+    const multiContainer = mountElement(
+      <MemoryRouter initialEntries={['/kinship?a=thomas-jones-sr&b=sidney-jones']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    const disclosure = multiContainer.querySelector<HTMLDetailsElement>('details');
+    expect(disclosure).not.toBeNull();
+    expect(disclosure?.querySelector('summary')?.textContent).toContain('2 family paths');
+
+    const pathItems = Array.from(disclosure?.querySelectorAll('ol > li') ?? []);
+    expect(pathItems).toHaveLength(2);
+    expect(pathItems[0]?.textContent).toContain('Path 1 · Shortest');
+    expect(pathItems[0]?.textContent).toContain('Grandparent of');
+    expect(pathItems[0]?.textContent).toContain('2 steps');
+    expect(pathItems[1]?.textContent).toContain('Path 2');
+
+    // Progressive disambiguation distinguishes the two "Thomas Jones" records by birth year
+    const combinedListText = disclosure?.textContent ?? '';
+    expect(combinedListText).toContain('Thomas Jones (1780)');
+    expect(combinedListText).toContain('Thomas Jones (1808)');
+    expect(combinedListText).toContain('Clara');
+
+    const treeLinks = Array.from(disclosure?.querySelectorAll<HTMLAnchorElement>('a') ?? []);
+    expect(treeLinks).toHaveLength(2);
+    expect(treeLinks[0]?.getAttribute('href')).toBe(
+      '/tree?mode=full&focus=thomas-jones-sr&path=thomas-jones-sr%2Cthomas-jones-jr%2Csidney-jones'
+    );
+    expect(treeLinks[1]?.getAttribute('href')).toBe(
+      '/tree?mode=full&focus=thomas-jones-sr&path=thomas-jones-sr%2Cclara-jones%2Csidney-jones'
+    );
+
+    // Single-path pair (descendant -> singleBranchLeaf) renders NO multi-path disclosure
+    const singleContainer = mountElement(
+      <MemoryRouter initialEntries={['/kinship?from=sidney-jones&to=elena-jones']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={bundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(singleContainer.querySelector('details')).toBeNull();
+
+    // Direct 1-step + longer 2-step marriage triangle exercises singular "1 step" badge
+    const triangleBundle: ArchiveBundle = {
+      ...bundle,
+      kinship: [
+        { from: 'per_anc', to: 'per_mid_a', relation: 'parent' },
+        { from: 'per_anc', to: 'per_mid_b', relation: 'parent' },
+        { from: 'per_mid_a', to: 'per_mid_b', relation: 'spouse' },
+      ],
+    };
+    const triangleContainer = mountElement(
+      <MemoryRouter initialEntries={['/kinship?from=thomas-jones-jr&to=clara-jones']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={triangleBundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const triDisclosure = triangleContainer.querySelector<HTMLDetailsElement>('details');
+    expect(triDisclosure?.textContent).toContain('2 family paths');
+    expect(triDisclosure?.textContent).toContain('1 step');
+    expect(triDisclosure?.textContent).toContain('2 steps');
+
+    // Mobile filter toggle + clear flow when > 12 selectable people
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    const largeMobileBundle: ArchiveBundle = {
+      ...bundle,
+      people: [
+        ...bundle.people,
+        ...Array.from({ length: 10 }, (_, idx) =>
+          makePerson({ id: `per_m_${idx}`, full_name: `Mobile Relative ${idx}` })
+        ),
+      ],
+    };
+    const mobileFilterContainer = mountElement(
+      <MemoryRouter initialEntries={['/kinship?from=thomas-jones-sr&to=sidney-jones']}>
+        <ArchiveProvider siteConfig={siteConfig} initialBundle={largeMobileBundle}>
+          <KinshipPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    const mobileFilterBtn = mobileFilterContainer.querySelector<HTMLButtonElement>(
+      'button[aria-controls="kinship-relative-filter"]'
+    );
+    expect(mobileFilterBtn).not.toBeNull();
+    act(() => {
+      mobileFilterBtn?.click();
+    });
+    const mobileSearchInput = mobileFilterContainer.querySelector<HTMLInputElement>(
+      '#kinship-relative-filter input[type="search"]'
+    );
+    if (mobileSearchInput) {
+      setInputValue(mobileSearchInput, 'Thomas');
+    }
+    act(() => {
+      mobileFilterBtn?.click();
+    });
+    const doneToggle = Array.from(mobileFilterContainer.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('Done')
+    );
+    act(() => {
+      doneToggle?.click();
+    });
+    const changeToggle = Array.from(mobileFilterContainer.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('Change people')
+    );
+    act(() => {
+      changeToggle?.click();
+    });
+    act(() => {
+      mobileFilterBtn?.click();
+    });
+    act(() => {
+      mobileFilterBtn?.click();
+    });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
+  });
+
+  it('handles buildKinshipAlternativePathItems and buildKinshipTreePathUrlForIds edge cases', () => {
+    const peopleById = new Map<string, Person>([
+      ['p1', makePerson({ id: 'p1', slug: 'p1-slug', full_name: 'Alice One' })],
+      ['p2', makePerson({ id: 'p2', slug: 'p2-slug', full_name: 'Bob Two' })],
+    ]);
+    expect(kinshipPageHelpers.buildKinshipTreePathUrlForIds(['p1'], peopleById.get('p1'), peopleById)).toBe(
+      null
+    );
+    expect(
+      kinshipPageHelpers.buildKinshipTreePathUrlForIds(['p1', 'p_missing'], peopleById.get('p1'), peopleById)
+    ).toBe('/tree?mode=full&focus=p1-slug&path=p1-slug%2Cp_missing');
+    expect(
+      kinshipPageHelpers.buildKinshipAlternativePathItems(null, peopleById.get('p1'), peopleById)
+    ).toEqual([]);
+    expect(
+      kinshipPageHelpers.buildKinshipAlternativePathItems(
+        {
+          connected: true,
+          fromId: 'p1',
+          toId: 'p2',
+          truncated: false,
+          paths: [
+            {
+              steps: [{ fromId: 'p1', toId: 'p2', relation: 'parent' }],
+              personIds: ['p1', 'p2'],
+              relationshipLabel: 'Parent of',
+              summary: 'Alice → Bob',
+            },
+          ],
+        },
+        peopleById.get('p1'),
+        peopleById
+      )
+    ).toEqual([]);
+  });
+});

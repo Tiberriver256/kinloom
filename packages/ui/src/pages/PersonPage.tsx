@@ -2,7 +2,7 @@ import type { ArchiveBundle, ArchiveEvent, CoPresenceItem, MediaItem, Person } f
 import { findNearestEventForPerson } from '@kinloom/core';
 import type React from 'react';
 import { Suspense, useCallback, useEffect, useMemo } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { OpenMediaOptions } from '../components/ArchivalMarkdown.js';
 import { resolveAssetUrl } from '../components/Atoms.js';
 import {
@@ -15,6 +15,7 @@ import { KinloomFooter } from '../components/KinloomFooter.js';
 import { lazyImport } from '../components/lazyImport.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
+import { useViewerKinshipLabel } from '../context/ViewerPerspectiveContext.js';
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js';
 import { cx } from '../lib/cx.js';
 import { resolvePersonPortraitUrl } from '../lib/personPortrait.js';
@@ -218,6 +219,7 @@ const PersonPageLoadedView: React.FC<PersonPageLoadedViewProps> = ({
   onInspectSource,
 }) => {
   const branchLabel = person.branch ? (data.branchLabelById.get(person.branch) ?? person.branch) : null;
+  const viewerKinship = useViewerKinshipLabel(person.id);
   const resolvedPortraitUrl = resolvePersonPortraitUrl(person, data.personThumbMap, {
     preferFullResolution: true,
   });
@@ -286,6 +288,19 @@ const PersonPageLoadedView: React.FC<PersonPageLoadedViewProps> = ({
               }}
               onOpenRelativeModal={ui.setRelativeModal}
             />
+
+            {viewerKinship && (
+              <div className={cx(personStyles, 'person-viewer-kinship-bar')}>
+                <Link
+                  to={viewerKinship.kinshipHref}
+                  className={cx(personStyles, 'person-viewer-kinship-chip')}
+                  data-testid="person-viewer-kinship-chip"
+                >
+                  <span>{viewerKinship.chipText}</span>
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+            )}
 
             <PersonCompletenessInvite
               isReadingView={isReadingView}

@@ -669,6 +669,126 @@ a.kinship-tree-highlight-link {
   display: none;
 }
 
+.kinship-multipath-disclosure {
+  margin-top: 14px;
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+
+.kinship-multipath-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-family: var(--font-ui);
+  color: var(--surface-header);
+  touch-action: manipulation;
+}
+
+.kinship-multipath-summary::-webkit-details-marker {
+  display: none;
+}
+
+.kinship-multipath-summary::before {
+  content: "▸";
+  display: inline-block;
+  font-size: var(--text-xs);
+  color: var(--accent-primary);
+  transition: transform 140ms ease-out;
+}
+
+.kinship-multipath-disclosure[open] > .kinship-multipath-summary::before {
+  transform: rotate(90deg);
+}
+
+.kinship-multipath-summary:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.kinship-multipath-summary-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.kinship-multipath-summary-hint {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.kinship-multipath-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: var(--border-width-thin) solid var(--border-decorative);
+}
+
+.kinship-multipath-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding-top: 10px;
+}
+
+.kinship-multipath-item + .kinship-multipath-item {
+  border-top: var(--border-width-thin) dashed var(--border-decorative);
+}
+
+.kinship-multipath-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.kinship-multipath-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.kinship-multipath-index {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-primary);
+}
+
+.kinship-multipath-relation {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--surface-header);
+}
+
+.kinship-multipath-steps {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.kinship-multipath-chain {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
 .kinship-shared-places {
   margin-top: 18px;
   padding-top: 14px;
@@ -822,6 +942,7 @@ a.kinship-shared-place-chip {
   .kinship-node-pill,
   a.kinship-tree-highlight-link,
   a.kinship-shared-place-chip,
+  .kinship-multipath-summary::before,
   .kinship-examples-bar :global(.pill-btn) {
     transition: none;
   }
@@ -988,6 +1109,10 @@ a.kinship-shared-place-chip {
     min-height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
+  }
+
+  .kinship-multipath-summary {
+    min-height: var(--control-height-touch);
   }
 
   .kinship-arrow-desktop {

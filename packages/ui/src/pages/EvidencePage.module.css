@@ -556,6 +556,201 @@
   font-size: var(--text-xs);
 }
 
+.evidence-ledger-status-bar {
+  margin-bottom: 14px;
+}
+
+.evidence-ledger-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.evidence-ledger-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface-subtle);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  border-radius: var(--radius-md);
+}
+
+.evidence-ledger-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.evidence-ledger-person {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.evidence-ledger-person-name {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-lg);
+  line-height: 1.25;
+}
+
+.evidence-ledger-link {
+  color: var(--surface-header);
+  text-decoration: none;
+}
+
+.evidence-ledger-years {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.evidence-ledger-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid currentColor;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.evidence-ledger-status:global(.is-exhausted) {
+  background: var(--diff-del-bg);
+  color: var(--status-conflict);
+}
+
+.evidence-ledger-status:global(.is-offline) {
+  background: var(--badge-memory-bg);
+  color: var(--badge-memory-fg);
+}
+
+.evidence-ledger-status:global(.is-unresearched) {
+  background: var(--surface-linen);
+  color: var(--text-secondary);
+}
+
+.evidence-ledger-status:global(.is-documented) {
+  background: var(--badge-cited-bg);
+  color: var(--badge-cited-fg);
+}
+
+.evidence-ledger-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evidence-ledger-group-title {
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.evidence-ledger-search-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evidence-ledger-search-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.evidence-ledger-search-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.evidence-ledger-repo {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--surface-header);
+}
+
+.evidence-ledger-date {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.evidence-ledger-query {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.evidence-ledger-field-label {
+  color: var(--text-secondary);
+}
+
+.evidence-ledger-notes,
+.evidence-ledger-empty-detail {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.evidence-ledger-tag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.evidence-ledger-tag,
+.evidence-ledger-variant-tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: var(--border-width-thin) solid var(--border-control);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.evidence-ledger-variant-tag {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+.evidence-ledger-bullet-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+}
+
 .evidence-lightbox-nav-btn {
   display: inline-flex;
   align-items: center;
@@ -616,6 +811,12 @@
     background: var(--surface-linen);
     border-color: var(--surface-header);
     color: var(--surface-header);
+  }
+
+  .evidence-ledger-link:hover {
+    color: var(--accent-primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 }
 
@@ -930,7 +1131,8 @@
     }
   }
 
-  .evidence-media-kind-bar :global(.pill-btn) {
+  .evidence-media-kind-bar :global(.pill-btn),
+  .evidence-ledger-status-bar :global(.pill-btn) {
     flex: none;
     white-space: nowrap;
     min-height: var(--control-height-touch);

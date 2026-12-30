@@ -111,6 +111,16 @@ function useKinshipFilterControls(params: {
   };
 }
 
+function readKinshipPairQueryParams(searchParams: URLSearchParams): {
+  readonly fromParam: string | null;
+  readonly toParam: string | null;
+} {
+  return {
+    fromParam: searchParams.get('from') ?? searchParams.get('a'),
+    toParam: searchParams.get('to') ?? searchParams.get('b'),
+  };
+}
+
 export const KinshipPage: React.FC = () => {
   const {
     siteConfig,
@@ -135,8 +145,7 @@ export const KinshipPage: React.FC = () => {
     [bundle]
   );
 
-  const fromParam = searchParams.get('from');
-  const toParam = searchParams.get('to');
+  const { fromParam, toParam } = readKinshipPairQueryParams(searchParams);
 
   const selectablePeople = useMemo(() => computeSelectableKinshipPeople(bundle?.people), [bundle?.people]);
 
@@ -164,19 +173,20 @@ export const KinshipPage: React.FC = () => {
     ]
   );
 
-  const { result, presentation, topology, sparkline, treePathUrl } = useMemo(
-    () =>
-      computeKinshipPathPresentation({
-        bundle,
-        effectiveFromId,
-        effectiveToId,
-        personA,
-        personB,
-        peopleById,
-        placesById,
-      }),
-    [bundle, effectiveFromId, effectiveToId, personA, personB, peopleById, placesById]
-  );
+  const { result, multiPathResult, alternativePaths, presentation, topology, sparkline, treePathUrl } =
+    useMemo(
+      () =>
+        computeKinshipPathPresentation({
+          bundle,
+          effectiveFromId,
+          effectiveToId,
+          personA,
+          personB,
+          peopleById,
+          placesById,
+        }),
+      [bundle, effectiveFromId, effectiveToId, personA, personB, peopleById, placesById]
+    );
 
   const { normalizedFilter, filteredPeople, fromOptions, toOptions } = useMemo(
     () =>
@@ -385,6 +395,8 @@ export const KinshipPage: React.FC = () => {
                   personA={personA}
                   personB={personB}
                   result={result}
+                  multiPathResult={multiPathResult}
+                  alternativePaths={alternativePaths}
                   presentation={presentation}
                   topology={topology}
                   sparkline={sparkline}

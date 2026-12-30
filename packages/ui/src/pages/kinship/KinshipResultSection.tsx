@@ -1,4 +1,11 @@
-import { type KinshipPathResult, type Person, TIME_MAX_YEAR, TIME_MIN_YEAR } from '@kinloom/core';
+import {
+  formatMultiKinshipPathsLabel,
+  type KinshipPathResult,
+  type MultiKinshipPathResult,
+  type Person,
+  TIME_MAX_YEAR,
+  TIME_MIN_YEAR,
+} from '@kinloom/core';
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -21,7 +28,11 @@ import controlStyles from '../../styles/Controls.module.css';
 import layoutStyles from '../../styles/Layout.module.css';
 import kinshipStyles from '../KinshipPage.module.css';
 import { KinshipOverlapSparklineSvg } from './KinshipOverlapSparklineSvg.js';
-import { resolveKinshipEdgeDisplay, resolveKinshipStepLayout } from './kinshipPageHelpers.js';
+import {
+  type KinshipAlternativePathItem,
+  resolveKinshipEdgeDisplay,
+  resolveKinshipStepLayout,
+} from './kinshipPageHelpers.js';
 
 interface KinshipStatsRowProps {
   readonly result: KinshipPathResult;
@@ -269,6 +280,102 @@ const KinshipPathBlock: React.FC<KinshipPathBlockProps> = ({
   </div>
 );
 
+interface KinshipMultiPathsDisclosureProps {
+  readonly multiPathResult: MultiKinshipPathResult;
+  readonly alternativePaths: readonly KinshipAlternativePathItem[];
+}
+
+const KinshipMultiPathsDisclosure: React.FC<KinshipMultiPathsDisclosureProps> = ({
+  multiPathResult,
+  alternativePaths,
+}) => {
+  const disclosureLabel = formatMultiKinshipPathsLabel(multiPathResult);
+
+  return (
+    <details className={cx(kinshipStyles, 'kinship-multipath-disclosure')}>
+      <summary className={cx(kinshipStyles, 'kinship-multipath-summary')}>
+        <span className={cx(kinshipStyles, 'kinship-multipath-summary-label')}>{disclosureLabel}</span>
+        <span className={cx(kinshipStyles, 'kinship-multipath-summary-hint')}>
+          Pedigree collapse · inspect every documented connection
+        </span>
+      </summary>
+      <ol className={cx(kinshipStyles, 'kinship-multipath-list')} aria-label="Documented kinship paths">
+        {alternativePaths.map((item) => (
+          <li key={item.key} className={cx(kinshipStyles, 'kinship-multipath-item')}>
+            <div className={cx(kinshipStyles, 'kinship-multipath-item-main')}>
+              <div className={cx(kinshipStyles, 'kinship-multipath-item-head')}>
+                <span className={cx(kinshipStyles, 'kinship-multipath-index')}>
+                  {item.isShortest && item.index === 1 ? 'Path 1 · Shortest' : `Path ${item.index}`}
+                </span>
+                <strong className={cx(kinshipStyles, 'kinship-multipath-relation')}>
+                  {item.relationshipLabel}
+                </strong>
+                <span className={cx(kinshipStyles, 'kinship-multipath-steps')}>
+                  {item.stepCount} {item.stepCount === 1 ? 'step' : 'steps'}
+                </span>
+              </div>
+              <p className={cx(kinshipStyles, 'kinship-multipath-chain')}>{item.summary}</p>
+            </div>
+            {item.treePathUrl && (
+              <Link
+                to={item.treePathUrl}
+                className={joinClasses(
+                  cx(controlStyles, 'pill-btn print-hide'),
+                  cx(kinshipStyles, 'kinship-tree-highlight-link kinship-multipath-tree-link')
+                )}
+                aria-label={buildAccessibleName('Highlight Path in Tree', `path ${item.index}`)}
+              >
+                {'Highlight Path in Tree\u00A0→'}
+              </Link>
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+};
+
+function resolveKinshipShareTitle(params: {
+  readonly isLivingPair: boolean;
+  readonly isDistinctPair: boolean;
+  readonly connected: boolean;
+  readonly personAName: string;
+  readonly personBName: string;
+  readonly relationshipLabel: string;
+}): string {
+  const { isLivingPair, isDistinctPair, connected, personAName, personBName, relationshipLabel } = params;
+  if (isLivingPair || !isDistinctPair) {
+    return KINLOOM_VOCABULARY.kinship.heading;
+  }
+  return connected
+    ? formatKinshipShareSubject(personAName, personBName, relationshipLabel)
+    : formatKinshipShareSubject(personAName, personBName);
+}
+
+const KinshipSharedPlacesSection: React.FC<{
+  readonly sharedPlaces: KinshipPathResult['sharedPlaces'];
+}> = ({ sharedPlaces }) => (
+  <div id="kinship-shared-places" tabIndex={-1} className={cx(kinshipStyles, 'kinship-shared-places')}>
+    <div className={cx(kinshipStyles, 'kinship-shared-places-heading')}>
+      {KINLOOM_VOCABULARY.kinship.sharedPlacesHeading}
+    </div>
+    <div className={cx(kinshipStyles, 'kinship-shared-places-list')}>
+      {sharedPlaces.map(({ place }) => (
+        <Link
+          key={place.id}
+          to={`/place/${place.slug}`}
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            cx(kinshipStyles, 'kinship-shared-place-chip')
+          )}
+        >
+          {`${place.full_name}\u00A0→`}
+        </Link>
+      ))}
+    </div>
+  </div>
+);
+
 export interface KinshipResultSectionProps {
   readonly resultSectionRef: React.RefObject<HTMLElement | null>;
   readonly effectiveFromId: string;
@@ -276,6 +383,8 @@ export interface KinshipResultSectionProps {
   readonly personA: Person;
   readonly personB: Person;
   readonly result: KinshipPathResult;
+  readonly multiPathResult?: MultiKinshipPathResult | null;
+  readonly alternativePaths?: readonly KinshipAlternativePathItem[];
   readonly presentation: KinshipSummaryPresentation;
   readonly topology: KinshipTopology | null;
   readonly sparkline: LifespanOverlapSparkline | null;
@@ -285,35 +394,13 @@ export interface KinshipResultSectionProps {
   readonly baseUrl: string;
 }
 
-export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
-  resultSectionRef,
-  effectiveFromId,
-  effectiveToId,
-  personA,
-  personB,
-  result,
-  presentation,
-  topology,
-  sparkline,
-  treePathUrl,
-  peopleById,
-  personThumbMap,
-  baseUrl,
-}) => {
-  const isDistinctPair = effectiveFromId !== effectiveToId;
-  const isLivingPair = Boolean(
-    personA.is_living ||
-      personB.is_living ||
-      isRedactedLivingPlaceholder(personA) ||
-      isRedactedLivingPlaceholder(personB)
-  );
-  const sharePageTitle =
-    !isLivingPair && isDistinctPair
-      ? result.connected
-        ? formatKinshipShareSubject(personA.full_name, personB.full_name, result.relationshipLabel)
-        : formatKinshipShareSubject(personA.full_name, personB.full_name)
-      : KINLOOM_VOCABULARY.kinship.heading;
-  const { message: resultAnnouncement, announce: announceResult } = useStatusAnnouncement();
+function useKinshipResultAnnouncement(params: {
+  readonly effectiveFromId: string;
+  readonly effectiveToId: string;
+  readonly presentation: KinshipSummaryPresentation;
+}): string {
+  const { effectiveFromId, effectiveToId, presentation } = params;
+  const { message, announce } = useStatusAnnouncement();
   const prevPairRef = useRef<{ readonly fromId: string; readonly toId: string }>({
     fromId: effectiveFromId,
     toId: effectiveToId,
@@ -328,7 +415,7 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
     const heading =
       `${presentation.headingPrefix}${presentation.highlight}${presentation.headingSuffix}`.trim();
     const summary = presentation.subtitle ? `${heading}. ${presentation.subtitle}` : heading;
-    announceResult(summary);
+    announce(summary);
   }, [
     effectiveFromId,
     effectiveToId,
@@ -336,8 +423,83 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
     presentation.highlight,
     presentation.headingSuffix,
     presentation.subtitle,
-    announceResult,
+    announce,
   ]);
+
+  return message;
+}
+
+const KinshipResultHeader: React.FC<{
+  readonly presentation: KinshipSummaryPresentation;
+  readonly isDistinctPair: boolean;
+  readonly connected: boolean;
+  readonly sharePageTitle: string;
+  readonly isLivingPair: boolean;
+}> = ({ presentation, isDistinctPair, connected, sharePageTitle, isLivingPair }) => (
+  <div className={cx(kinshipStyles, 'kinship-result-header')}>
+    <div className={cx(kinshipStyles, 'kinship-result-header-copy')}>
+      <h2 className={cx(kinshipStyles, 'kinship-result-heading')}>
+        {presentation.headingPrefix}
+        <span className={cx(kinshipStyles, 'kinship-result-highlight')}>{presentation.highlight}</span>
+        {presentation.headingSuffix}
+      </h2>
+      <p className={cx(kinshipStyles, 'kinship-result-subtitle')}>{presentation.subtitle}</p>
+    </div>
+    {isDistinctPair && (
+      <SharePageButton
+        label={connected ? 'Share Discovery' : 'Share'}
+        shareKind="kinship"
+        pageTitle={sharePageTitle}
+        isLiving={isLivingPair}
+        className={joinClasses(
+          cx(controlStyles, 'pill-btn print-hide'),
+          cx(kinshipStyles, 'kinship-share-btn')
+        )}
+      />
+    )}
+  </div>
+);
+
+const EMPTY_ALTERNATIVE_PATHS: readonly KinshipAlternativePathItem[] = [];
+
+export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
+  resultSectionRef,
+  effectiveFromId,
+  effectiveToId,
+  personA,
+  personB,
+  result,
+  multiPathResult = null,
+  alternativePaths = EMPTY_ALTERNATIVE_PATHS,
+  presentation,
+  topology,
+  sparkline,
+  treePathUrl,
+  peopleById,
+  personThumbMap,
+  baseUrl,
+}) => {
+  const isDistinctPair = effectiveFromId !== effectiveToId;
+  const isLivingPair =
+    personA.is_living ||
+    personB.is_living ||
+    isRedactedLivingPlaceholder(personA) ||
+    isRedactedLivingPlaceholder(personB);
+  const sharePageTitle = resolveKinshipShareTitle({
+    isLivingPair,
+    isDistinctPair,
+    connected: result.connected,
+    personAName: personA.full_name,
+    personBName: personB.full_name,
+    relationshipLabel: result.relationshipLabel,
+  });
+  const resultAnnouncement = useKinshipResultAnnouncement({
+    effectiveFromId,
+    effectiveToId,
+    presentation,
+  });
+  const showPathBlock = result.connected && result.steps.length > 0 && topology !== null;
+  const showMultiPaths = result.connected && multiPathResult !== null && alternativePaths.length > 1;
 
   return (
     <section
@@ -345,28 +507,13 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
       className={joinClasses(cx(layoutStyles, 'place-map-box'), cx(kinshipStyles, 'kinship-result-section'))}
     >
       <StatusAnnouncer message={resultAnnouncement} />
-      <div className={cx(kinshipStyles, 'kinship-result-header')}>
-        <div className={cx(kinshipStyles, 'kinship-result-header-copy')}>
-          <h2 className={cx(kinshipStyles, 'kinship-result-heading')}>
-            {presentation.headingPrefix}
-            <span className={cx(kinshipStyles, 'kinship-result-highlight')}>{presentation.highlight}</span>
-            {presentation.headingSuffix}
-          </h2>
-          <p className={cx(kinshipStyles, 'kinship-result-subtitle')}>{presentation.subtitle}</p>
-        </div>
-        {isDistinctPair && (
-          <SharePageButton
-            label={result.connected ? 'Share Discovery' : 'Share'}
-            shareKind="kinship"
-            pageTitle={sharePageTitle}
-            isLiving={isLivingPair}
-            className={joinClasses(
-              cx(controlStyles, 'pill-btn print-hide'),
-              cx(kinshipStyles, 'kinship-share-btn')
-            )}
-          />
-        )}
-      </div>
+      <KinshipResultHeader
+        presentation={presentation}
+        isDistinctPair={isDistinctPair}
+        connected={result.connected}
+        sharePageTitle={sharePageTitle}
+        isLivingPair={isLivingPair}
+      />
 
       {isDistinctPair && (
         <KinshipStatsRow
@@ -378,7 +525,7 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
         />
       )}
 
-      {result.connected && result.steps.length > 0 && topology && (
+      {showPathBlock && topology && (
         <KinshipPathBlock
           topology={topology}
           treePathUrl={treePathUrl}
@@ -388,26 +535,12 @@ export const KinshipResultSection: React.FC<KinshipResultSectionProps> = ({
         />
       )}
 
+      {showMultiPaths && multiPathResult && (
+        <KinshipMultiPathsDisclosure multiPathResult={multiPathResult} alternativePaths={alternativePaths} />
+      )}
+
       {isDistinctPair && result.sharedPlaces.length > 0 && (
-        <div id="kinship-shared-places" tabIndex={-1} className={cx(kinshipStyles, 'kinship-shared-places')}>
-          <div className={cx(kinshipStyles, 'kinship-shared-places-heading')}>
-            {KINLOOM_VOCABULARY.kinship.sharedPlacesHeading}
-          </div>
-          <div className={cx(kinshipStyles, 'kinship-shared-places-list')}>
-            {result.sharedPlaces.map(({ place }) => (
-              <Link
-                key={place.id}
-                to={`/place/${place.slug}`}
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn'),
-                  cx(kinshipStyles, 'kinship-shared-place-chip')
-                )}
-              >
-                {`${place.full_name}\u00A0→`}
-              </Link>
-            ))}
-          </div>
-        </div>
+        <KinshipSharedPlacesSection sharedPlaces={result.sharedPlaces} />
       )}
     </section>
   );

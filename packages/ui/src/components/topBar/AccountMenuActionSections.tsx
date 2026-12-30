@@ -1,10 +1,161 @@
+import type { Person } from '@kinloom/core';
 import type React from 'react';
+import { useMemo, useState } from 'react';
 import type { ArchiveSession } from '../../context/ArchiveDataContext.js';
+import { useOptionalViewerPerspective } from '../../context/ViewerPerspectiveContext.js';
 import type { PwaInstallMode } from '../../hooks/usePwaInstallPrompt.js';
 import { cx } from '../../lib/cx.js';
 import topBarStyles from '../ExplorerTopBar.module.css';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
+import perspectiveStyles from './AccountMenuActionSections.module.css';
 import { CalendarIcon, InstallAppIcon, PodcastIcon, ShareIcon } from './TopBarIcons.js';
+
+const MAX_VISIBLE_PERSPECTIVE_OPTIONS = 25;
+const EMPTY_PERSPECTIVE_PEOPLE: readonly Person[] = [];
+
+function matchesPerspectiveQuery(person: Person, query: string): boolean {
+  if (!query) {
+    return true;
+  }
+  if (person.full_name.toLowerCase().includes(query)) {
+    return true;
+  }
+  if (person.alt_names.some((alt) => alt.toLowerCase().includes(query))) {
+    return true;
+  }
+  return !person.is_living && person.birth_year !== null && String(person.birth_year).includes(query);
+}
+
+function formatPerspectiveYears(person: Person): string | null {
+  if (person.is_living || (person.birth_year === null && person.death_year === null)) {
+    return null;
+  }
+  return `${person.birth_year ?? '?'}–${person.death_year ?? '?'}`;
+}
+
+export const AccountViewerPerspectiveSection: React.FC<{
+  readonly onCloseAccount: () => void;
+}> = ({ onCloseAccount }) => {
+  const perspective = useOptionalViewerPerspective();
+  const [filterText, setFilterText] = useState('');
+
+  const selectablePeople = perspective?.selectablePeople ?? EMPTY_PERSPECTIVE_PEOPLE;
+  const normalizedQuery = filterText.trim().toLowerCase();
+  const matchedPeople = useMemo(
+    () => selectablePeople.filter((person) => matchesPerspectiveQuery(person, normalizedQuery)),
+    [selectablePeople, normalizedQuery]
+  );
+
+  if (!perspective || selectablePeople.length === 0) {
+    return null;
+  }
+
+  const visiblePeople = matchedPeople.slice(0, MAX_VISIBLE_PERSPECTIVE_OPTIONS);
+  const hiddenCount = Math.max(0, matchedPeople.length - visiblePeople.length);
+
+  return (
+    <li>
+      <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
+      <details
+        className={cx(perspectiveStyles, 'topbar-perspective-details')}
+        data-testid="account-menu-viewer-perspective"
+      >
+        <summary className={cx(perspectiveStyles, 'topbar-perspective-summary')}>
+          <span className={cx(perspectiveStyles, 'topbar-perspective-summary-label')}>
+            {perspective.viewerPerson ? (
+              <>
+                View as:{' '}
+                <span className={cx(perspectiveStyles, 'topbar-perspective-summary-badge')}>
+                  {perspective.viewerPerson.full_name}
+                </span>
+              </>
+            ) : (
+              'View archive as…'
+            )}
+          </span>
+          <span className={cx(perspectiveStyles, 'topbar-perspective-chevron')} aria-hidden="true">
+            ▸
+          </span>
+        </summary>
+
+        <div className={cx(perspectiveStyles, 'topbar-perspective-panel')}>
+          {perspective.viewerPerson && (
+            <div className={cx(perspectiveStyles, 'topbar-perspective-active-row')}>
+              <span>Active perspective</span>
+              <button
+                type="button"
+                className={cx(perspectiveStyles, 'topbar-perspective-reset-btn')}
+                data-testid="viewer-perspective-reset"
+                onClick={() => {
+                  perspective.clearViewerPerson();
+                  setFilterText('');
+                }}
+              >
+                Reset
+              </button>
+            </div>
+          )}
+
+          <input
+            type="search"
+            spellCheck={false}
+            className={cx(perspectiveStyles, 'topbar-perspective-input')}
+            placeholder="Filter relatives…"
+            aria-label="Filter relatives for archive perspective"
+            value={filterText}
+            onChange={(e) => {
+              setFilterText(e.target.value);
+            }}
+          />
+
+          {visiblePeople.length === 0 ? (
+            <p className={cx(perspectiveStyles, 'topbar-perspective-empty')}>No matching relatives.</p>
+          ) : (
+            <ul
+              className={cx(perspectiveStyles, 'topbar-perspective-list')}
+              aria-label="Select archive perspective person"
+            >
+              {visiblePeople.map((person) => {
+                const isSelected = perspective.viewerPersonId === person.id;
+                const years = formatPerspectiveYears(person);
+                return (
+                  <li key={person.id}>
+                    <button
+                      type="button"
+                      className={cx(
+                        perspectiveStyles,
+                        `topbar-perspective-option${isSelected ? ' is-active' : ''}`
+                      )}
+                      aria-current={isSelected ? 'true' : undefined}
+                      onClick={() => {
+                        perspective.setViewerPersonId(person.id);
+                        setFilterText('');
+                        onCloseAccount();
+                      }}
+                    >
+                      <span>{person.full_name}</span>
+                      {years && (
+                        <span className={cx(perspectiveStyles, 'topbar-perspective-option-years')}>
+                          {years}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {hiddenCount > 0 && (
+            <p className={cx(perspectiveStyles, 'topbar-perspective-more-hint')}>
+              Enter a name to narrow {hiddenCount} more relatives.
+            </p>
+          )}
+        </div>
+      </details>
+    </li>
+  );
+};
 
 export const AccountMenuHeader: React.FC<{
   readonly isSignedInMember: boolean;
@@ -149,6 +300,8 @@ export const AccountSubscribeItems: React.FC<{
         </button>
       </li>
     )}
+
+    <AccountViewerPerspectiveSection onCloseAccount={onCloseAccount} />
   </>
 );
 

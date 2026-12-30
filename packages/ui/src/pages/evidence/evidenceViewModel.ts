@@ -4,18 +4,51 @@ import type {
   ArchiveEvent,
   MediaItem,
   Person,
+  PersonResearchFrontierStatus,
+  PersonResearchLedger,
+  ResearchLedgerEntry,
   SourceRecord,
 } from '@kinloom/core';
-import { UNVERIFIED_TREE_SOURCE_ID } from '@kinloom/core';
+import {
+  getPersonResearchFrontierStatus,
+  getPersonResearchLedger,
+  UNVERIFIED_TREE_SOURCE_ID,
+} from '@kinloom/core';
 import { formatArchivalEdtfDate } from '../../lib/edtfArchivalFormat.js';
 
-export type EvidenceTab = 'conflicts' | 'citations' | 'uncited' | 'media';
+export type EvidenceTab = 'conflicts' | 'citations' | 'uncited' | 'media' | 'ledger';
 export type EvidenceFilter = 'all' | 'uncited';
 export type MediaKindFilter = 'all' | ArchivalMediaKind;
+export type ResearchLedgerStatusFilter = 'all' | 'exhausted_online' | 'offline_needed' | 'unresearched';
 
 export const EVIDENCE_BATCH_SIZE = 24;
 
-export const EVIDENCE_TABS: readonly EvidenceTab[] = ['conflicts', 'citations', 'uncited', 'media'];
+export const EVIDENCE_TABS: readonly EvidenceTab[] = ['conflicts', 'citations', 'uncited', 'media', 'ledger'];
+
+export const RESEARCH_LEDGER_STATUS_FILTER_ORDER: readonly Exclude<ResearchLedgerStatusFilter, 'all'>[] = [
+  'exhausted_online',
+  'offline_needed',
+  'unresearched',
+];
+
+const RESEARCH_LEDGER_STATUS_SET: ReadonlySet<string> = new Set(RESEARCH_LEDGER_STATUS_FILTER_ORDER);
+
+const RESEARCH_LEDGER_STATUS_PRIORITY: Readonly<Record<PersonResearchFrontierStatus, number>> = {
+  exhausted_online: 0,
+  offline_needed: 1,
+  unresearched: 2,
+  documented: 3,
+};
+
+export interface ResearchLedgerPersonEntry {
+  readonly person: Person;
+  readonly ledger: PersonResearchLedger;
+  readonly status: PersonResearchFrontierStatus;
+  readonly exhaustedSearches: readonly ResearchLedgerEntry[];
+  readonly negativeArchives: readonly string[];
+  readonly ruledOut: readonly string[];
+  readonly spellingVariants: readonly string[];
+}
 
 export const MEDIA_KIND_FILTER_ORDER: readonly ArchivalMediaKind[] = [
   'record_scan',
@@ -58,10 +91,17 @@ export function parseInitialEvidenceTab(
   if (param === 'uncited' || parseEvidenceFilterParam(filterParam) === 'uncited') {
     return 'uncited';
   }
-  if (param === 'citations' || param === 'media' || param === 'conflicts') {
+  if (param === 'citations' || param === 'media' || param === 'conflicts' || param === 'ledger') {
     return param;
   }
   return 'conflicts';
+}
+
+export function parseResearchLedgerStatusParam(param: string | null): ResearchLedgerStatusFilter {
+  if (param && RESEARCH_LEDGER_STATUS_SET.has(param)) {
+    return param as Exclude<ResearchLedgerStatusFilter, 'all'>;
+  }
+  return 'all';
 }
 
 export function parseMediaKindFilterParam(param: string | null): MediaKindFilter {
@@ -216,5 +256,80 @@ export function filterMediaItems(
       }
     }
     return true;
+  });
+}
+
+export function collectResearchLedgerEntries(bundle: ArchiveBundle | null): ResearchLedgerPersonEntry[] {
+  if (!bundle) {
+    return [];
+  }
+  const entries: ResearchLedgerPersonEntry[] = [];
+  for (const person of bundle.people) {
+    if (person.is_living || person.full_name.trim() === 'Living') {
+      continue;
+    }
+    const ledger = getPersonResearchLedger(person);
+    if (!ledger) {
+      continue;
+    }
+    entries.push({
+      person,
+      ledger,
+      status: getPersonResearchFrontierStatus(person),
+      exhaustedSearches: ledger.exhausted_searches ?? [],
+      negativeArchives: ledger.negative_archives ?? [],
+      ruledOut: ledger.ruled_out ?? [],
+      spellingVariants: ledger.spelling_variants ?? [],
+    });
+  }
+  return entries.toSorted(
+    (a, b) =>
+      RESEARCH_LEDGER_STATUS_PRIORITY[a.status] - RESEARCH_LEDGER_STATUS_PRIORITY[b.status] ||
+      a.person.full_name.localeCompare(b.person.full_name)
+  );
+}
+
+export function countResearchLedgerByStatus(
+  entries: readonly ResearchLedgerPersonEntry[]
+): Readonly<Record<PersonResearchFrontierStatus, number>> {
+  const counts: Record<PersonResearchFrontierStatus, number> = {
+    exhausted_online: 0,
+    offline_needed: 0,
+    unresearched: 0,
+    documented: 0,
+  };
+  for (const entry of entries) {
+    counts[entry.status] += 1;
+  }
+  return counts;
+}
+
+export function filterResearchLedgerEntries(
+  entries: readonly ResearchLedgerPersonEntry[],
+  statusFilter: ResearchLedgerStatusFilter,
+  query: string
+): ResearchLedgerPersonEntry[] {
+  const q = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (statusFilter !== 'all' && entry.status !== statusFilter) {
+      return false;
+    }
+    if (!q) {
+      return true;
+    }
+    const searchBlob = entry.exhaustedSearches
+      .map((item) => `${item.repository} ${item.query ?? ''} ${item.date_checked ?? ''} ${item.notes ?? ''}`)
+      .join(' ');
+    const hay = [
+      entry.person.full_name,
+      entry.status,
+      searchBlob,
+      entry.negativeArchives.join(' '),
+      entry.ruledOut.join(' '),
+      entry.spellingVariants.join(' '),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
   });
 }

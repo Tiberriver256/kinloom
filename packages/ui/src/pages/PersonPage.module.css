@@ -943,6 +943,38 @@
   flex-wrap: wrap;
 }
 
+.person-viewer-kinship-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 8px 0 6px;
+}
+
+.person-viewer-kinship-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-pill, var(--radius-control));
+  background: var(--surface-subtle);
+  color: var(--surface-header);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-decoration: none;
+  touch-action: manipulation;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out,
+    color 140ms ease-out;
+}
+
+.person-viewer-kinship-chip:focus-visible {
+  outline: var(--border-width-emphasis) solid var(--action-focus);
+  outline-offset: 2px;
+}
+
 .person-family-add-btn:active:not(:disabled) {
   transform: scale(0.97);
 }
@@ -1210,6 +1242,12 @@
     color: var(--surface-header);
   }
 
+  .person-viewer-kinship-chip:hover {
+    background: var(--surface-linen);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+  }
+
   .person-completeness-invite-actions :global(.pill-btn):hover {
     background: var(--surface-linen);
     border-color: var(--surface-header);
@@ -1238,6 +1276,7 @@
   .person-family-chip,
   .person-family-add-btn,
   .person-family-disclosure-toggle,
+  .person-viewer-kinship-chip,
   .person-speaker-ring,
   .person-action-btn-cap,
   .person-action-secondary-btn {
@@ -1581,6 +1620,11 @@
   .person-family-add-btn {
     min-height: var(--control-height-touch);
     align-items: center;
+  }
+
+  .person-viewer-kinship-chip {
+    min-height: var(--control-height-touch);
+    padding: 6px 12px;
   }
 
   .timeline-layout {

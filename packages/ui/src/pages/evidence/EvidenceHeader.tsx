@@ -160,6 +160,7 @@ export interface EvidenceTabBarProps {
   readonly sourceCount: number;
   readonly unverifiedCount: number;
   readonly mediaCount: number;
+  readonly researchLedgerCount?: number;
   readonly onSelectTab: (nextTab: EvidenceTab) => void;
 }
 
@@ -171,6 +172,7 @@ export const EvidenceTabBar: React.FC<EvidenceTabBarProps> = ({
   sourceCount,
   unverifiedCount,
   mediaCount,
+  researchLedgerCount = 0,
   onSelectTab,
 }) => {
   const tabItems: ReadonlyArray<{
@@ -182,6 +184,7 @@ export const EvidenceTabBar: React.FC<EvidenceTabBarProps> = ({
     { id: 'citations', label: KINLOOM_VOCABULARY.evidence.sourcesTab, count: sourceCount },
     { id: 'uncited', label: KINLOOM_VOCABULARY.evidence.needsCitationTab, count: unverifiedCount },
     { id: 'media', label: KINLOOM_VOCABULARY.evidence.mediaTab, count: mediaCount },
+    { id: 'ledger', label: 'Research Ledger', count: researchLedgerCount },
   ];
 
   return (
