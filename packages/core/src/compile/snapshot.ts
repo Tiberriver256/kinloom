@@ -124,6 +124,16 @@ function clonePronunciationFast(p: Pronunciation): Pronunciation {
   return { ...p };
 }
 
+export function clonePronunciationLexiconFast(
+  lexicon: Readonly<Record<string, Pronunciation>>
+): Record<string, Pronunciation> {
+  const out: Record<string, Pronunciation> = {};
+  for (const [key, entry] of Object.entries(lexicon)) {
+    out[key] = clonePronunciationFast(entry);
+  }
+  return out;
+}
+
 function cloneParticipantsFast(pts: readonly EventParticipant[]): EventParticipant[] {
   const len = pts.length;
   if (len === 0) {

@@ -1,4 +1,4 @@
-import { clonePronunciationLexiconFast } from './compileArchive.js';
+import { clonePronunciationLexiconFast } from './compile/snapshot.js';
 import { markTrustedArchiveBundle } from './fastCompare.js';
 import { applyPatchMutation } from './patch/entityMutators.js';
 import {
