@@ -79,7 +79,9 @@ export function usePlacesDirectoryState(options: {
   useEffect(() => clearPendingQueryCommit, [clearPendingQueryCommit]);
 
   const latestUrlStateRef = useRef({ view, stage, region, urlQuery });
-  latestUrlStateRef.current = { view, stage, region, urlQuery };
+  useEffect(() => {
+    latestUrlStateRef.current = { view, stage, region, urlQuery };
+  }, [view, stage, region, urlQuery]);
 
   const updateQueryState = useCallback(
     (

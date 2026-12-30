@@ -234,7 +234,14 @@ export function usePersonTimelineSync(
       }
     };
 
-    syncSideEffects(true);
+    const initialEvent = timelineStore.getActiveEvent();
+    if (!initialEvent) {
+      setActiveYear(null);
+    } else {
+      setActiveYear(initialEvent.year);
+      flushEventUrl(initialEvent.id);
+    }
+
     const unsubscribe = timelineStore.subscribeActiveEvent(() => {
       const immediate = pendingImmediateUrlSyncRef.current;
       pendingImmediateUrlSyncRef.current = false;
@@ -242,10 +249,11 @@ export function usePersonTimelineSync(
     });
 
     return (): void => {
-      unsubscribe();
       if (urlSyncTimer !== null) {
         window.clearTimeout(urlSyncTimer);
+        urlSyncTimer = null;
       }
+      unsubscribe();
     };
   }, [person, setActiveYear, timelineStore]);
 

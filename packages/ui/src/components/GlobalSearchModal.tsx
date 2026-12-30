@@ -119,24 +119,24 @@ export const GlobalSearchModal: React.FC = () => {
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const searchKey = `${searchOpen}:${deferredQuery}`;
-  const searchKeyRef = useRef(searchKey);
-  searchKeyRef.current = searchKey;
   const [selection, setSelection] = useState<{ readonly key: string; readonly idx: number }>({
     key: '',
     idx: 0,
   });
   const activeIdx = selection.key === searchKey ? selection.idx : searchNavReset();
-  const setActiveIdx = useCallback((next: React.SetStateAction<number>) => {
-    const currentKey = searchKeyRef.current;
-    setSelection((prev) => {
-      const currentIdx = prev.key === currentKey ? prev.idx : searchNavReset();
-      const nextIdx = typeof next === 'function' ? next(currentIdx) : next;
-      if (prev.key === currentKey && prev.idx === nextIdx) {
-        return prev;
-      }
-      return { key: currentKey, idx: nextIdx };
-    });
-  }, []);
+  const setActiveIdx = useCallback(
+    (next: React.SetStateAction<number>) => {
+      setSelection((prev) => {
+        const currentIdx = prev.key === searchKey ? prev.idx : searchNavReset();
+        const nextIdx = typeof next === 'function' ? next(currentIdx) : next;
+        if (prev.key === searchKey && prev.idx === nextIdx) {
+          return prev;
+        }
+        return { key: searchKey, idx: nextIdx };
+      });
+    },
+    [searchKey]
+  );
 
   const dialogRef = useDialogFocusTrap({ open: searchOpen, onClose: closeSearch, initialFocusRef: inputRef });
 

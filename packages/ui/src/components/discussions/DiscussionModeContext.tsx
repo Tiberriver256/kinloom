@@ -331,31 +331,14 @@ function useDiscussionModeController(
 
   if (trackedEntityKey !== entityKey) {
     setTrackedEntityKey(entityKey);
-    if (draftAnchor !== null) {
-      setDraftAnchor(null);
-    }
-    if (mobileSheetThreadId !== null) {
-      setMobileSheetThreadId(null);
-    }
-    if (hoveredThreadId !== null) {
-      setHoveredThreadId(null);
-    }
-    if (threads.length > 0) {
-      setThreads(EMPTY_THREADS);
-    }
-    if (entityRevisions !== EMPTY_ENTITY_REVISIONS) {
-      setEntityRevisions(EMPTY_ENTITY_REVISIONS);
-    }
-    const nextFallbackRev = Math.max(1, fallbackRevisionId);
-    if (currentRevisionId !== nextFallbackRev) {
-      setCurrentRevisionId(nextFallbackRev);
-    }
-    if (loading !== isAvailable) {
-      setLoading(isAvailable);
-    }
-    if (error !== null) {
-      setError(null);
-    }
+    setDraftAnchor(null);
+    setMobileSheetThreadId(null);
+    setHoveredThreadId(null);
+    setThreads(EMPTY_THREADS);
+    setEntityRevisions(EMPTY_ENTITY_REVISIONS);
+    setCurrentRevisionId(Math.max(1, fallbackRevisionId));
+    setLoading(isAvailable);
+    setError(null);
   }
 
   const [fieldTextMap, setFieldTextMap] = useState<ReadonlyMap<string, string>>(EMPTY_FIELD_TEXT_MAP);

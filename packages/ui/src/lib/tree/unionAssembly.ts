@@ -527,6 +527,7 @@ export function buildGenerationGroups(params: {
         }
       } else {
         const matched: TreeUnion[] = [];
+        const memberIdSet = new Set(orderedMemberIds);
         for (let mi = 0; mi < memberCount; mi += 1) {
           const memberId = orderedMemberIds[mi] as string;
           const multiPrimary = primaryExtraByPartner?.get(memberId);
@@ -536,7 +537,7 @@ export function buildGenerationGroups(params: {
               const pids = u.partnerIds;
               let allInUnit = true;
               for (let p = 0; p < pids.length; p += 1) {
-                if (!orderedMemberIds.includes(pids[p] as string)) {
+                if (!memberIdSet.has(pids[p] as string)) {
                   allInUnit = false;
                   break;
                 }
@@ -551,7 +552,7 @@ export function buildGenerationGroups(params: {
               const pids = only.partnerIds;
               let allInUnit = true;
               for (let p = 0; p < pids.length; p += 1) {
-                if (!orderedMemberIds.includes(pids[p] as string)) {
+                if (!memberIdSet.has(pids[p] as string)) {
                   allInUnit = false;
                   break;
                 }

@@ -117,8 +117,11 @@ export function useStickySubbarOffset(elementRef: React.RefObject<HTMLElement | 
       publishHeight();
     };
 
+    const hasResizeObserver = typeof ResizeObserver !== 'undefined';
+    const onResize = hasResizeObserver ? handleResize : handleFallbackMeasure;
+
     let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
+    if (hasResizeObserver) {
       observer = new ResizeObserver((entries) => {
         const entry = entries[0];
         const boxSizes = entry?.borderBoxSize;
@@ -128,20 +131,19 @@ export function useStickySubbarOffset(elementRef: React.RefObject<HTMLElement | 
         publishHeight(borderBoxHeight, contentHeight);
       });
       observer.observe(el, { box: 'border-box' });
-      window.addEventListener('resize', handleResize, { passive: true });
     } else {
       handleFallbackMeasure();
       void document.fonts?.ready?.then(handleFallbackMeasure);
-      window.addEventListener('resize', handleFallbackMeasure, { passive: true });
     }
+    window.addEventListener('resize', onResize, { passive: true });
 
     return (): void => {
       cancelled = true;
+      window.removeEventListener('resize', onResize);
       if (resizeRafId !== null && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(resizeRafId);
       }
       observer?.disconnect();
-      window.removeEventListener('resize', observer ? handleResize : handleFallbackMeasure);
       activeSubbarHeights.delete(entryKey);
       syncStickySubbarHeightVar();
     };

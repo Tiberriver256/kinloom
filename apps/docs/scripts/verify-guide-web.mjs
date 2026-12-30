@@ -513,16 +513,22 @@ async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
   });
 
   const checkedAssets = new Set();
+  const uniqueAssetChecks = [];
   for (const item of urlChecks) {
     seoErrors.push(...item.errs);
     if (item.assetCheck && !checkedAssets.has(item.assetCheck.pathname)) {
       checkedAssets.add(item.assetCheck.pathname);
-      const status = await item.assetCheck.statusPromise;
-      if (status !== 200) {
-        seoErrors.push(
-          `Open Graph image "${item.assetCheck.ogImage}" returned HTTP ${status} (expected 200 without redirect)`
-        );
-      }
+      uniqueAssetChecks.push(item.assetCheck);
+    }
+  }
+
+  const assetStatuses = await Promise.all(uniqueAssetChecks.map((check) => check.statusPromise));
+  for (let i = 0; i < uniqueAssetChecks.length; i += 1) {
+    const status = assetStatuses[i];
+    if (status !== 200) {
+      seoErrors.push(
+        `Open Graph image "${uniqueAssetChecks[i].ogImage}" returned HTTP ${status} (expected 200 without redirect)`
+      );
     }
   }
 

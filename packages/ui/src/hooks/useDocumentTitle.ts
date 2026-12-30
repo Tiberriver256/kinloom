@@ -36,7 +36,10 @@ export function useDocumentTitle(
   const siteTitle = options?.siteTitle;
   const normalizedSiteTitle = siteTitle?.trim() ?? '';
   const latestSiteTitleRef = useRef(normalizedSiteTitle);
-  latestSiteTitleRef.current = normalizedSiteTitle;
+
+  useEffect(() => {
+    latestSiteTitleRef.current = normalizedSiteTitle;
+  }, [normalizedSiteTitle]);
 
   useEffect(() => {
     if (!enabled || typeof document === 'undefined') {

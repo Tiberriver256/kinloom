@@ -255,6 +255,100 @@ function resolveReaderStateFromRequest(
   };
 }
 
+function reconcileReaderViewState(params: {
+  readonly incomingKey: string | null;
+  readonly readerState: ReaderViewState;
+  readonly pushedKeys: Set<string>;
+  readonly sourceReader: SourceReaderRequest | null;
+  readonly readings: ReadingsBundle | null;
+  readonly featuredDocumentId: string | null | undefined;
+  readonly orderedDocs: readonly ReadingDocument[];
+}): ReaderViewState {
+  const { incomingKey, readerState, pushedKeys, sourceReader, readings, featuredDocumentId, orderedDocs } =
+    params;
+  if (incomingKey === null) {
+    pushedKeys.clear();
+    return resolveReaderStateFromRequest(null, readings, featuredDocumentId, orderedDocs, null);
+  }
+  if (pushedKeys.has(incomingKey)) {
+    pushedKeys.delete(incomingKey);
+    return { ...readerState, syncKey: incomingKey };
+  }
+  return resolveReaderStateFromRequest(sourceReader, readings, featuredDocumentId, orderedDocs, incomingKey);
+}
+
+function deriveReaderShareMeta(
+  currentDoc: ReadingDocument | null,
+  currentPage: ReadingPage | null,
+  trimmedQuery: string
+): { readonly shareTargetPath: string; readonly sharePageTitle: string } {
+  if (!currentDoc) {
+    return { shareTargetPath: '/evidence', sharePageTitle: 'Source Reader' };
+  }
+  const shareTargetPath = buildSourceReaderCanonicalPath({
+    sourceId: currentDoc.source_id,
+    page: currentPage?.page,
+    highlightQuery: trimmedQuery || undefined,
+  });
+  const sharePageTitle = currentPage?.label ? `${currentDoc.title} — ${currentPage.label}` : currentDoc.title;
+  return { shareTargetPath, sharePageTitle };
+}
+
+function useSyncSourceReaderRequest(params: {
+  readonly sourceReader: SourceReaderRequest | null;
+  readonly activeDocId: string;
+  readonly currentDoc: ReadingDocument | null;
+  readonly currentPage: ReadingPage | null;
+  readonly trimmedQuery: string;
+  readonly pushedKeysRef: React.RefObject<Set<string>>;
+  readonly updateSourceReader: (request: SourceReaderRequest) => void;
+}): void {
+  const {
+    sourceReader,
+    activeDocId,
+    currentDoc,
+    currentPage,
+    trimmedQuery,
+    pushedKeysRef,
+    updateSourceReader,
+  } = params;
+  useEffect(() => {
+    if (!sourceReader || !currentDoc || !currentPage || !activeDocId) {
+      return undefined;
+    }
+    if (currentDoc.source_id !== activeDocId) {
+      return undefined;
+    }
+    const nextHighlight = trimmedQuery || undefined;
+    const docOrPageChanged =
+      sourceReader.sourceId !== currentDoc.source_id || sourceReader.page !== currentPage.page;
+    const highlightChanged = (sourceReader.highlightQuery?.trim() ?? '') !== (nextHighlight ?? '');
+    if (!docOrPageChanged && !highlightChanged) {
+      return undefined;
+    }
+    const pushUpdate = (): void => {
+      const nextRequest: SourceReaderRequest = {
+        sourceId: currentDoc.source_id,
+        page: currentPage.page,
+        ...(nextHighlight !== undefined ? { highlightQuery: nextHighlight } : {}),
+      };
+      const pushedKey = computeIncomingReaderKey(nextRequest, true);
+      if (pushedKey !== null) {
+        pushedKeysRef.current.add(pushedKey);
+      }
+      updateSourceReader(nextRequest);
+    };
+    if (docOrPageChanged || typeof window === 'undefined') {
+      pushUpdate();
+      return undefined;
+    }
+    const timer = window.setTimeout(pushUpdate, 160);
+    return (): void => {
+      window.clearTimeout(timer);
+    };
+  }, [sourceReader, activeDocId, currentDoc, currentPage, trimmedQuery, pushedKeysRef, updateSourceReader]);
+}
+
 export function useSourceReaderState(): UseSourceReaderStateResult {
   const {
     bundle,
@@ -287,21 +381,15 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
   // without a multi-setter useEffect cascade.
   let effectiveState = readerState;
   if (incomingKey !== readerState.syncKey) {
-    if (incomingKey === null) {
-      pushedKeysRef.current.clear();
-      effectiveState = resolveReaderStateFromRequest(null, readings, featuredDocumentId, orderedDocs, null);
-    } else if (pushedKeysRef.current.has(incomingKey)) {
-      pushedKeysRef.current.delete(incomingKey);
-      effectiveState = { ...readerState, syncKey: incomingKey };
-    } else {
-      effectiveState = resolveReaderStateFromRequest(
-        sourceReader,
-        readings,
-        featuredDocumentId,
-        orderedDocs,
-        incomingKey
-      );
-    }
+    effectiveState = reconcileReaderViewState({
+      incomingKey,
+      readerState,
+      pushedKeys: pushedKeysRef.current,
+      sourceReader,
+      readings,
+      featuredDocumentId,
+      orderedDocs,
+    });
     setReaderState(effectiveState);
   }
 
@@ -346,10 +434,7 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
     if (!readings) {
       return null;
     }
-    if (activeDocId) {
-      return readings.documents[activeDocId] ?? null;
-    }
-    return orderedDocs[0] ?? null;
+    return (activeDocId ? readings.documents[activeDocId] : orderedDocs[0]) ?? null;
   }, [readings, activeDocId, orderedDocs]);
 
   const matchingPageIndices = useMemo(
@@ -365,55 +450,17 @@ export function useSourceReaderState(): UseSourceReaderStateResult {
   const pdfSrc = currentDoc?.pdf_url ? resolveAssetUrl(currentDoc.pdf_url, baseUrl) : '';
 
   const trimmedQuery = searchTerm.trim();
-  const shareTargetPath = currentDoc
-    ? buildSourceReaderCanonicalPath({
-        sourceId: currentDoc.source_id,
-        page: currentPage?.page,
-        highlightQuery: trimmedQuery || undefined,
-      })
-    : '/evidence';
-  const sharePageTitle = currentDoc
-    ? currentPage?.label
-      ? `${currentDoc.title} — ${currentPage.label}`
-      : currentDoc.title
-    : 'Source Reader';
+  const { shareTargetPath, sharePageTitle } = deriveReaderShareMeta(currentDoc, currentPage, trimmedQuery);
 
-  useEffect(() => {
-    if (!sourceReader || !currentDoc || !currentPage || !activeDocId) {
-      return undefined;
-    }
-    // Wait until activeDocId has resolved to an existing reading document before syncing back.
-    if (currentDoc.source_id !== activeDocId) {
-      return undefined;
-    }
-    const nextHighlight = trimmedQuery || undefined;
-    const docOrPageChanged =
-      sourceReader.sourceId !== currentDoc.source_id || sourceReader.page !== currentPage.page;
-    const highlightChanged = (sourceReader.highlightQuery?.trim() ?? '') !== (nextHighlight ?? '');
-    if (!docOrPageChanged && !highlightChanged) {
-      return undefined;
-    }
-    const pushUpdate = (): void => {
-      const nextRequest: SourceReaderRequest = {
-        sourceId: currentDoc.source_id,
-        page: currentPage.page,
-        ...(nextHighlight !== undefined ? { highlightQuery: nextHighlight } : {}),
-      };
-      const pushedKey = computeIncomingReaderKey(nextRequest, true);
-      if (pushedKey !== null) {
-        pushedKeysRef.current.add(pushedKey);
-      }
-      updateSourceReader(nextRequest);
-    };
-    if (docOrPageChanged || typeof window === 'undefined') {
-      pushUpdate();
-      return undefined;
-    }
-    const timer = window.setTimeout(pushUpdate, 160);
-    return (): void => {
-      window.clearTimeout(timer);
-    };
-  }, [sourceReader, activeDocId, currentDoc, currentPage, trimmedQuery, updateSourceReader]);
+  useSyncSourceReaderRequest({
+    sourceReader,
+    activeDocId,
+    currentDoc,
+    currentPage,
+    trimmedQuery,
+    pushedKeysRef,
+    updateSourceReader,
+  });
 
   const citedByLinks = useMemo(
     () => buildCitedByLinks({ readings, bundle, peopleById, currentDoc, currentPage }),

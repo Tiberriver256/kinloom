@@ -1,4 +1,4 @@
-import type { EditorCitationMode, EntityPayload, EntityType } from '@kinloom/core';
+import type { EditorCitationMode, EntityPayload, EntityType, SourceRecord } from '@kinloom/core';
 import { CHANGE_KIND_LABELS } from '@kinloom/core/changesets';
 import { useMachine } from '@xstate/react';
 import type React from 'react';
@@ -56,18 +56,21 @@ export const EntityEditDrawer: React.FC<EntityEditDrawerProps> = (props) => {
   return <EntityEditDrawerContent key={`${props.entityType}:${props.entityId}`} {...props} />;
 };
 
-const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
-  initialSection,
-  entityType,
-  entityId,
-  revisionId,
-  initialData,
-  hasPrimarySource = true,
-  title,
-  onClose,
-  onSaved,
-  onDeleted,
-}) => {
+const EMPTY_SOURCES: readonly SourceRecord[] = [];
+
+function useEntityEditDrawerController(props: EntityEditDrawerProps) {
+  const {
+    initialSection,
+    entityType,
+    entityId,
+    revisionId,
+    initialData,
+    hasPrimarySource = true,
+    title,
+    onClose,
+    onSaved,
+    onDeleted,
+  } = props;
   const { dataSource, bundle, session, baseUrl, reloadArchive, pronunciations, setPronunciations } =
     useArchiveData();
   const { entityEditForms } = useKinloomPlugins();
@@ -110,7 +113,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   const isBusy = snapshot.hasTag('busy');
   const isSaved = snapshot.matches('saved');
 
-  const availableSources = bundle?.sources ?? [];
+  const availableSources = bundle?.sources ?? EMPTY_SOURCES;
   const selectedSourceId = ctx.sourceIds[0] ?? null;
   const selectedSourceLabel = useMemo(
     () => (selectedSourceId ? availableSources.find((s) => s.id === selectedSourceId)?.citation : undefined),
@@ -157,17 +160,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     ]
   );
 
-  const {
-    activeContinuation,
-    continuationMode,
-    setContinuationMode,
-    effectiveChangeKind,
-    setSelectedChangeKind,
-    lastSavedChangeKind,
-    primaryPersonId,
-    handleSavedCallback,
-    resolveSubmitFallbackSummary,
-  } = useEntityEditContinuation({
+  const continuation = useEntityEditContinuation({
     authorId,
     entityType,
     entityId,
@@ -180,10 +173,20 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
     onSaved,
   });
 
-  const callbacksRef = useRef({ reloadArchive, onSaved: handleSavedCallback, onDeleted, onClose });
+  const callbacksRef = useRef({
+    reloadArchive,
+    onSaved: continuation.handleSavedCallback,
+    onDeleted,
+    onClose,
+  });
   useEffect(() => {
-    callbacksRef.current = { reloadArchive, onSaved: handleSavedCallback, onDeleted, onClose };
-  }, [reloadArchive, handleSavedCallback, onDeleted, onClose]);
+    callbacksRef.current = {
+      reloadArchive,
+      onSaved: continuation.handleSavedCallback,
+      onDeleted,
+      onClose,
+    };
+  }, [reloadArchive, continuation.handleSavedCallback, onDeleted, onClose]);
 
   const resetFormFlags = useCallback((): void => {
     setSummaryTouched(false);
@@ -241,6 +244,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
   useEffect(() => {
     closeHandlerRef.current = handleCloseAttempt;
   });
+
   const handleCitationModeChange = (mode: EditorCitationMode): void =>
     send({ type: 'SET_CITATION', mode, sourceIds: mode === 'cited' ? ctx.sourceIds : [] });
 
@@ -266,96 +270,138 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = ({
       invalidFocusTimer.schedule(() => focusFirstInvalidControl(dialogRef.current), 0);
       return;
     }
-    commitPreparedDrawerSubmit(preparedDraft, ctx.summary, resolveSubmitFallbackSummary(), send);
+    commitPreparedDrawerSubmit(preparedDraft, ctx.summary, continuation.resolveSubmitFallbackSummary(), send);
   };
 
+  return {
+    dataSource,
+    baseUrl,
+    reloadArchive,
+    pronunciations,
+    setPronunciations,
+    pronunciationFieldsetRef,
+    pronunciationPrimaryFocusRef,
+    bodyRef,
+    formRef,
+    closeBtnRef,
+    doneBtnRef,
+    reopenBtnRef,
+    dialogRef,
+    submitted,
+    setSummaryTouched,
+    snapshot,
+    send,
+    ctx,
+    formEntry,
+    syncingRevision,
+    isSaving,
+    isDeleting,
+    isReverting,
+    isReverted,
+    isBusy,
+    isSaved,
+    availableSources,
+    derived,
+    continuation,
+    updateField,
+    replaceDraft,
+    handleCloseAttempt,
+    handleCitationModeChange,
+    handleSubmit,
+  };
+}
+
+const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = (props) => {
+  const { entityType, entityId, title, onClose } = props;
+  const controller = useEntityEditDrawerController(props);
+  const { snapshot, send, ctx, derived, continuation } = controller;
   const entityDisplayName = resolveEntityDisplayName(ctx.draft, title, entityType, entityId);
 
   return (
     <EntityEditDrawerShell
-      dialogRef={dialogRef}
-      formRef={formRef}
-      closeBtnRef={closeBtnRef}
+      dialogRef={controller.dialogRef}
+      formRef={controller.formRef}
+      closeBtnRef={controller.closeBtnRef}
       ariaLabel={`Edit ${title ?? `${entityType} ${entityId}`}`}
       headerTitle={title ?? `${entityType}/${entityId}`}
-      isBusy={isBusy}
+      isBusy={controller.isBusy}
       dirty={ctx.dirty}
-      onCloseAttempt={handleCloseAttempt}
-      onSubmit={handleSubmit}
+      onCloseAttempt={controller.handleCloseAttempt}
+      onSubmit={controller.handleSubmit}
     >
       <EntityEditDrawerBody
-        bodyRef={bodyRef}
+        bodyRef={controller.bodyRef}
         entityId={entityId}
         title={title}
-        formEntry={formEntry}
+        formEntry={controller.formEntry}
         draft={ctx.draft}
         summary={ctx.summary}
-        changeKind={effectiveChangeKind}
+        changeKind={continuation.effectiveChangeKind}
         citationMode={ctx.citationMode}
         sourceIds={ctx.sourceIds}
-        availableSources={availableSources}
+        availableSources={controller.availableSources}
         baseRevisionId={ctx.baseRevisionId}
-        syncingRevision={syncingRevision}
-        isSaving={isSaving}
-        isSaved={isSaved}
-        isBusy={isBusy}
+        syncingRevision={controller.syncingRevision}
+        isSaving={controller.isSaving}
+        isSaved={controller.isSaved}
+        isBusy={controller.isBusy}
         isConflict={snapshot.matches('conflict409')}
         conflict={ctx.conflict}
         isNetworkError={snapshot.matches('networkErrorRetryable')}
         networkError={ctx.networkError}
-        submitted={submitted}
+        submitted={controller.submitted}
         derived={derived}
-        activeContinuation={activeContinuation}
-        primaryPersonId={primaryPersonId}
-        continuationMode={continuationMode}
-        pronunciations={pronunciations}
-        dataSource={dataSource}
-        baseUrl={baseUrl}
-        pronunciationFieldsetRef={pronunciationFieldsetRef}
-        pronunciationPrimaryFocusRef={pronunciationPrimaryFocusRef}
-        deleteConfirmOpen={snapshot.matches('confirmingDelete') || isDeleting}
+        activeContinuation={continuation.activeContinuation}
+        primaryPersonId={continuation.primaryPersonId}
+        continuationMode={continuation.continuationMode}
+        pronunciations={controller.pronunciations}
+        dataSource={controller.dataSource}
+        baseUrl={controller.baseUrl}
+        pronunciationFieldsetRef={controller.pronunciationFieldsetRef}
+        pronunciationPrimaryFocusRef={controller.pronunciationPrimaryFocusRef}
+        deleteConfirmOpen={snapshot.matches('confirmingDelete') || controller.isDeleting}
         deleteSummary={ctx.deleteSummary}
-        isDeleting={isDeleting}
+        isDeleting={controller.isDeleting}
         deleteError={ctx.deleteError}
-        updateField={updateField}
-        replaceDraft={replaceDraft}
-        onSetPronunciations={setPronunciations}
-        onCitationModeChange={handleCitationModeChange}
+        updateField={controller.updateField}
+        replaceDraft={controller.replaceDraft}
+        onSetPronunciations={controller.setPronunciations}
+        onCitationModeChange={controller.handleCitationModeChange}
         onSourceIdChange={(nextId) => {
           send({ type: 'SET_CITATION', mode: 'cited', sourceIds: nextId ? [nextId] : [] });
         }}
         onSummaryChange={(nextSummary) => send({ type: 'SET_SUMMARY', summary: nextSummary })}
-        onSummaryBlur={() => setSummaryTouched(true)}
-        onChangeKind={(nextKind) => setSelectedChangeKind(nextKind)}
-        onContinuationModeChange={(mode) => setContinuationMode(mode)}
+        onSummaryBlur={() => controller.setSummaryTouched(true)}
+        onChangeKind={(nextKind) => continuation.setSelectedChangeKind(nextKind)}
+        onContinuationModeChange={(mode) => continuation.setContinuationMode(mode)}
         onSend={send}
-        onReloadArchive={reloadArchive}
+        onReloadArchive={controller.reloadArchive}
         onClose={onClose}
       />
 
       <EntityEditDrawerFooter
         isConfirmingLeave={snapshot.matches('confirmingLeave')}
-        isSaving={isSaving}
-        isSaved={isSaved}
-        isReverting={isReverting}
-        isReverted={isReverted}
-        isBusy={isBusy}
+        isSaving={controller.isSaving}
+        isSaved={controller.isSaved}
+        isReverting={controller.isReverting}
+        isReverted={controller.isReverted}
+        isBusy={controller.isBusy}
         dirty={ctx.dirty}
         saveDisabledHint={derived.saveDisabledHint}
         entityDisplayName={entityDisplayName}
         isLivingPerson={entityType === 'person' && Boolean(ctx.draft['is_living'])}
-        savedChangeKindLabel={CHANGE_KIND_LABELS[lastSavedChangeKind]}
-        canUndo={Boolean(dataSource.revertRevision)}
+        savedChangeKindLabel={CHANGE_KIND_LABELS[continuation.lastSavedChangeKind]}
+        canUndo={Boolean(controller.dataSource.revertRevision)}
         revertError={ctx.revertError}
-        doneBtnRef={doneBtnRef}
-        reopenBtnRef={reopenBtnRef}
+        doneBtnRef={controller.doneBtnRef}
+        reopenBtnRef={controller.reopenBtnRef}
         onStayEditing={() => send({ type: 'STAY_EDITING' })}
         onConfirmLeave={() => {
           send({ type: 'CONFIRM_LEAVE' });
           onClose();
         }}
         onCancelSave={() => send({ type: 'CANCEL_SAVE' })}
-        onCloseAttempt={handleCloseAttempt}
+        onCloseAttempt={controller.handleCloseAttempt}
         onUndoSave={() => send({ type: 'UNDO_SAVE' })}
         onDone={() => {
           send({ type: 'DISMISS_SAVED' });

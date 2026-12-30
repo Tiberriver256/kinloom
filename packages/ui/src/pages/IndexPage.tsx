@@ -1,3 +1,4 @@
+import type { ArchiveBundle, KinloomSiteConfig, Place, SourceRecord } from '@kinloom/core';
 import { buildPersonThumbMap } from '@kinloom/core';
 import type React from 'react';
 import {
@@ -11,7 +12,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
@@ -21,7 +21,7 @@ import { useArchiveData } from '../context/ArchiveDataContext.js';
 import { ShellOnboardingDrawerContext, useOptionalOnboarding } from '../context/OnboardingContext.js';
 import { cx, joinClasses } from '../lib/cx.js';
 import { resolveCalendarFeedSupport } from '../lib/feedSupport.js';
-import type { PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
+import type { PeopleDirectoryModel, PeopleDirectoryView } from '../lib/peopleDirectoryModel.js';
 import {
   buildDirectoryJumpTargetId,
   buildDirectoryUrlParams,
@@ -343,12 +343,10 @@ function useDirectoryAccordionState(params: {
     }
   }
 
-  // Expand collapsed groups synchronously before printing and restore prior open state afterwards.
+  // Expand collapsed groups before printing and restore prior open state afterwards.
   useEffect(() => {
     const handleBeforePrint = (): void => {
-      flushSync(() => {
-        setPrintExpanded(true);
-      });
+      setPrintExpanded(true);
     };
     const handleAfterPrint = (): void => {
       setPrintExpanded(false);
@@ -444,6 +442,100 @@ function useDirectoryAccordionState(params: {
   };
 }
 
+function useIndexGedcomExport(params: {
+  readonly bundle: ArchiveBundle | null;
+  readonly model: PeopleDirectoryModel;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly placesById: Map<string, Place>;
+  readonly sourcesById: Map<string, SourceRecord>;
+  readonly branch: string;
+  readonly activeBranchLabel: string | null;
+  readonly onlyWithPhotos: boolean;
+  readonly query: string;
+  readonly view: PeopleDirectoryView;
+}) {
+  const {
+    bundle,
+    model,
+    siteConfig,
+    placesById,
+    sourcesById,
+    branch,
+    activeBranchLabel,
+    onlyWithPhotos,
+    query,
+    view,
+  } = params;
+  const [exportStatus, setExportStatus] = useState<string>('');
+  const exportStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (exportStatusTimerRef.current !== null) {
+        clearTimeout(exportStatusTimerRef.current);
+        exportStatusTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleExportFilteredGedcom = useCallback((): void => {
+    if (!bundle) {
+      return;
+    }
+    const updateExportStatus = (nextStatus: string): void => {
+      if (!isMountedRef.current) {
+        return;
+      }
+      setExportStatus(nextStatus);
+      if (exportStatusTimerRef.current !== null) {
+        clearTimeout(exportStatusTimerRef.current);
+      }
+      exportStatusTimerRef.current = setTimeout(() => {
+        exportStatusTimerRef.current = null;
+        if (isMountedRef.current) {
+          setExportStatus('');
+        }
+      }, 4000);
+    };
+    const relativeCount = model.filteredPeople.length;
+    if (relativeCount === 0) {
+      return;
+    }
+    updateExportStatus(`Exported ${relativeCount} relative${relativeCount === 1 ? '' : 's'} to GEDCOM`);
+    void trackedImport(() => import('./index/indexExportHelpers.js')).then(({ exportFilteredGedcom }) => {
+      exportFilteredGedcom({
+        bundle,
+        model,
+        siteConfig,
+        placesById,
+        sourcesById,
+        branch,
+        activeBranchLabel,
+        onlyWithPhotos,
+        query,
+        view,
+        onStatus: updateExportStatus,
+      });
+    });
+  }, [
+    activeBranchLabel,
+    branch,
+    bundle,
+    model,
+    onlyWithPhotos,
+    placesById,
+    query,
+    siteConfig,
+    sourcesById,
+    view,
+  ]);
+
+  return { exportStatus, handleExportFilteredGedcom };
+}
+
 export const IndexPage: React.FC = () => {
   const {
     siteConfig,
@@ -470,19 +562,6 @@ export const IndexPage: React.FC = () => {
     clearQueryInput,
   } = useDirectoryQuerySync(urlQuery, setSearchParams);
 
-  const [exportStatus, setExportStatus] = useState<string>('');
-  const exportStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isMountedRef = useRef<boolean>(true);
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      if (exportStatusTimerRef.current !== null) {
-        clearTimeout(exportStatusTimerRef.current);
-        exportStatusTimerRef.current = null;
-      }
-    };
-  }, []);
   const [createOpen, setCreateOpen] = useState<boolean>(false);
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
@@ -541,6 +620,18 @@ export const IndexPage: React.FC = () => {
     [branch, model.populatedBranches]
   );
   const hasVisibleDirectoryGroups = visibleGroupIds.length > 0;
+  const { exportStatus, handleExportFilteredGedcom } = useIndexGedcomExport({
+    bundle,
+    model,
+    siteConfig,
+    placesById,
+    sourcesById,
+    branch,
+    activeBranchLabel: activeBranchConfig?.label ?? null,
+    onlyWithPhotos,
+    query: deferredQuery,
+    view,
+  });
 
   const resetExpanded = useCallback((): void => {
     setExpandedSectionIds(new Set());
@@ -580,58 +671,6 @@ export const IndexPage: React.FC = () => {
     setMobileFiltersOpen(false);
     updateDirectoryParams({ branch: 'all', query: '', onlyWithPhotos: false });
   }, [clearQueryInput, resetExpanded, updateDirectoryParams]);
-
-  const handleExportFilteredGedcom = useCallback((): void => {
-    if (!bundle) {
-      return;
-    }
-    const updateExportStatus = (nextStatus: string): void => {
-      if (!isMountedRef.current) {
-        return;
-      }
-      setExportStatus(nextStatus);
-      if (exportStatusTimerRef.current !== null) {
-        clearTimeout(exportStatusTimerRef.current);
-      }
-      exportStatusTimerRef.current = setTimeout(() => {
-        exportStatusTimerRef.current = null;
-        if (isMountedRef.current) {
-          setExportStatus('');
-        }
-      }, 4000);
-    };
-    const relativeCount = model.filteredPeople.length;
-    if (relativeCount === 0) {
-      return;
-    }
-    updateExportStatus(`Exported ${relativeCount} relative${relativeCount === 1 ? '' : 's'} to GEDCOM`);
-    void trackedImport(() => import('./index/indexExportHelpers.js')).then(({ exportFilteredGedcom }) => {
-      exportFilteredGedcom({
-        bundle,
-        model,
-        siteConfig,
-        placesById,
-        sourcesById,
-        branch,
-        activeBranchLabel: activeBranchConfig?.label ?? null,
-        onlyWithPhotos,
-        query: deferredQuery,
-        view,
-        onStatus: updateExportStatus,
-      });
-    });
-  }, [
-    activeBranchConfig?.label,
-    branch,
-    bundle,
-    deferredQuery,
-    model,
-    onlyWithPhotos,
-    placesById,
-    siteConfig,
-    sourcesById,
-    view,
-  ]);
 
   const openCreate = useCallback((): void => {
     setCreateOpen(true);
