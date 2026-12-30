@@ -34,6 +34,7 @@ export {
   extractRawEventMediaUrls,
   type FilterMediaPrivacyOptions,
   isPersonLivingPublic,
+  LIVING_REDACTED_EXTENSION_KEYS,
   type LivingStatusInput,
   type MediaPrivacyCheckResult,
   normalizeMediaReferencePath,
@@ -48,6 +49,7 @@ export {
   sanitizePersonForWrite,
   sanitizeRawEventForWrite,
   scrubLivingNames,
+  stripLivingResearchExtensions,
   validateMediaForPrivacy,
 } from './privacy/policy.js';
 export {

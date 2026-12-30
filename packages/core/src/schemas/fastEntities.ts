@@ -207,7 +207,7 @@ export function tryFastParseRawPerson(raw: unknown, ownsInput = false): RawPerso
     return null;
   }
   const extensions = raw['extensions'];
-  if (extensions !== undefined && !isObj(extensions)) {
+  if (extensions !== undefined && (!isObj(extensions) || 'research_ledger' in extensions)) {
     return null;
   }
   const pron = parseSimplePronunciationFast(raw['pronunciation']);

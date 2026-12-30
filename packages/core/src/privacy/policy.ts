@@ -259,6 +259,30 @@ function clonePersonFast<T extends RawPerson>(p: T): T {
   return copy as T;
 }
 
+export const LIVING_REDACTED_EXTENSION_KEYS = ['research_ledger', 'research_notes'] as const;
+
+/**
+ * Strips private research extensions (`research_ledger`, `research_notes`) fail-closed
+ * for living people in `'public'` builds while preserving unrelated public extension keys.
+ */
+export function stripLivingResearchExtensions(
+  extensions: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (!extensions) {
+    return undefined;
+  }
+  const cleaned: Record<string, unknown> = {};
+  let hasRemaining = false;
+  for (const [key, value] of Object.entries(extensions)) {
+    if (key === 'research_ledger' || key === 'research_notes') {
+      continue;
+    }
+    cleaned[key] = value;
+    hasRemaining = true;
+  }
+  return hasRemaining ? cleaned : undefined;
+}
+
 function applyRawLivingRedactionFields(
   target: RawPerson,
   mode: BuildMode,
@@ -279,6 +303,14 @@ function applyRawLivingRedactionFields(
     }
     if ('thumb_url' in target) {
       target.thumb_url = null;
+    }
+    if (target.extensions !== undefined) {
+      const cleaned = stripLivingResearchExtensions(target.extensions);
+      if (cleaned === undefined) {
+        delete target.extensions;
+      } else {
+        target.extensions = cleaned;
+      }
     }
     return { birthYear: null, stripPortraits: true };
   }

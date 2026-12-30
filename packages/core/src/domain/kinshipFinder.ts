@@ -4,10 +4,44 @@ import type { ArchiveBundle, KinshipEdge, Person, Place } from '../schemas/entit
 /** Maximum active kinship edges materialized for server-side OG kinship resolution. */
 export const MAX_KINSHIP_OG_EDGES = 100_000;
 
+/** Default maximum step depth explored by {@link findAllKinshipPaths}. */
+export const DEFAULT_MAX_KINSHIP_PATH_DEPTH = 18;
+
+/** Default maximum number of vertex-simple paths returned by {@link findAllKinshipPaths}. */
+export const DEFAULT_MAX_KINSHIP_PATHS = 12;
+
+const MAX_MULTI_PATH_SEARCH_STATES = 100_000;
+
 export interface KinshipStep {
   fromId: string;
   toId: string;
   relation: 'parent' | 'child' | 'spouse';
+}
+
+export interface FindAllKinshipPathsOptions {
+  readonly maxDepth?: number | undefined;
+  readonly maxPaths?: number | undefined;
+  readonly includeSpouseEdges?: boolean | undefined;
+}
+
+export type KinshipPathSummaryPerson = Pick<
+  Person,
+  'id' | 'full_name' | 'given_name' | 'surname' | 'birth_year' | 'death_year' | 'is_living'
+>;
+
+export interface KinshipAlternativePath {
+  readonly steps: readonly KinshipStep[];
+  readonly personIds: readonly string[];
+  readonly relationshipLabel: string;
+  readonly summary: string;
+}
+
+export interface MultiKinshipPathResult {
+  readonly connected: boolean;
+  readonly fromId: string;
+  readonly toId: string;
+  readonly paths: readonly KinshipAlternativePath[];
+  readonly truncated: boolean;
 }
 
 export interface KinshipPathResult {
@@ -588,4 +622,278 @@ export function findKinshipPath(params: {
     overlapYears,
     sharedPlaces,
   });
+}
+
+function isRedactedLivingPerson(person: KinshipPathSummaryPerson): boolean {
+  return person.is_living && person.full_name.trim() === 'Living';
+}
+
+function resolvePersonFirstName(person: KinshipPathSummaryPerson): string {
+  if (isRedactedLivingPerson(person)) {
+    return 'Living';
+  }
+  const givenToken = person.given_name.trim().split(/\s+/)[0];
+  if (givenToken) {
+    return givenToken;
+  }
+  const fullToken = person.full_name.trim().split(/\s+/)[0];
+  return fullToken || person.id;
+}
+
+function resolvePersonFullName(person: KinshipPathSummaryPerson): string {
+  if (isRedactedLivingPerson(person)) {
+    return 'Living';
+  }
+  const full = person.full_name.trim();
+  if (full) {
+    return full;
+  }
+  const combined = [person.given_name.trim(), person.surname.trim()].filter(Boolean).join(' ');
+  return combined || person.id;
+}
+
+function resolvePersonWithYear(person: KinshipPathSummaryPerson, baseLabel: string): string {
+  if (person.is_living) {
+    return baseLabel;
+  }
+  if (person.birth_year !== null) {
+    return `${baseLabel} (${person.birth_year})`;
+  }
+  if (person.death_year !== null) {
+    return `${baseLabel} (d. ${person.death_year})`;
+  }
+  return baseLabel;
+}
+
+function countNormalizedLabels(labels: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const label of labels) {
+    const key = label.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Formats a compact, progressively disambiguated path summary (`first name -> full name -> birth year`)
+ * so colliding names along an ancestral or pedigree-collapse path remain distinguishable.
+ */
+export function formatDisambiguatedKinshipPathSummary(
+  personIds: readonly string[],
+  peopleById: ReadonlyMap<string, KinshipPathSummaryPerson>,
+  separator = ' → '
+): string {
+  if (personIds.length === 0) {
+    return '';
+  }
+
+  const people = personIds.map((id) => peopleById.get(id));
+  const labels = personIds.map((id, idx) => {
+    const person = people[idx];
+    return person ? resolvePersonFirstName(person) : id;
+  });
+
+  const firstCounts = countNormalizedLabels(labels);
+  let promotedToFull = false;
+  for (let i = 0; i < labels.length; i += 1) {
+    const current = labels[i];
+    const person = people[i];
+    if (current && person && (firstCounts.get(current.toLowerCase()) ?? 0) > 1) {
+      labels[i] = resolvePersonFullName(person);
+      promotedToFull = true;
+    }
+  }
+
+  if (promotedToFull) {
+    const fullCounts = countNormalizedLabels(labels);
+    for (let i = 0; i < labels.length; i += 1) {
+      const current = labels[i];
+      const person = people[i];
+      if (current && person && (fullCounts.get(current.toLowerCase()) ?? 0) > 1) {
+        labels[i] = resolvePersonWithYear(person, current);
+      }
+    }
+  }
+
+  return labels.join(separator);
+}
+
+function computeReverseDistancesToTarget(
+  graph: CompiledKinshipEdgeGraph,
+  toIdx: number,
+  maxDepth: number,
+  includeSpouseEdges: boolean
+): Int32Array {
+  const nodeCount = graph.idByIdx.length;
+  const dist = new Int32Array(nodeCount);
+  dist.fill(-1);
+  dist[toIdx] = 0;
+
+  const queue = new Int32Array(Math.max(1, nodeCount));
+  queue[0] = toIdx;
+  let head = 0;
+  let tail = 1;
+
+  while (head < tail) {
+    const cur = queue[head] as number;
+    head += 1;
+    const curDist = dist[cur] as number;
+    if (curDist >= maxDepth) {
+      continue;
+    }
+    const neighbors = graph.adjByIdx[cur] as readonly KinshipNeighborIdx[];
+    for (const edge of neighbors) {
+      if (!includeSpouseEdges && edge.relation === 'spouse') {
+        continue;
+      }
+      const next = edge.toIdx;
+      if (dist[next] !== -1) {
+        continue;
+      }
+      dist[next] = curDist + 1;
+      queue[tail] = next;
+      tail += 1;
+    }
+  }
+
+  return dist;
+}
+
+/**
+ * Discovers bounded vertex-simple kinship paths between two people, ordered shortest-first,
+ * to surface pedigree collapse and multiple ancestral connections without exponential blowup.
+ */
+export function findAllKinshipPaths(
+  bundle: ArchiveBundle,
+  fromId: string,
+  toId: string,
+  options?: FindAllKinshipPathsOptions
+): MultiKinshipPathResult {
+  const maxDepth = Math.max(0, Math.floor(options?.maxDepth ?? DEFAULT_MAX_KINSHIP_PATH_DEPTH));
+  const maxPaths = Math.max(1, Math.floor(options?.maxPaths ?? DEFAULT_MAX_KINSHIP_PATHS));
+  const includeSpouseEdges = options?.includeSpouseEdges ?? true;
+
+  const graph = getOrBuildKinshipGraph(bundle);
+  const peopleById = new Map<string, KinshipPathSummaryPerson>();
+  for (const person of bundle.people) {
+    peopleById.set(person.id, person);
+  }
+
+  if (fromId === toId) {
+    return {
+      connected: true,
+      fromId,
+      toId,
+      paths: [
+        {
+          steps: [],
+          personIds: [fromId],
+          relationshipLabel: 'Same person',
+          summary: formatDisambiguatedKinshipPathSummary([fromId], peopleById),
+        },
+      ],
+      truncated: false,
+    };
+  }
+
+  const fromIdx = graph.idxById.get(fromId);
+  const toIdx = graph.idxById.get(toId);
+  if (fromIdx === undefined || toIdx === undefined || maxDepth === 0) {
+    return { connected: false, fromId, toId, paths: [], truncated: false };
+  }
+
+  const distToTarget = computeReverseDistancesToTarget(graph, toIdx, maxDepth, includeSpouseEdges);
+  const shortestDist = distToTarget[fromIdx] as number;
+  if (shortestDist === -1 || shortestDist > maxDepth) {
+    return { connected: false, fromId, toId, paths: [], truncated: false };
+  }
+
+  const nodeCount = graph.idByIdx.length;
+  const onPath = new Uint8Array(nodeCount);
+  const pathNodes: number[] = [fromIdx];
+  const pathRels: KinshipStep['relation'][] = [];
+  const seenVertexKeys = new Set<string>();
+  const paths: KinshipAlternativePath[] = [];
+  let truncated = false;
+  let statesVisited = 0;
+
+  const dfs = (cur: number, depth: number, targetDepth: number): void => {
+    if (truncated) {
+      return;
+    }
+    statesVisited += 1;
+    if (statesVisited > MAX_MULTI_PATH_SEARCH_STATES) {
+      truncated = true;
+      return;
+    }
+
+    if (depth === targetDepth) {
+      if (cur !== toIdx) {
+        return;
+      }
+      const personIds = pathNodes.map((idx) => graph.idByIdx[idx] as string);
+      const vertexKey = personIds.join('\0');
+      if (seenVertexKeys.has(vertexKey)) {
+        return;
+      }
+      if (paths.length >= maxPaths) {
+        truncated = true;
+        return;
+      }
+      seenVertexKeys.add(vertexKey);
+      const steps: KinshipStep[] = new Array<KinshipStep>(pathRels.length);
+      for (let i = 0; i < pathRels.length; i += 1) {
+        steps[i] = {
+          fromId: personIds[i] as string,
+          toId: personIds[i + 1] as string,
+          relation: pathRels[i] as KinshipStep['relation'],
+        };
+      }
+      paths.push({
+        steps,
+        personIds,
+        relationshipLabel: describeKinshipSteps(steps),
+        summary: formatDisambiguatedKinshipPathSummary(personIds, peopleById),
+      });
+      return;
+    }
+
+    const neighbors = graph.adjByIdx[cur] as readonly KinshipNeighborIdx[];
+    for (const edge of neighbors) {
+      if (!includeSpouseEdges && edge.relation === 'spouse') {
+        continue;
+      }
+      const next = edge.toIdx;
+      if (onPath[next] === 1) {
+        continue;
+      }
+      const remDist = distToTarget[next] as number;
+      if (remDist === -1 || depth + 1 + remDist > targetDepth) {
+        continue;
+      }
+      onPath[next] = 1;
+      pathNodes.push(next);
+      pathRels.push(edge.relation);
+      dfs(next, depth + 1, targetDepth);
+      pathRels.pop();
+      pathNodes.pop();
+      onPath[next] = 0;
+      if (truncated) {
+        return;
+      }
+    }
+  };
+
+  onPath[fromIdx] = 1;
+  for (let targetDepth = shortestDist; targetDepth <= maxDepth && !truncated; targetDepth += 1) {
+    dfs(fromIdx, 0, targetDepth);
+  }
+
+  return {
+    connected: paths.length > 0,
+    fromId,
+    toId,
+    paths,
+    truncated,
+  };
 }

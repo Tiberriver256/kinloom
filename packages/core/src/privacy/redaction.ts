@@ -22,6 +22,7 @@ import {
   redactLivingEventSources,
   redactSingleRawPerson,
   scrubLivingNames,
+  stripLivingResearchExtensions,
   UNICODE_LIVING_BOUNDARY_PREFIX,
 } from './policy.js';
 import { mayMatchPattern } from './prefilter.js';
@@ -174,6 +175,14 @@ export function redactSingleEvent(
         if (alt.note) {
           alt.note = scrubLivingNames(alt.note, livingPattern);
         }
+      }
+    }
+    if (copy.extensions !== undefined) {
+      const cleaned = stripLivingResearchExtensions(copy.extensions);
+      if (cleaned === undefined) {
+        delete copy.extensions;
+      } else {
+        copy.extensions = cleaned;
       }
     }
     return copy;
@@ -547,6 +556,14 @@ export function redactSingleNarrative(
   }
   if (hasLivingSubject || hasLivingPerson) {
     copy.living_redacted = true;
+    if (copy.extensions !== undefined) {
+      const cleaned = stripLivingResearchExtensions(copy.extensions);
+      if (cleaned === undefined) {
+        delete copy.extensions;
+      } else {
+        copy.extensions = cleaned;
+      }
+    }
   }
   const effectivePattern =
     hasLivingSubject || hasLivingPerson

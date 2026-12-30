@@ -1,4 +1,9 @@
-import type { KinshipPathResult, KinshipStep } from './kinshipFinder.js';
+import type { KinshipPathResult, KinshipStep, MultiKinshipPathResult } from './kinshipFinder.js';
+
+export {
+  formatDisambiguatedKinshipPathSummary,
+  type KinshipPathSummaryPerson,
+} from './kinshipFinder.js';
 
 export interface KinshipSummaryPresentation {
   readonly kind: 'same_person' | 'unconnected' | 'connected_of' | 'connected_phrase';
@@ -114,15 +119,16 @@ export function extractPersonMonogramInitials(fullName: string): string {
     .split(/[\s-]+/)
     .map((part) => part.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
     .filter(Boolean);
-  if (tokens.length === 0) {
+  const firstToken = tokens[0];
+  if (!firstToken) {
     return '?';
   }
-  const first = tokens[0]?.[0] ?? '';
+  const first = firstToken.charAt(0);
   if (tokens.length === 1) {
-    return first.toUpperCase() || '?';
+    return first.toUpperCase();
   }
-  const last = tokens.at(-1)?.[0] ?? '';
-  return `${first}${last}`.toUpperCase() || '?';
+  const last = (tokens.at(-1) ?? firstToken).charAt(0);
+  return `${first}${last}`.toUpperCase();
 }
 
 /**
@@ -196,7 +202,7 @@ export function partitionKinshipTopology(
     };
   });
 
-  const apexNode = orderedNodes[apexIndex] ?? orderedNodes[0];
+  const apexNode = orderedNodes[apexIndex];
   if (!apexNode) {
     throw new Error('Expected kinship path node');
   }
@@ -207,4 +213,18 @@ export function partitionKinshipTopology(
     descending: orderedNodes.slice(apexIndex + 1),
     orderedNodes,
   };
+}
+
+/**
+ * Formats a concise disclosure label for multi-path pedigree-collapse kinship results.
+ */
+export function formatMultiKinshipPathsLabel(result: MultiKinshipPathResult): string {
+  if (!result.connected || result.paths.length === 0) {
+    return 'No documented path';
+  }
+  const count = result.paths.length;
+  if (result.truncated) {
+    return `${count}+ family paths`;
+  }
+  return count === 1 ? '1 family path' : `${count} family paths`;
 }

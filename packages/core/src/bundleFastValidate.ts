@@ -146,7 +146,8 @@ function isValidCompiledPerson(v: unknown): boolean {
     !isOptNullStr(v['gedcom_xref']) ||
     (v['branch'] !== undefined && typeof v['branch'] !== 'string') ||
     (v['has_primary_source'] !== undefined && typeof v['has_primary_source'] !== 'boolean') ||
-    (v['extensions'] !== undefined && !isPlainObj(v['extensions'])) ||
+    (v['extensions'] !== undefined &&
+      (!isPlainObj(v['extensions']) || 'research_ledger' in v['extensions'])) ||
     !isValidPronunciation(v['pronunciation'])
   ) {
     return false;

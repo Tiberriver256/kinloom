@@ -69,6 +69,37 @@ export const BuildModeSchema = z.enum(['public', 'private']);
 
 export const NarrativeKindSchema = z.enum(['biography', 'family_story', 'research_note', 'memoir']);
 
+export const ResearchLedgerStatusSchema = z.enum(['unresearched', 'exhausted_online', 'offline_needed']);
+
+export const ResearchLedgerEntrySchema = z.object({
+  repository: z.string().min(1),
+  query: z.string().optional(),
+  date_checked: z.string().optional(),
+  notes: z.string().optional(),
+});
+
+/**
+ * First-class Genealogical Proof Standard (GPS) negative-evidence and exhausted-search ledger.
+ *
+ * @remarks
+ * Privacy invariant: stripped fail-closed for living people in `'public'` builds via
+ * {@link stripLivingResearchExtensions} inside `applyPrivacyFilter` / `redactSinglePerson`.
+ */
+export const PersonResearchLedgerSchema = z.object({
+  status: ResearchLedgerStatusSchema.optional(),
+  exhausted_searches: z.array(ResearchLedgerEntrySchema).optional(),
+  negative_archives: z.array(z.string().min(1)).optional(),
+  ruled_out: z.array(z.string().min(1)).optional(),
+  spelling_variants: z.array(z.string().min(1)).optional(),
+});
+
+export const PersonExtensionsSchema = z
+  .object({
+    research_ledger: PersonResearchLedgerSchema.optional(),
+    research_notes: z.unknown().optional(),
+  })
+  .catchall(z.unknown());
+
 export const AlternateDateSchema = z.object({
   edtf_date: CoercedEdtfStringSchema,
   source_id: z.string().min(1),
@@ -194,7 +225,7 @@ export const RawPersonSchema = z.object({
   thumb_url: ArchiveMediaRefSchema.nullable().optional(),
   pronunciation: PronunciationSchema.nullable().optional(),
   has_primary_source: z.boolean().optional(),
-  extensions: z.record(z.string(), z.unknown()).optional(),
+  extensions: PersonExtensionsSchema.optional(),
 });
 
 /**
@@ -461,6 +492,10 @@ export type SourceConfidence = z.infer<typeof SourceConfidenceSchema>;
 export type ArchivalMediaKind = z.infer<typeof ArchivalMediaKindSchema>;
 export type BuildMode = z.infer<typeof BuildModeSchema>;
 export type NarrativeKind = z.infer<typeof NarrativeKindSchema>;
+export type ResearchLedgerStatus = z.infer<typeof ResearchLedgerStatusSchema>;
+export type ResearchLedgerEntry = z.infer<typeof ResearchLedgerEntrySchema>;
+export type PersonResearchLedger = z.infer<typeof PersonResearchLedgerSchema>;
+export type PersonExtensions = z.infer<typeof PersonExtensionsSchema>;
 
 export type AlternateDate = z.infer<typeof AlternateDateSchema>;
 export type AlternatePlace = z.infer<typeof AlternatePlaceSchema>;
