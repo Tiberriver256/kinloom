@@ -143,13 +143,14 @@ export async function downscaleForOcr(
   readonly scale: number;
   readonly downscaled: boolean;
 }> {
-  const meta = await sharp(srcPath, { limitInputPixels: false }).metadata();
+  const raw = await fs.promises.readFile(srcPath);
+  const meta = await sharp(raw, { limitInputPixels: false }).metadata();
   const { width: origWidth, height: origHeight } = orientedDimensions(meta);
   const longest = Math.max(origWidth, origHeight);
 
   if (maxDim <= 0 || longest <= maxDim) {
     return {
-      buffer: fs.readFileSync(srcPath),
+      buffer: raw,
       origWidth,
       origHeight,
       width: origWidth,
@@ -162,7 +163,7 @@ export async function downscaleForOcr(
   const scale = maxDim / longest;
   const targetW = Math.max(1, Math.round(origWidth * scale));
   const targetH = Math.max(1, Math.round(origHeight * scale));
-  const { data, info } = await sharp(srcPath, { limitInputPixels: false })
+  const { data, info } = await sharp(raw, { limitInputPixels: false })
     .rotate()
     .resize({ width: targetW, height: targetH, kernel: sharp.kernel.lanczos3, fit: 'fill' })
     .png()
