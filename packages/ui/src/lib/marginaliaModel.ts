@@ -57,6 +57,18 @@ export interface PartitionedMarkdownMarginalia {
   readonly trailingCitations: readonly FolioMarginaliaCitation[];
 }
 
+type LibrarianCitation = ReturnType<typeof buildLibrarianCitation>;
+const librarianCitationCache = new WeakMap<SourceRecord, LibrarianCitation>();
+
+function getCachedLibrarianCitation(source: SourceRecord): LibrarianCitation {
+  let cached = librarianCitationCache.get(source);
+  if (!cached) {
+    cached = buildLibrarianCitation(source);
+    librarianCitationCache.set(source, cached);
+  }
+  return cached;
+}
+
 function getMarkdownBlockText(block: MarginaliaMarkdownBlock): string {
   if (block.kind === 'media_strip') {
     return '';
@@ -106,7 +118,7 @@ export function partitionMarkdownBlockMarginalia(params: {
     if (!rec) {
       return null;
     }
-    const cit = buildLibrarianCitation(rec);
+    const cit = getCachedLibrarianCitation(rec);
     const media =
       mediaItems && mediaItems.length > 0
         ? resolveCitationMedia(sourceId, explicitMediaId, mediaItems, subjectPersonId, events)
@@ -131,7 +143,12 @@ export function partitionMarkdownBlockMarginalia(params: {
 
   for (const block of blocks) {
     const blockCitations: FolioMarginaliaCitation[] = [];
-    const blockExtracted = extractNarrativeCitations(getMarkdownBlockText(block), {
+    const blockText = getMarkdownBlockText(block);
+    if (!blockText.includes('[^')) {
+      byBlockIndex.push(blockCitations);
+      continue;
+    }
+    const blockExtracted = extractNarrativeCitations(blockText, {
       knownSourceIds: sourcesById,
     });
 

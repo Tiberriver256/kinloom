@@ -1,5 +1,4 @@
 import type { ArchiveEvent, MediaItem, Narrative, SourceRecord } from './schemas/entities.js';
-import { getMediaPersonIds } from './schemas/pureHelpers.js';
 
 const SINGLE_CITATION_TOKEN_RE = /^\[\^([A-Za-z0-9._:-]+)(?:\|([A-Za-z0-9._:-]+))?\]$/;
 
@@ -69,6 +68,31 @@ export type ResolvableCitationMedia = MediaItem & {
   readonly event_ids?: readonly string[];
 };
 
+type ResolvableCitationEvent = Pick<ArchiveEvent, 'id' | 'participants' | 'sources'>;
+
+type NonEmptyArray<T> = [T, ...T[]];
+type NonEmptyReadonlyArray<T> = readonly [T, ...T[]];
+
+interface IndexedCitationEvent {
+  readonly event: ResolvableCitationEvent;
+  readonly media: NonEmptyReadonlyArray<ResolvableCitationMedia>;
+}
+
+interface CitationMediaIndex {
+  readonly mediaLength: number;
+  readonly eventsLength: number;
+  readonly previewableById: ReadonlyMap<string, MediaItem | null>;
+  readonly previewableBySourceId: ReadonlyMap<string, NonEmptyReadonlyArray<ResolvableCitationMedia>>;
+  readonly eventsBySourceId: ReadonlyMap<string, NonEmptyReadonlyArray<IndexedCitationEvent>>;
+}
+
+const EMPTY_EVENTS_SENTINEL: readonly ResolvableCitationEvent[] = [];
+
+const citationMediaIndexCache = new WeakMap<
+  readonly ResolvableCitationMedia[],
+  WeakMap<readonly ResolvableCitationEvent[], CitationMediaIndex>
+>();
+
 /**
  * Parse a single inline citation token such as `[^src_demo_1880]` or `[^src_demo_1880|med_demo_1]`.
  */
@@ -93,14 +117,21 @@ export function extractNarrativeCitations(
   markdown: string,
   options?: ExtractNarrativeCitationsOptions
 ): ExtractedNarrativeCitations {
-  const knownSourceIds = options?.knownSourceIds;
   const numberBySourceId = new Map<string, number>();
+  if (!markdown.includes('[^')) {
+    return {
+      references: [],
+      numberBySourceId,
+      occurrences: [],
+    };
+  }
+  const knownSourceIds = options?.knownSourceIds;
   const refBySourceId = new Map<string, NarrativeCitationReference>();
   const references: NarrativeCitationReference[] = [];
   const occurrences: NarrativeCitationOccurrence[] = [];
 
-  const scanner = new RegExp(SCAN_MARKDOWN_CITATIONS_RE.source, 'g');
-  let match: RegExpExecArray | null = scanner.exec(markdown);
+  SCAN_MARKDOWN_CITATIONS_RE.lastIndex = 0;
+  let match: RegExpExecArray | null = SCAN_MARKDOWN_CITATIONS_RE.exec(markdown);
 
   while (match !== null) {
     const sourceId = match[1];
@@ -133,7 +164,7 @@ export function extractNarrativeCitations(
         });
       }
     }
-    match = scanner.exec(markdown);
+    match = SCAN_MARKDOWN_CITATIONS_RE.exec(markdown);
   }
 
   return {
@@ -201,28 +232,127 @@ export function isPreviewableCitationImage(media: MediaItem): boolean {
   return true;
 }
 
-function mediaMatchesEvent(media: ResolvableCitationMedia, eventId: string): boolean {
-  if (media.event_id === eventId) {
+function pushUniqueTail<K, V>(map: Map<K, NonEmptyArray<V>>, key: K, value: V): void {
+  const list = map.get(key);
+  if (!list) {
+    map.set(key, [value]);
+    return;
+  }
+  if (list[list.length - 1] !== value) {
+    list.push(value);
+  }
+}
+
+function pushUniqueEventEntry(
+  map: Map<string, NonEmptyArray<IndexedCitationEvent>>,
+  sourceId: string,
+  entry: IndexedCitationEvent
+): void {
+  const list = map.get(sourceId);
+  if (!list) {
+    map.set(sourceId, [entry]);
+    return;
+  }
+  if (list[list.length - 1]?.event !== entry.event) {
+    list.push(entry);
+  }
+}
+
+function buildCitationMediaIndex(
+  allMedia: readonly ResolvableCitationMedia[],
+  allEvents: readonly ResolvableCitationEvent[]
+): CitationMediaIndex {
+  const previewableById = new Map<string, MediaItem | null>();
+  const previewableBySourceId = new Map<string, NonEmptyArray<ResolvableCitationMedia>>();
+  const previewableByEventId = new Map<string, NonEmptyArray<ResolvableCitationMedia>>();
+
+  for (const item of allMedia) {
+    const previewable = isPreviewableCitationImage(item);
+    if (!previewableById.has(item.id)) {
+      previewableById.set(item.id, previewable ? item : null);
+    }
+    if (!previewable) {
+      continue;
+    }
+    if (typeof item.source_id === 'string') {
+      const list = previewableBySourceId.get(item.source_id);
+      if (list) {
+        list.push(item);
+      } else {
+        previewableBySourceId.set(item.source_id, [item]);
+      }
+    }
+    if (typeof item.event_id === 'string') {
+      pushUniqueTail(previewableByEventId, item.event_id, item);
+    }
+    if (item.event_ids) {
+      for (const eventId of item.event_ids) {
+        pushUniqueTail(previewableByEventId, eventId, item);
+      }
+    }
+  }
+
+  const eventsBySourceId = new Map<string, NonEmptyArray<IndexedCitationEvent>>();
+  if (allEvents.length > 0 && previewableByEventId.size > 0) {
+    for (const ev of allEvents) {
+      const eventMedia = previewableByEventId.get(ev.id);
+      if (!eventMedia) {
+        continue;
+      }
+      const entry: IndexedCitationEvent = { event: ev, media: eventMedia };
+      for (const ref of ev.sources) {
+        pushUniqueEventEntry(eventsBySourceId, ref.source_id, entry);
+      }
+    }
+  }
+
+  return {
+    mediaLength: allMedia.length,
+    eventsLength: allEvents.length,
+    previewableById,
+    previewableBySourceId,
+    eventsBySourceId,
+  };
+}
+
+function getCitationMediaIndex(
+  allMedia: readonly ResolvableCitationMedia[],
+  allEvents: readonly ResolvableCitationEvent[]
+): CitationMediaIndex {
+  // Reuse one WeakMap entry for empty/omitted events so default `[]` allocations do not miss the cache.
+  const eventsKey = allEvents.length > 0 ? allEvents : EMPTY_EVENTS_SENTINEL;
+  let byEvents = citationMediaIndexCache.get(allMedia);
+  if (!byEvents) {
+    byEvents = new WeakMap<readonly ResolvableCitationEvent[], CitationMediaIndex>();
+    citationMediaIndexCache.set(allMedia, byEvents);
+  }
+  const cached = byEvents.get(eventsKey);
+  if (cached && cached.mediaLength === allMedia.length && cached.eventsLength === allEvents.length) {
+    return cached;
+  }
+  const built = buildCitationMediaIndex(allMedia, allEvents);
+  byEvents.set(eventsKey, built);
+  return built;
+}
+
+function mediaHasPerson(item: ResolvableCitationMedia, personId: string): boolean {
+  if (item.person_id === personId) {
     return true;
   }
-  return Boolean(media.event_ids?.includes(eventId));
+  return Boolean(item.person_ids?.includes(personId));
 }
 
 function pickPreferredMedia(
-  candidates: readonly ResolvableCitationMedia[],
+  candidates: NonEmptyReadonlyArray<ResolvableCitationMedia>,
   subjectPersonId?: string | null
-): MediaItem | null {
-  const [first] = candidates;
-  if (!first) {
-    return null;
-  }
+): MediaItem {
   if (subjectPersonId) {
-    const forSubject = candidates.find((item) => getMediaPersonIds(item).includes(subjectPersonId));
+    const forSubject = candidates.find((item) => mediaHasPerson(item, subjectPersonId));
     if (forSubject) {
       return forSubject;
     }
   }
-  return first;
+  return candidates[0];
 }
 
 /**
@@ -233,45 +363,35 @@ export function resolveCitationMedia(
   explicitMediaId?: string | null,
   allMedia: readonly ResolvableCitationMedia[] = [],
   subjectPersonId?: string | null,
-  allEvents: readonly Pick<ArchiveEvent, 'id' | 'participants' | 'sources'>[] = []
+  allEvents: readonly ResolvableCitationEvent[] = []
 ): MediaItem | null {
   if (allMedia.length === 0) {
     return null;
   }
 
+  const index = getCitationMediaIndex(allMedia, allEvents);
+
   if (explicitMediaId) {
-    const explicit = allMedia.find((item) => item.id === explicitMediaId);
-    if (explicit && isPreviewableCitationImage(explicit)) {
+    const explicit = index.previewableById.get(explicitMediaId);
+    if (explicit) {
       return explicit;
     }
   }
 
-  const directMatches = allMedia.filter(
-    (item) => item.source_id === sourceId && isPreviewableCitationImage(item)
-  );
-  const directPick = pickPreferredMedia(directMatches, subjectPersonId);
-  if (directPick) {
-    return directPick;
+  const directMatches = index.previewableBySourceId.get(sourceId);
+  if (directMatches) {
+    return pickPreferredMedia(directMatches, subjectPersonId);
   }
 
-  if (allEvents.length > 0) {
-    const matchingEvents = allEvents.filter((ev) => ev.sources.some((ref) => ref.source_id === sourceId));
-    const orderedEvents = subjectPersonId
-      ? [
-          ...matchingEvents.filter((ev) => ev.participants.some((pt) => pt.person_id === subjectPersonId)),
-          ...matchingEvents.filter((ev) => !ev.participants.some((pt) => pt.person_id === subjectPersonId)),
-        ]
-      : matchingEvents;
-
-    for (const ev of orderedEvents) {
-      const eventMatches = allMedia.filter(
-        (item) => mediaMatchesEvent(item, ev.id) && isPreviewableCitationImage(item)
-      );
-      const eventPick = pickPreferredMedia(eventMatches, subjectPersonId);
-      if (eventPick) {
-        return eventPick;
-      }
-    }
+  const matchingEvents = index.eventsBySourceId.get(sourceId);
+  if (matchingEvents) {
+    const chosen =
+      (subjectPersonId
+        ? matchingEvents.find((entry) =>
+            entry.event.participants.some((pt) => pt.person_id === subjectPersonId)
+          )
+        : undefined) ?? matchingEvents[0];
+    return pickPreferredMedia(chosen.media, subjectPersonId);
   }
 
   return null;

@@ -174,6 +174,18 @@ describe('orderNarrativeSources', () => {
       ['src_demo_marriage_1872', null],
     ]);
   });
+
+  it('skips unknown narrativeSourceIds and handles markdown without citation tokens', () => {
+    const sourcesById = new Map(DEMO_SOURCES.map((s) => [s.id, s]));
+    const ordered = orderNarrativeSources(
+      'Plain text without inline footnotes.',
+      ['src_unknown', 'src_demo_census_1880', 'src_demo_census_1880'],
+      sourcesById
+    );
+    expect(ordered.map((entry) => [entry.source.id, entry.footnoteNumber])).toEqual([
+      ['src_demo_census_1880', null],
+    ]);
+  });
 });
 
 describe('resolveCitationMedia', () => {
@@ -236,7 +248,58 @@ describe('resolveCitationMedia', () => {
   it('excludes non-image and living-redacted media and returns null when no image exists', () => {
     expect(isPreviewableCitationImage(DEMO_MEDIA[4]!)).toBe(false);
     expect(isPreviewableCitationImage(DEMO_MEDIA[5]!)).toBe(false);
+    expect(
+      isPreviewableCitationImage({
+        id: 'med_video',
+        kind: 'video_story',
+        file: '/media/story.mp4',
+        caption: 'Video story',
+      })
+    ).toBe(false);
+    expect(
+      isPreviewableCitationImage({
+        id: 'med_pdf_mime',
+        kind: 'document_scan',
+        mime_type: 'application/pdf',
+        file: '/media/record-no-ext',
+        caption: 'PDF scan',
+      })
+    ).toBe(false);
+    expect(
+      isPreviewableCitationImage({
+        id: 'med_redacted_ext',
+        kind: 'portrait',
+        file: '/media/portrait.jpg',
+        caption: 'Redacted',
+        extensions: { living_redacted: true },
+      })
+    ).toBe(false);
+    expect(
+      isPreviewableCitationImage({
+        id: 'med_empty_path',
+        kind: 'record_scan',
+        file: '   ',
+        caption: 'Empty path',
+      })
+    ).toBe(false);
+    expect(
+      isPreviewableCitationImage({
+        id: 'med_pdf_query',
+        kind: 'document_scan',
+        file: '/media/record.pdf?token=abc',
+        caption: 'PDF with query',
+      })
+    ).toBe(false);
+    expect(
+      isPreviewableCitationImage({
+        id: 'med_no_ext_image',
+        kind: 'record_scan',
+        file: '/media/scan-endpoint?size=thumb',
+        caption: 'Extensionless scan',
+      })
+    ).toBe(true);
 
+    expect(resolveCitationMedia('src_demo_census_1880')).toBeNull();
     expect(resolveCitationMedia('src_demo_audio', null, DEMO_MEDIA, 'per_subject', DEMO_EVENTS)).toBeNull();
     expect(
       resolveCitationMedia('src_demo_redacted', null, DEMO_MEDIA, 'per_subject', DEMO_EVENTS)
@@ -245,6 +308,142 @@ describe('resolveCitationMedia', () => {
       resolveCitationMedia('src_no_media_at_all', null, DEMO_MEDIA, 'per_subject', DEMO_EVENTS)
     ).toBeNull();
   });
+
+  it('preserves first-match explicit override, subject-event priority, legacy person_id preference, and deduplication order', () => {
+    const media = [
+      {
+        id: 'med_dup_id',
+        kind: 'audio_oral_history' as const,
+        file: '/media/dup.mp3',
+        caption: 'Duplicate ID audio',
+      },
+      {
+        id: 'med_dup_id',
+        kind: 'record_scan' as const,
+        file: '/media/dup.jpg',
+        caption: 'Duplicate ID image',
+      },
+      {
+        id: 'med_evt_other_1',
+        kind: 'milestone' as const,
+        event_id: 'evt_other',
+        event_ids: ['evt_other', 'evt_subject'],
+        person_id: 'per_other',
+        file: '/media/evt-other.jpg',
+        caption: 'Other event photo',
+      },
+      {
+        id: 'med_evt_subject_legacy',
+        kind: 'milestone' as const,
+        event_id: 'evt_subject',
+        event_ids: ['evt_subject'],
+        person_id: 'per_subject',
+        file: '/media/evt-subject.jpg',
+        caption: 'Subject event photo',
+      },
+      {
+        id: 'med_direct_fallback',
+        kind: 'record_scan' as const,
+        source_id: 'src_direct_only',
+        person_ids: ['per_other'],
+        file: '/media/direct-fallback.jpg',
+        caption: 'Direct fallback scan',
+      },
+    ];
+
+    const events: Pick<ArchiveEvent, 'id' | 'participants' | 'sources'>[] = [
+      {
+        id: 'evt_no_media',
+        participants: [{ person_id: 'per_subject', role: 'principal' }],
+        sources: [{ source_id: 'src_shared', confidence: 'high' }],
+      },
+      {
+        id: 'evt_other',
+        participants: [{ person_id: 'per_other', role: 'principal' }],
+        sources: [
+          { source_id: 'src_shared', confidence: 'high' },
+          { source_id: 'src_shared', confidence: 'medium' },
+        ],
+      },
+      {
+        id: 'evt_subject',
+        participants: [{ person_id: 'per_subject', role: 'principal' }],
+        sources: [{ source_id: 'src_shared', confidence: 'high' }],
+      },
+    ];
+
+    // Explicit ID whose first matching item is non-previewable falls through to direct source match.
+    expect(resolveCitationMedia('src_direct_only', 'med_dup_id', media, 'per_unmatched', events)?.id).toBe(
+      'med_direct_fallback'
+    );
+
+    // Subject-participating event takes priority over earlier non-subject event, and legacy person_id wins.
+    expect(resolveCitationMedia('src_shared', null, media, 'per_subject', events)?.id).toBe(
+      'med_evt_subject_legacy'
+    );
+
+    // Without a matching subject, the first event with previewable media wins in array order.
+    expect(resolveCitationMedia('src_shared', null, media, null, events)?.id).toBe('med_evt_other_1');
+    expect(resolveCitationMedia('src_shared', null, media, 'per_unmatched', events)?.id).toBe(
+      'med_evt_other_1'
+    );
+
+    // Cache reuse when events are omitted across calls.
+    expect(resolveCitationMedia('src_direct_only', null, media)?.id).toBe('med_direct_fallback');
+    expect(resolveCitationMedia('src_direct_only', null, media, 'per_other')?.id).toBe('med_direct_fallback');
+  });
+
+  it('rebuilds the cached index when media or events arrays are mutated in place', () => {
+    const mutableMedia: MediaItem[] = [
+      {
+        id: 'med_initial',
+        kind: 'record_scan',
+        source_id: 'src_initial',
+        file: '/media/initial.jpg',
+        caption: 'Initial scan',
+      },
+    ];
+    const mutableEvents: Pick<ArchiveEvent, 'id' | 'participants' | 'sources'>[] = [];
+
+    expect(resolveCitationMedia('src_initial', null, mutableMedia, null, mutableEvents)?.id).toBe(
+      'med_initial'
+    );
+    expect(resolveCitationMedia('src_added_later', null, mutableMedia, null, mutableEvents)).toBeNull();
+
+    mutableMedia.push({
+      id: 'med_added_event_scan',
+      kind: 'record_scan',
+      event_id: 'evt_added_later',
+      file: '/media/added-later.jpg',
+      caption: 'Added later scan',
+    });
+    expect(resolveCitationMedia('src_added_later', null, mutableMedia, null, mutableEvents)).toBeNull();
+
+    mutableEvents.push({
+      id: 'evt_added_later',
+      participants: [],
+      sources: [{ source_id: 'src_added_later', confidence: 'high' }],
+    });
+    expect(resolveCitationMedia('src_added_later', null, mutableMedia, null, mutableEvents)?.id).toBe(
+      'med_added_event_scan'
+    );
+
+    mutableEvents.push({
+      id: 'evt_second_source',
+      participants: [],
+      sources: [{ source_id: 'src_second_event', confidence: 'high' }],
+    });
+    mutableMedia.push({
+      id: 'med_second_event_scan',
+      kind: 'record_scan',
+      event_id: 'evt_second_source',
+      file: '/media/second-event.jpg',
+      caption: 'Second event scan',
+    });
+    expect(resolveCitationMedia('src_second_event', null, mutableMedia, null, mutableEvents)?.id).toBe(
+      'med_second_event_scan'
+    );
+  });
 });
 
 describe('validateNarrativeCitations and validateArchive integration', () => {
@@ -252,9 +451,12 @@ describe('validateNarrativeCitations and validateArchive integration', () => {
     const errors = validateNarrativeCitations(
       [
         {
+          id: 'nar_demo_empty',
+        },
+        {
           id: 'nar_demo_bio',
           body_md:
-            'Valid[^src_demo_census_1880] and missing[^src_demo_missing] plus bad media[^src_demo_census_1880|med_missing].',
+            'Valid[^src_demo_census_1880] and missing[^src_demo_missing] again[^src_demo_missing] plus bad media[^src_demo_census_1880|med_missing] again[^src_demo_census_1880|med_missing].',
         },
       ],
       new Set(['src_demo_census_1880']),

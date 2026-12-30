@@ -1,4 +1,4 @@
-import type { MediaItem, SourceRecord } from '@kinloom/core';
+import type { ArchiveEvent, MediaItem, SourceRecord } from '@kinloom/core';
 import { extractNarrativeCitations } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import { parseMarkdownBlocks } from '../components/markdown/archivalMarkdownParser.js';
@@ -250,5 +250,88 @@ describe('marginaliaModel (#70)', () => {
     expect(items[1]).toMatchObject({ claim: 'Alternate date', sourceLabel: null });
     expect(items[2]).toMatchObject({ sourceLabel: null });
     expect(items[3]).toMatchObject({ sourceLabel: null });
+  });
+
+  it('skips media_strip and uncited blocks, resolves event-linked scans, and reuses cached librarian citations consistently', () => {
+    const markdown = 'Married in Springfield[^src_diary_1884] and listed in history.[^src_county_history]';
+    const blocks = [
+      { kind: 'heading' as const, level: 3 as const, text: 'Uncited Heading' },
+      {
+        kind: 'media_strip' as const,
+        strip: { mediaId: 'med_event_scan', raw: '![[med_event_scan]]' },
+      },
+      ...parseMarkdownBlocks(markdown),
+    ];
+    const extractedCitations = extractNarrativeCitations(markdown, { knownSourceIds: SOURCES_BY_ID });
+    const mediaItems: MediaItem[] = [
+      {
+        id: 'med_event_scan',
+        kind: 'milestone',
+        event_id: 'evt_diary_1884',
+        person_ids: ['per_clara'],
+        file: '/media/diary-event.jpg',
+        caption: 'Event-linked diary photo',
+      },
+    ];
+    const events: ArchiveEvent[] = [
+      {
+        id: 'evt_diary_1884',
+        title: 'Springfield Residence',
+        scope: 'personal',
+        event_kind: 'point_event',
+        edtf_date: '1884',
+        place_id: null,
+        summary: '',
+        display_date: '1884',
+        year: 1884,
+        time_min: 1884,
+        time_max: 1884,
+        participants: [{ person_id: 'per_clara', role: 'principal' }],
+        sources: [{ source_id: 'src_diary_1884', confidence: 'high' }],
+      },
+    ];
+
+    const firstPass = partitionMarkdownBlockMarginalia({
+      blocks,
+      extractedCitations,
+      narrativeSourceIds: ['src_census_1880'],
+      sourcesById: SOURCES_BY_ID,
+      readableSourceIds: new Set(['src_diary_1884']),
+      mediaItems,
+      events,
+      subjectPersonId: 'per_clara',
+      resolveScanUrl: (media) =>
+        media.id === 'med_event_scan' ? `https://archive.example${media.file}` : '',
+    });
+
+    const secondPass = partitionMarkdownBlockMarginalia({
+      blocks,
+      extractedCitations,
+      narrativeSourceIds: ['src_census_1880'],
+      sourcesById: SOURCES_BY_ID,
+      readableSourceIds: new Set(['src_diary_1884']),
+      mediaItems,
+      events,
+      subjectPersonId: 'per_clara',
+      resolveScanUrl: (media) =>
+        media.id === 'med_event_scan' ? `https://archive.example${media.file}` : '',
+    });
+
+    expect(firstPass.byBlockIndex[0]).toEqual([]);
+    expect(firstPass.byBlockIndex[1]).toEqual([]);
+    expect(firstPass.byBlockIndex[2]?.[0]).toMatchObject({
+      sourceId: 'src_diary_1884',
+      footnoteNumber: 1,
+      scanUrl: 'https://archive.example/media/diary-event.jpg',
+      scanTitle: 'Event-linked diary photo',
+    });
+    expect(firstPass.byBlockIndex[2]?.[1]).toMatchObject({
+      sourceId: 'src_county_history',
+      footnoteNumber: 2,
+      scanUrl: null,
+      scanTitle: null,
+    });
+    expect(firstPass.trailingCitations).toHaveLength(1);
+    expect(secondPass).toEqual(firstPass);
   });
 });
