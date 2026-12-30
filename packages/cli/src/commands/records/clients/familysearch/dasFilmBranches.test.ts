@@ -116,9 +116,12 @@ describe('dasFilm branch coverage', () => {
         fetchedFrames: [
           {
             image_number: 1,
+            name: 'frame-1',
             ark: 'ark:/61903/3:1:3QSQ-G9',
             apid: 'TH-1-2-3-4',
+            locator: 'https://www.familysearch.org/ark:/61903/3:1:3QSQ-G9',
             viewer_url: 'https://www.familysearch.org/',
+            restricted: false,
           },
         ],
         childrenData: {},

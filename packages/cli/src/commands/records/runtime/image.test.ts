@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSyntheticPng } from '../testing/imageTestHelpers.js';
 import {
@@ -69,12 +69,12 @@ describe('records runtime sharp image helpers', () => {
 
   it('escapes SVG text entities and computes oriented dimensions', () => {
     expect(escapeSvgText(`A & B < "C" 'D' > E`)).toBe('A &amp; B &lt; &quot;C&quot; &apos;D&apos; &gt; E');
-    expect(orientedDimensions({ width: 100, height: 200 })).toEqual({ width: 100, height: 200 });
-    expect(orientedDimensions({ width: 100, height: 200, orientation: 6 })).toEqual({
+    expect(orientedDimensions({ width: 100, height: 200 } as Metadata)).toEqual({ width: 100, height: 200 });
+    expect(orientedDimensions({ width: 100, height: 200, orientation: 6 } as Metadata)).toEqual({
       width: 200,
       height: 100,
     });
-    expect(orientedDimensions({})).toEqual({ width: 0, height: 0 });
+    expect(orientedDimensions({} as Metadata)).toEqual({ width: 0, height: 0 });
   });
 
   it('supports TIFF-to-JPEG conversion', async () => {
@@ -175,7 +175,7 @@ describe('records runtime sharp image helpers', () => {
 
     const readFileSpy = vi.spyOn(fs.promises, 'readFile');
     const readFileSyncSpy = vi.spyOn(fs, 'readFileSync');
-    const emptyMeta: sharp.Metadata = {};
+    const emptyMeta = {} as Metadata;
     vi.spyOn(sharp.prototype, 'metadata').mockResolvedValueOnce(emptyMeta);
 
     const result = await downscaleForOcr(imgPath, 100);

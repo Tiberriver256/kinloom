@@ -41,7 +41,7 @@ function createTrackedResponse(
   };
 }
 
-function getRequestPath(input: RequestInfo | URL): string {
+function getRequestPath(input: string | URL | Request): string {
   const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
   return new URL(raw).pathname;
 }

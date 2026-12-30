@@ -496,8 +496,8 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
         start_year: 1760,
         end_year: 1770,
         confidence_tier: 'Confirmed',
-        from_event_id: null,
-        to_event_id: null,
+        from_event_id: 'evt_span_from',
+        to_event_id: 'evt_span_to',
       },
       {
         id: 'sp_t2',
@@ -508,8 +508,8 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
         start_year: 1770,
         end_year: 1780,
         confidence_tier: 'Confirmed',
-        from_event_id: null,
-        to_event_id: null,
+        from_event_id: 'evt_span_from',
+        to_event_id: 'evt_span_to',
       },
       {
         id: 'sp_t3',
@@ -520,8 +520,8 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
         start_year: 1780,
         end_year: 1790,
         confidence_tier: 'Confirmed',
-        from_event_id: null,
-        to_event_id: null,
+        from_event_id: 'evt_span_from',
+        to_event_id: 'evt_span_to',
       },
       {
         id: 'sp_t4',
@@ -532,8 +532,8 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
         start_year: 1780,
         end_year: 1790,
         confidence_tier: 'Confirmed',
-        from_event_id: null,
-        to_event_id: null,
+        from_event_id: 'evt_span_from',
+        to_event_id: 'evt_span_to',
       },
     ];
 
@@ -612,8 +612,8 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
         start_year: null,
         end_year: null,
         confidence_tier: 'Confirmed',
-        from_event_id: null,
-        to_event_id: null,
+        from_event_id: 'evt_span_from',
+        to_event_id: 'evt_span_to',
       };
       for (let s = 0; s < 43_500; s += 1) {
         residence_spans.push(templateSpan);
