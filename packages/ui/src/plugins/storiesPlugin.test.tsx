@@ -466,6 +466,13 @@ describe('storiesUiPlugin behavioral rendering', () => {
       readonly pageDescription?: string;
     } = {}
   ): Promise<HTMLDivElement> {
+    if (root) {
+      act(() => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
