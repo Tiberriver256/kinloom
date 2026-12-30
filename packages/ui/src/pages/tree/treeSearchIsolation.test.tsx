@@ -250,9 +250,11 @@ describe('Tree search state isolation and single-pass input rendering', () => {
     expect(firstCard).not.toBeNull();
     await act(async () => {
       firstCard?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.dynamicImportSettled();
     });
-    expect(container.querySelector('.tree-focus-drawer')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(container.querySelector('.tree-focus-drawer')).not.toBeNull();
+    });
 
     const searchInput = container.querySelector<HTMLInputElement>('input.tree-search-input');
     expect(searchInput).not.toBeNull();
