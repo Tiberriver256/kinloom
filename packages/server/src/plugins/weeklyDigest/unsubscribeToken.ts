@@ -66,11 +66,19 @@ export function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function buildCanonicalPayload(claims: DigestTokenClaims): string {
   return [
     'v1',
     claims.purpose,
-    claims.canonicalOrigin.replace(/\/+$/, ''),
+    stripTrailingSlashes(claims.canonicalOrigin),
     claims.email.trim().toLowerCase(),
     String(claims.subscriptionNonce),
     String(claims.issuedAtUnix),
@@ -93,7 +101,7 @@ async function computeHmacSha256(secret: string, payload: string): Promise<Uint8
 export async function signDigestToken(claims: DigestTokenClaims, secret: string): Promise<string> {
   const normalized: DigestTokenClaims = {
     purpose: claims.purpose,
-    canonicalOrigin: claims.canonicalOrigin.replace(/\/+$/, ''),
+    canonicalOrigin: stripTrailingSlashes(claims.canonicalOrigin),
     email: claims.email.trim().toLowerCase(),
     subscriptionNonce: Math.trunc(claims.subscriptionNonce),
     issuedAtUnix: Math.trunc(claims.issuedAtUnix),
@@ -175,7 +183,7 @@ export async function verifyDigestToken(params: {
     return { ok: false, code: 'WRONG_PURPOSE' };
   }
 
-  const normalizedExpectedOrigin = params.expectedOrigin.replace(/\/+$/, '');
+  const normalizedExpectedOrigin = stripTrailingSlashes(params.expectedOrigin);
   if (canonicalOrigin !== normalizedExpectedOrigin) {
     return { ok: false, code: 'WRONG_ORIGIN' };
   }
