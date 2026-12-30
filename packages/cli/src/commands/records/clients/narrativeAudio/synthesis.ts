@@ -214,6 +214,57 @@ export async function postJsonWithRetries(params: {
   throw new RecordRuntimeError(`${params.label}: request failed after retries`);
 }
 
+export interface SynthesizedChunkResult {
+  readonly pcm: Buffer;
+  readonly sampleRate: number;
+  readonly label: string;
+  readonly usage: number;
+}
+
+export async function assembleSynthesizedChunks(options: {
+  readonly chunks: readonly SynthChunk[];
+  readonly ctx: RecordCommandContext;
+  readonly usageUnit: string;
+  readonly synthesizeChunk: (chunk: SynthChunk, currentRate: number) => Promise<SynthesizedChunkResult>;
+}): Promise<SynthesisOutcome> {
+  const pcmParts: Buffer[] = [];
+  let pcmLength = 0;
+  let rate = 24000;
+  let totalUsage = 0;
+  let notesStartSec: number | undefined;
+
+  for (let i = 0; i < options.chunks.length; i += 1) {
+    const chunk = options.chunks[i];
+    if (chunk === undefined) continue;
+
+    const synthesized = await options.synthesizeChunk(chunk, rate);
+    rate = synthesized.sampleRate;
+    if (pcmLength > 0) {
+      const silenceSamples = Math.trunc(rate * chunk.pauseBefore);
+      const silence = Buffer.alloc(silenceSamples * 2);
+      pcmParts.push(silence);
+      pcmLength += silence.length;
+    }
+    if (chunk.isNotes && notesStartSec === undefined) {
+      notesStartSec = pcmLength / 2 / rate;
+    }
+    pcmParts.push(synthesized.pcm);
+    pcmLength += synthesized.pcm.length;
+    totalUsage += synthesized.usage;
+    options.ctx.io.stderr(
+      `  section ${i + 1}/${options.chunks.length} [${synthesized.label}]: ${countWords(chunk.text)} words, ` +
+        `${(synthesized.pcm.length / 2 / rate).toFixed(1)}s, ${synthesized.usage} ${options.usageUnit}`
+    );
+  }
+
+  return {
+    combinedPcm: Buffer.concat(pcmParts),
+    sampleRate: rate,
+    notesStartSec,
+    usageStr: `${totalUsage} ${options.usageUnit}`,
+  };
+}
+
 export async function synthesizeWithChirp(options: {
   readonly chunks: readonly SynthChunk[];
   readonly namesMap: NamesHintMap;
@@ -223,65 +274,45 @@ export async function synthesizeWithChirp(options: {
   readonly ctx: RecordCommandContext;
 }): Promise<SynthesisOutcome> {
   const headers = await resolveCloudTtsHeaders(options.gcpProject, options.keyFile, options.ctx);
-  const pcmParts: Buffer[] = [];
-  let pcmLength = 0;
-  let rate = 24000;
-  let totalChars = 0;
-  let notesStartSec: number | undefined;
 
-  for (let i = 0; i < options.chunks.length; i += 1) {
-    const chunk = options.chunks[i];
-    if (chunk === undefined) continue;
-    const resolvedVoice = resolveChirpVoice(chunk.voice, options.languageCode);
-    const inputObj: Record<string, unknown> = { text: chunk.text };
-    if (Object.keys(options.namesMap).length > 0) {
-      const prons = buildChirpPronunciations(chunk.text, options.namesMap);
-      if (prons.length > 0) {
-        inputObj['customPronunciations'] = { pronunciations: prons };
+  return assembleSynthesizedChunks({
+    chunks: options.chunks,
+    ctx: options.ctx,
+    usageUnit: 'chars',
+    synthesizeChunk: async (chunk) => {
+      const resolvedVoice = resolveChirpVoice(chunk.voice, options.languageCode);
+      const inputObj: Record<string, unknown> = { text: chunk.text };
+      if (Object.keys(options.namesMap).length > 0) {
+        const prons = buildChirpPronunciations(chunk.text, options.namesMap);
+        if (prons.length > 0) {
+          inputObj['customPronunciations'] = { pronunciations: prons };
+        }
       }
-    }
-    const payload = {
-      input: inputObj,
-      voice: { languageCode: options.languageCode, name: resolvedVoice },
-      audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000 },
-    };
-    const resp = await postJsonWithRetries({
-      url: CLOUD_TTS_API,
-      headers,
-      body: payload,
-      label: 'cloud-tts',
-      ctx: options.ctx,
-    });
-    if (typeof resp['audioContent'] !== 'string') {
-      throw new RecordRuntimeError('cloud-tts response missing audioContent');
-    }
-    const decoded = Buffer.from(resp['audioContent'], 'base64');
-    const stripped = stripWavHeader(decoded, 24000);
-    rate = stripped.sampleRate;
-    if (pcmLength > 0) {
-      const silenceSamples = Math.trunc(rate * chunk.pauseBefore);
-      const silence = Buffer.alloc(silenceSamples * 2);
-      pcmParts.push(silence);
-      pcmLength += silence.length;
-    }
-    if (chunk.isNotes && notesStartSec === undefined) {
-      notesStartSec = pcmLength / 2 / rate;
-    }
-    pcmParts.push(stripped.pcm);
-    pcmLength += stripped.pcm.length;
-    totalChars += chunk.text.length;
-    options.ctx.io.stderr(
-      `  section ${i + 1}/${options.chunks.length} [${resolvedVoice}]: ${countWords(chunk.text)} words, ` +
-        `${(stripped.pcm.length / 2 / rate).toFixed(1)}s, ${chunk.text.length} chars`
-    );
-  }
-
-  return {
-    combinedPcm: Buffer.concat(pcmParts),
-    sampleRate: rate,
-    notesStartSec,
-    usageStr: `${totalChars} chars`,
-  };
+      const payload = {
+        input: inputObj,
+        voice: { languageCode: options.languageCode, name: resolvedVoice },
+        audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000 },
+      };
+      const resp = await postJsonWithRetries({
+        url: CLOUD_TTS_API,
+        headers,
+        body: payload,
+        label: 'cloud-tts',
+        ctx: options.ctx,
+      });
+      if (typeof resp['audioContent'] !== 'string') {
+        throw new RecordRuntimeError('cloud-tts response missing audioContent');
+      }
+      const decoded = Buffer.from(resp['audioContent'], 'base64');
+      const stripped = stripWavHeader(decoded, 24000);
+      return {
+        pcm: stripped.pcm,
+        sampleRate: stripped.sampleRate,
+        label: resolvedVoice,
+        usage: chunk.text.length,
+      };
+    },
+  });
 }
 
 export async function synthesizeWithGemini(options: {
@@ -291,84 +322,65 @@ export async function synthesizeWithGemini(options: {
   readonly ctx: RecordCommandContext;
 }): Promise<SynthesisOutcome> {
   const key = resolveGeminiApiKey(options.keyFile, options.ctx);
-  const pcmParts: Buffer[] = [];
-  let pcmLength = 0;
-  let rate = 24000;
-  let totalTokens = 0;
-  let notesStartSec: number | undefined;
 
-  for (let i = 0; i < options.chunks.length; i += 1) {
-    const chunk = options.chunks[i];
-    if (chunk === undefined) continue;
-    const resp = await postJsonWithRetries({
-      url: `${GEMINI_API_BASE}/${encodeURIComponent(options.model)}:generateContent`,
-      headers: { 'x-goog-api-key': key },
-      body: {
-        contents: [{ parts: [{ text: chunk.text }] }],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: chunk.voice } },
+  return assembleSynthesizedChunks({
+    chunks: options.chunks,
+    ctx: options.ctx,
+    usageUnit: 'tokens',
+    synthesizeChunk: async (chunk, currentRate) => {
+      const resp = await postJsonWithRetries({
+        url: `${GEMINI_API_BASE}/${encodeURIComponent(options.model)}:generateContent`,
+        headers: { 'x-goog-api-key': key },
+        body: {
+          contents: [{ parts: [{ text: chunk.text }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: chunk.voice } },
+            },
           },
         },
-      },
-      label: options.model,
-      ctx: options.ctx,
-    });
+        label: options.model,
+        ctx: options.ctx,
+      });
 
-    const candidates = Array.isArray(resp['candidates']) ? resp['candidates'] : [];
-    const firstCand = isPlainRecord(candidates[0]) ? candidates[0] : undefined;
-    const content = firstCand && isPlainRecord(firstCand['content']) ? firstCand['content'] : undefined;
-    const parts = content && Array.isArray(content['parts']) ? content['parts'] : [];
-    const firstPart = isPlainRecord(parts[0]) ? parts[0] : undefined;
-    const inlineData =
-      firstPart && isPlainRecord(firstPart['inlineData']) ? firstPart['inlineData'] : undefined;
-    if (!inlineData || typeof inlineData['data'] !== 'string') {
-      throw new RecordRuntimeError(`${options.model}: response missing inline audio data`);
-    }
-
-    const decoded = Buffer.from(inlineData['data'], 'base64');
-    let chunkPcm: Buffer;
-    if (decoded.length >= 4 && decoded.toString('ascii', 0, 4) === 'RIFF') {
-      const stripped = stripWavHeader(decoded, rate);
-      chunkPcm = stripped.pcm;
-      rate = stripped.sampleRate;
-    } else {
-      chunkPcm = decoded;
-      const mimeType = typeof inlineData['mimeType'] === 'string' ? inlineData['mimeType'] : '';
-      const rateMatch = /rate=(\d+)/.exec(mimeType);
-      if (rateMatch) {
-        rate = Number.parseInt(rateMatch[1] ?? '', 10);
+      const candidates = Array.isArray(resp['candidates']) ? resp['candidates'] : [];
+      const firstCand = isPlainRecord(candidates[0]) ? candidates[0] : undefined;
+      const content = firstCand && isPlainRecord(firstCand['content']) ? firstCand['content'] : undefined;
+      const parts = content && Array.isArray(content['parts']) ? content['parts'] : [];
+      const firstPart = isPlainRecord(parts[0]) ? parts[0] : undefined;
+      const inlineData =
+        firstPart && isPlainRecord(firstPart['inlineData']) ? firstPart['inlineData'] : undefined;
+      if (!inlineData || typeof inlineData['data'] !== 'string') {
+        throw new RecordRuntimeError(`${options.model}: response missing inline audio data`);
       }
-    }
 
-    if (pcmLength > 0) {
-      const silenceSamples = Math.trunc(rate * chunk.pauseBefore);
-      const silence = Buffer.alloc(silenceSamples * 2);
-      pcmParts.push(silence);
-      pcmLength += silence.length;
-    }
-    if (chunk.isNotes && notesStartSec === undefined) {
-      notesStartSec = pcmLength / 2 / rate;
-    }
-    pcmParts.push(chunkPcm);
-    pcmLength += chunkPcm.length;
+      const decoded = Buffer.from(inlineData['data'], 'base64');
+      let chunkPcm: Buffer;
+      let sampleRate = currentRate;
+      if (decoded.length >= 4 && decoded.toString('ascii', 0, 4) === 'RIFF') {
+        const stripped = stripWavHeader(decoded, currentRate);
+        chunkPcm = stripped.pcm;
+        sampleRate = stripped.sampleRate;
+      } else {
+        chunkPcm = decoded;
+        const mimeType = typeof inlineData['mimeType'] === 'string' ? inlineData['mimeType'] : '';
+        const rateMatch = /rate=(\d+)/.exec(mimeType);
+        if (rateMatch) {
+          sampleRate = Number.parseInt(rateMatch[1] ?? '', 10);
+        }
+      }
 
-    const usage = isPlainRecord(resp['usageMetadata']) ? resp['usageMetadata'] : {};
-    const tokens = typeof usage['totalTokenCount'] === 'number' ? usage['totalTokenCount'] : 0;
-    totalTokens += tokens;
-    options.ctx.io.stderr(
-      `  section ${i + 1}/${options.chunks.length} [${chunk.voice}]: ${countWords(chunk.text)} words, ` +
-        `${(chunkPcm.length / 2 / rate).toFixed(1)}s, ${tokens} tokens`
-    );
-  }
-
-  return {
-    combinedPcm: Buffer.concat(pcmParts),
-    sampleRate: rate,
-    notesStartSec,
-    usageStr: `${totalTokens} tokens`,
-  };
+      const usage = isPlainRecord(resp['usageMetadata']) ? resp['usageMetadata'] : {};
+      const tokens = typeof usage['totalTokenCount'] === 'number' ? usage['totalTokenCount'] : 0;
+      return {
+        pcm: chunkPcm,
+        sampleRate,
+        label: chunk.voice,
+        usage: tokens,
+      };
+    },
+  });
 }
 
 export async function encodePcmToMp3(options: {
