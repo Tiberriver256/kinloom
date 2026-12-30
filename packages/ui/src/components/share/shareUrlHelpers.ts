@@ -36,16 +36,31 @@ export function appendOgPreviewKey(url: string, ogKey: string | null): string {
   return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
-export function buildPlainUrl(targetPath?: string, baseUrl?: string): string {
+export interface ShareUrlLocation {
+  readonly origin: string;
+  readonly pathname: string;
+}
+
+export function buildPlainUrl(
+  targetPath?: string,
+  baseUrl?: string,
+  location?: ShareUrlLocation | null
+): string {
   const basePrefix = normalizeBasePrefix(baseUrl);
   const cleanTarget = stripOgQueryParamFromPath(targetPath);
-  if (typeof window === 'undefined') {
+  const resolvedLocation =
+    location !== undefined
+      ? location
+      : typeof window !== 'undefined'
+        ? { origin: window.location.origin, pathname: window.location.pathname }
+        : null;
+  if (!resolvedLocation) {
     const fallbackPath = cleanTarget?.startsWith('/') ? cleanTarget : '/';
     return `${basePrefix}${fallbackPath}`;
   }
-  const origin = window.location.origin;
+  const { origin, pathname } = resolvedLocation;
   if (cleanTarget?.startsWith('/')) {
     return `${origin}${basePrefix}${cleanTarget}`;
   }
-  return `${origin}${window.location.pathname}`;
+  return `${origin}${pathname}`;
 }
