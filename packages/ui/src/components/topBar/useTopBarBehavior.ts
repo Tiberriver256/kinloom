@@ -87,8 +87,20 @@ export function isFocusVisibleElement(el: EventTarget | null): boolean {
 }
 
 const DEFAULT_TOPBAR_HEIGHT_PX = 58;
-let activeTopBarHeightSyncCount = 0;
+const activeTopBarHeaders = new Set<HTMLElement>();
 let syncedTopbarHeightPx: number | null = null;
+
+function releaseTopBarHeightSync(headerEl: HTMLElement): void {
+  activeTopBarHeaders.delete(headerEl);
+  for (const el of activeTopBarHeaders) {
+    if (!el.isConnected) {
+      activeTopBarHeaders.delete(el);
+    }
+  }
+  if (activeTopBarHeaders.size === 0) {
+    syncedTopbarHeightPx = null;
+  }
+}
 
 export function getSyncedTopbarHeightPx(): number | null {
   return syncedTopbarHeightPx;
@@ -113,7 +125,7 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
     if (!headerEl || typeof window === 'undefined') {
       return undefined;
     }
-    activeTopBarHeightSyncCount += 1;
+    activeTopBarHeaders.add(headerEl);
     let cancelled = false;
     let lastMeasured = -1;
     let pendingFrame = false;
@@ -147,10 +159,7 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
       window.addEventListener('resize', syncTopbarHeight);
       return (): void => {
         cancelled = true;
-        activeTopBarHeightSyncCount = Math.max(0, activeTopBarHeightSyncCount - 1);
-        if (activeTopBarHeightSyncCount === 0) {
-          syncedTopbarHeightPx = null;
-        }
+        releaseTopBarHeightSync(headerEl);
         window.removeEventListener('resize', syncTopbarHeight);
       };
     }
@@ -187,10 +196,7 @@ export function useTopBarHeightSync(headerRef: React.RefObject<HTMLElement | nul
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
-      activeTopBarHeightSyncCount = Math.max(0, activeTopBarHeightSyncCount - 1);
-      if (activeTopBarHeightSyncCount === 0) {
-        syncedTopbarHeightPx = null;
-      }
+      releaseTopBarHeightSync(headerEl);
       observer.disconnect();
     };
   }, [headerRef]);

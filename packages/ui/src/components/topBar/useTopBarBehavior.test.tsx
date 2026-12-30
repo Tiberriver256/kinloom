@@ -294,6 +294,60 @@ describe('useTopBarHeightSync ResizeObserver rAF coalescing', () => {
     expect(getSyncedTopbarHeightPx()).toBeNull();
   });
 
+  it('prunes detached stale headers when releasing synced topbar height', () => {
+    installMockRO();
+    const staleContainer = document.createElement('div');
+    document.body.append(staleContainer);
+    const staleRoot = createRoot(staleContainer);
+    act(() => {
+      staleRoot.render(<TopBarHarness fallbackHeight={90} />);
+    });
+    // Simulate a prior test detaching its DOM container without unmounting React
+    staleContainer.remove();
+
+    const activeA = mountEl(<TopBarHarness fallbackHeight={96} />);
+    const activeB = mountEl(<TopBarHarness fallbackHeight={100} />);
+    const headerA = activeA.container.querySelector('header') as HTMLElement;
+    const origRaf = window.requestAnimationFrame;
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    try {
+      act(() => {
+        records[1]?.callback(
+          [
+            {
+              target: headerA,
+              borderBoxSize: [{ blockSize: 96, inlineSize: 390 }],
+              contentRect: { height: 96 } as DOMRectReadOnly,
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver
+        );
+      });
+      expect(getSyncedTopbarHeightPx()).toBe(96);
+
+      // Unmounting A while B is still connected preserves synced height (and prunes detached stale)
+      activeA.unmount();
+      expect(getSyncedTopbarHeightPx()).toBe(96);
+
+      // Unmounting B leaves zero connected headers and resets synced height to null
+      activeB.unmount();
+      expect(getSyncedTopbarHeightPx()).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: origRaf,
+      });
+      act(() => {
+        staleRoot.unmount();
+      });
+    }
+  });
+
   it('applies observed height immediately when requestAnimationFrame is unavailable', () => {
     installMockRO();
     const origRaf = window.requestAnimationFrame;
