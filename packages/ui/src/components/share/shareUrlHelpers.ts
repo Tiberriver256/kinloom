@@ -36,16 +36,52 @@ export function appendOgPreviewKey(url: string, ogKey: string | null): string {
   return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
-export function buildPlainUrl(targetPath?: string, baseUrl?: string): string {
+export interface ShareUrlLocation {
+  readonly origin: string;
+  readonly pathname: string;
+}
+
+export interface BrowserShareEnvironment {
+  readonly location: ShareUrlLocation | null;
+  readonly pathWithSearch: string | undefined;
+  readonly viewportWidth: number | undefined;
+}
+
+export function readBrowserShareEnvironment(
+  win: Pick<Window, 'location' | 'innerWidth'> | undefined = typeof window !== 'undefined'
+    ? window
+    : undefined
+): BrowserShareEnvironment {
+  if (!win) {
+    return { location: null, pathWithSearch: undefined, viewportWidth: undefined };
+  }
+  return {
+    location: { origin: win.location.origin, pathname: win.location.pathname },
+    pathWithSearch: `${win.location.pathname}${win.location.search}`,
+    viewportWidth: win.innerWidth,
+  };
+}
+
+export function buildPlainUrl(
+  targetPath?: string,
+  baseUrl?: string,
+  location?: ShareUrlLocation | null
+): string {
   const basePrefix = normalizeBasePrefix(baseUrl);
   const cleanTarget = stripOgQueryParamFromPath(targetPath);
-  if (typeof window === 'undefined') {
+  const resolvedLocation =
+    location !== undefined
+      ? location
+      : typeof window !== 'undefined'
+        ? { origin: window.location.origin, pathname: window.location.pathname }
+        : null;
+  if (!resolvedLocation) {
     const fallbackPath = cleanTarget?.startsWith('/') ? cleanTarget : '/';
     return `${basePrefix}${fallbackPath}`;
   }
-  const origin = window.location.origin;
+  const { origin, pathname } = resolvedLocation;
   if (cleanTarget?.startsWith('/')) {
     return `${origin}${basePrefix}${cleanTarget}`;
   }
-  return `${origin}${window.location.pathname}`;
+  return `${origin}${pathname}`;
 }

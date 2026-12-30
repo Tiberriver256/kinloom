@@ -2872,4 +2872,34 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       'Stays active for 7 to 30 days and can be reused until an archive administrator revokes it.'
     );
   });
+
+  it('renders inline inside the mount container when portalToBody is false', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={publicBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: publicBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+            }}
+          >
+            <ShareInviteModal open={true} onClose={() => {}} mode="archive" portalToBody={false} />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="share-invite-modal"]')).not.toBeNull();
+  });
 });
