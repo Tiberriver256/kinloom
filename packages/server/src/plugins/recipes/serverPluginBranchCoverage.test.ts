@@ -708,4 +708,477 @@ describe('Recipes serverPlugin permission helpers and HTTP error/edge branches',
     );
     expect(privAnonExport.status).toBe(401);
   });
+
+  it('exercises whitespace-segment, race-condition, multipart field-type, and cookbook export edge branches', async () => {
+    const siteConfig = makeSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig);
+    await ports.repository.upsertUser({
+      email: 'admin@archive.example',
+      display_name: 'Admin',
+      role: 'admin',
+      added_by: 'system',
+      added_at: '2026-11-27T10:00:00.000Z',
+      last_login_at: '2026-11-27T10:00:00.000Z',
+    });
+
+    const repo = new InMemoryRecipesRepository();
+    const plugin = createRecipesServerPlugin({
+      repository: repo,
+      readMinRole: 'public',
+    });
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SESSION_SECRET,
+    });
+    const adminCookie = await createCookie(
+      ports.clock as FixedClock,
+      'admin@archive.example',
+      'admin',
+      'Admin'
+    );
+    const adminHeaders = {
+      cookie: adminCookie,
+      origin: 'https://archive.example',
+      'content-type': 'application/json',
+    };
+
+    // Seed one recipe and one comment for edge-case tests
+    const createRes = await server.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ title: 'Sourdough', slug: 'sourdough' }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const createdCommentRes = await server.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ body_md: 'Great loaf' }),
+      })
+    );
+    expect(createdCommentRes.status).toBe(201);
+    const { comment: seededComment } = (await createdCommentRes.json()) as { comment: { id: string } };
+
+    // Whitespace-encoded segments across recipe CRUD, comments, photos, and stars
+    expect((await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/%20`))).status).toBe(
+      404
+    );
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/by-person/%20`))).status
+    ).toBe(400);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/by-person/unknown-id`)))
+        .status
+    ).toBe(200);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20`, {
+            method: 'PUT',
+            headers: adminHeaders,
+            body: JSON.stringify({ title: 'X' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+
+    // Comment whitespace segments
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/comments`))).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/comments`, {
+            method: 'POST',
+            headers: adminHeaders,
+            body: JSON.stringify({ body_md: 'hi' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/comments/c1`, {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ body_md: 'hi' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments/%20`, {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ body_md: 'hi' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/comments/c1`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments/%20`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+
+    // Star whitespace segments
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/star`, {
+            method: 'POST',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/star`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+
+    // Photo whitespace segments, missing recipe photo GET, and non-string multipart fields
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/photos/%20`))).status
+    ).toBe(404);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/photos/p1`))).status
+    ).toBe(404);
+    expect(
+      (await server.fetch(new Request(`https://archive.example${RECIPES_API_PREFIX}/missing/photos/p1`)))
+        .status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/photos/reorder`, {
+            method: 'POST',
+            headers: adminHeaders,
+            body: JSON.stringify({ photo_ids: [] }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/photos/p1`, {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ caption: 'x' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/%20/photos/p1`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+
+    const nonStringCaptionForm = new FormData();
+    nonStringCaptionForm.append(
+      'file',
+      new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }),
+      'a.png'
+    );
+    nonStringCaptionForm.append('caption', new Blob(['not-text']), 'cap.txt');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: nonStringCaptionForm,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    const nonStringSideForm = new FormData();
+    nonStringSideForm.append(
+      'file',
+      new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }),
+      'a.png'
+    );
+    nonStringSideForm.append('card_side', new Blob(['front']), 'side.txt');
+    expect(
+      (
+        await server.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos`, {
+            method: 'POST',
+            headers: { cookie: adminCookie, origin: 'https://archive.example' },
+            body: nonStringSideForm,
+          })
+        )
+      ).status
+    ).toBe(400);
+
+    // Cookbook export edge cases: fallback filename, unknown boolean param, anonymous favorites, POST validation
+    const createdRecipe = await repo.getRecipeBySlugOrId('sourdough');
+    expect(createdRecipe).not.toBeNull();
+    if (createdRecipe) {
+      await repo.addPhoto({
+        id: 'pho_ineligible_webp',
+        recipe_id: createdRecipe.id,
+        r2_key: 'recipes/missing-webp.webp',
+        mime_type: 'image/webp',
+        size_bytes: 1024,
+        sha256: 'a'.repeat(64),
+        width: 100,
+        height: 100,
+        orientation: 1,
+        caption: 'WebP skipped',
+        card_side: 'front',
+        sort_order: 0,
+        set_cover: false,
+        uploaded_by: { id: 'admin@archive.example', name: 'Admin' },
+        nowIso: '2026-11-27T12:00:00.000Z',
+      });
+      await repo.addPhoto({
+        id: 'pho_missing_r2_jpg',
+        recipe_id: createdRecipe.id,
+        r2_key: 'recipes/missing-in-r2.jpg',
+        mime_type: 'image/jpeg',
+        size_bytes: 1024,
+        sha256: 'b'.repeat(64),
+        width: 100,
+        height: 100,
+        orientation: 1,
+        caption: 'JPEG missing in R2',
+        card_side: 'front',
+        sort_order: 1,
+        set_cover: false,
+        uploaded_by: { id: 'admin@archive.example', name: 'Admin' },
+        nowIso: '2026-11-27T12:00:00.000Z',
+      });
+      await repo.addPhoto({
+        id: 'pho_missing_r2_png',
+        recipe_id: createdRecipe.id,
+        r2_key: 'recipes/missing-in-r2.png',
+        mime_type: 'image/png',
+        size_bytes: 1024,
+        sha256: 'c'.repeat(64),
+        width: 100,
+        height: 100,
+        orientation: 1,
+        caption: 'PNG missing in R2',
+        card_side: 'front',
+        sort_order: 2,
+        set_cover: false,
+        uploaded_by: { id: 'admin@archive.example', name: 'Admin' },
+        nowIso: '2026-11-27T12:00:00.000Z',
+      });
+    }
+
+    const dashTitleExport = await server.fetch(
+      new Request(
+        `https://archive.example${RECIPES_API_PREFIX}/export/cookbook?format=json&title=---&include_photos=maybe&include_stories=invalid`
+      )
+    );
+    expect(dashTitleExport.status).toBe(200);
+    expect(dashTitleExport.headers.get('content-disposition')).toContain('family-cookbook.json');
+
+    const epubMissingR2Export = await server.fetch(
+      new Request(
+        `https://archive.example${RECIPES_API_PREFIX}/export/cookbook?format=epub&include_photos=true`
+      )
+    );
+    expect(epubMissingR2Export.status).toBe(200);
+    expect(epubMissingR2Export.headers.get('x-kinloom-cookbook-embedded-photos')).toBe('0');
+
+    const anonFavoritesExport = await server.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}/export/cookbook?scope=favorites&format=json`)
+    );
+    expect(anonFavoritesExport.status).toBe(200);
+    expect(anonFavoritesExport.headers.get('x-kinloom-cookbook-recipe-count')).toBe('0');
+
+    const invalidPostExport = await server.fetch(
+      new Request(`https://archive.example${RECIPES_API_PREFIX}/export/cookbook`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://archive.example' },
+        body: JSON.stringify({ format: 'docx' }),
+      })
+    );
+    expect(invalidPostExport.status).toBe(400);
+
+    // Viewer-gated cookbook export returns 401 for anonymous caller
+    const viewerGatedServer = createKinloomServer({
+      siteConfig: makeSiteConfig(),
+      sessionSecret: SESSION_SECRET,
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ enabled: true, repository: repo, readMinRole: 'viewer' })],
+      },
+    });
+    expect(
+      (
+        await viewerGatedServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/export/cookbook`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: 'https://archive.example' },
+            body: JSON.stringify({ format: 'json' }),
+          })
+        )
+      ).status
+    ).toBe(401);
+
+    // Repository race-condition not_found / null outcomes across CRUD, comments, stars, and photo reorder
+    const raceRepo = Object.create(repo) as InMemoryRecipesRepository;
+    raceRepo.updateRecipe = async () => ({ kind: 'not_found' });
+    raceRepo.softDeleteRecipe = async () => false;
+    raceRepo.addComment = async () => ({ kind: 'recipe_not_found' });
+    raceRepo.updateComment = async () => ({ kind: 'not_found' });
+    raceRepo.softDeleteComment = async () => ({ kind: 'not_found' });
+    raceRepo.starRecipe = async () => ({ kind: 'not_found' });
+    raceRepo.unstarRecipe = async () => ({ kind: 'not_found' });
+    raceRepo.reorderPhotos = async () => null;
+
+    const raceServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        plugins: [createRecipesServerPlugin({ repository: raceRepo, readMinRole: 'public' })],
+      },
+      sessionSecret: SESSION_SECRET,
+    });
+
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough`, {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ title: 'Sourdough v2', expected_version: 1 }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments`, {
+            method: 'POST',
+            headers: adminHeaders,
+            body: JSON.stringify({ body_md: 'Race' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments/${seededComment.id}`, {
+            method: 'PATCH',
+            headers: adminHeaders,
+            body: JSON.stringify({ body_md: 'Race edit' }),
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/comments/${seededComment.id}`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/star`, {
+            method: 'POST',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/star`, {
+            method: 'DELETE',
+            headers: adminHeaders,
+          })
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await raceServer.fetch(
+          new Request(`https://archive.example${RECIPES_API_PREFIX}/sourdough/photos/reorder`, {
+            method: 'POST',
+            headers: adminHeaders,
+            body: JSON.stringify({ photo_ids: ['pho_missing_r2_jpg'] }),
+          })
+        )
+      ).status
+    ).toBe(404);
+  });
 });
