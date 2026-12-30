@@ -1467,6 +1467,98 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(container.querySelector('[data-testid="book-pdf-reader-modal"]')).toBeNull();
   });
 
+  it('renders Read in browser and Preview Cover as direct new-tab links on Android Chrome (pdfViewerEnabled=false) without opening a dead-end modal', async () => {
+    const origPdfDesc = Object.getOwnPropertyDescriptor(navigator, 'pdfViewerEnabled');
+    Object.defineProperty(navigator, 'pdfViewerEnabled', {
+      configurable: true,
+      value: false,
+    });
+    try {
+      const prebuilt = parseUiBookPrebuiltResponse(
+        {
+          edition: 'public',
+          currentContentHash: 'sha256:abc123def456',
+          publishedContentHash: 'sha256:abc123def456',
+          isUpToDate: true,
+          lastBuildAt: '2026-12-20T12:00:00Z',
+          lastBuildStatus: 'succeeded',
+          manifest: {
+            version: 1,
+            edition: 'public',
+            contentHash: 'sha256:abc123def456',
+            generatedAt: '2026-12-20T12:00:00Z',
+            archiveTitle: 'Mercer Family Archive',
+            artifacts: [
+              {
+                artifactId: 'portrait-v1-interior',
+                format: 'portrait-pdf',
+                kind: 'interior',
+                volumeNumber: 1,
+                totalVolumes: 1,
+                volumeTitle: 'Complete Family Chronicle',
+                filename: 'mercer-portrait-interior.pdf',
+                contentType: 'application/pdf',
+                byteLength: 420_000,
+                pageCount: 148,
+                sha256: 'sha256:1111',
+                r2Key: 'books/a4f9c2/mercer-portrait-interior.pdf',
+              },
+              {
+                artifactId: 'portrait-v1-cover',
+                format: 'portrait-pdf',
+                kind: 'cover',
+                volumeNumber: 1,
+                totalVolumes: 1,
+                volumeTitle: 'Complete Family Chronicle',
+                filename: 'mercer-portrait-cover.pdf',
+                contentType: 'application/pdf',
+                byteLength: 48_000,
+                sha256: 'sha256:2222',
+                r2Key: 'books/a4f9c2/mercer-portrait-cover.pdf',
+              },
+            ],
+          },
+        },
+        (id) => `/api/plugins/book-publishing/prebuilt/download/${id}`
+      );
+      const client = makeMockClient({
+        getPrebuiltManifest: vi.fn(async () => prebuilt),
+      });
+
+      const container = await mount(
+        <MemoryRouter initialEntries={['/books']}>
+          <BookPublishingProvider client={client}>
+            <BookDownloadPage />
+          </BookPublishingProvider>
+        </MemoryRouter>
+      );
+
+      const readInterior = container.querySelector(
+        '[data-testid="member-prebuilt-read-portrait-v1-interior"]'
+      );
+      expect(readInterior?.tagName).toBe('A');
+      expect(readInterior?.getAttribute('href')).toBe(
+        '/api/plugins/book-publishing/prebuilt/download/portrait-v1-interior'
+      );
+      expect(readInterior?.getAttribute('target')).toBe('_blank');
+      expect(readInterior?.getAttribute('rel')).toBe('noopener noreferrer');
+
+      const readCover = container.querySelector('[data-testid="member-prebuilt-read-portrait-v1-cover"]');
+      expect(readCover?.tagName).toBe('A');
+      expect(readCover?.getAttribute('href')).toBe(
+        '/api/plugins/book-publishing/prebuilt/download/portrait-v1-cover'
+      );
+      expect(readCover?.getAttribute('target')).toBe('_blank');
+      expect(container.querySelector('[data-testid="book-pdf-reader-modal"]')).toBeNull();
+    } finally {
+      if (origPdfDesc) {
+        Object.defineProperty(navigator, 'pdfViewerEnabled', origPdfDesc);
+      } else {
+        Reflect.deleteProperty(navigator, 'pdfViewerEnabled');
+      }
+    }
+  });
+
   it('displays Private Family Edition instead of living-redacted copy for private manifests and rejects external coverPreviewUrl values', async () => {
     const privatePrebuilt = parseUiBookPrebuiltResponse(
       {

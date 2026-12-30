@@ -19,6 +19,7 @@ import {
   resolveInitialMemberFormat,
   resolveVolumePlanForFormat,
   shouldRefreshVolumePlanOnError,
+  supportsInlineBookPdfModal,
 } from './bookDownloadHelpers.js';
 
 function makeCachedRender(overrides: Partial<UiBookCachedRender> = {}): UiBookCachedRender {
@@ -416,6 +417,76 @@ describe('bookDownloadHelpers', () => {
         'typesetting',
         'saving',
       ]);
+    });
+  });
+
+  describe('supportsInlineBookPdfModal', () => {
+    const withNavigator = (
+      overrides: { pdfViewerEnabled?: boolean | undefined; userAgent?: string; maxTouchPoints?: number },
+      fn: () => void
+    ): void => {
+      const origDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          pdfViewerEnabled: overrides.pdfViewerEnabled,
+          userAgent: overrides.userAgent ?? 'Mozilla/5.0 (X11; Linux x86_64) Chrome/135.0.0.0',
+          maxTouchPoints: overrides.maxTouchPoints ?? 0,
+        },
+      });
+      try {
+        fn();
+      } finally {
+        if (origDesc) {
+          Object.defineProperty(globalThis, 'navigator', origDesc);
+        }
+      }
+    };
+
+    it('returns true on desktop browsers and when pdfViewerEnabled is true or undefined', () => {
+      withNavigator({ pdfViewerEnabled: true }, () => {
+        expect(supportsInlineBookPdfModal()).toBe(true);
+      });
+      withNavigator({ pdfViewerEnabled: undefined }, () => {
+        expect(supportsInlineBookPdfModal()).toBe(true);
+      });
+    });
+
+    it('returns false on Android Chrome where navigator.pdfViewerEnabled is false', () => {
+      withNavigator(
+        {
+          pdfViewerEnabled: false,
+          userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile',
+          maxTouchPoints: 5,
+        },
+        () => {
+          expect(supportsInlineBookPdfModal()).toBe(false);
+        }
+      );
+    });
+
+    it('returns false on iPhone/iPad Safari and iPadOS desktop-mode user agents', () => {
+      withNavigator(
+        {
+          pdfViewerEnabled: true,
+          userAgent:
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+          maxTouchPoints: 5,
+        },
+        () => {
+          expect(supportsInlineBookPdfModal()).toBe(false);
+        }
+      );
+      withNavigator(
+        {
+          pdfViewerEnabled: true,
+          userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15',
+          maxTouchPoints: 5,
+        },
+        () => {
+          expect(supportsInlineBookPdfModal()).toBe(false);
+        }
+      );
     });
   });
 });

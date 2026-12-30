@@ -15,6 +15,7 @@ import {
   formatFileSizeKb,
   getFormatMeta,
   PDF_PROGRESS_STEPS,
+  supportsInlineBookPdfModal,
 } from './bookDownloadHelpers.js';
 
 export const BookCompileProgressPanel: React.FC<{
@@ -117,6 +118,8 @@ export const BookDownloadArtifactsSection: React.FC<{
   const coverFilename = `${filePrefix}-cover.pdf`;
   const subtitle = pageCount ? `${formatMeta.label} · ${pageCount} pages` : formatMeta.label;
 
+  const inlinePdfModal = supportsInlineBookPdfModal();
+
   return (
     <div className={cx(styles, 'bp-artifact-box')} data-testid="member-book-download-links">
       <p className={cx(styles, 'bp-artifact-meta')}>
@@ -124,21 +127,33 @@ export const BookDownloadArtifactsSection: React.FC<{
         {pageCount ? ` · ${pageCount} pages` : ''})
       </p>
       <div className={cx(styles, 'bp-download-links')}>
-        <button
-          type="button"
-          className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-          data-testid="member-book-read-interior"
-          onClick={() => {
-            onReadPdf({
-              url: artifacts.interior_pdf_url,
-              filename: interiorFilename,
-              title: `Family Book — ${formatMeta.shortLabel}`,
-              subtitle,
-            });
-          }}
-        >
-          Read in browser
-        </button>
+        {inlinePdfModal ? (
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            data-testid="member-book-read-interior"
+            onClick={() => {
+              onReadPdf({
+                url: artifacts.interior_pdf_url,
+                filename: interiorFilename,
+                title: `Family Book — ${formatMeta.shortLabel}`,
+                subtitle,
+              });
+            }}
+          >
+            Read in browser
+          </button>
+        ) : (
+          <a
+            href={artifacts.interior_pdf_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            data-testid="member-book-read-interior"
+          >
+            Read in browser
+          </a>
+        )}
         <a
           href={artifacts.interior_pdf_url}
           download={interiorFilename}
@@ -147,21 +162,33 @@ export const BookDownloadArtifactsSection: React.FC<{
         >
           Download Interior PDF ({formatFileSizeKb(artifacts.interior_bytes)})
         </a>
-        <button
-          type="button"
-          className={cx(styles, 'bp-subtle-btn')}
-          data-testid="member-book-read-cover"
-          onClick={() => {
-            onReadPdf({
-              url: artifacts.cover_pdf_url,
-              filename: coverFilename,
-              title: 'Family Book — Wraparound Cover',
-              subtitle: formatMeta.label,
-            });
-          }}
-        >
-          Preview Cover
-        </button>
+        {inlinePdfModal ? (
+          <button
+            type="button"
+            className={cx(styles, 'bp-subtle-btn')}
+            data-testid="member-book-read-cover"
+            onClick={() => {
+              onReadPdf({
+                url: artifacts.cover_pdf_url,
+                filename: coverFilename,
+                title: 'Family Book — Wraparound Cover',
+                subtitle: formatMeta.label,
+              });
+            }}
+          >
+            Preview Cover
+          </button>
+        ) : (
+          <a
+            href={artifacts.cover_pdf_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cx(styles, 'bp-subtle-link')}
+            data-testid="member-book-read-cover"
+          >
+            Preview Cover
+          </a>
+        )}
         <a
           href={artifacts.cover_pdf_url}
           download={coverFilename}

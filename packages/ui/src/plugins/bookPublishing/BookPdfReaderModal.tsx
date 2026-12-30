@@ -4,6 +4,7 @@ import wikiChromeStyles from '../../components/wiki/WikiChrome.module.css';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.js';
 import { cx } from '../../lib/cx.js';
 import styles from './BookPublishing.module.css';
+import { supportsInlineBookPdfModal } from './bookDownloadHelpers.js';
 
 export interface BookPdfReaderSelection {
   readonly url: string;
@@ -15,10 +16,6 @@ export interface BookPdfReaderSelection {
 export interface BookPdfReaderModalProps {
   readonly selection: BookPdfReaderSelection | null;
   readonly onClose: () => void;
-}
-
-function supportsInlinePdfViewer(): boolean {
-  return !(typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === false);
 }
 
 /**
@@ -42,7 +39,7 @@ export const BookPdfReaderModal: React.FC<BookPdfReaderModalProps> = ({ selectio
     return null;
   }
 
-  const inlineSupported = supportsInlinePdfViewer();
+  const inlineSupported = supportsInlineBookPdfModal();
 
   return (
     <div className={cx(styles, 'bp-reader-backdrop')} data-testid="book-pdf-reader-backdrop">

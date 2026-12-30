@@ -15,6 +15,7 @@ import {
   formatFileSizeKb,
   formatVolumeCompileLabel,
   getFormatMeta,
+  supportsInlineBookPdfModal,
   type VolumeArtifactLookup,
 } from './bookDownloadHelpers.js';
 
@@ -79,24 +80,37 @@ export const BookVolumeCardActions: React.FC<{
   const formatMeta = getFormatMeta(format);
   const interiorFilename = `${filePrefix}-vol-${vol.volume_number}-interior.pdf`;
   const coverFilename = `${filePrefix}-vol-${vol.volume_number}-cover.pdf`;
+  const inlinePdfModal = supportsInlineBookPdfModal();
 
   return (
     <>
-      <button
-        type="button"
-        className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-        data-testid={`member-book-volume-${vol.volume_number}-read-interior`}
-        onClick={() => {
-          onReadPdf({
-            url: ready.artifacts.interior_pdf_url,
-            filename: interiorFilename,
-            title: vol.title,
-            subtitle: `${formatMeta.label} · ${displayPages} pages`,
-          });
-        }}
-      >
-        Read in browser
-      </button>
+      {inlinePdfModal ? (
+        <button
+          type="button"
+          className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+          data-testid={`member-book-volume-${vol.volume_number}-read-interior`}
+          onClick={() => {
+            onReadPdf({
+              url: ready.artifacts.interior_pdf_url,
+              filename: interiorFilename,
+              title: vol.title,
+              subtitle: `${formatMeta.label} · ${displayPages} pages`,
+            });
+          }}
+        >
+          Read in browser
+        </button>
+      ) : (
+        <a
+          href={ready.artifacts.interior_pdf_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+          data-testid={`member-book-volume-${vol.volume_number}-read-interior`}
+        >
+          Read in browser
+        </a>
+      )}
       <a
         href={ready.artifacts.interior_pdf_url}
         download={interiorFilename}
@@ -105,21 +119,33 @@ export const BookVolumeCardActions: React.FC<{
       >
         Download Interior ({formatFileSizeKb(ready.artifacts.interior_bytes)})
       </a>
-      <button
-        type="button"
-        className={cx(styles, 'bp-subtle-btn')}
-        data-testid={`member-book-volume-${vol.volume_number}-read-cover`}
-        onClick={() => {
-          onReadPdf({
-            url: ready.artifacts.cover_pdf_url,
-            filename: coverFilename,
-            title: `${vol.title} — Wraparound Cover`,
-            subtitle: formatMeta.label,
-          });
-        }}
-      >
-        Preview Cover
-      </button>
+      {inlinePdfModal ? (
+        <button
+          type="button"
+          className={cx(styles, 'bp-subtle-btn')}
+          data-testid={`member-book-volume-${vol.volume_number}-read-cover`}
+          onClick={() => {
+            onReadPdf({
+              url: ready.artifacts.cover_pdf_url,
+              filename: coverFilename,
+              title: `${vol.title} — Wraparound Cover`,
+              subtitle: formatMeta.label,
+            });
+          }}
+        >
+          Preview Cover
+        </button>
+      ) : (
+        <a
+          href={ready.artifacts.cover_pdf_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cx(styles, 'bp-subtle-link')}
+          data-testid={`member-book-volume-${vol.volume_number}-read-cover`}
+        >
+          Preview Cover
+        </a>
+      )}
       <a
         href={ready.artifacts.cover_pdf_url}
         download={coverFilename}

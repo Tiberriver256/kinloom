@@ -13,6 +13,7 @@ import layoutStyles from '../../styles/Layout.module.css';
 import { BookDownloadReadyBody } from './BookDownloadReadyBody.js';
 import type { BookPdfReaderSelection } from './BookPdfReaderModal.js';
 import styles from './BookPublishing.module.css';
+import { supportsInlineBookPdfModal } from './bookDownloadHelpers.js';
 import { PrebuiltBookEditionsSection } from './PrebuiltBookEditionsSection.js';
 import { useBookDownloadController } from './useBookDownloadController.js';
 
@@ -34,6 +35,12 @@ const BookDownloadPageInner: React.FC<{ readonly locationSearch: string }> = ({ 
   const archiveTitle = archiveData?.siteConfig.site.title ?? 'Family Archive';
   const [pdfReaderSelection, setPdfReaderSelection] = useState<BookPdfReaderSelection | null>(null);
   const handleOpenPdfReader = useCallback((selection: BookPdfReaderSelection) => {
+    if (!supportsInlineBookPdfModal() && typeof window !== 'undefined') {
+      const opened = window.open(selection.url, '_blank', 'noopener,noreferrer');
+      if (opened) {
+        return;
+      }
+    }
     setPdfReaderSelection(selection);
   }, []);
   const handleClosePdfReader = useCallback(() => {

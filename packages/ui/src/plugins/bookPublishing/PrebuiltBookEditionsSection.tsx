@@ -20,6 +20,7 @@ import {
 import { cx } from '../../lib/cx.js';
 import type { BookPdfReaderSelection } from './BookPdfReaderModal.js';
 import styles from './BookPublishing.module.css';
+import { supportsInlineBookPdfModal } from './bookDownloadHelpers.js';
 
 export interface PrebuiltBookEditionsSectionProps {
   readonly prebuilt: UiBookPrebuiltResponse;
@@ -170,57 +171,84 @@ const PrebuiltPdfEditionActions: React.FC<{
   readonly hasPdfReader: boolean;
   readonly onOpenInterior: () => void;
   readonly onOpenCover: () => void;
-}> = ({ vol, formatId, sharePageTitle, shareTargetPath, hasPdfReader, onOpenInterior, onOpenCover }) => (
-  <div className={cx(styles, 'bp-actions-row')}>
-    {vol.interior && hasPdfReader && (
-      <button
-        type="button"
-        className={cx(wikiChromeStyles, 'wiki-btn-primary')}
-        data-testid={`member-prebuilt-read-${vol.interior.artifactId}`}
-        onClick={onOpenInterior}
-      >
-        Read in browser
-      </button>
-    )}
-    {vol.interior && (
-      <a
-        href={vol.interior.downloadUrl}
-        download={vol.interior.filename}
-        className={cx(wikiChromeStyles, hasPdfReader ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
-        data-testid={`member-prebuilt-download-${vol.interior.artifactId}`}
-      >
-        Download Interior ({formatBookByteSize(vol.interior.byteLength)})
-      </a>
-    )}
-    {vol.cover && hasPdfReader && (
-      <button
-        type="button"
-        className={cx(styles, 'bp-subtle-btn')}
-        data-testid={`member-prebuilt-read-${vol.cover.artifactId}`}
-        onClick={onOpenCover}
-      >
-        Preview Cover
-      </button>
-    )}
-    {vol.cover && (
-      <a
-        href={vol.cover.downloadUrl}
-        download={vol.cover.filename}
-        className={cx(styles, 'bp-subtle-link')}
-        data-testid={`member-prebuilt-download-${vol.cover.artifactId}`}
-      >
-        Download Cover ({formatBookByteSize(vol.cover.byteLength)})
-      </a>
-    )}
-    <SharePageButton
-      shareKind="book"
-      pageTitle={sharePageTitle}
-      isLiving={false}
-      targetPathOverride={shareTargetPath}
-      testId={`member-prebuilt-share-${formatId}-v${vol.volumeNumber}`}
-    />
-  </div>
-);
+}> = ({ vol, formatId, sharePageTitle, shareTargetPath, hasPdfReader, onOpenInterior, onOpenCover }) => {
+  const inlinePdfModal = supportsInlineBookPdfModal();
+  return (
+    <div className={cx(styles, 'bp-actions-row')}>
+      {vol.interior &&
+        hasPdfReader &&
+        (inlinePdfModal ? (
+          <button
+            type="button"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            data-testid={`member-prebuilt-read-${vol.interior.artifactId}`}
+            onClick={onOpenInterior}
+          >
+            Read in browser
+          </button>
+        ) : (
+          <a
+            href={vol.interior.downloadUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cx(wikiChromeStyles, 'wiki-btn-primary')}
+            data-testid={`member-prebuilt-read-${vol.interior.artifactId}`}
+          >
+            Read in browser
+          </a>
+        ))}
+      {vol.interior && (
+        <a
+          href={vol.interior.downloadUrl}
+          download={vol.interior.filename}
+          className={cx(wikiChromeStyles, hasPdfReader ? 'wiki-btn-secondary' : 'wiki-btn-primary')}
+          data-testid={`member-prebuilt-download-${vol.interior.artifactId}`}
+        >
+          Download Interior ({formatBookByteSize(vol.interior.byteLength)})
+        </a>
+      )}
+      {vol.cover &&
+        hasPdfReader &&
+        (inlinePdfModal ? (
+          <button
+            type="button"
+            className={cx(styles, 'bp-subtle-btn')}
+            data-testid={`member-prebuilt-read-${vol.cover.artifactId}`}
+            onClick={onOpenCover}
+          >
+            Preview Cover
+          </button>
+        ) : (
+          <a
+            href={vol.cover.downloadUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cx(styles, 'bp-subtle-link')}
+            data-testid={`member-prebuilt-read-${vol.cover.artifactId}`}
+          >
+            Preview Cover
+          </a>
+        ))}
+      {vol.cover && (
+        <a
+          href={vol.cover.downloadUrl}
+          download={vol.cover.filename}
+          className={cx(styles, 'bp-subtle-link')}
+          data-testid={`member-prebuilt-download-${vol.cover.artifactId}`}
+        >
+          Download Cover ({formatBookByteSize(vol.cover.byteLength)})
+        </a>
+      )}
+      <SharePageButton
+        shareKind="book"
+        pageTitle={sharePageTitle}
+        isLiving={false}
+        targetPathOverride={shareTargetPath}
+        testId={`member-prebuilt-share-${formatId}-v${vol.volumeNumber}`}
+      />
+    </div>
+  );
+};
 
 const PrebuiltPdfEditionCard: React.FC<{
   readonly vol: VolumeArtifactGroup;

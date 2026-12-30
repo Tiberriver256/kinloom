@@ -177,3 +177,27 @@ export const EPUB_PROGRESS_STEPS: readonly {
   { stage: 'typesetting', label: 'Building EPUB' },
   { stage: 'saving', label: 'Finalizing' },
 ];
+
+/**
+ * Returns true only when the browser reliably renders multi-page PDFs inside a same-origin
+ * `<iframe>` modal. Android Chrome reports `navigator.pdfViewerEnabled === false` (its native
+ * PDF viewer only activates on top-level tab navigations), and iOS/iPadOS WebKit freezes
+ * embedded multi-page PDF iframes on page 1. On those browsers, book read actions link directly
+ * to a new tab (`target="_blank"`) so one tap opens the OS/browser native PDF reader cleanly.
+ */
+export function supportsInlineBookPdfModal(): boolean {
+  if (typeof navigator === 'undefined') {
+    return true;
+  }
+  if (navigator.pdfViewerEnabled === false) {
+    return false;
+  }
+  const ua = navigator.userAgent ?? '';
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    return false;
+  }
+  if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) {
+    return false;
+  }
+  return true;
+}
