@@ -68,6 +68,11 @@ html:global(.tree-viewport-lock) body {
   cursor: auto;
 }
 
+.tree-page-fan :global(.tree-controls) {
+  right: 12px;
+  bottom: 12px;
+}
+
 :global(.tree-page.is-dragging) {
   cursor: grabbing;
   user-select: none;

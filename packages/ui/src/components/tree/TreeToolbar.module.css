@@ -378,6 +378,56 @@
   flex-shrink: 0;
 }
 
+.tree-overlay-select {
+  order: 5;
+  min-height: var(--control-height-sm);
+  font-size: var(--text-xs);
+  max-width: 158px;
+  flex-shrink: 0;
+}
+
+.tree-fan-depth-select {
+  max-width: 106px;
+}
+
+.tree-research-clues-btn {
+  order: 5;
+  min-height: var(--control-height-sm);
+  padding: 4px 10px;
+  border: var(--border-width-thin) solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.tree-research-clues-btn:focus-visible {
+  outline: 2px solid var(--action-focus);
+  outline-offset: 2px;
+}
+
+.tree-research-clues-btn:global(.active) {
+  background: var(--surface-action-primary);
+  color: var(--text-on-action-primary);
+  border-color: var(--border-action-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tree-research-clues-btn:not(:global(.active)):hover {
+    border-color: var(--accent-primary);
+    background: var(--surface-linen);
+    color: var(--surface-header);
+  }
+}
+
 .tree-share-btn {
   order: 6;
   min-height: var(--control-height-sm);
@@ -822,12 +872,18 @@
     flex: 0 0 auto;
   }
 
-  .tree-toolbar .tree-branch-select {
+  .tree-toolbar .tree-branch-select,
+  .tree-toolbar .tree-overlay-select {
     flex: 1 1 140px;
     min-width: 0;
     max-width: none;
     min-height: var(--control-height-touch);
     font-size: var(--text-base);
+  }
+
+  .tree-toolbar .tree-research-clues-btn {
+    min-height: var(--control-height-touch);
+    padding: 0 12px;
   }
 
   .tree-segmented :global(.tree-seg-btn) {
@@ -1157,10 +1213,19 @@
     max-height: min(196px, 28dvh);
   }
 
-  .tree-toolbar-filters-panel .tree-branch-select {
+  .tree-toolbar-filters-panel .tree-branch-select,
+  .tree-toolbar-filters-panel .tree-overlay-select {
     flex: 0 0 auto;
     width: 100%;
     order: 0;
+  }
+
+  .tree-toolbar-filters-panel .tree-research-clues-btn {
+    order: 0;
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: calc(var(--control-height-touch) + 1px);
+    justify-content: center;
   }
 
   .tree-toolbar-filters-panel .tree-anchor-picker {

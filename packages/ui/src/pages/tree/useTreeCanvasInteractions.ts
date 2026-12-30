@@ -17,6 +17,7 @@ import type { TreeViewportTransformEngine } from './useTreeViewportTransform.js'
 export interface UseTreeCanvasInteractionsParams {
   readonly isReady: boolean;
   readonly surface: TreeViewSurface;
+  readonly enabled?: boolean | undefined;
   readonly createPersonOpen: boolean;
   readonly containerRef: React.RefObject<HTMLElement | null>;
   readonly viewport: TreeViewportTransformEngine;
@@ -30,10 +31,12 @@ export interface TreeCanvasInteractions {
 export function useTreeCanvasInteractions({
   isReady,
   surface,
+  enabled,
   createPersonOpen,
   containerRef,
   viewport,
 }: UseTreeCanvasInteractionsParams): TreeCanvasInteractions {
+  const isInteractive = enabled ?? surface === 'diagram';
   const archiveUiState = useOptionalArchiveUiState();
   const singleKeyShortcutsEnabled = archiveUiState?.singleKeyShortcutsEnabled ?? true;
   const {
@@ -125,7 +128,7 @@ export function useTreeCanvasInteractions({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!isReady || surface !== 'diagram' || !el) {
+    if (!isReady || !isInteractive || !el) {
       return undefined;
     }
     const onWheel = (e: WheelEvent): void => {
@@ -153,7 +156,7 @@ export function useTreeCanvasInteractions({
   }, [
     containerRef,
     isReady,
-    surface,
+    isInteractive,
     transformRef,
     cancelMotion,
     clampTransform,
@@ -164,13 +167,13 @@ export function useTreeCanvasInteractions({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>): void => {
-      if (surface !== 'diagram') {
+      if (!isInteractive) {
         return;
       }
       if (
         e.target instanceof Element &&
         e.target.closest(
-          'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-diagram-sibling-btn'
+          'button, a, select, input, .tree-toolbar, .tree-toolbar-shell, .tree-search-popover, .tree-anchor-picker, .tree-anchor-popover, .tree-popover, .tree-controls, .tree-minimap, .tree-color-legend, .fan-chart-depth-group, .tree-diagram-sibling-btn'
         )
       ) {
         return;
@@ -218,7 +221,7 @@ export function useTreeCanvasInteractions({
       }
     },
     [
-      surface,
+      isInteractive,
       inertiaSpeedRef,
       transformRef,
       cancelMotion,
@@ -232,7 +235,7 @@ export function useTreeCanvasInteractions({
 
   const handlePointerMoveNative = useCallback(
     (e: PointerEvent): void => {
-      if (surface !== 'diagram' || !activePointersRef.current.has(e.pointerId)) {
+      if (!isInteractive || !activePointersRef.current.has(e.pointerId)) {
         return;
       }
       const offset = containerRectRef.current;
@@ -314,7 +317,7 @@ export function useTreeCanvasInteractions({
       }
     },
     [
-      surface,
+      isInteractive,
       containerRef,
       containerRectRef,
       transformRef,
@@ -380,7 +383,9 @@ export function useTreeCanvasInteractions({
         } else if (!isCancel && !moved && e.pointerType === 'touch' && releasePt) {
           const isOnNode =
             e.target instanceof Element &&
-            Boolean(e.target.closest('.tree-node-card, .tree-diagram-sibling-btn'));
+            Boolean(
+              e.target.closest('.tree-node-card, .tree-diagram-sibling-btn, .fan-wedge, .fan-hub-group')
+            );
           const prevTap = lastCanvasTapRef.current;
           if (!isOnNode && prevTap && now - prevTap.t < 300 && distanceBetween(prevTap, releasePt) < 34) {
             lastCanvasTapRef.current = null;
@@ -427,7 +432,7 @@ export function useTreeCanvasInteractions({
   );
 
   useEffect(() => {
-    if (surface !== 'diagram') {
+    if (!isInteractive) {
       resetActiveGesture();
       return undefined;
     }
@@ -449,10 +454,10 @@ export function useTreeCanvasInteractions({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       resetActiveGesture();
     };
-  }, [surface, handlePointerMoveNative, handlePointerUpNative, resetActiveGesture]);
+  }, [isInteractive, handlePointerMoveNative, handlePointerUpNative, resetActiveGesture]);
 
   useEffect(() => {
-    if (surface !== 'diagram' || createPersonOpen) {
+    if (!isInteractive || createPersonOpen) {
       return undefined;
     }
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -502,7 +507,7 @@ export function useTreeCanvasInteractions({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [
-    surface,
+    isInteractive,
     createPersonOpen,
     singleKeyShortcutsEnabled,
     animationTargetRef,

@@ -82,6 +82,17 @@
   opacity: 1;
 }
 
+.tree-canvas :global(.tree-node-card):global(.is-legend-dimmed),
+.tree-canvas :global(.tree-node-card-monogram):global(.is-legend-dimmed) {
+  opacity: 0.22;
+}
+
+.tree-canvas :global(.tree-node-card):global(.is-legend-dimmed):global(.is-selected),
+.tree-canvas :global(.tree-node-card):global(.is-legend-dimmed):focus-visible,
+.tree-canvas :global(.tree-node-card):global(.is-legend-dimmed):focus-within {
+  opacity: 1;
+}
+
 .tree-canvas :global(.tree-diagram-early-strip),
 .tree-canvas :global(.tree-diagram-sibling-toggle) {
   transition: opacity 0.16s ease;

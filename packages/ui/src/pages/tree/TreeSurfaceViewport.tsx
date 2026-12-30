@@ -1,30 +1,41 @@
 import type { KinshipEdge, Person } from '@kinloom/core';
 import type React from 'react';
-import { Suspense, useCallback } from 'react';
+import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { EmptyStateNotice } from '../../components/Atoms.js';
 import type { CanvasPanDirection } from '../../components/CanvasPanControls.js';
 import { lazyImport } from '../../components/lazyImport.js';
+import { TreeColorLegend } from '../../components/tree/TreeColorLegend.js';
 import { TreeOrthogonalCanvas } from '../../components/tree/TreeOrthogonalCanvas.js';
 import type { OnboardingContextValue } from '../../context/OnboardingContext.js';
-import type {
-  ArchivalDiagramLayout,
-  ArchivalTreeModel,
-  LineageSpotlight,
-  TreeLineageMode,
-  TreeViewSurface,
+import {
+  type ArchivalDiagramLayout,
+  type ArchivalTreeModel,
+  EMPTY_DIAGRAM_LAYOUT,
+  type LineageSpotlight,
+  type TreeLineageMode,
+  type TreeViewSurface,
 } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
+import type { FanChartModel, FanLayoutMode } from '../../lib/tree/fanChartLayout.js';
+import type {
+  TreeColorOverlayResult,
+  TreeResearchCluesOverlayResult,
+} from '../../lib/tree/treeColorOverlays.js';
 import type { TreeKinshipPathHighlight } from '../../lib/tree/treeKinshipPath.js';
+import type { TreeColorMode } from '../../lib/tree/types.js';
 import controlStyles from '../../styles/Controls.module.css';
 import treePageStyles from '../TreePage.module.css';
 import { TreeMinimap } from './TreeMinimap.js';
 import { TreeZoomControls } from './TreeZoomControls.js';
-import type { useTreeViewportTransform } from './useTreeViewportTransform.js';
+import { useTreeCanvasInteractions } from './useTreeCanvasInteractions.js';
+import { useTreeViewportTransform } from './useTreeViewportTransform.js';
 
 const LazyTreeFanChart = lazyImport(async () => {
   const module = await import('../../components/tree/TreeFanChart.js');
   return { default: module.TreeFanChart };
 });
+
+const getServerFanZoom = (): number => 1;
 
 interface TreeEmptyStateProps {
   readonly totalArchivePeople: number;
@@ -86,6 +97,195 @@ const TreeEmptyState: React.FC<TreeEmptyStateProps> = ({
   </div>
 );
 
+interface FanPanZoomSurfaceProps {
+  readonly allPeople: readonly Person[];
+  readonly allKinship: readonly KinshipEdge[];
+  readonly fanFocalPersonId: string | null;
+  readonly fanModel: FanChartModel;
+  readonly fanLayoutMode: FanLayoutMode;
+  readonly fanMaxGenerations: number;
+  readonly onFanMaxGenerationsChange: (depth: number) => void;
+  readonly selectedPersonId: string | null;
+  readonly kinshipPathIds: ReadonlySet<string> | null;
+  readonly activeBranchLabel: string;
+  readonly colorMode: TreeColorMode;
+  readonly colorOverlay: TreeColorOverlayResult;
+  readonly showResearchClues: boolean;
+  readonly researchCluesOverlay: TreeResearchCluesOverlayResult;
+  readonly activeLegendKey: string | null;
+  readonly onToggleLegendFilterKey: (key: string) => void;
+  readonly onClearLegendFilter: () => void;
+  readonly dimmedPersonIds: ReadonlySet<string> | null;
+  readonly modalOpen: boolean;
+  readonly onSelectPerson: (person: Person, fromKeyboard?: boolean) => void;
+  readonly onChangeFanFocalPerson: (person: Person) => void;
+}
+
+const FanPanZoomSurface: React.FC<FanPanZoomSurfaceProps> = ({
+  allPeople,
+  allKinship,
+  fanFocalPersonId,
+  fanModel,
+  fanLayoutMode,
+  fanMaxGenerations,
+  onFanMaxGenerationsChange,
+  selectedPersonId,
+  kinshipPathIds,
+  activeBranchLabel,
+  colorMode,
+  colorOverlay,
+  showResearchClues,
+  researchCluesOverlay,
+  activeLegendKey,
+  onToggleLegendFilterKey,
+  onClearLegendFilter,
+  dimmedPersonIds,
+  modalOpen,
+  onSelectPerson,
+  onChangeFanFocalPerson,
+}) => {
+  const fanViewportRef = useRef<HTMLDivElement | null>(null);
+  const fanStageRef = useRef<HTMLDivElement | null>(null);
+  const fanControlsRef = useRef<HTMLDivElement | null>(null);
+
+  const fanLayoutBounds = useMemo<ArchivalDiagramLayout>(
+    () => ({
+      ...EMPTY_DIAGRAM_LAYOUT,
+      bounds: {
+        minX: 0,
+        maxX: fanModel.viewBox.width,
+        minY: 0,
+        maxY: fanModel.viewBox.height,
+      },
+    }),
+    [fanModel.viewBox.width, fanModel.viewBox.height]
+  );
+
+  const fanViewport = useTreeViewportTransform({
+    diagramLayout: fanLayoutBounds,
+    containerRef: fanViewportRef,
+    stageRef: fanStageRef,
+    controlsRef: fanControlsRef,
+  });
+
+  const fanInteractions = useTreeCanvasInteractions({
+    isReady: true,
+    surface: 'fan',
+    enabled: true,
+    createPersonOpen: modalOpen,
+    containerRef: fanViewportRef,
+    viewport: fanViewport,
+  });
+
+  const fanFitKey = `${fanModel.focalPerson?.id ?? 'none'}|${fanModel.maxGenerations}|${fanModel.layoutMode}`;
+  const lastFanFitKeyRef = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (lastFanFitKeyRef.current !== fanFitKey) {
+      lastFanFitKeyRef.current = fanFitKey;
+      fanViewport.fitToViewport();
+    }
+  }, [fanFitKey, fanViewport]);
+
+  const getQuantizedFanZoom = useCallback((): number => {
+    const raw = fanViewport.getViewportSnapshot().zoom;
+    return Math.round(raw * 20) / 20;
+  }, [fanViewport]);
+
+  const currentZoom = useSyncExternalStore(
+    fanViewport.subscribeTransform,
+    getQuantizedFanZoom,
+    getServerFanZoom
+  );
+
+  const { animateToTransform, animationTargetRef, transformRef, handleDiagramZoomBy } = fanViewport;
+
+  const handleFanPan = useCallback(
+    (direction: CanvasPanDirection) => {
+      const step = 120;
+      const base = animationTargetRef.current ?? transformRef.current;
+      const dx = direction === 'left' ? step : direction === 'right' ? -step : 0;
+      const dy = direction === 'up' ? step : direction === 'down' ? -step : 0;
+      animateToTransform({ zoom: base.zoom, pan: { x: base.pan.x + dx, y: base.pan.y + dy } }, 140);
+    },
+    [animateToTransform, animationTargetRef, transformRef]
+  );
+
+  const handleFanZoomIn = useCallback(() => {
+    handleDiagramZoomBy(1.28);
+  }, [handleDiagramZoomBy]);
+
+  const handleFanZoomOut = useCallback(() => {
+    handleDiagramZoomBy(1 / 1.28);
+  }, [handleDiagramZoomBy]);
+
+  const fanStageStyle = useMemo<React.CSSProperties>(
+    () => ({
+      width: fanModel.viewBox.width,
+      height: fanModel.viewBox.height,
+    }),
+    [fanModel.viewBox.width, fanModel.viewBox.height]
+  );
+
+  const legendSlot =
+    colorMode !== 'branch' || showResearchClues ? (
+      <TreeColorLegend
+        surface="fan"
+        colorMode={colorMode}
+        colorItems={colorOverlay.legendItems}
+        showResearchClues={showResearchClues}
+        clueItems={researchCluesOverlay.legendItems}
+        activeFilterKey={activeLegendKey}
+        onToggleFilterKey={onToggleLegendFilterKey}
+        onClearFilter={onClearLegendFilter}
+      />
+    ) : null;
+
+  const viewportOverlay = (
+    <TreeZoomControls
+      controlsRef={fanControlsRef}
+      getZoom={fanViewport.getZoom}
+      getViewportSnapshot={fanViewport.getViewportSnapshot}
+      subscribeTransform={fanViewport.subscribeTransform}
+      onPan={handleFanPan}
+      onZoomIn={handleFanZoomIn}
+      onZoomOut={handleFanZoomOut}
+      onFit={fanViewport.animateFitToViewport}
+      onResetZoom={fanViewport.handleDiagramResetZoom}
+    />
+  );
+
+  return (
+    <Suspense fallback={null}>
+      <LazyTreeFanChart
+        people={allPeople}
+        kinship={allKinship}
+        focalPersonId={fanFocalPersonId}
+        selectedPersonId={selectedPersonId}
+        kinshipPathIds={kinshipPathIds}
+        familyLabel={activeBranchLabel}
+        fanModel={fanModel}
+        layoutMode={fanLayoutMode}
+        maxGenerations={fanMaxGenerations}
+        onMaxGenerationsChange={onFanMaxGenerationsChange}
+        currentZoom={currentZoom}
+        colorByPersonId={colorMode !== 'branch' ? colorOverlay.byPersonId : null}
+        dimmedPersonIds={dimmedPersonIds}
+        researchClueByPersonId={showResearchClues ? researchCluesOverlay.byPersonId : null}
+        legendSlot={legendSlot}
+        viewportRef={fanViewportRef}
+        stageRef={fanStageRef}
+        stageStyle={fanStageStyle}
+        onViewportPointerDown={fanInteractions.handlePointerDown}
+        viewportOverlay={viewportOverlay}
+        didDragMoveRef={fanInteractions.didDragMoveRef}
+        onSelectPerson={onSelectPerson}
+        onChangeFocalPerson={onChangeFanFocalPerson}
+      />
+    </Suspense>
+  );
+};
+
 export interface TreeSurfaceViewportProps {
   readonly surface: TreeViewSurface;
   readonly model: ArchivalTreeModel;
@@ -97,6 +297,19 @@ export interface TreeSurfaceViewportProps {
   readonly allPeople: readonly Person[];
   readonly allKinship: readonly KinshipEdge[];
   readonly fanFocalPersonId: string | null;
+  readonly fanModel?: FanChartModel | null | undefined;
+  readonly fanLayoutMode?: FanLayoutMode | undefined;
+  readonly fanMaxGenerations?: number | undefined;
+  readonly onFanMaxGenerationsChange?: ((depth: number) => void) | undefined;
+  readonly colorMode?: TreeColorMode | undefined;
+  readonly colorOverlay?: TreeColorOverlayResult | undefined;
+  readonly showResearchClues?: boolean | undefined;
+  readonly researchCluesOverlay?: TreeResearchCluesOverlayResult | undefined;
+  readonly activeLegendKey?: string | null | undefined;
+  readonly onToggleLegendFilterKey?: ((key: string) => void) | undefined;
+  readonly onClearLegendFilter?: (() => void) | undefined;
+  readonly dimmedPersonIds?: ReadonlySet<string> | null | undefined;
+  readonly modalOpen?: boolean | undefined;
   readonly branchFilter: string;
   readonly mode: TreeLineageMode;
   readonly maxGenerations: number | null;
@@ -119,6 +332,19 @@ export interface TreeSurfaceViewportProps {
   readonly onShowFullTree: () => void;
 }
 
+const EMPTY_COLOR_OVERLAY: TreeColorOverlayResult = {
+  mode: 'branch',
+  byPersonId: new Map(),
+  legendItems: [],
+};
+
+const EMPTY_CLUES_OVERLAY: TreeResearchCluesOverlayResult = {
+  byPersonId: new Map(),
+  legendItems: [],
+};
+
+const NOOP = (): void => {};
+
 export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   surface,
   model,
@@ -130,6 +356,19 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   allPeople,
   allKinship,
   fanFocalPersonId,
+  fanModel = null,
+  fanLayoutMode = 'ahnentafel',
+  fanMaxGenerations = 5,
+  onFanMaxGenerationsChange = NOOP,
+  colorMode = 'branch',
+  colorOverlay = EMPTY_COLOR_OVERLAY,
+  showResearchClues = false,
+  researchCluesOverlay = EMPTY_CLUES_OVERLAY,
+  activeLegendKey = null,
+  onToggleLegendFilterKey = NOOP,
+  onClearLegendFilter = NOOP,
+  dimmedPersonIds = null,
+  modalOpen = false,
   branchFilter,
   mode,
   maxGenerations,
@@ -200,7 +439,7 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
   }
 
   if (surface === 'fan') {
-    if (totalArchivePeople === 0) {
+    if (totalArchivePeople === 0 || !fanModel?.focalPerson) {
       return (
         <TreeEmptyState
           totalArchivePeople={totalArchivePeople}
@@ -213,18 +452,29 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
       );
     }
     return (
-      <Suspense fallback={null}>
-        <LazyTreeFanChart
-          people={allPeople}
-          kinship={allKinship}
-          focalPersonId={fanFocalPersonId}
-          selectedPersonId={selectedPersonId}
-          kinshipPathIds={kinshipPath?.personIds ?? null}
-          familyLabel={activeBranchLabel}
-          onSelectPerson={onSelectPerson}
-          onChangeFocalPerson={onChangeFanFocalPerson}
-        />
-      </Suspense>
+      <FanPanZoomSurface
+        allPeople={allPeople}
+        allKinship={allKinship}
+        fanFocalPersonId={fanFocalPersonId}
+        fanModel={fanModel}
+        fanLayoutMode={fanLayoutMode}
+        fanMaxGenerations={fanMaxGenerations}
+        onFanMaxGenerationsChange={onFanMaxGenerationsChange}
+        selectedPersonId={selectedPersonId}
+        kinshipPathIds={kinshipPath?.personIds ?? null}
+        activeBranchLabel={activeBranchLabel}
+        colorMode={colorMode}
+        colorOverlay={colorOverlay}
+        showResearchClues={showResearchClues}
+        researchCluesOverlay={researchCluesOverlay}
+        activeLegendKey={activeLegendKey}
+        onToggleLegendFilterKey={onToggleLegendFilterKey}
+        onClearLegendFilter={onClearLegendFilter}
+        dimmedPersonIds={dimmedPersonIds}
+        modalOpen={modalOpen}
+        onSelectPerson={onSelectPerson}
+        onChangeFanFocalPerson={onChangeFanFocalPerson}
+      />
     );
   }
 
@@ -237,6 +487,9 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
           kinshipPath={kinshipPath}
           selectedPersonId={selectedPersonId}
           anchorPersonId={model.anchorPersonId}
+          colorByPersonId={colorMode !== 'branch' ? colorOverlay.byPersonId : null}
+          dimmedPersonIds={dimmedPersonIds}
+          researchClueByPersonId={showResearchClues ? researchCluesOverlay.byPersonId : null}
           semanticZoom={viewport.semanticZoom}
           activeBranchLabel={activeBranchLabel}
           personThumbMap={personThumbMap}
@@ -248,6 +501,19 @@ export const TreeSurfaceViewport: React.FC<TreeSurfaceViewportProps> = ({
           subscribeTransform={viewport.subscribeTransform}
         />
       </div>
+
+      {(colorMode !== 'branch' || showResearchClues) && (
+        <TreeColorLegend
+          surface="diagram"
+          colorMode={colorMode}
+          colorItems={colorOverlay.legendItems}
+          showResearchClues={showResearchClues}
+          clueItems={researchCluesOverlay.legendItems}
+          activeFilterKey={activeLegendKey}
+          onToggleFilterKey={onToggleLegendFilterKey}
+          onClearFilter={onClearLegendFilter}
+        />
+      )}
 
       {diagramLayout.nodes.length > 0 && (
         <TreeMinimap

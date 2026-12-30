@@ -2,6 +2,8 @@ import type { BranchConfig, Person } from '@kinloom/core';
 import type React from 'react';
 import type { TreeSearchCandidate, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import { cx, joinClasses } from '../../lib/cx.js';
+import { FAN_MAX_PROPORTIONAL_GENERATIONS, FAN_MIN_GENERATIONS } from '../../lib/tree/fanFocalPerson.js';
+import type { FanLayoutMode, TreeColorMode } from '../../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import controlStyles from '../../styles/Controls.module.css';
 import { Select } from '../Select.js';
@@ -10,16 +12,39 @@ import { TreeAnchorPicker } from './TreeAnchorPicker.js';
 import { TreePersonSearch } from './TreePersonSearch.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
 
+const FAN_RING_OPTIONS = Array.from(
+  { length: FAN_MAX_PROPORTIONAL_GENERATIONS - FAN_MIN_GENERATIONS + 1 },
+  (_, index) => FAN_MIN_GENERATIONS + index
+);
+
+function parseFanLayoutMode(value: string): FanLayoutMode {
+  return value === 'proportional' ? 'proportional' : 'ahnentafel';
+}
+
+function parseTreeColorMode(value: string): TreeColorMode {
+  if (value === 'completeness' || value === 'origin' || value === 'media') {
+    return value;
+  }
+  return 'branch';
+}
+
 export function countActiveToolbarFilters(params: {
   readonly branchFilter: string;
   readonly showAnchorPicker: boolean;
   readonly activeAnchor: Person | null;
   readonly searchQuery: string;
+  readonly colorMode?: TreeColorMode | undefined;
+  readonly showResearchClues?: boolean | undefined;
+  readonly fanLayoutMode?: FanLayoutMode | undefined;
+  readonly isFanSurface?: boolean | undefined;
 }): number {
   return (
     (params.branchFilter !== 'all' ? 1 : 0) +
     (params.showAnchorPicker && params.activeAnchor !== null ? 1 : 0) +
-    (params.searchQuery.trim().length > 0 ? 1 : 0)
+    (params.searchQuery.trim().length > 0 ? 1 : 0) +
+    (params.colorMode && params.colorMode !== 'branch' ? 1 : 0) +
+    (params.showResearchClues ? 1 : 0) +
+    (params.isFanSurface && params.fanLayoutMode === 'proportional' ? 1 : 0)
   );
 }
 
@@ -133,11 +158,114 @@ export interface TreeToolbarFiltersPanelProps {
   readonly onSelectAnchor?: ((person: Person) => void) | undefined;
   readonly onResetAnchor?: (() => void) | undefined;
   readonly onAnchorPopoverOpenChange: (open: boolean) => void;
+  readonly colorMode?: TreeColorMode | undefined;
+  readonly onColorModeChange?: ((nextMode: TreeColorMode) => void) | undefined;
+  readonly showResearchClues?: boolean | undefined;
+  readonly onShowResearchCluesChange?: ((next: boolean) => void) | undefined;
+  readonly fanLayoutMode?: FanLayoutMode | undefined;
+  readonly onFanLayoutModeChange?: ((nextMode: FanLayoutMode) => void) | undefined;
+  readonly fanMaxGenerations?: number | undefined;
+  readonly onFanMaxGenerationsChange?: ((nextDepth: number) => void) | undefined;
   readonly onOpenWallPrint?: (() => void) | undefined;
   readonly sharePageTitle?: string | undefined;
   readonly shareIsLiving?: boolean | undefined;
   readonly canEdit: boolean;
   readonly onAddPerson: () => void;
+}
+
+function TreeToolbarOverlayControls({
+  isFanSurface,
+  fanLayoutMode,
+  onFanLayoutModeChange,
+  fanMaxGenerations,
+  onFanMaxGenerationsChange,
+  colorMode,
+  onColorModeChange,
+  showResearchClues,
+  onShowResearchCluesChange,
+}: {
+  readonly isFanSurface: boolean;
+  readonly fanLayoutMode: FanLayoutMode;
+  readonly onFanLayoutModeChange?: ((nextMode: FanLayoutMode) => void) | undefined;
+  readonly fanMaxGenerations?: number | undefined;
+  readonly onFanMaxGenerationsChange?: ((nextDepth: number) => void) | undefined;
+  readonly colorMode: TreeColorMode;
+  readonly onColorModeChange?: ((nextMode: TreeColorMode) => void) | undefined;
+  readonly showResearchClues: boolean;
+  readonly onShowResearchCluesChange?: ((next: boolean) => void) | undefined;
+}) {
+  return (
+    <>
+      {isFanSurface && onFanLayoutModeChange && (
+        <Select
+          variant="compact"
+          className={cx(treeToolbarStyles, 'tree-overlay-select tree-fan-layout-select')}
+          aria-label="Fan chart layout"
+          value={fanLayoutMode}
+          onChange={(e) => {
+            onFanLayoutModeChange(parseFanLayoutMode(e.target.value));
+          }}
+        >
+          <option value="ahnentafel">Fan: Equal slots</option>
+          <option value="proportional">Fan: Proportional</option>
+        </Select>
+      )}
+
+      {isFanSurface && onFanMaxGenerationsChange && fanMaxGenerations !== undefined && (
+        <Select
+          variant="compact"
+          className={cx(treeToolbarStyles, 'tree-overlay-select tree-fan-depth-select')}
+          aria-label="Fan ring depth"
+          value={String(fanMaxGenerations)}
+          onChange={(e) => {
+            const parsed = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(parsed)) {
+              onFanMaxGenerationsChange(parsed);
+            }
+          }}
+        >
+          {FAN_RING_OPTIONS.map((depth) => (
+            <option key={depth} value={String(depth)}>
+              {depth} rings
+            </option>
+          ))}
+        </Select>
+      )}
+
+      {onColorModeChange && (
+        <Select
+          variant="compact"
+          className={cx(treeToolbarStyles, 'tree-overlay-select tree-color-mode-select')}
+          aria-label="Color by"
+          value={colorMode}
+          onChange={(e) => {
+            onColorModeChange(parseTreeColorMode(e.target.value));
+          }}
+        >
+          <option value="branch">Color: Branch</option>
+          <option value="completeness">Color: Completeness</option>
+          <option value="origin">Color: Birth origin</option>
+          <option value="media">Color: Media</option>
+        </Select>
+      )}
+
+      {onShowResearchCluesChange && (
+        <button
+          type="button"
+          className={joinClasses(
+            cx(controlStyles, 'pill-btn'),
+            cx(treeToolbarStyles, `tree-research-clues-btn${showResearchClues ? ' active' : ''}`)
+          )}
+          aria-pressed={showResearchClues}
+          onClick={() => {
+            onShowResearchCluesChange(!showResearchClues);
+          }}
+        >
+          Research clues
+        </button>
+      )}
+    </>
+  );
 }
 
 export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = ({
@@ -165,6 +293,14 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
   onSelectAnchor,
   onResetAnchor,
   onAnchorPopoverOpenChange,
+  colorMode = 'branch',
+  onColorModeChange,
+  showResearchClues = false,
+  onShowResearchCluesChange,
+  fanLayoutMode = 'ahnentafel',
+  onFanLayoutModeChange,
+  fanMaxGenerations,
+  onFanMaxGenerationsChange,
   onOpenWallPrint,
   sharePageTitle,
   shareIsLiving = false,
@@ -239,6 +375,18 @@ export const TreeToolbarFiltersPanel: React.FC<TreeToolbarFiltersPanelProps> = (
         onOpenChange={onAnchorPopoverOpenChange}
       />
     )}
+
+    <TreeToolbarOverlayControls
+      isFanSurface={isFanSurface}
+      fanLayoutMode={fanLayoutMode}
+      onFanLayoutModeChange={onFanLayoutModeChange}
+      fanMaxGenerations={fanMaxGenerations}
+      onFanMaxGenerationsChange={onFanMaxGenerationsChange}
+      colorMode={colorMode}
+      onColorModeChange={onColorModeChange}
+      showResearchClues={showResearchClues}
+      onShowResearchCluesChange={onShowResearchCluesChange}
+    />
 
     <SharePageButton
       shareKind={isFanSurface ? 'fan' : 'tree'}

@@ -2,9 +2,15 @@ import type { KinshipEdge, Person } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
 import {
   buildFanChartModel,
+  computeProjectedWedgeArcHeightPx,
+  computeWedgeInnerChordPx,
   FAN_MAX_GENERATIONS,
+  FAN_MAX_PROPORTIONAL_GENERATIONS,
   FAN_MIN_GENERATIONS,
+  FAN_MIN_VISIBLE_ARC_HEIGHT_PX,
+  getFanRingRadii,
   resolveDefaultFanFocalPerson,
+  shouldRenderFanWedgeLabel,
 } from './fanChartLayout.js';
 
 function makePerson(
@@ -172,5 +178,147 @@ describe('fanChartLayout', () => {
     expect(g5Left?.textOrientation).toBe('radial');
     expect(g5Right?.textOrientation).toBe('radial');
     expect(g5Left?.lifespanLabel).toBe('');
+  });
+
+  it('allocates proportional leaf-weighted angle budgets across deep asymmetric 10-generation lines', () => {
+    const deepPeople: Person[] = [makePerson('root', 'Alex Garcia', 1990, 2020)];
+    const deepKinship: KinshipEdge[] = [];
+
+    // Deep paternal branch: 10 generations (root -> p1 -> p2 -> ... -> p10) with extra maternal spouses on gen 2..5
+    let childId = 'root';
+    for (let g = 1; g <= 10; g += 1) {
+      const fatherId = `pat_g${g}`;
+      deepPeople.push(makePerson(fatherId, `Ancestor ${g} Garcia`, 1990 - g * 28, 2020 - g * 28));
+      deepKinship.push({ from: fatherId, to: childId, relation: 'parent' });
+      if (g >= 2 && g <= 5) {
+        const motherId = `pat_m_g${g}`;
+        deepPeople.push(makePerson(motherId, `Spouse ${g} Cole`, 1992 - g * 28, 2022 - g * 28));
+        deepKinship.push({ from: motherId, to: childId, relation: 'parent' });
+      }
+      childId = fatherId;
+    }
+
+    // Shallow maternal branch: stops at gen 1 (one leaf at gen 1)
+    deepPeople.push(makePerson('mat_g1', 'Zhang Wei', 1962, 2021));
+    deepKinship.push({ from: 'mat_g1', to: 'root', relation: 'parent' });
+
+    // Cycle edge back to root on gen 10 must be ignored cleanly
+    deepKinship.push({ from: 'root', to: 'pat_g10', relation: 'parent' });
+
+    const model = buildFanChartModel({
+      people: deepPeople,
+      kinship: deepKinship,
+      focalPersonId: 'root',
+      maxGenerations: 12,
+      layoutMode: 'proportional',
+    });
+
+    expect(model.layoutMode).toBe('proportional');
+    expect(model.maxGenerations).toBe(FAN_MAX_PROPORTIONAL_GENERATIONS);
+    expect(model.populatedDepth).toBe(10);
+
+    const patGen1 = model.wedges.find((w) => w.person?.id === 'pat_g1');
+    const matGen1 = model.wedges.find((w) => w.person?.id === 'mat_g1');
+    expect(patGen1).toBeDefined();
+    expect(matGen1).toBeDefined();
+
+    const patSweep = (patGen1?.endAngleDeg ?? 0) - (patGen1?.startAngleDeg ?? 0);
+    const matSweep = (matGen1?.endAngleDeg ?? 0) - (matGen1?.startAngleDeg ?? 0);
+    // Deep paternal branch with 6 leaves receives substantially more angular sweep than single gen-1 maternal leaf
+    expect(patSweep).toBeGreaterThan(matSweep * 1.4);
+    expect(patSweep + matSweep).toBeCloseTo(210, 1);
+
+    // Gen 10 wedge exists with computed outer radii beyond gen 5
+    const gen10Wedge = model.wedges.find((w) => w.person?.id === 'pat_g10');
+    expect(gen10Wedge?.gen).toBe(10);
+    const [rIn10, rOut10] = getFanRingRadii(10);
+    expect(gen10Wedge?.innerRadius).toBe(rIn10);
+    expect(gen10Wedge?.outerRadius).toBe(rOut10);
+    expect(rOut10).toBeGreaterThan(getFanRingRadii(5)[1]);
+    // Proportional mode only emits documented wedges (no blank padding slots)
+    expect(model.wedges.every((w) => w.person !== null)).toBe(true);
+    expect(model.totalSlots).toBe(model.wedges.length);
+  });
+
+  it('computes inner-chord text fitting and hides labels when projected arc height drops below 9px', () => {
+    const innerChord = computeWedgeInnerChordPx(500, 10);
+    expect(innerChord).toBeCloseTo(2 * 500 * Math.tan((5 * Math.PI) / 180), 2);
+
+    const narrowRadialWedge = {
+      innerChordPx: 12,
+      radialSpanPx: 110,
+      textOrientation: 'radial' as const,
+      displayName: 'Sidney Jones',
+    };
+    expect(computeProjectedWedgeArcHeightPx(narrowRadialWedge, 0.5)).toBe(6);
+    expect(shouldRenderFanWedgeLabel(narrowRadialWedge, 0.5)).toBe(false);
+    expect(computeProjectedWedgeArcHeightPx(narrowRadialWedge, 1)).toBeGreaterThanOrEqual(
+      FAN_MIN_VISIBLE_ARC_HEIGHT_PX
+    );
+    expect(shouldRenderFanWedgeLabel(narrowRadialWedge, 1)).toBe(true);
+
+    const tangentialWedge = {
+      innerChordPx: 30,
+      radialSpanPx: 90,
+      textOrientation: 'tangential' as const,
+      displayName: 'Alex Garcia',
+    };
+    expect(shouldRenderFanWedgeLabel(tangentialWedge, 0.5)).toBe(false);
+    expect(shouldRenderFanWedgeLabel(tangentialWedge, 1)).toBe(true);
+    expect(shouldRenderFanWedgeLabel({ ...tangentialWedge, displayName: '' }, 2)).toBe(false);
+  });
+
+  it('handles redacted placeholders, duplicate ids, child edges, missing targets, and birth-year ties in resolveDefaultFanFocalPerson and orderParentsForFan', () => {
+    const pRedacted = { ...makePerson('p_red', 'Living', null), is_living: true };
+    const pOld = makePerson('p_old', 'Sam', 1840, 1910);
+    const pYoung = makePerson('p_young', 'Pat', 1875, 1945);
+    const pParB = { ...makePerson('p_par_b', 'Jordan', 1810, 1880), surname: '' };
+    const pParA = { ...makePerson('p_par_a', 'Robin', 1812, 1882), surname: '' };
+
+    // Duplicate pYoung entry overwrites first; child relation works identically to parent; dangling edge ignored
+    const focal = resolveDefaultFanFocalPerson({
+      people: [pRedacted, pOld, pYoung, pYoung, pParB, pParA],
+      kinship: [
+        { from: 'p_young', to: 'p_par_b', relation: 'child' },
+        { from: 'p_young', to: 'p_par_a', relation: 'child' },
+        { from: 'p_old', to: 'p_par_b', relation: 'child' },
+        { from: 'p_old', to: 'p_par_a', relation: 'child' },
+        { from: 'missing_parent', to: 'p_young', relation: 'parent' },
+      ],
+    });
+    // Equal ancestor score -> tie-breaks to younger birth_year (pYoung)
+    expect(focal?.id).toBe('p_young');
+
+    // Duplicate parent edges, pedigree-collapse shared ancestor, and null birth_year tie-breaks
+    const pNullA = makePerson('p_null_a', 'Alex NullA', null, null);
+    const pNullB = makePerson('p_null_b', 'Alex NullB', null, null);
+    const pShared = makePerson('p_shared', 'Sidney Shared', 1780, 1850);
+    const collapseFocal = resolveDefaultFanFocalPerson({
+      people: [pNullA, pNullB, pParA, pParB, pShared],
+      kinship: [
+        { from: 'p_par_a', to: 'p_null_a', relation: 'parent' },
+        { from: 'p_par_a', to: 'p_null_a', relation: 'parent' },
+        { from: 'p_par_b', to: 'p_null_a', relation: 'parent' },
+        { from: 'p_shared', to: 'p_par_a', relation: 'parent' },
+        { from: 'p_shared', to: 'p_par_b', relation: 'parent' },
+        { from: 'p_par_a', to: 'p_null_b', relation: 'parent' },
+        { from: 'p_par_b', to: 'p_null_b', relation: 'parent' },
+      ],
+    });
+    expect(collapseFocal?.id).toBe('p_null_a');
+
+    // Empty child surname exercises alphabetical id fallback (p_par_a before p_par_b)
+    const model = buildFanChartModel({
+      people: [{ ...pYoung, surname: '' }, pParB, pParA],
+      kinship: [
+        { from: 'p_par_b', to: 'p_young', relation: 'parent' },
+        { from: 'p_par_a', to: 'p_young', relation: 'parent' },
+      ],
+      focalPersonId: 'p_young',
+      maxGenerations: 3,
+      layoutMode: 'proportional',
+    });
+    const gen1Ids = model.wedges.filter((w) => w.gen === 1).map((w) => w.person?.id);
+    expect(gen1Ids).toEqual(['p_par_a', 'p_par_b']);
   });
 });

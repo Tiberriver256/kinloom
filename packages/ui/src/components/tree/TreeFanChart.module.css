@@ -108,12 +108,48 @@
   align-items: center;
 }
 
+.fan-chart-viewport {
+  position: relative;
+  width: 100%;
+  height: clamp(360px, 56vh, 600px);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: var(--border-width-thin) solid var(--border-decorative);
+  background: var(--surface-canvas);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.fan-chart-viewport:global(.is-dragging) {
+  cursor: grabbing;
+}
+
+.fan-chart-pan-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  contain: layout style;
+  touch-action: none;
+}
+
+.fan-chart-pan-stage:global(.is-zooming) {
+  will-change: transform;
+}
+
 .fan-chart-svg {
   width: 100%;
   height: auto;
   max-height: min(56vh, 520px);
   display: block;
   overflow: visible;
+}
+
+.fan-chart-svg-panzoom {
+  width: auto;
+  max-height: none;
 }
 
 .fan-wedge {
@@ -203,6 +239,16 @@
 
 .fan-hub-group {
   cursor: pointer;
+  transition: opacity 0.16s ease;
+}
+
+.fan-hub-group:global(.is-dimmed) {
+  opacity: 0.4;
+}
+
+.fan-wedge-clue {
+  pointer-events: none;
+  user-select: none;
 }
 
 .fan-hub-circle {
@@ -349,10 +395,18 @@
     padding-bottom: 4px;
   }
 
+  .fan-chart-viewport {
+    height: clamp(280px, 48dvh, 420px);
+  }
+
   .fan-chart-svg {
     width: 100%;
     min-width: 0;
     max-height: none;
+  }
+
+  .fan-chart-svg-panzoom {
+    width: auto;
   }
 
   .fan-family-strip {

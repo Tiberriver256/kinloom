@@ -3,6 +3,8 @@ import { formatGenerationNumeral } from '../generationNumeral.js';
 
 export type TreeLineageMode = 'spine' | 'full';
 export type TreeViewSurface = 'diagram' | 'fan';
+export type FanLayoutMode = 'ahnentafel' | 'proportional';
+export type TreeColorMode = 'branch' | 'completeness' | 'origin' | 'media';
 export type SemanticZoomLevel = 'overview' | 'compact' | 'detail';
 export type TreeUnionKind = 'couple' | 'single_parent';
 

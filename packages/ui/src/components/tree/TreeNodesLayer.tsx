@@ -7,6 +7,7 @@ import type {
   SemanticZoomLevel,
 } from '../../lib/archivalTreeModel.js';
 import { formatUnionOtherChildrenLabel } from '../../lib/archivalTreeModel.js';
+import type { TreeColorLegendItem, TreeResearchClueBadge } from '../../lib/tree/treeColorOverlays.js';
 import { SvgFocusRing } from './SvgFocusRing.js';
 import { isKeyboardFocusVisible } from './safeViewportFocus.js';
 import {
@@ -34,26 +35,46 @@ function resolveNodeCardAriaLabel(params: {
   readonly displayName: string;
   readonly lifespan: string;
   readonly fullName: string;
+  readonly colorCategoryLabel?: string | undefined;
+  readonly researchClueLabel?: string | undefined;
 }): string {
-  const { semanticZoom, surnameOrGiven, compactName, displayName, lifespan, fullName } = params;
+  const {
+    semanticZoom,
+    surnameOrGiven,
+    compactName,
+    displayName,
+    lifespan,
+    fullName,
+    colorCategoryLabel,
+    researchClueLabel,
+  } = params;
   const visibleName =
     semanticZoom === 'overview'
       ? surnameOrGiven
       : semanticZoom === 'compact'
         ? (compactName ?? displayName)
         : displayName;
-  return buildAccessibleName([visibleName, lifespan], fullName !== visibleName ? fullName : undefined);
+  const suffixParts = [
+    fullName !== visibleName ? fullName : null,
+    colorCategoryLabel ?? null,
+    researchClueLabel ?? null,
+  ].filter((part): part is string => Boolean(part));
+  return buildAccessibleName(
+    [visibleName, lifespan],
+    suffixParts.length > 0 ? suffixParts.join(', ') : undefined
+  );
 }
 
 const NodeCardMonogram: React.FC<{
   readonly initials: string;
   readonly isSelected: boolean;
   readonly isLit: boolean;
-}> = ({ initials, isSelected, isLit }) => (
+  readonly isLegendDimmed?: boolean | undefined;
+}> = ({ initials, isSelected, isLit, isLegendDimmed = false }) => (
   // biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG avatar monogram is not focusable
   <g aria-hidden="true" pointerEvents="none">
     <text
-      className={`tree-node-card-monogram${isLit ? ' is-lit' : ''}`}
+      className={`tree-node-card-monogram${isLit ? ' is-lit' : ''}${isLegendDimmed ? ' is-legend-dimmed' : ''}`}
       x={24}
       y={29.5}
       textAnchor="middle"
@@ -79,6 +100,9 @@ export const DiagramNodeCard: React.FC<{
   readonly isLit: boolean;
   readonly isAnchor?: boolean;
   readonly isOnKinshipPath?: boolean;
+  readonly colorOverlayItem?: TreeColorLegendItem | null | undefined;
+  readonly isLegendDimmed?: boolean | undefined;
+  readonly researchClueBadge?: TreeResearchClueBadge | null | undefined;
   readonly semanticZoom: SemanticZoomLevel;
   readonly sharedCardClipId?: string;
   readonly sharedAvatarClipId?: string;
@@ -97,6 +121,9 @@ export const DiagramNodeCard: React.FC<{
     isLit,
     isAnchor = false,
     isOnKinshipPath = false,
+    colorOverlayItem = null,
+    isLegendDimmed = false,
+    researchClueBadge = null,
     semanticZoom,
     sharedCardClipId,
     sharedAvatarClipId,
@@ -117,6 +144,8 @@ export const DiagramNodeCard: React.FC<{
       isLit,
       isAnchor,
       isOnKinshipPath,
+      colorOverlayItem,
+      isLegendDimmed,
     });
     const safeId = !sharedCardClipId || !sharedAvatarClipId ? person.id.replace(/[^a-zA-Z0-9_-]/g, '_') : '';
     const clipId = sharedAvatarClipId ?? `tree-avatar-clip-${safeId}`;
@@ -130,7 +159,12 @@ export const DiagramNodeCard: React.FC<{
       displayName,
       lifespan,
       fullName: person.full_name,
+      colorCategoryLabel: colorOverlayItem?.label,
+      researchClueLabel: researchClueBadge?.fullLabel,
     });
+    const titleParts = [person.full_name, colorOverlayItem?.label, researchClueBadge?.shortLabel].filter(
+      Boolean
+    );
 
     return (
       <g className="tree-node-group" transform={`translate(${node.x}, ${node.y})`}>
@@ -140,6 +174,8 @@ export const DiagramNodeCard: React.FC<{
           data-person-id={person.id}
           data-anchor={visuals.dataAnchor}
           data-kinship-path={visuals.dataKinshipPath}
+          data-color-key={colorOverlayItem?.key}
+          data-frontier-status={researchClueBadge?.status}
           tabIndex={0}
           aria-label={nodeAriaLabel}
           aria-pressed={isSelected}
@@ -163,7 +199,7 @@ export const DiagramNodeCard: React.FC<{
             });
           }}
         >
-          <title>{person.full_name}</title>
+          <title>{titleParts.join(' — ')}</title>
           {(needsLocalCardClip || needsLocalAvatarClip) && (
             <defs>
               {needsLocalCardClip && (
@@ -204,13 +240,20 @@ export const DiagramNodeCard: React.FC<{
             isLit={isLit}
             primaryTextFill={visuals.primaryTextFill}
             secondaryTextFill={visuals.secondaryTextFill}
+            accentBarFill={visuals.accentBarFill}
+            researchClueBadge={researchClueBadge}
             onThumbError={() => {
               setThumbFailed(true);
             }}
           />
         </g>
         {semanticZoom === 'detail' && !showSvgPortrait && (
-          <NodeCardMonogram initials={initials} isSelected={isSelected} isLit={isLit} />
+          <NodeCardMonogram
+            initials={initials}
+            isSelected={isSelected}
+            isLit={isLit}
+            isLegendDimmed={isLegendDimmed}
+          />
         )}
       </g>
     );

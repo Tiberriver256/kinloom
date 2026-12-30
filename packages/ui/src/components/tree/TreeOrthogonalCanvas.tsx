@@ -6,6 +6,7 @@ import type {
   SemanticZoomLevel,
 } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
+import type { TreeColorLegendItem, TreeResearchClueBadge } from '../../lib/tree/treeColorOverlays.js';
 import type { TreeKinshipPathHighlight } from '../../lib/tree/treeKinshipPath.js';
 import { formatTreeLabelWithSuffix, KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import treeCanvasStyles from './TreeCanvas.module.css';
@@ -31,6 +32,9 @@ export interface TreeOrthogonalCanvasProps {
   readonly kinshipPath?: TreeKinshipPathHighlight | null | undefined;
   readonly selectedPersonId: string | null;
   readonly anchorPersonId?: string | null;
+  readonly colorByPersonId?: ReadonlyMap<string, TreeColorLegendItem> | null | undefined;
+  readonly dimmedPersonIds?: ReadonlySet<string> | null | undefined;
+  readonly researchClueByPersonId?: ReadonlyMap<string, TreeResearchClueBadge> | null | undefined;
   readonly semanticZoom: SemanticZoomLevel;
   readonly activeBranchLabel: string;
   readonly personThumbMap: ReadonlyMap<string, string>;
@@ -49,6 +53,9 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
     kinshipPath = null,
     selectedPersonId,
     anchorPersonId = null,
+    colorByPersonId = null,
+    dimmedPersonIds = null,
+    researchClueByPersonId = null,
     semanticZoom,
     activeBranchLabel,
     personThumbMap,
@@ -242,6 +249,9 @@ export const TreeOrthogonalCanvas: React.FC<TreeOrthogonalCanvasProps> = React.m
                 isLit={Boolean(highlightedIds?.has(pid))}
                 isAnchor={anchorPersonId === pid}
                 isOnKinshipPath={Boolean(kinshipPath?.personIds.has(pid))}
+                colorOverlayItem={colorByPersonId?.get(pid) ?? null}
+                isLegendDimmed={Boolean(dimmedPersonIds?.has(pid))}
+                researchClueBadge={researchClueByPersonId?.get(pid) ?? null}
                 semanticZoom={semanticZoom}
                 sharedCardClipId={prepared.cardClipId}
                 sharedAvatarClipId={SHARED_AVATAR_CLIP_ID}

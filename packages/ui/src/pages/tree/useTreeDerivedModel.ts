@@ -11,8 +11,23 @@ import {
   EMPTY_DIAGRAM_LAYOUT,
   isTreeSearchEligible,
 } from '../../lib/archivalTreeModel.js';
-import { resolveDefaultFanFocalPerson } from '../../lib/tree/fanFocalPerson.js';
+import {
+  buildFanChartModel,
+  FAN_DEFAULT_GENERATIONS,
+  FAN_MAX_GENERATIONS,
+  FAN_MAX_PROPORTIONAL_GENERATIONS,
+  FAN_MIN_GENERATIONS,
+  type FanLayoutMode,
+  resolveDefaultFanFocalPerson,
+} from '../../lib/tree/fanChartLayout.js';
+import {
+  buildTreeColorOverlay,
+  buildTreeResearchCluesOverlay,
+  type TreeColorOverlayResult,
+  type TreeResearchCluesOverlayResult,
+} from '../../lib/tree/treeColorOverlays.js';
 import { resolveTreeKinshipPath } from '../../lib/tree/treeKinshipPath.js';
+import type { TreeColorMode } from '../../lib/tree/types.js';
 import {
   buildNextTreeSearchParams,
   computeTreeBranchCounts,
@@ -53,6 +68,13 @@ export function useTreeDerivedModel({
   const branchFilter: string = initialPrefs.branchFilter;
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [expandedUnionIds, setExpandedUnionIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const [colorMode, setColorModeState] = useState<TreeColorMode>('branch');
+  const [activeLegendKey, setActiveLegendKey] = useState<string | null>(null);
+  const [showResearchClues, setShowResearchCluesState] = useState<boolean>(false);
+  const [fanLayoutMode, setFanLayoutModeState] = useState<FanLayoutMode>('ahnentafel');
+  const [fanMaxGenerations, setFanMaxGenerationsState] = useState<number>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 767 ? 3 : FAN_DEFAULT_GENERATIONS
+  );
   const latestSearchParamsRef = useRef<URLSearchParams>(searchParams);
   const setSearchParamsRef = useRef<SetURLSearchParams>(setSearchParams);
   const pendingSearchCommitsRef = useRef<string[]>([]);
@@ -113,6 +135,41 @@ export function useTreeDerivedModel({
     },
     [commitTreeSearchParams]
   );
+
+  const setColorMode = useCallback((nextMode: TreeColorMode): void => {
+    setColorModeState(nextMode);
+    setActiveLegendKey((prev) => (prev?.startsWith('frontier:') ? prev : null));
+  }, []);
+
+  const setShowResearchClues = useCallback((next: boolean): void => {
+    setShowResearchCluesState(next);
+    if (!next) {
+      setActiveLegendKey((prev) => (prev?.startsWith('frontier:') ? null : prev));
+    }
+  }, []);
+
+  const toggleLegendFilterKey = useCallback((key: string): void => {
+    setActiveLegendKey((prev) => (prev === key ? null : key));
+  }, []);
+
+  const clearLegendFilter = useCallback((): void => {
+    setActiveLegendKey(null);
+  }, []);
+
+  const setFanLayoutMode = useCallback((nextMode: FanLayoutMode): void => {
+    setFanLayoutModeState(nextMode);
+    if (nextMode === 'ahnentafel') {
+      setFanMaxGenerationsState((prev) => Math.min(prev, FAN_MAX_GENERATIONS));
+    }
+  }, []);
+
+  const setFanMaxGenerations = useCallback((nextDepth: number): void => {
+    const clamped = Math.max(FAN_MIN_GENERATIONS, Math.min(FAN_MAX_PROPORTIONAL_GENERATIONS, nextDepth));
+    setFanMaxGenerationsState(clamped);
+    if (clamped > FAN_MAX_GENERATIONS) {
+      setFanLayoutModeState('proportional');
+    }
+  }, []);
 
   const fullPeopleById = useMemo(
     () => (bundle ? new Map(bundle.people.map((p) => [p.id, p])) : new Map<string, Person>()),
@@ -200,6 +257,76 @@ export function useTreeDerivedModel({
     });
   }, [surface, bundle, activeAnchorPerson]);
 
+  const fanModel = useMemo(() => {
+    if (surface !== 'fan' || !bundle) {
+      return null;
+    }
+    return buildFanChartModel({
+      people: bundle.people,
+      kinship: bundle.kinship,
+      focalPersonId: fanFocalPerson?.id ?? null,
+      maxGenerations: fanMaxGenerations,
+      layoutMode: fanLayoutMode,
+    });
+  }, [surface, bundle, fanFocalPerson, fanMaxGenerations, fanLayoutMode]);
+
+  const overlayPeople = useMemo<readonly Person[]>(() => {
+    if (surface === 'fan') {
+      if (!fanModel?.focalPerson) {
+        return [];
+      }
+      const seen = new Set<string>([fanModel.focalPerson.id]);
+      const list: Person[] = [fanModel.focalPerson];
+      for (const wedge of fanModel.wedges) {
+        if (wedge.person && !seen.has(wedge.person.id)) {
+          seen.add(wedge.person.id);
+          list.push(wedge.person);
+        }
+      }
+      return list;
+    }
+    return model.visiblePeople;
+  }, [surface, fanModel, model.visiblePeople]);
+
+  const colorOverlay = useMemo<TreeColorOverlayResult>(() => {
+    if (colorMode === 'branch') {
+      return { mode: 'branch', byPersonId: new Map(), legendItems: [] };
+    }
+    return buildTreeColorOverlay({
+      mode: colorMode,
+      people: overlayPeople,
+      bundle,
+      placesById,
+      branchLabelsById,
+      defaultBranchId,
+      personThumbMap,
+    });
+  }, [colorMode, overlayPeople, bundle, placesById, branchLabelsById, defaultBranchId, personThumbMap]);
+
+  const researchCluesOverlay = useMemo<TreeResearchCluesOverlayResult>(() => {
+    if (!showResearchClues) {
+      return { byPersonId: new Map(), legendItems: [] };
+    }
+    return buildTreeResearchCluesOverlay(overlayPeople);
+  }, [showResearchClues, overlayPeople]);
+
+  const dimmedPersonIds = useMemo<ReadonlySet<string> | null>(() => {
+    if (!activeLegendKey) {
+      return null;
+    }
+    const dimmed = new Set<string>();
+    const isFrontierFilter = activeLegendKey.startsWith('frontier:');
+    for (const person of overlayPeople) {
+      const matchedKey = isFrontierFilter
+        ? researchCluesOverlay.byPersonId.get(person.id)?.key
+        : colorOverlay.byPersonId.get(person.id)?.key;
+      if (matchedKey !== activeLegendKey) {
+        dimmed.add(person.id);
+      }
+    }
+    return dimmed;
+  }, [activeLegendKey, overlayPeople, researchCluesOverlay.byPersonId, colorOverlay.byPersonId]);
+
   const spotlight = useMemo(
     () =>
       selectedPerson
@@ -238,6 +365,21 @@ export function useTreeDerivedModel({
     fullPeopleById,
     activeAnchorPerson,
     fanFocalPerson,
+    fanModel,
+    fanLayoutMode,
+    setFanLayoutMode,
+    fanMaxGenerations,
+    setFanMaxGenerations,
+    colorMode,
+    setColorMode,
+    colorOverlay,
+    showResearchClues,
+    setShowResearchClues,
+    researchCluesOverlay,
+    activeLegendKey,
+    toggleLegendFilterKey,
+    clearLegendFilter,
+    dimmedPersonIds,
     branchCounts,
     populatedBranches,
     branchLabelsById,

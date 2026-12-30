@@ -9,6 +9,7 @@ import {
   type TreeViewSurface,
 } from '../../lib/archivalTreeModel.js';
 import { cx } from '../../lib/cx.js';
+import type { FanLayoutMode, TreeColorMode } from '../../lib/tree/types.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
 import treeToolbarStyles from './TreeToolbar.module.css';
 import {
@@ -49,6 +50,14 @@ export interface TreeToolbarProps {
   readonly anchorCandidates?: readonly TreeSearchCandidate[] | undefined;
   readonly onSelectAnchor?: (person: Person) => void;
   readonly onResetAnchor?: () => void;
+  readonly colorMode?: TreeColorMode | undefined;
+  readonly onColorModeChange?: ((nextMode: TreeColorMode) => void) | undefined;
+  readonly showResearchClues?: boolean | undefined;
+  readonly onShowResearchCluesChange?: ((next: boolean) => void) | undefined;
+  readonly fanLayoutMode?: FanLayoutMode | undefined;
+  readonly onFanLayoutModeChange?: ((nextMode: FanLayoutMode) => void) | undefined;
+  readonly fanMaxGenerations?: number | undefined;
+  readonly onFanMaxGenerationsChange?: ((nextDepth: number) => void) | undefined;
   readonly sharePageTitle?: string | undefined;
   readonly shareIsLiving?: boolean | undefined;
 }
@@ -186,6 +195,14 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   anchorCandidates,
   onSelectAnchor,
   onResetAnchor,
+  colorMode = 'branch',
+  onColorModeChange,
+  showResearchClues = false,
+  onShowResearchCluesChange,
+  fanLayoutMode = 'ahnentafel',
+  onFanLayoutModeChange,
+  fanMaxGenerations,
+  onFanMaxGenerationsChange,
   sharePageTitle,
   shareIsLiving = false,
 }) => {
@@ -237,6 +254,10 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
     showAnchorPicker: showFocalPicker,
     activeAnchor,
     searchQuery: isFanSurface ? '' : effectiveSearchQuery,
+    colorMode,
+    showResearchClues,
+    fanLayoutMode,
+    isFanSurface,
   });
 
   const hasOpenPopover = mobileFiltersOpen || mobileSearchOpen || desktopSearchOpen || anchorPopoverOpen;
@@ -342,6 +363,14 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
           onSelectAnchor={onSelectAnchor}
           onResetAnchor={onResetAnchor}
           onAnchorPopoverOpenChange={setAnchorPopoverOpen}
+          colorMode={colorMode}
+          onColorModeChange={onColorModeChange}
+          showResearchClues={showResearchClues}
+          onShowResearchCluesChange={onShowResearchCluesChange}
+          fanLayoutMode={fanLayoutMode}
+          onFanLayoutModeChange={onFanLayoutModeChange}
+          fanMaxGenerations={fanMaxGenerations}
+          onFanMaxGenerationsChange={onFanMaxGenerationsChange}
           onOpenWallPrint={onOpenWallPrint}
           sharePageTitle={sharePageTitle}
           shareIsLiving={shareIsLiving}

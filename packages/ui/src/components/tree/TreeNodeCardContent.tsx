@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { DiagramPlacedNode, SemanticZoomLevel } from '../../lib/archivalTreeModel.js';
+import type { TreeColorLegendItem, TreeResearchClueBadge } from '../../lib/tree/treeColorOverlays.js';
 
 export const TABULAR_NUMS_STYLE: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' };
 
@@ -8,6 +9,7 @@ export interface NodeCardVisuals {
   readonly strokeWidth: number;
   readonly strokeDasharray: string | undefined;
   readonly fill: string;
+  readonly accentBarFill: string | null;
   readonly primaryTextFill: string;
   readonly secondaryTextFill: string;
   readonly className: string;
@@ -21,10 +23,20 @@ export function resolveNodeCardVisuals(params: {
   readonly isLit: boolean;
   readonly isAnchor: boolean;
   readonly isOnKinshipPath?: boolean | undefined;
+  readonly colorOverlayItem?: TreeColorLegendItem | null | undefined;
+  readonly isLegendDimmed?: boolean | undefined;
 }): NodeCardVisuals {
-  const { isDirect, isSelected, isLit, isAnchor, isOnKinshipPath = false } = params;
-  let stroke = 'var(--border-control)';
-  let strokeWidth = 1.15;
+  const {
+    isDirect,
+    isSelected,
+    isLit,
+    isAnchor,
+    isOnKinshipPath = false,
+    colorOverlayItem = null,
+    isLegendDimmed = false,
+  } = params;
+  let stroke = colorOverlayItem ? colorOverlayItem.style.stroke : 'var(--border-control)';
+  let strokeWidth = colorOverlayItem ? 1.8 : 1.15;
   if (isSelected) {
     stroke = 'var(--accent-primary)';
     strokeWidth = 2.6;
@@ -34,7 +46,7 @@ export function resolveNodeCardVisuals(params: {
   } else if (isLit) {
     stroke = 'var(--accent-primary)';
     strokeWidth = 2.1;
-  } else if (isDirect) {
+  } else if (isDirect && !colorOverlayItem) {
     stroke = 'var(--surface-header)';
     strokeWidth = 2;
   }
@@ -42,11 +54,17 @@ export function resolveNodeCardVisuals(params: {
   return {
     stroke,
     strokeWidth,
-    strokeDasharray: isDirect || isSelected || isLit || isAnchor || isOnKinshipPath ? undefined : '4 2',
-    fill: isSelected ? 'var(--surface-action-primary)' : 'var(--surface-card)',
+    strokeDasharray:
+      isDirect || isSelected || isLit || isAnchor || isOnKinshipPath || colorOverlayItem ? undefined : '4 2',
+    fill: isSelected
+      ? 'var(--surface-action-primary)'
+      : colorOverlayItem
+        ? colorOverlayItem.style.fill
+        : 'var(--surface-card)',
+    accentBarFill: !isSelected && colorOverlayItem ? colorOverlayItem.style.stroke : null,
     primaryTextFill: isSelected ? 'var(--text-on-action-primary)' : 'var(--surface-header)',
     secondaryTextFill: isSelected ? 'var(--text-on-action-primary-muted)' : 'var(--text-secondary)',
-    className: `tree-node-card${isDirect ? ' is-direct' : ' is-collateral'}${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}${isAnchor ? ' is-anchor' : ''}${isOnKinshipPath ? ' is-kinship-path' : ''}`,
+    className: `tree-node-card${isDirect ? ' is-direct' : ' is-collateral'}${isSelected ? ' is-selected' : ''}${isLit ? ' is-lit' : ''}${isAnchor ? ' is-anchor' : ''}${isOnKinshipPath ? ' is-kinship-path' : ''}${isLegendDimmed ? ' is-legend-dimmed' : ''}`,
     dataAnchor: isAnchor ? 'true' : undefined,
     dataKinshipPath: isOnKinshipPath ? 'true' : undefined,
   };
@@ -101,8 +119,45 @@ export interface DiagramNodeCardContentProps {
   readonly isLit: boolean;
   readonly primaryTextFill: string;
   readonly secondaryTextFill: string;
+  readonly accentBarFill?: string | null | undefined;
+  readonly researchClueBadge?: TreeResearchClueBadge | null | undefined;
   readonly onThumbError: () => void;
 }
+
+const NodeCardResearchClueBadge: React.FC<{
+  readonly nodeWidth: number;
+  readonly badge: TreeResearchClueBadge;
+}> = ({ nodeWidth, badge }) => (
+  // biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative SVG clue pill; status is included in card aria-label
+  <g
+    className="tree-node-research-clue"
+    data-frontier-status={badge.status}
+    aria-hidden="true"
+    pointerEvents="none"
+  >
+    <rect
+      x={nodeWidth - 22}
+      y={5}
+      width={17}
+      height={15}
+      rx={7.5}
+      fill={badge.style.badgeBg}
+      stroke={badge.style.stroke}
+      strokeWidth="1.2"
+    />
+    <text
+      x={nodeWidth - 13.5}
+      y={16}
+      textAnchor="middle"
+      fontSize="10"
+      fontWeight="700"
+      fontFamily="var(--font-mono)"
+      fill={badge.style.badgeFg}
+    >
+      {badge.glyph}
+    </text>
+  </g>
+);
 
 const NodeCardDetailAvatar: React.FC<{
   readonly thumbUrl: string | null;
@@ -163,11 +218,26 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
   isLit,
   primaryTextFill,
   secondaryTextFill,
+  accentBarFill = null,
+  researchClueBadge = null,
   onThumbError,
 }) => {
+  const accentStrip = accentBarFill ? (
+    <rect
+      x={2}
+      y={1}
+      width={Math.max(8, node.width - 4)}
+      height={3}
+      rx={1.5}
+      fill={accentBarFill}
+      pointerEvents="none"
+    />
+  ) : null;
+
   if (semanticZoom === 'overview') {
     return (
       <g clipPath={`url(#${cardClipId})`}>
+        {accentStrip}
         <text
           x={node.width / 2}
           y={22}
@@ -190,6 +260,7 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
         >
           {lifespan}
         </text>
+        {researchClueBadge && <NodeCardResearchClueBadge nodeWidth={node.width} badge={researchClueBadge} />}
       </g>
     );
   }
@@ -197,6 +268,7 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
   if (semanticZoom === 'compact') {
     return (
       <g clipPath={`url(#${cardClipId})`}>
+        {accentStrip}
         <text
           x={12}
           y={22}
@@ -217,12 +289,14 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
         >
           {lifespan}
         </text>
+        {researchClueBadge && <NodeCardResearchClueBadge nodeWidth={node.width} badge={researchClueBadge} />}
       </g>
     );
   }
 
   return (
     <g clipPath={`url(#${cardClipId})`}>
+      {accentStrip}
       <NodeCardDetailAvatar
         thumbUrl={thumbUrl}
         showSvgPortrait={showSvgPortrait}
@@ -251,6 +325,7 @@ export const DiagramNodeCardContent: React.FC<DiagramNodeCardContentProps> = ({
       >
         {lifespan}
       </text>
+      {researchClueBadge && <NodeCardResearchClueBadge nodeWidth={node.width} badge={researchClueBadge} />}
     </g>
   );
 };

@@ -3,6 +3,7 @@ import { isRedactedLivingPlaceholder } from './types.js';
 
 export const FAN_MIN_GENERATIONS = 3;
 export const FAN_MAX_GENERATIONS = 5;
+export const FAN_MAX_PROPORTIONAL_GENERATIONS = 10;
 export const FAN_DEFAULT_GENERATIONS = 5;
 
 /**

@@ -147,6 +147,7 @@ function TreeMainContent({
   stageStyle,
   mobileSearchOpen,
   setMobileSearchOpen,
+  modalOpen,
   onOpenCreatePerson,
   onOpenWallPrint,
 }: {
@@ -167,6 +168,7 @@ function TreeMainContent({
   readonly stageStyle: React.CSSProperties;
   readonly mobileSearchOpen: boolean;
   readonly setMobileSearchOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  readonly modalOpen: boolean;
   readonly onOpenCreatePerson: () => void;
   readonly onOpenWallPrint: () => void;
 }) {
@@ -241,6 +243,14 @@ function TreeMainContent({
         activeAnchor={state.fanFocalPerson}
         onSelectAnchor={actions.handleSelectAnchorPerson}
         onResetAnchor={actions.handleResetAnchor}
+        colorMode={state.colorMode}
+        onColorModeChange={state.setColorMode}
+        showResearchClues={state.showResearchClues}
+        onShowResearchCluesChange={state.setShowResearchClues}
+        fanLayoutMode={state.fanLayoutMode}
+        onFanLayoutModeChange={state.setFanLayoutMode}
+        fanMaxGenerations={state.fanMaxGenerations}
+        onFanMaxGenerationsChange={state.setFanMaxGenerations}
         sharePageTitle={shareMeta.pageTitle}
         shareIsLiving={shareMeta.isLiving}
       />
@@ -260,6 +270,19 @@ function TreeMainContent({
         allPeople={bundle.people}
         allKinship={bundle.kinship}
         fanFocalPersonId={state.fanFocalPerson?.id ?? null}
+        fanModel={state.fanModel}
+        fanLayoutMode={state.fanLayoutMode}
+        fanMaxGenerations={state.fanMaxGenerations}
+        onFanMaxGenerationsChange={state.setFanMaxGenerations}
+        colorMode={state.colorMode}
+        colorOverlay={state.colorOverlay}
+        showResearchClues={state.showResearchClues}
+        researchCluesOverlay={state.researchCluesOverlay}
+        activeLegendKey={state.activeLegendKey}
+        onToggleLegendFilterKey={state.toggleLegendFilterKey}
+        onClearLegendFilter={state.clearLegendFilter}
+        dimmedPersonIds={state.dimmedPersonIds}
+        modalOpen={modalOpen}
         branchFilter={state.branchFilter}
         mode={state.mode}
         maxGenerations={state.maxGenerations}
@@ -401,6 +424,7 @@ export const TreePage: React.FC = () => {
         stageStyle={stageStyle}
         mobileSearchOpen={mobileSearchOpen}
         setMobileSearchOpen={setMobileSearchOpen}
+        modalOpen={createPersonOpen || wallPrintOpen}
         onOpenCreatePerson={() => setCreatePersonOpen(true)}
         onOpenWallPrint={() => setWallPrintOpen(true)}
       />
