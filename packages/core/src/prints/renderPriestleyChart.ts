@@ -31,6 +31,73 @@ interface EraBand {
   readonly isPeak: boolean;
 }
 
+const MARRIAGE_CELL_Y = 64;
+const MARRIAGE_INV_CELL_Y = 1 / MARRIAGE_CELL_Y;
+const MARRIAGE_GRID_ROWS = 36;
+
+function clampGridRow(raw: number): number {
+  return Math.max(0, Math.min(MARRIAGE_GRID_ROWS - 1, raw));
+}
+
+class MinTrackTree {
+  private cap = 8;
+  private tree = new Float64Array(16).fill(Infinity);
+  count = 0;
+
+  private grow(): void {
+    const oldCap = this.cap;
+    const newCap = oldCap * 2;
+    const next = new Float64Array(newCap * 2).fill(Infinity);
+    for (let i = 0; i < this.count; i += 1) {
+      next[newCap + i] = this.tree[oldCap + i] as number;
+    }
+    for (let i = newCap - 1; i >= 1; i -= 1) {
+      const l = next[i * 2] as number;
+      const r = next[i * 2 + 1] as number;
+      next[i] = Math.min(l, r);
+    }
+    this.cap = newCap;
+    this.tree = next;
+  }
+
+  findFirstAtMost(limit: number): number {
+    const tree = this.tree;
+    if ((tree[1] as number) > limit) {
+      return -1;
+    }
+    let idx = 1;
+    const cap = this.cap;
+    while (idx < cap) {
+      const left = idx * 2;
+      idx = (tree[left] as number) <= limit ? left : left + 1;
+    }
+    return idx - cap;
+  }
+
+  set(track: number, endX: number): void {
+    if (track >= this.cap) {
+      this.grow();
+    }
+    if (track >= this.count) {
+      this.count = track + 1;
+    }
+    const tree = this.tree;
+    let idx = this.cap + track;
+    tree[idx] = endX;
+    idx >>= 1;
+    while (idx >= 1) {
+      const l = tree[idx * 2] as number;
+      const r = tree[idx * 2 + 1] as number;
+      const m = Math.min(l, r);
+      if (tree[idx] === m) {
+        break;
+      }
+      tree[idx] = m;
+      idx >>= 1;
+    }
+  }
+}
+
 function cleanBranchTitle(rawLabel: string): string {
   return rawLabel
     .replace(/\s*\([^)]*\)\s*/g, ' ')
@@ -57,6 +124,46 @@ function computeHistoricalEras(
 ): readonly EraBand[] {
   const span = Math.max(10, yearMax - yearMin);
   const step = span >= 180 ? 50 : 25;
+  const bandBounds: Array<{ readonly start: number; readonly end: number }> = [];
+
+  let cursor = yearMin;
+  while (cursor < yearMax) {
+    const nextAligned = Math.floor(cursor / step + 1) * step;
+    const end = Math.min(yearMax, nextAligned);
+    bandBounds.push({ start: cursor, end });
+    cursor = end;
+  }
+
+  const bandCount = bandBounds.length;
+  const personYearsArr = new Float64Array(bandCount);
+  const bandTicks: Int32Array[] = new Array(bandCount);
+  for (let bi = 0; bi < bandCount; bi += 1) {
+    const bnd = bandBounds[bi] as { readonly start: number; readonly end: number };
+    const tickCount = Math.floor((bnd.end - bnd.start) / 5) + 1;
+    bandTicks[bi] = new Int32Array(tickCount + 1);
+  }
+
+  for (let i = 0; i < intervals.length; i += 1) {
+    const iv = intervals[i] as readonly [number, number];
+    const b = iv[0];
+    const d = iv[1];
+    for (let bi = 0; bi < bandCount; bi += 1) {
+      const bnd = bandBounds[bi] as { readonly start: number; readonly end: number };
+      const ovStart = Math.max(b, bnd.start);
+      const ovEnd = Math.min(d, bnd.end);
+      if (ovEnd >= ovStart) {
+        personYearsArr[bi] = (personYearsArr[bi] as number) + Math.max(1, ovEnd - ovStart);
+        const loTick = Math.ceil((ovStart - bnd.start) / 5);
+        const hiTick = Math.floor((ovEnd - bnd.start) / 5);
+        if (loTick <= hiTick) {
+          const diff = bandTicks[bi] as Int32Array;
+          diff[loTick] = (diff[loTick] as number) + 1;
+          diff[hiTick + 1] = (diff[hiTick + 1] as number) - 1;
+        }
+      }
+    }
+  }
+
   const rawBands: Array<{
     readonly start: number;
     readonly end: number;
@@ -64,30 +171,23 @@ function computeHistoricalEras(
     readonly personYears: number;
   }> = [];
 
-  let cursor = yearMin;
-  while (cursor < yearMax) {
-    const nextAligned = Math.floor(cursor / step + 1) * step;
-    const end = Math.min(yearMax, nextAligned);
+  for (let bi = 0; bi < bandCount; bi += 1) {
+    const bnd = bandBounds[bi] as { readonly start: number; readonly end: number };
+    const diff = bandTicks[bi] as Int32Array;
     let peak = 0;
-    for (let yr = cursor; yr <= end; yr += 5) {
-      let count = 0;
-      for (const [b, d] of intervals) {
-        if (b <= yr && d >= yr) {
-          count += 1;
-        }
-      }
-      peak = Math.max(peak, count);
-    }
-    let personYears = 0;
-    for (const [b, d] of intervals) {
-      const ovStart = Math.max(cursor, b);
-      const ovEnd = Math.min(end, d);
-      if (ovEnd >= ovStart) {
-        personYears += Math.max(1, ovEnd - ovStart);
+    let running = 0;
+    for (let ti = 0; ti < diff.length - 1; ti += 1) {
+      running += diff[ti] as number;
+      if (running > peak) {
+        peak = running;
       }
     }
-    rawBands.push({ start: cursor, end, peakConcurrent: peak, personYears });
-    cursor = end;
+    rawBands.push({
+      start: bnd.start,
+      end: bnd.end,
+      peakConcurrent: peak,
+      personYears: personYearsArr[bi] as number,
+    });
   }
 
   let peakIdx = -1;
@@ -174,7 +274,7 @@ export function renderPriestleyChartSvg(
       (a, b) => estBirth(a) - estBirth(b) || a.fullName.localeCompare(b.fullName)
     );
 
-    const tracks: number[] = [];
+    const trackTree = new MinTrackTree();
     const placed: PlacedLifespan[] = [];
     let bandMin: number | null = null;
     let bandMax: number | null = null;
@@ -215,19 +315,11 @@ export function renderPriestleyChartSvg(
       const occLeft = Math.min(barLeftEdge, labelX, cameoLeftEdge) - 4;
       const occRight = Math.max(barRightEdge, labelX + textWidth) + 10;
 
-      let chosen = -1;
-      for (let t = 0; t < tracks.length; t += 1) {
-        if ((tracks[t] as number) + minTrackHorizGap <= occLeft) {
-          chosen = t;
-          break;
-        }
-      }
+      let chosen = trackTree.findFirstAtMost(occLeft - minTrackHorizGap);
       if (chosen === -1) {
-        chosen = tracks.length;
-        tracks.push(occRight);
-      } else {
-        tracks[chosen] = occRight;
+        chosen = trackTree.count;
       }
+      trackTree.set(chosen, occRight);
       placed.push({
         person: p,
         track: chosen,
@@ -240,7 +332,7 @@ export function renderPriestleyChartSvg(
       });
     }
 
-    const trackCount = Math.max(2, tracks.length);
+    const trackCount = Math.max(2, trackTree.count);
     totalTracks += trackCount;
     bandData.push({ branch, placed, trackCount, minYear: bandMin, maxYear: bandMax });
   }
@@ -470,7 +562,38 @@ export function renderPriestleyChartSvg(
     const [p1, p2] = ev.pair;
     marriageYearByPair.set(p1 < p2 ? `${p1}|${p2}` : `${p2}|${p1}`, ev.year);
   }
-  const allPlacedNodes = [...pos.values()];
+  type PositionedNode = NonNullable<ReturnType<typeof pos.get>>;
+  interface MarriageRowIndex {
+    readonly nodes: PositionedNode[];
+    readonly maxRight: Float64Array;
+  }
+  const marriageRows: (MarriageRowIndex | undefined)[] =
+    archive.spousePairs.length > 0 ? new Array<MarriageRowIndex | undefined>(MARRIAGE_GRID_ROWS) : [];
+  if (archive.spousePairs.length > 0) {
+    const rawRows = new Array<PositionedNode[] | undefined>(MARRIAGE_GRID_ROWS);
+    for (const node of pos.values()) {
+      const cy = clampGridRow(Math.floor(node.y * MARRIAGE_INV_CELL_Y));
+      const row = rawRows[cy];
+      if (row === undefined) {
+        rawRows[cy] = [node];
+      } else {
+        row.push(node);
+      }
+    }
+    for (let cy = 0; cy < MARRIAGE_GRID_ROWS; cy += 1) {
+      const row = rawRows[cy];
+      if (row === undefined) continue;
+      row.sort((a, b) => a.spanLeft - b.spanLeft);
+      const maxRight = new Float64Array(row.length);
+      let runningMax = -Infinity;
+      for (let i = 0; i < row.length; i += 1) {
+        const sr = (row[i] as PositionedNode).spanRight;
+        if (sr > runningMax) runningMax = sr;
+        maxRight[i] = runningMax;
+      }
+      marriageRows[cy] = { nodes: row, maxRight };
+    }
+  }
   const boxPadTop = 22 * denseScale;
 
   const marriageSvg: string[] = [];
@@ -520,9 +643,32 @@ export function renderPriestleyChartSvg(
       const hi = Math.max(midY, yEnd - 7);
 
       const nearbyVerticals: Array<readonly [number, number]> = [];
-      for (const node of allPlacedNodes) {
-        if (x >= node.spanLeft && x <= node.spanRight && node.y >= yStart - 30 && node.y <= yEnd + 30) {
-          nearbyVerticals.push([node.y - node.barH / 2 - boxPadTop, node.y + node.barH / 2 + 5]);
+      const minY = yStart - 30;
+      const maxY = yEnd + 30;
+      const minCy = clampGridRow(Math.floor(minY * MARRIAGE_INV_CELL_Y));
+      const maxCy = clampGridRow(Math.floor(maxY * MARRIAGE_INV_CELL_Y));
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const rowIndex = marriageRows[cy];
+        if (rowIndex === undefined) continue;
+        const { nodes, maxRight } = rowIndex;
+        let loIdx = 0;
+        let hiIdx = nodes.length - 1;
+        let lastLe = -1;
+        while (loIdx <= hiIdx) {
+          const mid = (loIdx + hiIdx) >> 1;
+          if ((nodes[mid] as PositionedNode).spanLeft <= x) {
+            lastLe = mid;
+            loIdx = mid + 1;
+          } else {
+            hiIdx = mid - 1;
+          }
+        }
+        for (let k = lastLe; k >= 0; k -= 1) {
+          if ((maxRight[k] as number) < x) break;
+          const node = nodes[k] as PositionedNode;
+          if (x <= node.spanRight && node.y >= minY && node.y <= maxY) {
+            nearbyVerticals.push([node.y - node.barH / 2 - boxPadTop, node.y + node.barH / 2 + 5]);
+          }
         }
       }
 

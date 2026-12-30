@@ -383,6 +383,24 @@ export interface AdditiveColumnSpec {
   readonly alterSql: string;
 }
 
+function isDuplicateColumnNameError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return msg.toLowerCase().includes('duplicate column name');
+}
+
+async function runAlterStatementsIndividually(statements: readonly D1PreparedStatement[]): Promise<boolean> {
+  for (const stmt of statements) {
+    try {
+      await stmt.run();
+    } catch (error) {
+      if (!isDuplicateColumnNameError(error)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export async function ensureAdditiveColumns(
   db: D1Database,
   tableName: string,
@@ -400,19 +418,34 @@ export async function ensureAdditiveColumns(
         existingNames.add(col.name);
       }
     }
+    const missing: AdditiveColumnSpec[] = [];
     for (const col of columns) {
       if (!existingNames.has(col.name)) {
-        try {
-          await db.prepare(col.alterSql).run();
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          if (!msg.toLowerCase().includes('duplicate column name')) {
-            return false;
-          }
-        }
+        missing.push(col);
       }
     }
-    return true;
+    if (missing.length === 0) {
+      return true;
+    }
+    const statements = missing.map((col) => db.prepare(col.alterSql));
+    if (statements.length === 1) {
+      return runAlterStatementsIndividually(statements);
+    }
+    try {
+      const batchResults = await db.batch(statements);
+      if (
+        Array.isArray(batchResults) &&
+        batchResults.length === statements.length &&
+        batchResults.every((res) => res.success === true)
+      ) {
+        return true;
+      }
+    } catch (error) {
+      if (!isDuplicateColumnNameError(error)) {
+        return false;
+      }
+    }
+    return runAlterStatementsIndividually(statements);
   } catch {
     return false;
   }

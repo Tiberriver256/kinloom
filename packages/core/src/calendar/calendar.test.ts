@@ -562,6 +562,26 @@ describe('serializeMilestonesToIcs', () => {
     const folded = foldIcsLine(longLine);
     expect(folded).toContain('\r\n ');
     expect(folded.replaceAll('\r\n ', '')).toBe(longLine);
+
+    // Exercise 1-byte, 2-byte, 3-byte, and 4-byte surrogate-pair UTF-8 widths and lone surrogates
+    const encoder = new TextEncoder();
+    const samples = [
+      '',
+      'BEGIN:VEVENT',
+      `SUMMARY:${'A'.repeat(67)}`, // exactly 75 bytes
+      `SUMMARY:${'A'.repeat(68)}`, // 76 bytes -> wraps
+      `SUMMARY:${'é'.repeat(45)}`, // 2-byte code points
+      `SUMMARY:${'漢'.repeat(35)}`, // 3-byte code points
+      `SUMMARY:${'🌳'.repeat(25)}`, // 4-byte surrogate pairs
+      `SUMMARY:mix-${'é漢🌳'.repeat(15)}-\ud800-${'z'.repeat(80)}`,
+    ];
+    for (const sample of samples) {
+      const out = foldIcsLine(sample);
+      expect(out.replaceAll('\r\n ', '')).toBe(sample);
+      for (const physLine of out.split('\r\n')) {
+        expect(encoder.encode(physLine).byteLength).toBeLessThanOrEqual(75);
+      }
+    }
   });
 
   it('emits REFRESH-INTERVAL, X-PUBLISHED-TTL, and folded X-WR-CALDESC within 75 UTF-8 octets', () => {

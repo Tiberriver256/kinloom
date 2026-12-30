@@ -267,6 +267,25 @@ export function collectPersonSlugCollisions(packages: readonly ParsedPackage[]):
 export function collectKinshipAddRemoveConflicts(
   packages: readonly ParsedPackage[]
 ): KinshipAddRemoveConflict[] {
+  const removesByEdgeKey = new Map<
+    string,
+    Array<{ readonly personId: string; readonly family_xref: string | undefined }>
+  >();
+  for (const remover of packages) {
+    for (const rem of remover.kinshipRemoves) {
+      const key = `${rem.from}|${rem.to}|${rem.relation}`;
+      let list = removesByEdgeKey.get(key);
+      if (!list) {
+        list = [];
+        removesByEdgeKey.set(key, list);
+      }
+      list.push({ personId: remover.personId, family_xref: rem.family_xref });
+    }
+  }
+  if (removesByEdgeKey.size === 0) {
+    return [];
+  }
+
   const byEdgeKey = new Map<
     string,
     {
@@ -280,21 +299,22 @@ export function collectKinshipAddRemoveConflicts(
 
   for (const adder of packages) {
     for (const add of adder.kinshipAdds) {
-      for (const remover of packages) {
-        if (remover.personId === adder.personId) {
+      const key = `${add.from}|${add.to}|${add.relation}`;
+      const candidates = removesByEdgeKey.get(key);
+      if (!candidates) {
+        continue;
+      }
+      for (const rem of candidates) {
+        if (rem.personId === adder.personId) {
           continue;
         }
-        const conflicts = remover.kinshipRemoves.some(
-          (rem) =>
-            rem.from === add.from &&
-            rem.to === add.to &&
-            rem.relation === add.relation &&
-            (rem.family_xref === undefined || add.family_xref === null || add.family_xref === rem.family_xref)
-        );
-        if (!conflicts) {
+        if (
+          rem.family_xref !== undefined &&
+          add.family_xref !== null &&
+          add.family_xref !== rem.family_xref
+        ) {
           continue;
         }
-        const key = `${add.from}|${add.to}|${add.relation}`;
         let entry = byEdgeKey.get(key);
         if (!entry) {
           entry = {
@@ -307,7 +327,7 @@ export function collectKinshipAddRemoveConflicts(
           byEdgeKey.set(key, entry);
         }
         entry.addedBy.add(adder.personId);
-        entry.removedBy.add(remover.personId);
+        entry.removedBy.add(rem.personId);
       }
     }
   }

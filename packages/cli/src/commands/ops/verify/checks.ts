@@ -312,14 +312,8 @@ export function scanYamlFilesForSsns(
   };
 }
 
-function sameSpanTuple(a: ResidenceSpan, b: ResidenceSpan): boolean {
-  return (
-    a.place_id === b.place_id &&
-    a.time_min === b.time_min &&
-    a.time_max === b.time_max &&
-    a.from_event_id === b.from_event_id &&
-    a.to_event_id === b.to_event_id
-  );
+function spanGroupTupleKey(span: ResidenceSpan): string {
+  return `${span.place_id}|${span.time_min}|${span.time_max}|${span.from_event_id}|${span.to_event_id}`;
 }
 
 export function findDuplicateResidenceSpans(bundle: ArchiveBundle, mode: 'private' | 'public'): string[] {
@@ -330,13 +324,12 @@ export function findDuplicateResidenceSpans(bundle: ArchiveBundle, mode: 'privat
   const duplicates: string[] = [];
   const seenIds = new Set<string>();
   const completedPersonIds = new Set<string>();
+  const groupTuples = new Set<string>();
   let fallbackTuples: Set<string> | null = null;
-  let groupPersonId = spans[0]?.person_id ?? '';
-  let groupStart = 0;
+  let groupPersonId = (spans[0] as ResidenceSpan).person_id;
 
   for (let i = 0; i < spans.length; i += 1) {
-    const span = spans[i];
-    if (span === undefined) continue;
+    const span = spans[i] as ResidenceSpan;
     if (seenIds.has(span.id)) {
       duplicates.push(`${mode}:id:${span.id}`);
     } else {
@@ -344,7 +337,7 @@ export function findDuplicateResidenceSpans(bundle: ArchiveBundle, mode: 'privat
     }
 
     if (fallbackTuples) {
-      const tupleKey = `${span.person_id}|${span.place_id}|${span.time_min}|${span.time_max}|${span.from_event_id}|${span.to_event_id}`;
+      const tupleKey = `${span.person_id}|${spanGroupTupleKey(span)}`;
       if (fallbackTuples.has(tupleKey)) {
         duplicates.push(`${mode}:span:${span.id}(${span.person_id}@${span.place_id})`);
       } else {
@@ -357,13 +350,10 @@ export function findDuplicateResidenceSpans(bundle: ArchiveBundle, mode: 'privat
       if (completedPersonIds.has(span.person_id)) {
         fallbackTuples = new Set<string>();
         for (let k = 0; k < i; k += 1) {
-          const prev = spans[k];
-          if (prev === undefined) continue;
-          fallbackTuples.add(
-            `${prev.person_id}|${prev.place_id}|${prev.time_min}|${prev.time_max}|${prev.from_event_id}|${prev.to_event_id}`
-          );
+          const prev = spans[k] as ResidenceSpan;
+          fallbackTuples.add(`${prev.person_id}|${spanGroupTupleKey(prev)}`);
         }
-        const tupleKey = `${span.person_id}|${span.place_id}|${span.time_min}|${span.time_max}|${span.from_event_id}|${span.to_event_id}`;
+        const tupleKey = `${span.person_id}|${spanGroupTupleKey(span)}`;
         if (fallbackTuples.has(tupleKey)) {
           duplicates.push(`${mode}:span:${span.id}(${span.person_id}@${span.place_id})`);
         } else {
@@ -373,16 +363,16 @@ export function findDuplicateResidenceSpans(bundle: ArchiveBundle, mode: 'privat
       }
       completedPersonIds.add(groupPersonId);
       groupPersonId = span.person_id;
-      groupStart = i;
+      groupTuples.clear();
+      groupTuples.add(spanGroupTupleKey(span));
       continue;
     }
 
-    for (let k = groupStart; k < i; k += 1) {
-      const prevSpan = spans[k];
-      if (prevSpan && sameSpanTuple(prevSpan, span)) {
-        duplicates.push(`${mode}:span:${span.id}(${span.person_id}@${span.place_id})`);
-        break;
-      }
+    const groupKey = spanGroupTupleKey(span);
+    if (groupTuples.has(groupKey)) {
+      duplicates.push(`${mode}:span:${span.id}(${span.person_id}@${span.place_id})`);
+    } else {
+      groupTuples.add(groupKey);
     }
   }
 

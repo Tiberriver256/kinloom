@@ -365,6 +365,35 @@ describe('decoupled core domain algorithms', () => {
     expect(ogForward.relationshipLabel).toBe('Great-Aunt / Great-Uncle of');
   });
 
+  it('deduplicates dense hub nodes beyond set-promotion threshold while preserving exact edge ordering', () => {
+    const hubEdges: KinshipEdge[] = [];
+    for (let i = 0; i < 14; i += 1) {
+      const rel: KinshipEdge['relation'] = i % 3 === 0 ? 'parent' : i % 3 === 1 ? 'child' : 'spouse';
+      hubEdges.push({ from: 'per_hub', to: `per_leaf_${i}`, relation: rel });
+    }
+    // Duplicates both before and after threshold promotion, plus explicit inverse edges
+    hubEdges.push(
+      { from: 'per_hub', to: 'per_leaf_0', relation: 'parent' },
+      { from: 'per_hub', to: 'per_leaf_1', relation: 'child' },
+      { from: 'per_hub', to: 'per_leaf_2', relation: 'spouse' },
+      { from: 'per_hub', to: 'per_leaf_13', relation: 'child' },
+      { from: 'per_leaf_0', to: 'per_hub', relation: 'child' },
+      { from: 'per_leaf_1', to: 'per_hub', relation: 'parent' },
+      { from: 'per_leaf_2', to: 'per_hub', relation: 'spouse' }
+    );
+
+    const graph = compileKinshipEdgeGraph(hubEdges);
+    const hubIdx = graph.idxById.get('per_hub')!;
+    const neighbors = graph.adjByIdx[hubIdx]!;
+    expect(neighbors).toHaveLength(14);
+    expect(neighbors.map((n) => graph.idByIdx[n.toIdx])).toEqual(
+      Array.from({ length: 14 }, (_, i) => `per_leaf_${i}`)
+    );
+    expect(
+      findKinshipPathInEdgeGraph({ fromId: 'per_leaf_0', toId: 'per_leaf_3', graph }).relationshipLabel
+    ).toBe('Sibling of');
+  });
+
   it('searches people, places, and events cleanly', () => {
     const res = searchArchive({ query: 'Portland', bundle, placesById });
     expect(res.some((r) => r.kind === 'place' && r.id === 'place:plc_portland')).toBe(true);

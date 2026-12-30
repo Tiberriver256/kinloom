@@ -63,17 +63,43 @@ function invertKinshipRelation(relation: KinshipStep['relation']): KinshipStep['
   return 'spouse';
 }
 
+const NEIGHBOR_SET_THRESHOLD = 8;
+
+function relationCode(relation: KinshipStep['relation']): number {
+  return relation === 'parent' ? 0 : relation === 'child' ? 1 : 2;
+}
+
 function pushUniqueNeighbor(
   list: KinshipNeighborIdx[],
+  seenSets: (Set<number> | undefined)[],
+  nodeIdx: number,
   toIdx: number,
   relation: KinshipStep['relation']
 ): void {
-  for (let i = 0; i < list.length; i += 1) {
-    const existing = list[i];
-    if (existing && existing.toIdx === toIdx && existing.relation === relation) {
+  let seen = seenSets[nodeIdx];
+  if (seen === undefined) {
+    if (list.length < NEIGHBOR_SET_THRESHOLD) {
+      for (let i = 0; i < list.length; i += 1) {
+        const existing = list[i] as KinshipNeighborIdx;
+        if (existing.toIdx === toIdx && existing.relation === relation) {
+          return;
+        }
+      }
+      list.push({ toIdx, relation });
       return;
     }
+    seen = new Set<number>();
+    for (let i = 0; i < list.length; i += 1) {
+      const existing = list[i] as KinshipNeighborIdx;
+      seen.add(existing.toIdx * 3 + relationCode(existing.relation));
+    }
+    seenSets[nodeIdx] = seen;
   }
+  const key = toIdx * 3 + relationCode(relation);
+  if (seen.has(key)) {
+    return;
+  }
+  seen.add(key);
   list.push({ toIdx, relation });
 }
 
@@ -81,6 +107,7 @@ export function compileKinshipEdgeGraph(edges: readonly KinshipEdge[]): Compiled
   const idxById = new Map<string, number>();
   const idByIdx: string[] = [];
   const adjByIdx: KinshipNeighborIdx[][] = [];
+  const seenByIdx: (Set<number> | undefined)[] = [];
 
   const ensureNode = (id: string): number => {
     let idx = idxById.get(id);
@@ -89,6 +116,7 @@ export function compileKinshipEdgeGraph(edges: readonly KinshipEdge[]): Compiled
       idxById.set(id, idx);
       idByIdx.push(id);
       adjByIdx.push([]);
+      seenByIdx.push(undefined);
     }
     return idx;
   };
@@ -96,13 +124,19 @@ export function compileKinshipEdgeGraph(edges: readonly KinshipEdge[]): Compiled
   for (const edge of edges) {
     const u = ensureNode(edge.from);
     const v = ensureNode(edge.to);
-    pushUniqueNeighbor(adjByIdx[u] as KinshipNeighborIdx[], v, edge.relation);
+    pushUniqueNeighbor(adjByIdx[u] as KinshipNeighborIdx[], seenByIdx, u, v, edge.relation);
   }
   for (const edge of edges) {
     const u = idxById.get(edge.from);
     const v = idxById.get(edge.to);
     if (u !== undefined && v !== undefined) {
-      pushUniqueNeighbor(adjByIdx[v] as KinshipNeighborIdx[], u, invertKinshipRelation(edge.relation));
+      pushUniqueNeighbor(
+        adjByIdx[v] as KinshipNeighborIdx[],
+        seenByIdx,
+        v,
+        u,
+        invertKinshipRelation(edge.relation)
+      );
     }
   }
 
@@ -125,6 +159,7 @@ function buildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
   const idByIdx: string[] = [];
   const personByIdx: (Person | undefined)[] = [];
   const adjByIdx: KinshipNeighborIdx[][] = [];
+  const seenByIdx: (Set<number> | undefined)[] = [];
 
   const ensureNode = (id: string): number => {
     let idx = idxById.get(id);
@@ -134,6 +169,7 @@ function buildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
       idByIdx.push(id);
       personByIdx.push(undefined);
       adjByIdx.push([]);
+      seenByIdx.push(undefined);
     }
     return idx;
   };
@@ -146,13 +182,19 @@ function buildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
   for (const edge of bundle.kinship) {
     const u = ensureNode(edge.from);
     const v = ensureNode(edge.to);
-    pushUniqueNeighbor(adjByIdx[u] as KinshipNeighborIdx[], v, edge.relation);
+    pushUniqueNeighbor(adjByIdx[u] as KinshipNeighborIdx[], seenByIdx, u, v, edge.relation);
   }
   for (const edge of bundle.kinship) {
     const u = idxById.get(edge.from);
     const v = idxById.get(edge.to);
     if (u !== undefined && v !== undefined) {
-      pushUniqueNeighbor(adjByIdx[v] as KinshipNeighborIdx[], u, invertKinshipRelation(edge.relation));
+      pushUniqueNeighbor(
+        adjByIdx[v] as KinshipNeighborIdx[],
+        seenByIdx,
+        v,
+        u,
+        invertKinshipRelation(edge.relation)
+      );
     }
   }
 

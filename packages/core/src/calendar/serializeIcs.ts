@@ -31,8 +31,6 @@ const CATEGORY_LABELS: Readonly<Record<CalendarMilestoneCategory, string>> = {
   memorial: 'Memorial',
 };
 
-const UTF8_ENCODER = new TextEncoder();
-
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
@@ -59,29 +57,33 @@ export function escapeIcsText(value: string): string {
  * inserting `CRLF + SPACE` continuations on UTF-8 code-point boundaries.
  */
 export function foldIcsLine(line: string): string {
-  if (UTF8_ENCODER.encode(line).byteLength <= 75) {
-    return line;
-  }
-  const chunks: string[] = [];
-  let current = '';
+  const len = line.length;
+  let chunks: string[] | undefined;
+  let chunkStart = 0;
   let currentBytes = 0;
   let limit = 75;
 
-  for (const ch of line) {
-    const chBytes = UTF8_ENCODER.encode(ch).byteLength;
-    if (currentBytes + chBytes > limit && current.length > 0) {
-      chunks.push(current);
-      current = ch;
+  for (let i = 0; i < len; ) {
+    const cp = line.codePointAt(i) as number;
+    const chBytes = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (currentBytes + chBytes > limit) {
+      if (chunks === undefined) {
+        chunks = [];
+      }
+      chunks.push(line.slice(chunkStart, i));
+      chunkStart = i;
       currentBytes = chBytes;
       limit = 74; // Continuation lines start with a leading SPACE (1 octet)
     } else {
-      current += ch;
       currentBytes += chBytes;
     }
+    i += chBytes === 4 ? 2 : 1;
   }
-  if (current.length > 0) {
-    chunks.push(current);
+
+  if (chunks === undefined) {
+    return line;
   }
+  chunks.push(line.slice(chunkStart));
   return chunks.join('\r\n ');
 }
 

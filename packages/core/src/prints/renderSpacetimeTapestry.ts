@@ -1,6 +1,5 @@
 import type { Place } from '../schemas/entities.js';
 import { buildThemeBranchMap, getArchivalWallPrintPaletteTheme, type PrintPaletteTheme } from './palettes.js';
-import { SpatialRectGrid } from './spatialRectGrid.js';
 import {
   computeCenturySpans,
   esc,
@@ -796,11 +795,357 @@ function buildDynamicEraBands(
 }
 
 const OVERFLOW_CLEARANCE_THRESHOLD = 1.2;
-const OVERFLOW_STRICT_NON_CLEAN_PAD = OVERFLOW_CLEARANCE_THRESHOLD * Math.SQRT1_2 - 1e-6;
+const OVERFLOW_CLEARANCE_SQ = OVERFLOW_CLEARANCE_THRESHOLD * OVERFLOW_CLEARANCE_THRESHOLD;
+
+const LABEL_CELL_X = 64;
+const LABEL_INV_CELL_X = 1 / LABEL_CELL_X;
+const LABEL_CELL_Y = 20;
+const LABEL_INV_CELL_Y = 1 / LABEL_CELL_Y;
+const LABEL_GRID_COLS = 76;
+const LABEL_GRID_ROWS = 152;
+const LABEL_GRID_MAX_COL = LABEL_GRID_COLS - 1;
+const LABEL_GRID_MAX_ROW = LABEL_GRID_ROWS - 1;
+const LABEL_INITIAL_CAP = 128;
+
+function clampCell(raw: number, max: number): number {
+  return Math.max(0, Math.min(max, raw));
+}
+
+class MinLaneTree {
+  private cap = 8;
+  private tree = new Float64Array(16).fill(Infinity);
+  count = 0;
+
+  private grow(): void {
+    const oldCap = this.cap;
+    const newCap = oldCap * 2;
+    const next = new Float64Array(newCap * 2).fill(Infinity);
+    for (let i = 0; i < this.count; i += 1) {
+      next[newCap + i] = this.tree[oldCap + i] as number;
+    }
+    for (let i = newCap - 1; i >= 1; i -= 1) {
+      const l = next[i * 2] as number;
+      const r = next[i * 2 + 1] as number;
+      next[i] = Math.min(l, r);
+    }
+    this.cap = newCap;
+    this.tree = next;
+  }
+
+  findFirstAtMost(limit: number): number {
+    const tree = this.tree;
+    if ((tree[1] as number) > limit) {
+      return -1;
+    }
+    let idx = 1;
+    const cap = this.cap;
+    while (idx < cap) {
+      const left = idx * 2;
+      idx = (tree[left] as number) <= limit ? left : left + 1;
+    }
+    return idx - cap;
+  }
+
+  set(lane: number, endX: number): void {
+    if (lane >= this.cap) {
+      this.grow();
+    }
+    if (lane >= this.count) {
+      this.count = lane + 1;
+    }
+    const tree = this.tree;
+    let idx = this.cap + lane;
+    tree[idx] = endX;
+    idx >>= 1;
+    while (idx >= 1) {
+      const l = tree[idx * 2] as number;
+      const r = tree[idx * 2 + 1] as number;
+      const m = Math.min(l, r);
+      if (tree[idx] === m) {
+        break;
+      }
+      tree[idx] = m;
+      idx >>= 1;
+    }
+  }
+}
+
+class TapestryLabelGrid {
+  private capacity = LABEL_INITIAL_CAP;
+  private lefts = new Float64Array(LABEL_INITIAL_CAP);
+  private rights = new Float64Array(LABEL_INITIAL_CAP);
+  private tops = new Float64Array(LABEL_INITIAL_CAP);
+  private bottoms = new Float64Array(LABEL_INITIAL_CAP);
+  private personKeys = new Int32Array(LABEL_INITIAL_CAP);
+  private visitedStamp = new Int32Array(LABEL_INITIAL_CAP);
+  private readonly cells = new Array<number[] | undefined>(LABEL_GRID_COLS * LABEL_GRID_ROWS);
+  private readonly personIdToKey = new Map<string, number>();
+  private nextPersonKey = 1;
+  private stamp = 0;
+  private entryCount = 0;
+
+  private growStorage(): void {
+    const nextCap = this.capacity * 2;
+    const nextLefts = new Float64Array(nextCap);
+    const nextRights = new Float64Array(nextCap);
+    const nextTops = new Float64Array(nextCap);
+    const nextBottoms = new Float64Array(nextCap);
+    const nextPersonKeys = new Int32Array(nextCap);
+    const nextVisited = new Int32Array(nextCap);
+    nextLefts.set(this.lefts);
+    nextRights.set(this.rights);
+    nextTops.set(this.tops);
+    nextBottoms.set(this.bottoms);
+    nextPersonKeys.set(this.personKeys);
+    nextVisited.set(this.visitedStamp);
+    this.lefts = nextLefts;
+    this.rights = nextRights;
+    this.tops = nextTops;
+    this.bottoms = nextBottoms;
+    this.personKeys = nextPersonKeys;
+    this.visitedStamp = nextVisited;
+    this.capacity = nextCap;
+  }
+
+  resolvePersonKey(personId: string): number {
+    return this.personIdToKey.get(personId) ?? -1;
+  }
+
+  insert(rect: RectBox, personId?: string): void {
+    this.insertCoords(rect.left, rect.right, rect.top, rect.bottom, personId);
+  }
+
+  insertCoords(left: number, right: number, top: number, bottom: number, personId?: string): void {
+    const id = this.entryCount;
+    if (id >= this.capacity) {
+      this.growStorage();
+    }
+    this.entryCount = id + 1;
+    this.lefts[id] = left;
+    this.rights[id] = right;
+    this.tops[id] = top;
+    this.bottoms[id] = bottom;
+
+    if (personId) {
+      let key = this.personIdToKey.get(personId);
+      if (key === undefined) {
+        key = this.nextPersonKey;
+        this.nextPersonKey += 1;
+        this.personIdToKey.set(personId, key);
+      }
+      this.personKeys[id] = key;
+    } else {
+      this.personKeys[id] = 0;
+    }
+
+    const minCx = clampCell(Math.floor(left * LABEL_INV_CELL_X), LABEL_GRID_COLS - 1);
+    const maxCx = clampCell(Math.floor(right * LABEL_INV_CELL_X), LABEL_GRID_COLS - 1);
+    const minCy = clampCell(Math.floor(top * LABEL_INV_CELL_Y), LABEL_GRID_ROWS - 1);
+    const maxCy = clampCell(Math.floor(bottom * LABEL_INV_CELL_Y), LABEL_GRID_ROWS - 1);
+    const cells = this.cells;
+    for (let cy = minCy; cy <= maxCy; cy += 1) {
+      const rowOff = cy * LABEL_GRID_COLS;
+      for (let cx = minCx; cx <= maxCx; cx += 1) {
+        const idx = rowOff + cx;
+        const bucket = cells[idx];
+        if (bucket === undefined) {
+          cells[idx] = [id];
+        } else {
+          bucket.push(id);
+        }
+      }
+    }
+  }
+
+  firstBlockingRightCoords(
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+    pad: number,
+    ignoreKey = -1
+  ): number {
+    if (this.entryCount === 0) {
+      return -Infinity;
+    }
+    const qLeft = left - pad;
+    const qRight = right + pad;
+    const qTop = top - pad;
+    const qBottom = bottom + pad;
+    const minCx = clampCell(Math.floor(qLeft * LABEL_INV_CELL_X), LABEL_GRID_COLS - 1);
+    const maxCx = clampCell(Math.floor(qRight * LABEL_INV_CELL_X), LABEL_GRID_COLS - 1);
+    const minCy = clampCell(Math.floor(qTop * LABEL_INV_CELL_Y), LABEL_GRID_ROWS - 1);
+    const maxCy = clampCell(Math.floor(qBottom * LABEL_INV_CELL_Y), LABEL_GRID_ROWS - 1);
+
+    const queryStamp = (this.stamp += 1);
+    const cells = this.cells;
+    const lefts = this.lefts;
+    const rights = this.rights;
+    const tops = this.tops;
+    const bottoms = this.bottoms;
+    const personKeys = this.personKeys;
+    const visitedStamp = this.visitedStamp;
+
+    for (let cy = minCy; cy <= maxCy; cy += 1) {
+      const rowOff = cy * LABEL_GRID_COLS;
+      for (let cx = minCx; cx <= maxCx; cx += 1) {
+        const bucket = cells[rowOff + cx];
+        if (bucket === undefined) {
+          continue;
+        }
+        for (let i = 0, len = bucket.length; i < len; i += 1) {
+          const id = bucket[i] as number;
+          if (visitedStamp[id] === queryStamp) {
+            continue;
+          }
+          visitedStamp[id] = queryStamp;
+          if (ignoreKey > 0 && personKeys[id] === ignoreKey) {
+            continue;
+          }
+          const rRight = rights[id] as number;
+          if (
+            !(
+              qRight < (lefts[id] as number) ||
+              qLeft > rRight ||
+              qBottom < (tops[id] as number) ||
+              qTop > (bottoms[id] as number)
+            )
+          ) {
+            return rRight;
+          }
+        }
+      }
+    }
+    return -Infinity;
+  }
+
+  hasOverlapCoords(
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+    pad: number,
+    ignoreKey = -1
+  ): boolean {
+    return this.firstBlockingRightCoords(left, right, top, bottom, pad, ignoreKey) > -Infinity;
+  }
+
+  lastKillRight = -Infinity;
+
+  evalOverflowSeparation(
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+    ignoreKey: number,
+    abortAtOrBelow: number,
+    rowSkipBound: number
+  ): number {
+    this.lastKillRight = -Infinity;
+    const minCx = clampCell(
+      Math.floor((left - OVERFLOW_CLEARANCE_THRESHOLD) * LABEL_INV_CELL_X),
+      LABEL_GRID_MAX_COL
+    );
+    const maxCx = clampCell(
+      Math.floor((right + OVERFLOW_CLEARANCE_THRESHOLD) * LABEL_INV_CELL_X),
+      LABEL_GRID_MAX_COL
+    );
+    const minCy = clampCell(
+      Math.floor((top - OVERFLOW_CLEARANCE_THRESHOLD) * LABEL_INV_CELL_Y),
+      LABEL_GRID_MAX_ROW
+    );
+    const maxCy = clampCell(
+      Math.floor((bottom + OVERFLOW_CLEARANCE_THRESHOLD) * LABEL_INV_CELL_Y),
+      LABEL_GRID_MAX_ROW
+    );
+
+    const queryStamp = (this.stamp += 1);
+    const cells = this.cells;
+    const lefts = this.lefts;
+    const rights = this.rights;
+    const tops = this.tops;
+    const bottoms = this.bottoms;
+    const personKeys = this.personKeys;
+    const visitedStamp = this.visitedStamp;
+
+    let bestOverlap = Infinity;
+    let minDistSq = Infinity;
+    let bestDx = 0;
+    let bestDy = 0;
+    const hasAbort = abortAtOrBelow > -Infinity;
+    const abortPosSq = abortAtOrBelow > 0 ? abortAtOrBelow * abortAtOrBelow : -1;
+    const canRowSkip = rowSkipBound > -Infinity;
+    const reqSkipOv = Math.max(0, -rowSkipBound);
+
+    for (let cy = minCy; cy <= maxCy; cy += 1) {
+      const rowOff = cy * LABEL_GRID_COLS;
+      for (let cx = minCx; cx <= maxCx; cx += 1) {
+        const bucket = cells[rowOff + cx];
+        if (bucket === undefined) {
+          continue;
+        }
+        for (let i = 0, len = bucket.length; i < len; i += 1) {
+          const id = bucket[i] as number;
+          if (visitedStamp[id] === queryStamp) {
+            continue;
+          }
+          visitedStamp[id] = queryStamp;
+          if (ignoreKey > 0 && personKeys[id] === ignoreKey) {
+            continue;
+          }
+          const rLeft = lefts[id] as number;
+          const rRight = rights[id] as number;
+          const rTop = tops[id] as number;
+          const rBottom = bottoms[id] as number;
+          const dx = Math.max(0, rLeft - right, left - rRight);
+          const dy = Math.max(0, rTop - bottom, top - rBottom);
+          if (dx === 0 && dy === 0) {
+            const ovX = Math.min(right, rRight) - Math.max(left, rLeft);
+            const ovY = Math.min(bottom, rBottom) - Math.max(top, rTop);
+            const overlapSep = -Math.min(ovX, ovY);
+            if (overlapSep < bestOverlap) {
+              bestOverlap = overlapSep;
+              if (hasAbort && bestOverlap <= abortAtOrBelow) {
+                if (
+                  canRowSkip &&
+                  ovY >= reqSkipOv &&
+                  right - left >= reqSkipOv &&
+                  rRight - rLeft >= reqSkipOv &&
+                  right - rLeft >= reqSkipOv
+                ) {
+                  this.lastKillRight = rRight - reqSkipOv;
+                }
+                return bestOverlap;
+              }
+            }
+          } else if (bestOverlap > 0) {
+            const dSq = dx * dx + dy * dy;
+            if (dSq < minDistSq) {
+              minDistSq = dSq;
+              bestDx = dx;
+              bestDy = dy;
+              if (abortPosSq >= 0 && minDistSq <= abortPosSq) {
+                return Math.hypot(bestDx, bestDy);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (bestOverlap <= 0) {
+      return bestOverlap;
+    }
+    if (minDistSq >= OVERFLOW_CLEARANCE_SQ) {
+      return OVERFLOW_CLEARANCE_THRESHOLD;
+    }
+    return Math.hypot(bestDx, bestDy);
+  }
+}
 
 function evalOverflowCell(
-  grid: SpatialRectGrid,
-  personId: string,
+  grid: TapestryLabelGrid,
+  ignoreKey: number,
   xScan: number,
   yScan: number,
   xMin: number,
@@ -811,7 +1156,8 @@ function evalOverflowCell(
   nameSize: number,
   baseTextX: number,
   aboveY: number,
-  state: Float64Array
+  state: Float64Array,
+  rowMinPenalty = -Infinity
 ): boolean {
   if (xScan < xMin || xScan > xMax || yScan < yMin || yScan > yMax) {
     return false;
@@ -820,24 +1166,25 @@ function evalOverflowCell(
   const bRight = xScan + pillW + 4;
   const bTop = yScan - nameSize;
   const bBottom = yScan + 4.5;
-  if (!grid.hasOverlapCoords(bLeft, bRight, bTop, bBottom, OVERFLOW_CLEARANCE_THRESHOLD, personId)) {
-    state[1] = xScan;
-    state[2] = yScan;
-    return true;
-  }
   const distPenalty = Math.abs(xScan - baseTextX) * 0.004 + Math.abs(yScan - aboveY) * 0.01;
   const bestSep = state[0] as number;
-  if (
-    OVERFLOW_CLEARANCE_THRESHOLD - distPenalty <= bestSep &&
-    grid.hasOverlapCoords(bLeft, bRight, bTop, bBottom, OVERFLOW_STRICT_NON_CLEAN_PAD, personId)
-  ) {
-    return false;
-  }
   const abortAtOrBelow =
     bestSep > -Infinity
       ? Math.min(OVERFLOW_CLEARANCE_THRESHOLD - 1e-6, bestSep + distPenalty - 1e-6)
       : -Infinity;
-  const sep = grid.minSeparationCoords(bLeft, bRight, bTop, bBottom, personId, abortAtOrBelow);
+  const rowSkipBound =
+    bestSep > -Infinity && rowMinPenalty > -Infinity
+      ? Math.min(OVERFLOW_CLEARANCE_THRESHOLD - 1e-6, bestSep + rowMinPenalty - 1e-6)
+      : -Infinity;
+  const sep = grid.evalOverflowSeparation(
+    bLeft,
+    bRight,
+    bTop,
+    bBottom,
+    ignoreKey,
+    abortAtOrBelow,
+    rowSkipBound
+  );
   if (sep >= OVERFLOW_CLEARANCE_THRESHOLD) {
     state[1] = xScan;
     state[2] = yScan;
@@ -973,24 +1320,16 @@ export function renderSpacetimeTapestrySvg(
   archive.placeBands.forEach((b, bIdx) => {
     const items = bandSegMap.get(b.id) as BandSegmentItem[];
     items.sort((a, b2) => a.occLeft - b2.occLeft || a.occRight - b2.occRight);
-    const laneEnds: number[] = [];
+    const laneTree = new MinLaneTree();
     for (const item of items) {
-      let chosen = -1;
-      for (let l = 0; l < laneEnds.length; l += 1) {
-        if ((laneEnds[l] as number) + minHorizLaneGap <= item.occLeft) {
-          chosen = l;
-          break;
-        }
-      }
+      let chosen = laneTree.findFirstAtMost(item.occLeft - minHorizLaneGap);
       if (chosen === -1) {
-        chosen = laneEnds.length;
-        laneEnds.push(item.occRight);
-      } else {
-        laneEnds[chosen] = item.occRight;
+        chosen = laneTree.count;
       }
+      laneTree.set(chosen, item.occRight);
       item.lane = chosen;
     }
-    const laneCount = Math.max(3, laneEnds.length);
+    const laneCount = Math.max(3, laneTree.count);
     totalLanes += laneCount;
     const adaptedTint =
       activeTheme.id === 'parchment'
@@ -1207,6 +1546,9 @@ export function renderSpacetimeTapestrySvg(
   }
   const portraitRects: PortraitBox[] = [];
   const portraitInfoByPerson = new Map<string, PortraitBox>();
+  const portraitGridCols = 76;
+  const portraitGridRows = 48;
+  const portraitCells = new Array<number[] | undefined>(portraitGridCols * portraitGridRows);
   for (const p of archive.people) {
     if (!p.portraitHref) {
       continue;
@@ -1224,8 +1566,26 @@ export function renderSpacetimeTapestrySvg(
         top: cy - pr - 4,
         bottom: cy + pr + 4,
       };
-      const hit = portraitRects.find((prev) => rectsOverlap(cand, prev, 4));
-      if (!hit) break;
+      const minCx = clampCell(Math.floor((cand.left - 4) * LABEL_INV_CELL_X), portraitGridCols - 1);
+      const maxCx = clampCell(Math.floor((cand.right + 4) * LABEL_INV_CELL_X), portraitGridCols - 1);
+      const minCy = clampCell(Math.floor((cand.top - 4) * LABEL_INV_CELL_X), portraitGridRows - 1);
+      const maxCy = clampCell(Math.floor((cand.bottom + 4) * LABEL_INV_CELL_X), portraitGridRows - 1);
+      let hitIdx = portraitRects.length;
+      for (let gy = minCy; gy <= maxCy; gy += 1) {
+        const rowOff = gy * portraitGridCols;
+        for (let gx = minCx; gx <= maxCx; gx += 1) {
+          const bucket = portraitCells[rowOff + gx];
+          if (bucket === undefined) continue;
+          for (let bi = 0; bi < bucket.length; bi += 1) {
+            const idx = bucket[bi] as number;
+            if (idx < hitIdx && rectsOverlap(cand, portraitRects[idx] as PortraitBox, 4)) {
+              hitIdx = idx;
+            }
+          }
+        }
+      }
+      if (hitIdx === portraitRects.length) break;
+      const hit = portraitRects[hitIdx] as PortraitBox;
       cx = Math.min(plotRight - pr - 8, hit.right + pr + 6);
     }
     const rect: PortraitBox = {
@@ -1238,8 +1598,25 @@ export function renderSpacetimeTapestrySvg(
       cy,
       pr,
     };
+    const pRectIdx = portraitRects.length;
     portraitRects.push(rect);
     portraitInfoByPerson.set(p.id, rect);
+    const minCx = clampCell(Math.floor(rect.left * LABEL_INV_CELL_X), portraitGridCols - 1);
+    const maxCx = clampCell(Math.floor(rect.right * LABEL_INV_CELL_X), portraitGridCols - 1);
+    const minCy = clampCell(Math.floor(rect.top * LABEL_INV_CELL_X), portraitGridRows - 1);
+    const maxCy = clampCell(Math.floor(rect.bottom * LABEL_INV_CELL_X), portraitGridRows - 1);
+    for (let gy = minCy; gy <= maxCy; gy += 1) {
+      const rowOff = gy * portraitGridCols;
+      for (let gx = minCx; gx <= maxCx; gx += 1) {
+        const cellIdx = rowOff + gx;
+        const bucket = portraitCells[cellIdx];
+        if (bucket === undefined) {
+          portraitCells[cellIdx] = [pRectIdx];
+        } else {
+          bucket.push(pRectIdx);
+        }
+      }
+    }
   }
 
   const milestonePins = archive.milestoneEvents.map((me) => {
@@ -1255,7 +1632,7 @@ export function renderSpacetimeTapestrySvg(
     return { me, ex, pinY, pinBox };
   });
 
-  const occupiedLabelGrid = new SpatialRectGrid(64);
+  const occupiedLabelGrid = new TapestryLabelGrid();
   for (const portraitRect of portraitRects) {
     occupiedLabelGrid.insert(portraitRect, portraitRect.personId);
   }
@@ -1449,6 +1826,7 @@ export function renderSpacetimeTapestrySvg(
     labelCandXY[34] = baseTextX;
     labelCandXY[35] = belowY + step140;
 
+    const personIgnoreKey = occupiedLabelGrid.resolvePersonKey(p.id);
     let textX = baseTextX;
     let textY = aboveY;
     let placedClean = false;
@@ -1458,7 +1836,16 @@ export function renderSpacetimeTapestrySvg(
       const rawY = labelCandXY[ci + 1] as number;
       const cx = rawX < xClampLo ? xClampLo : Math.min(rawX, xClampHi);
       const cy = rawY < yClampLo ? yClampLo : Math.min(rawY, yClampHi);
-      if (!occupiedLabelGrid.hasOverlapCoords(cx - 4, cx + pillW + 4, cy - nameSize, cy + 4.5, 2.5, p.id)) {
+      if (
+        !occupiedLabelGrid.hasOverlapCoords(
+          cx - 4,
+          cx + pillW + 4,
+          cy - nameSize,
+          cy + 4.5,
+          2.5,
+          personIgnoreKey
+        )
+      ) {
         textX = cx;
         textY = cy;
         placedClean = true;
@@ -1490,11 +1877,25 @@ export function renderSpacetimeTapestrySvg(
             const cx = rawX < xClampLo ? xClampLo : Math.min(rawX, xClampHi);
             if (cx === prevCx) continue;
             prevCx = cx;
-            if (!occupiedLabelGrid.hasOverlapCoords(cx - 4, cx + pillW + 4, topY, botY, 1.8, p.id)) {
+            const blockRight = occupiedLabelGrid.firstBlockingRightCoords(
+              cx - 4,
+              cx + pillW + 4,
+              topY,
+              botY,
+              1.8,
+              personIgnoreKey
+            );
+            if (blockRight === -Infinity) {
               textX = cx;
               textY = cy;
               placedClean = true;
               break outerBand;
+            }
+            const clearCx = blockRight + 5.8;
+            if (clearCx >= xClampHi) break;
+            const skipSteps = Math.floor((clearCx - (baseTextX + dx)) / 28);
+            if (skipSteps > 0) {
+              dx += skipSteps * 28;
             }
           }
         }
@@ -1529,11 +1930,25 @@ export function renderSpacetimeTapestrySvg(
             const cx = rawX < xClampLo ? xClampLo : Math.min(rawX, xClampHi);
             if (cx === prevCx) continue;
             prevCx = cx;
-            if (!occupiedLabelGrid.hasOverlapCoords(cx - 4, cx + pillW + 4, topY, botY, 1.6, p.id)) {
+            const blockRight = occupiedLabelGrid.firstBlockingRightCoords(
+              cx - 4,
+              cx + pillW + 4,
+              topY,
+              botY,
+              1.6,
+              personIgnoreKey
+            );
+            if (blockRight === -Infinity) {
               textX = cx;
               textY = cy;
               placedClean = true;
               break outerCompact;
+            }
+            const clearCx = blockRight + 5.6;
+            if (clearCx >= xClampHi) break;
+            const skipSteps = Math.floor((clearCx - (baseTextX + dx)) / 24);
+            if (skipSteps > 0) {
+              dx += skipSteps * 24;
             }
           }
         }
@@ -1563,7 +1978,7 @@ export function renderSpacetimeTapestrySvg(
             if (
               evalOverflowCell(
                 occupiedLabelGrid,
-                p.id,
+                personIgnoreKey,
                 anchorX,
                 anchorY,
                 xMin,
@@ -1589,12 +2004,14 @@ export function renderSpacetimeTapestrySvg(
             for (let sgnY = -1; sgnY <= 1; sgnY += 2) {
               const yScan = anchorY + sgnY * dyR;
               if (yScan < yMin || yScan > yMax) continue;
+              const rowMinPenalty = Math.abs(yScan - aboveY) * 0.01;
               for (let ix = -xLim; ix <= xLim; ix += 1) {
+                const xScan = anchorX + ix * xStep;
                 if (
                   evalOverflowCell(
                     occupiedLabelGrid,
-                    p.id,
-                    anchorX + ix * xStep,
+                    personIgnoreKey,
+                    xScan,
                     yScan,
                     xMin,
                     xMax,
@@ -1604,11 +2021,19 @@ export function renderSpacetimeTapestrySvg(
                     nameSize,
                     baseTextX,
                     aboveY,
-                    overflowState
+                    overflowState,
+                    rowMinPenalty
                   )
                 ) {
                   placedClean = true;
                   break overflowScan;
+                }
+                const killRight = occupiedLabelGrid.lastKillRight;
+                if (killRight > -Infinity) {
+                  const skipSteps = Math.floor((killRight + 4 - xScan) / xStep);
+                  if (skipSteps > 0) {
+                    ix += skipSteps;
+                  }
                 }
               }
             }
@@ -1623,7 +2048,7 @@ export function renderSpacetimeTapestrySvg(
                 if (
                   evalOverflowCell(
                     occupiedLabelGrid,
-                    p.id,
+                    personIgnoreKey,
                     anchorX + sgnX * dxR,
                     yScan,
                     xMin,

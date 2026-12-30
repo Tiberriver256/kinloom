@@ -318,17 +318,22 @@ describe('d1 sqlHelpers seam', () => {
     const makeFakeDb = (handlers: {
       readonly all?: (sql: string) => Promise<{ results: unknown }>;
       readonly run?: (sql: string) => Promise<unknown>;
+      readonly batch?: (
+        sqls: string[]
+      ) => Promise<Array<{ success: boolean; results: unknown[]; meta: Record<string, unknown> }>>;
       readonly prepareThrows?: Error;
-    }): { db: D1Database; allSql: string[]; runSql: string[] } => {
+    }): { db: D1Database; allSql: string[]; runSql: string[]; batchSql: string[][] } => {
       const allSql: string[] = [];
       const runSql: string[] = [];
+      const batchSql: string[][] = [];
       const db: D1Database = {
         prepare(sql: string) {
           if (handlers.prepareThrows) {
             throw handlers.prepareThrows;
           }
-          const stmt: D1PreparedStatement = {
-            bind: () => stmt,
+          const stmt = {
+            _sql: sql,
+            bind: () => stmt as unknown as D1PreparedStatement,
             first: async () => null,
             all: async <T = unknown>() => {
               allSql.push(sql);
@@ -343,12 +348,29 @@ describe('d1 sqlHelpers seam', () => {
               return { success: true, results: [], meta: { changes: 0 } };
             },
           };
-          return stmt;
+          return stmt as unknown as D1PreparedStatement;
         },
-        batch: async () => [],
+        batch: async <T = Record<string, unknown>>(stmts: D1PreparedStatement[]) => {
+          const sqls = stmts.map((s) => (s as unknown as { _sql: string })._sql);
+          batchSql.push(sqls);
+          if (handlers.batch) {
+            return (await handlers.batch(sqls)) as Array<{
+              success: boolean;
+              results: T[];
+              meta: Record<string, unknown>;
+            }>;
+          }
+          if (handlers.run) {
+            for (const sql of sqls) {
+              runSql.push(sql);
+              await handlers.run(sql);
+            }
+          }
+          return sqls.map(() => ({ success: true, results: [] as T[], meta: { changes: 0 } }));
+        },
         exec: async () => ({ count: 0, duration: 0 }),
       };
-      return { db, allSql, runSql };
+      return { db, allSql, runSql, batchSql };
     };
 
     const specs = [
@@ -457,6 +479,55 @@ describe('d1 sqlHelpers seam', () => {
     const throwingPragmaDb = makeFakeDb({ prepareThrows: new Error('D1 unavailable') });
     expect(await ensureCachedAdditiveColumns(throwingPragmaDb.db, fatalCache, 'sample', specs)).toBe(false);
     expect(fatalCache.has(throwingPragmaDb.db)).toBe(false);
+
+    // 5) Zero missing columns returns true without batch or run calls
+    const alreadyPresentDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }, { name: 'col_a' }, { name: 'col_b' }] }),
+    });
+    expect(await ensureAdditiveColumns(alreadyPresentDb.db, 'sample', specs)).toBe(true);
+    expect(alreadyPresentDb.batchSql).toEqual([]);
+    expect(alreadyPresentDb.runSql).toEqual([]);
+
+    // 6) Multiple missing columns execute in a single db.batch() round-trip without individual run() calls
+    const batchedDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }] }),
+    });
+    expect(await ensureAdditiveColumns(batchedDb.db, 'sample', specs)).toBe(true);
+    expect(batchedDb.batchSql).toEqual([
+      ['ALTER TABLE sample ADD COLUMN col_a TEXT', 'ALTER TABLE sample ADD COLUMN col_b INTEGER'],
+    ]);
+    expect(batchedDb.runSql).toEqual([]);
+
+    // 7) Batch duplicate-column race falls back to individual run() statements and propagates fatal errors
+    const fallbackFatalDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }] }),
+      batch: async () => {
+        throw new Error('D1_ERROR: duplicate column name: col_a');
+      },
+      run: async (sql) => {
+        if (sql.includes('col_a')) {
+          throw new Error('duplicate column name: col_a');
+        }
+        throw new Error('SQLITE_READONLY');
+      },
+    });
+    expect(await ensureAdditiveColumns(fallbackFatalDb.db, 'sample', specs)).toBe(false);
+    expect(fallbackFatalDb.batchSql).toHaveLength(1);
+    expect(fallbackFatalDb.runSql).toEqual([
+      'ALTER TABLE sample ADD COLUMN col_a TEXT',
+      'ALTER TABLE sample ADD COLUMN col_b INTEGER',
+    ]);
+
+    // 8) Batch non-success result falls back cleanly to individual statements
+    const softFailBatchDb = makeFakeDb({
+      all: async () => ({ results: [{ name: 'id' }] }),
+      batch: async () => [{ success: false, results: [], meta: {} }],
+    });
+    expect(await ensureAdditiveColumns(softFailBatchDb.db, 'sample', specs)).toBe(true);
+    expect(softFailBatchDb.runSql).toEqual([
+      'ALTER TABLE sample ADD COLUMN col_a TEXT',
+      'ALTER TABLE sample ADD COLUMN col_b INTEGER',
+    ]);
   });
 
   it('parses JSON object strings safely and rejects non-strings, arrays, primitives, and malformed JSON', () => {

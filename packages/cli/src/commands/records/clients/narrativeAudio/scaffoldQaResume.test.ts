@@ -898,4 +898,58 @@ describe('narrative-audio qa', () => {
     expect(emptyRes.exitCode).toBe(2);
     expect(emptyRes.stderr).toContain('No .mp3 or .wav files found');
   });
+
+  it('probes targets with bounded concurrency while strictly preserving input order and aborting on ENOENT', async () => {
+    const dir = await makeTempDir('kinloom-qa-pool-');
+    const files: string[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const fp = path.join(dir, `${String(i).padStart(2, '0')}-track.mp3`);
+      await writeFile(fp, Buffer.from('ID3'));
+      files.push(fp);
+    }
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const delayedExec: ExecFileFn = async (_file, args) => {
+      const isAstats = args.includes('lavfi');
+      inFlight += 1;
+      if (inFlight > maxInFlight) {
+        maxInFlight = inFlight;
+      }
+      // Invert delay so later files finish earlier than earlier files
+      const idxMatch = /(\d{2})-track\.mp3/.exec(args.join(' '));
+      const idx = idxMatch ? Number(idxMatch[1]) : 0;
+      await new Promise((resolve) => setTimeout(resolve, (10 - idx) * 2));
+      inFlight -= 1;
+      if (isAstats) {
+        return { stdout: Buffer.from(okAstatsJson('-3.0', '-18.0')), stderr: Buffer.alloc(0) };
+      }
+      return {
+        stdout: Buffer.from(okStreamJson({ duration: String(20 + idx) })),
+        stderr: Buffer.alloc(0),
+      };
+    };
+
+    const res = await invokeNarrativeAudio(['qa', dir, '--json'], { execFileImpl: delayedExec });
+    expect(res.exitCode, res.stderr).toBe(0);
+    const summary = JSON.parse(res.stdout) as AudioQaSummary;
+    expect(summary.total).toBe(10);
+    expect(summary.passed).toBe(10);
+    expect(summary.files.map((f) => f.file)).toEqual(files);
+    expect(summary.files.map((f) => f.duration_seconds)).toEqual(files.map((_, i) => 20 + i));
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(6);
+
+    // ENOENT aborts queued workers early
+    let spawnCount = 0;
+    const enoentExec: ExecFileFn = async () => {
+      spawnCount += 1;
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      throw Object.assign(new Error('spawn ffprobe ENOENT'), { code: 'ENOENT' });
+    };
+    const abortRes = await invokeNarrativeAudio(['qa', dir], { execFileImpl: enoentExec });
+    expect(abortRes.exitCode).toBe(1);
+    expect(abortRes.stderr).toContain('ffprobe not found on PATH');
+    expect(spawnCount).toBeLessThanOrEqual(6);
+  });
 });

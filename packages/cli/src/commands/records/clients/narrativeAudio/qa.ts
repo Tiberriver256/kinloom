@@ -57,6 +57,7 @@ export const DEFAULT_QA_MIN_DURATION = 1;
 export const DEFAULT_QA_MAX_DURATION = 3600;
 export const DEFAULT_QA_MIN_RMS_DB = -50;
 export const DEFAULT_QA_MAX_PEAK_DB = -0.1;
+export const DEFAULT_QA_CONCURRENCY = 6;
 
 export const QA_OPTIONS: readonly OptionSpec[] = [
   {
@@ -446,10 +447,26 @@ export async function runQa(
     maxPeakDb,
   };
 
-  const results: AudioQaFileResult[] = [];
-  for (const filePath of targets) {
-    results.push(await probeAudioFile({ filePath, thresholds, execFn, env: ctx.env }));
-  }
+  const results = new Array<AudioQaFileResult>(targets.length);
+  const workerCount = Math.min(DEFAULT_QA_CONCURRENCY, targets.length);
+  let nextIndex = 0;
+  let aborted = false;
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!aborted && nextIndex < targets.length) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        const filePath = targets[idx] as string;
+        try {
+          results[idx] = await probeAudioFile({ filePath, thresholds, execFn, env: ctx.env });
+        } catch (err: unknown) {
+          aborted = true;
+          throw err;
+        }
+      }
+    })
+  );
 
   const passed = results.filter((r) => r.ok).length;
   const failed = results.length - passed;
