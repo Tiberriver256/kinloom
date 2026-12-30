@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { InMemoryMediaStore } from '../adapters/inMemory.js';
 import { readStreamToBytes, sha256Hex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
-import { computeCrc32, stripImageMetadata } from './imageMetadataStripper.js';
+import { computeCrc32, isStrippableImageMime, stripImageMetadata } from './imageMetadataStripper.js';
 import type { MediaUploadRejectionInfo } from './mediaService.js';
 import { extensionForImageMime, PluginMediaService } from './pluginMediaService.js';
 
@@ -433,6 +433,10 @@ describe('PluginMediaService', () => {
     const persistedBytes = await readStreamToBytes(rawBlob!.body);
     expect(await sha256Hex(persistedBytes)).toBe(stored.sha256);
     expect(new TextDecoder('latin1').decode(persistedBytes)).not.toContain('GPS_LAT_40_7128');
+    // PluginMediaService uses preserveOrientation: false, so persisted JPEG has no APP1 EXIF orientation left
+    const reparsed = stripImageMetadata(persistedBytes, 'image/jpeg');
+    expect(reparsed.orientation).toBe(1);
+    expect(reparsed.strippedMetadataBytes).toBe(0);
 
     const served = await service.serveImageResponse({
       key: stored.key,
@@ -562,5 +566,108 @@ describe('PluginMediaService', () => {
     const throwingService = new PluginMediaService({ mediaStore: throwingStore, namespace: 'recipes' });
     await expect(throwingService.deleteObject('plugins/recipes/rec_1/pho_1.jpg')).resolves.toBeUndefined();
     await expect(throwingService.deleteObject('media/not-scoped.jpg')).resolves.toBeUndefined();
+  });
+
+  it('enforces empty-and-size-before-MIME check order with exact MediaUploadRejectionInfo payloads', async () => {
+    expect(isStrippableImageMime('image/jpeg')).toBe(true);
+    expect(isStrippableImageMime('image/png')).toBe(true);
+    expect(isStrippableImageMime('image/webp')).toBe(true);
+    expect(isStrippableImageMime('image/gif')).toBe(false);
+    expect(isStrippableImageMime('application/pdf')).toBe(false);
+
+    const mediaStore = new InMemoryMediaStore();
+    const rejections: MediaUploadRejectionInfo[] = [];
+    const service = new PluginMediaService({
+      mediaStore,
+      namespace: 'recipes',
+      maxBytes: 256,
+      onUploadRejected: (info) => {
+        rejections.push(info);
+      },
+    });
+
+    // Empty file with unsupported MIME -> 400 empty_file (empty checked before MIME)
+    await expect(
+      service.storeImage({
+        bytes: new Uint8Array(0),
+        contentType: 'IMAGE/SVG+XML; charset=utf-8',
+        resourceId: 'rec_1',
+        assetId: 'pho_empty_svg',
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+
+    // Oversized file with unsupported MIME -> 413 file_too_large with maxBytes (size checked before MIME)
+    await expect(
+      service.storeImage({
+        bytes: new Uint8Array(300).fill(0x41),
+        contentType: 'image/svg+xml',
+        resourceId: 'rec_1',
+        assetId: 'pho_big_svg',
+      })
+    ).rejects.toMatchObject({ status: 413, code: 'PAYLOAD_TOO_LARGE' });
+
+    // Unsupported MIME within size limit -> 415 unsupported_media_type
+    await expect(
+      service.storeImage({
+        bytes: ascii('<svg/>'),
+        contentType: 'image/svg+xml',
+        resourceId: 'rec_1',
+        assetId: 'pho_svg',
+      })
+    ).rejects.toMatchObject({ status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' });
+
+    // Spoofed header -> 415 magic_bytes_mismatch
+    await expect(
+      service.storeImage({
+        bytes: ascii('not-a-png'),
+        contentType: 'image/png',
+        resourceId: 'rec_1',
+        assetId: 'pho_spoof_png',
+      })
+    ).rejects.toMatchObject({ status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' });
+
+    // Corrupt PNG container -> 415 magic_bytes_mismatch
+    await expect(
+      service.storeImage({
+        bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]),
+        contentType: 'image/png',
+        resourceId: 'rec_1',
+        assetId: 'pho_corrupt_png',
+      })
+    ).rejects.toMatchObject({ status: 415, code: 'UNSUPPORTED_MEDIA_TYPE' });
+
+    expect(rejections).toEqual([
+      {
+        reason: 'empty_file',
+        status: 400,
+        contentType: 'image/svg+xml',
+        sizeBytes: 0,
+      },
+      {
+        reason: 'file_too_large',
+        status: 413,
+        contentType: 'image/svg+xml',
+        sizeBytes: 300,
+        maxBytes: 256,
+      },
+      {
+        reason: 'unsupported_media_type',
+        status: 415,
+        contentType: 'image/svg+xml',
+        sizeBytes: 6,
+      },
+      {
+        reason: 'magic_bytes_mismatch',
+        status: 415,
+        contentType: 'image/png',
+        sizeBytes: 9,
+      },
+      {
+        reason: 'magic_bytes_mismatch',
+        status: 415,
+        contentType: 'image/png',
+        sizeBytes: 10,
+      },
+    ]);
   });
 });

@@ -27,15 +27,13 @@ import {
 import { matchesIfNoneMatch, randomBytes, sha256Hex, toHex } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
 import {
-  STRIPPABLE_IMAGE_MIMES,
-  type StrippableImageMime,
-  stripImageMetadata,
-} from './imageMetadataStripper.js';
+  type MediaUploadRejectionInfo,
+  toOwnedArrayBuffer,
+  validateAndSanitizeMediaUpload,
+} from './mediaUploadValidation.js';
 import type { WikiWriteService } from './wikiWriteService.js';
 
-function isStrippableImageMime(mime: string): mime is StrippableImageMime {
-  return (STRIPPABLE_IMAGE_MIMES as readonly string[]).includes(mime);
-}
+export { type MediaUploadRejectionInfo, matchesMagicBytesForMime } from './mediaUploadValidation.js';
 
 const EXTENSION_BY_MIME: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -50,61 +48,6 @@ const EXTENSION_BY_MIME: Record<string, string> = {
   'audio/ogg': 'ogg',
   'audio/wav': 'wav',
 };
-
-const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
-const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // %PDF-
-
-function startsWithBytes(bytes: Uint8Array, prefix: readonly number[]): boolean {
-  if (bytes.byteLength < prefix.length) {
-    return false;
-  }
-  for (let i = 0; i < prefix.length; i += 1) {
-    if (bytes[i] !== prefix[i]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * Verifies actual file magic bytes for allowed image and PDF MIME types
- * (JPEG, PNG, WebP, GIF, PDF) to prevent Content-Type spoofing.
- */
-export function matchesMagicBytesForMime(mimeType: string, bytes: Uint8Array): boolean {
-  const normalized = mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
-  switch (normalized) {
-    case 'image/jpeg':
-      return bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    case 'image/png':
-      return startsWithBytes(bytes, PNG_MAGIC);
-    case 'image/webp':
-      return (
-        bytes.byteLength >= 12 &&
-        bytes[0] === 0x52 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x46 &&
-        bytes[8] === 0x57 &&
-        bytes[9] === 0x45 &&
-        bytes[10] === 0x42 &&
-        bytes[11] === 0x50
-      );
-    case 'image/gif':
-      return (
-        bytes.byteLength >= 6 &&
-        bytes[0] === 0x47 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x38 &&
-        (bytes[4] === 0x37 || bytes[4] === 0x39) &&
-        bytes[5] === 0x61
-      );
-    case 'application/pdf':
-      return startsWithBytes(bytes, PDF_MAGIC);
-    default:
-      return true;
-  }
-}
 
 const SAFE_MEDIA_SEGMENT_PATTERN = /^[a-zA-Z0-9._-]+$/;
 const MAX_MEDIA_PATH_SEGMENTS = 8;
@@ -488,14 +431,6 @@ export function parseHttpByteRange(
   };
 }
 
-export interface MediaUploadRejectionInfo {
-  readonly reason: 'magic_bytes_mismatch' | 'unsupported_media_type' | 'file_too_large' | 'empty_file';
-  readonly status: number;
-  readonly contentType: string;
-  readonly sizeBytes: number;
-  readonly maxBytes?: number;
-}
-
 export class MediaService {
   private readonly repository: EntityReadStore;
   private readonly mediaStore: MediaStore;
@@ -532,104 +467,57 @@ export class MediaService {
       throw new KinloomHttpError(400, 'VALIDATION_ERROR', 'Edit summary must be at least 3 characters.');
     }
 
-    const normalizedMime = params.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
     const isAudioVideoKind =
       params.metadata['kind'] === 'video_story' || params.metadata['kind'] === 'audio_oral_history';
 
-    const maxUploadOverride =
-      normalizedMime === 'application/pdf' || isAudioVideoKind
-        ? undefined
-        : this.siteConfig.wiki?.maxUploadBytes;
+    const {
+      normalizedMime,
+      bytes: bytesToStore,
+      early: ext,
+    } = validateAndSanitizeMediaUpload({
+      bytes: params.bytes,
+      contentType: params.contentType,
+      preserveOrientation: true,
+      onUploadRejected: params.onUploadRejected,
+      validateEarly: ({ normalizedMime: mime, sizeBytes, reject }) => {
+        const maxUploadOverride =
+          mime === 'application/pdf' || isAudioVideoKind ? undefined : this.siteConfig.wiki?.maxUploadBytes;
 
-    const selectionCheck = validateMediaSelection({
-      mimeType: normalizedMime,
-      sizeBytes: params.bytes.byteLength,
-      targetHasLiving: false,
-      ...(maxUploadOverride !== undefined ? { maxUploadBytes: maxUploadOverride } : {}),
-      allowAudioVideo: isAudioVideoKind,
-    });
-
-    if (!selectionCheck.ok) {
-      if (selectionCheck.reason === 'unsupported_mime') {
-        params.onUploadRejected?.({
-          reason: 'unsupported_media_type',
-          status: 415,
-          contentType: normalizedMime,
-          sizeBytes: params.bytes.byteLength,
+        const selectionCheck = validateMediaSelection({
+          mimeType: mime,
+          sizeBytes,
+          targetHasLiving: false,
+          ...(maxUploadOverride !== undefined ? { maxUploadBytes: maxUploadOverride } : {}),
+          allowAudioVideo: isAudioVideoKind,
         });
-        throw new KinloomHttpError(415, 'UNSUPPORTED_MEDIA_TYPE', selectionCheck.message);
-      }
-      if (selectionCheck.reason === 'file_too_large') {
-        params.onUploadRejected?.({
-          reason: 'file_too_large',
-          status: 413,
-          contentType: normalizedMime,
-          sizeBytes: params.bytes.byteLength,
-          maxBytes: maxBytesForMediaMime(normalizedMime, maxUploadOverride),
-        });
-        throw new KinloomHttpError(413, 'PAYLOAD_TOO_LARGE', selectionCheck.message);
-      }
-      if (selectionCheck.reason === 'empty_file') {
-        params.onUploadRejected?.({
-          reason: 'empty_file',
-          status: 400,
-          contentType: normalizedMime,
-          sizeBytes: params.bytes.byteLength,
-        });
-      }
-      throw new KinloomHttpError(400, 'VALIDATION_ERROR', selectionCheck.message);
-    }
 
-    const ext = EXTENSION_BY_MIME[normalizedMime];
-    if (!ext) {
-      params.onUploadRejected?.({
-        reason: 'unsupported_media_type',
-        status: 415,
-        contentType: normalizedMime,
-        sizeBytes: params.bytes.byteLength,
-      });
-      throw new KinloomHttpError(
-        415,
-        'UNSUPPORTED_MEDIA_TYPE',
-        `Unsupported media MIME type '${normalizedMime}'.`
-      );
-    }
-
-    if (!matchesMagicBytesForMime(normalizedMime, params.bytes)) {
-      params.onUploadRejected?.({
-        reason: 'magic_bytes_mismatch',
-        status: 415,
-        contentType: normalizedMime,
-        sizeBytes: params.bytes.byteLength,
-      });
-      throw new KinloomHttpError(
-        415,
-        'UNSUPPORTED_MEDIA_TYPE',
-        `Uploaded file contents do not match declared media type '${normalizedMime}'.`
-      );
-    }
-
-    let bytesToStore = params.bytes;
-    if (isStrippableImageMime(normalizedMime)) {
-      try {
-        bytesToStore = stripImageMetadata(params.bytes, normalizedMime, { preserveOrientation: true }).bytes;
-      } catch (err) {
-        params.onUploadRejected?.({
-          reason: 'magic_bytes_mismatch',
-          status: 415,
-          contentType: normalizedMime,
-          sizeBytes: params.bytes.byteLength,
-        });
-        if (err instanceof KinloomHttpError) {
-          throw err;
+        if (!selectionCheck.ok) {
+          if (selectionCheck.reason === 'unsupported_mime') {
+            reject({ reason: 'unsupported_media_type', message: selectionCheck.message });
+          }
+          if (selectionCheck.reason === 'file_too_large') {
+            reject({
+              reason: 'file_too_large',
+              message: selectionCheck.message,
+              maxBytes: maxBytesForMediaMime(mime, maxUploadOverride),
+            });
+          }
+          if (selectionCheck.reason === 'empty_file') {
+            reject({ reason: 'empty_file', message: selectionCheck.message });
+          }
+          throw new KinloomHttpError(400, 'VALIDATION_ERROR', selectionCheck.message);
         }
-        throw new KinloomHttpError(
-          415,
-          'UNSUPPORTED_MEDIA_TYPE',
-          `Uploaded image container failed structural verification for '${normalizedMime}'.`
-        );
-      }
-    }
+
+        const resolvedExt = EXTENSION_BY_MIME[mime];
+        if (!resolvedExt) {
+          reject({
+            reason: 'unsupported_media_type',
+            message: `Unsupported media MIME type '${mime}'.`,
+          });
+        }
+        return resolvedExt;
+      },
+    });
 
     const sha256 = await sha256Hex(bytesToStore);
     const filename = `${sha256}.${ext}`;
@@ -655,13 +543,7 @@ export class MediaService {
     const existingBlob = await this.mediaStore.head(storeKey);
     const deduplicated = existingBlob.exists;
     if (!deduplicated) {
-      const arrayBuffer =
-        bytesToStore !== params.bytes &&
-        bytesToStore.byteOffset === 0 &&
-        bytesToStore.byteLength === bytesToStore.buffer.byteLength &&
-        bytesToStore.buffer instanceof ArrayBuffer
-          ? bytesToStore.buffer
-          : new Uint8Array(bytesToStore).buffer;
+      const arrayBuffer = toOwnedArrayBuffer(bytesToStore, params.bytes);
       await this.mediaStore.put({
         key: storeKey,
         body: arrayBuffer,
