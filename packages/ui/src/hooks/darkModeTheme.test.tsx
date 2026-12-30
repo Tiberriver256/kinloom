@@ -19,6 +19,7 @@ import {
 } from '../browser/ohmStyle.js';
 import { ExplorerTopBar } from '../components/ExplorerTopBar.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { OFFLINE_BASEMAP_LAYER_IDS } from '../lib/mapOfflineBasemap.js';
 import {
   computeQuickTogglePreference,
   parseStoredThemePreference,
@@ -33,7 +34,6 @@ import {
 } from '../lib/tokens.js';
 import {
   applyMapThemeToLayers,
-  buildPaperStyle,
   computeSafeFitPadding,
   setPeriodBasemap,
   syncFamilyOverlay,
@@ -368,33 +368,20 @@ describe('MapLibre and token dark-mode parity', () => {
     expect(darkTokens.route).toBe(KINLOOM_DARK_COLOR_TOKENS.warmBrass);
     expect(darkTokens.routeLatest).toBe(KINLOOM_DARK_COLOR_TOKENS.vermilionTint);
 
-    const lightPaper = buildPaperStyle(false);
-    const darkPaper = buildPaperStyle(true);
-    expect(lightPaper.layers[0]).toMatchObject({
-      id: 'paper',
-      type: 'background',
-      paint: { 'background-color': '#D4E1E8' },
-    });
-    expect(darkPaper.layers[0]).toMatchObject({
-      id: 'paper',
-      type: 'background',
-      paint: { 'background-color': '#131F2B' },
-    });
-    const darkLandLayer = darkPaper.layers.find((layer) => layer.id === 'kinloom-offline-land-fill');
-    const darkCoastLayer = darkPaper.layers.find((layer) => layer.id === 'kinloom-offline-coastline');
-    expect(darkLandLayer && 'paint' in darkLandLayer ? darkLandLayer.paint : null).toEqual({
-      'fill-color': '#312D27',
-    });
-    expect(darkCoastLayer && 'paint' in darkCoastLayer ? darkCoastLayer.paint : null).toMatchObject({
-      'line-color': '#655D50',
-    });
-
     // Offline archival style dynamically repaints water, land, coastline, and graticule layers on theme toggle
+    const offlineLayers = [
+      { id: OFFLINE_BASEMAP_LAYER_IDS.background, type: 'background' as const },
+      { id: OFFLINE_BASEMAP_LAYER_IDS.graticule, type: 'line' as const },
+      { id: OFFLINE_BASEMAP_LAYER_IDS.landFill, type: 'fill' as const },
+      { id: OFFLINE_BASEMAP_LAYER_IDS.coastline, type: 'line' as const },
+      { id: OFFLINE_BASEMAP_LAYER_IDS.inlandWaterFill, type: 'fill' as const },
+      { id: OFFLINE_BASEMAP_LAYER_IDS.inlandWaterShore, type: 'line' as const },
+    ];
     const offlinePainted: Array<[string, string, unknown]> = [];
-    const offlineLayerIds = new Set(darkPaper.layers.map((layer) => layer.id));
+    const offlineLayerIds = new Set<string>(offlineLayers.map((layer) => layer.id));
     const fakeOfflineMap = {
       getLayer: (id: string) => (offlineLayerIds.has(id) ? { id } : undefined),
-      getStyle: () => ({ layers: darkPaper.layers }),
+      getStyle: () => ({ layers: offlineLayers }),
       setPaintProperty: (id: string, prop: string, val: unknown) => {
         offlinePainted.push([id, prop, val]);
       },

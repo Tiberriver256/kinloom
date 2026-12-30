@@ -65,7 +65,6 @@ export const PLACES_DIRECTORY_ERA_BANDS: readonly PlaceEraBandDefinition[] = [
   },
 ] as const;
 
-export const PLACES_JUMP_STRIP_THRESHOLD = 25;
 export const PLACES_SECTION_CAP_TRIGGER = 24;
 export const PLACES_SECTION_INITIAL_VISIBLE = 18;
 

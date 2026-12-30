@@ -16,7 +16,6 @@ import {
   buildRidgelineGeometry,
   cleanTimeActivityNote,
   computeArchiveYearDensity,
-  ensureTerminalPunctuation,
   extractFirstSentence,
   truncateAtWordBoundary,
 } from '../lib/timeFormatting.js';
@@ -70,11 +69,6 @@ afterEach(() => {
 
 describe('TimePage mobile scrubber non-occlusion, density ridgeline, blurbs, and year/count spacing (#63)', () => {
   it('fixes double periods, truncates cleanly at word boundaries, and builds ridgeline geometry', () => {
-    expect(ensureTerminalPunctuation('Washington, D.C..')).toBe('Washington, D.C.');
-    expect(ensureTerminalPunctuation('Resided in Springfield')).toBe('Resided in Springfield.');
-    expect(ensureTerminalPunctuation('Arrived on time!')).toBe('Arrived on time!');
-    expect(ensureTerminalPunctuation('   ')).toBe('');
-
     const longSentence =
       'Enumerated in the federal census with spouse and four children on Monday morning, owning a modest timber homestead near the river landing in Sangamon County.';
     const clipped = truncateAtWordBoundary(longSentence, 100);

@@ -1,5 +1,5 @@
 import type { FeatureCollection } from 'geojson';
-import type { GeoJSONSource, Map as MapLibreMap, Source, StyleSpecification } from 'maplibre-gl';
+import type { GeoJSONSource, Map as MapLibreMap, Source } from 'maplibre-gl';
 import { setMaxParallelImageRequests, setWorkerCount, setWorkerUrl } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import {
@@ -8,17 +8,9 @@ import {
   ensureOpenFreeMapPreconnect,
   getArchivalBasemapPalette,
   isArchivalFastStyleActive,
-  OPENFREEMAP_GLYPHS_URL,
 } from '../../browser/archivalBasemapStyle.js';
 import { PAPER_LAND_LAYER_ID } from '../../browser/ohmStyle.js';
-import {
-  getOfflineBasemapPalette,
-  OFFLINE_BASEMAP_LAYER_IDS,
-  OFFLINE_BASEMAP_SOURCE_IDS,
-  OFFLINE_GRATICULE_GEOJSON,
-  OFFLINE_INLAND_WATER_GEOJSON,
-  OFFLINE_LAND_GEOJSON,
-} from '../../lib/mapOfflineBasemap.js';
+import { getOfflineBasemapPalette, OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
 import { getResolvedThemeColorTokens } from '../../lib/tokens.js';
 import { SOURCE_ID, STOP_LAYER_ID } from './mapOverlayData.js';
 
@@ -42,85 +34,6 @@ export function ensureMapLibreConfigured(): void {
   setWorkerCount(workerCount);
   setMaxParallelImageRequests(16);
 }
-
-export function buildPaperStyle(isDark = false): StyleSpecification {
-  const colors = getOfflineBasemapPalette(isDark);
-  return {
-    version: 8,
-    name: 'paper',
-    glyphs: OPENFREEMAP_GLYPHS_URL,
-    sources: {
-      [OFFLINE_BASEMAP_SOURCE_IDS.graticule]: {
-        type: 'geojson',
-        data: OFFLINE_GRATICULE_GEOJSON,
-      },
-      [OFFLINE_BASEMAP_SOURCE_IDS.land]: {
-        type: 'geojson',
-        data: OFFLINE_LAND_GEOJSON,
-      },
-      [OFFLINE_BASEMAP_SOURCE_IDS.inlandWater]: {
-        type: 'geojson',
-        data: OFFLINE_INLAND_WATER_GEOJSON,
-      },
-    },
-    layers: [
-      {
-        id: OFFLINE_BASEMAP_LAYER_IDS.background,
-        type: 'background',
-        paint: { 'background-color': colors.water },
-      },
-      {
-        id: OFFLINE_BASEMAP_LAYER_IDS.graticule,
-        type: 'line',
-        source: OFFLINE_BASEMAP_SOURCE_IDS.graticule,
-        paint: {
-          'line-color': colors.graticule,
-          'line-width': 0.75,
-          'line-opacity': colors.graticuleOpacity,
-          'line-dasharray': [2, 3],
-        },
-      },
-      {
-        id: OFFLINE_BASEMAP_LAYER_IDS.landFill,
-        type: 'fill',
-        source: OFFLINE_BASEMAP_SOURCE_IDS.land,
-        paint: {
-          'fill-color': colors.land,
-        },
-      },
-      {
-        id: OFFLINE_BASEMAP_LAYER_IDS.coastline,
-        type: 'line',
-        source: OFFLINE_BASEMAP_SOURCE_IDS.land,
-        paint: {
-          'line-color': colors.coastline,
-          'line-width': 1.15,
-          'line-opacity': colors.coastlineOpacity,
-        },
-      },
-      {
-        id: OFFLINE_BASEMAP_LAYER_IDS.inlandWaterFill,
-        type: 'fill',
-        source: OFFLINE_BASEMAP_SOURCE_IDS.inlandWater,
-        paint: {
-          'fill-color': colors.water,
-        },
-      },
-      {
-        id: OFFLINE_BASEMAP_LAYER_IDS.inlandWaterShore,
-        type: 'line',
-        source: OFFLINE_BASEMAP_SOURCE_IDS.inlandWater,
-        paint: {
-          'line-color': colors.coastline,
-          'line-width': 0.9,
-          'line-opacity': colors.coastlineOpacity,
-        },
-      },
-    ],
-  };
-}
-
-export const PAPER_STYLE: StyleSpecification = buildPaperStyle(false);
 
 export function setPeriodBasemap(map: MapLibreMap, isDark = false): void {
   const palette = getResolvedThemeColorTokens(isDark);

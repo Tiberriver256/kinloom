@@ -174,11 +174,3 @@ export function formatArchivalEdtfDate(
 
   return formatSingleArchivalPoint(raw, register);
 }
-
-/**
- * Format an EDTF date or interval with plain-English epistemic qualifiers
- * ("about", "estimated", "before", "after") for public-facing gallery and UI labels.
- */
-export function formatPublicEdtfDate(edtf: string | number | null | undefined): string {
-  return formatArchivalEdtfDate(edtf, { register: 'public' });
-}

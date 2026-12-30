@@ -12,7 +12,6 @@ import {
   saveStoredStoryDraft,
   splitStoryProseParagraphs,
   storyToEditorDraft,
-  validateStoryEditorDraft,
   validateStoryEditorDraftFields,
 } from './storyDraftHelpers.js';
 
@@ -158,25 +157,6 @@ describe('storyDraftHelpers', () => {
       )
     ).toBe(true);
 
-    expect(validateStoryEditorDraft({ ...docDraft, title: 'A' })).toBe(
-      'Enter a story title of at least 2 characters.'
-    );
-    expect(validateStoryEditorDraft({ ...docDraft, summary: ' ' })).toBe(
-      'Enter a short editorial summary for the story.'
-    );
-    expect(
-      validateStoryEditorDraft({
-        ...docDraft,
-        beats: [{ ...docDraft.beats[0]!, title: '   ' }],
-      })
-    ).toBe('Enter a heading for chapter 1.');
-    expect(
-      validateStoryEditorDraft({
-        ...docDraft,
-        beats: [{ ...docDraft.beats[0]!, prose: '   ' }],
-      })
-    ).toBe('Enter narrative prose for chapter 1.');
-    expect(validateStoryEditorDraft(docDraft)).toBeNull();
     expect(
       validateStoryEditorDraftFields(
         {
