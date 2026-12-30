@@ -18,6 +18,7 @@ import {
 } from '../../lib/lightboxModel.js';
 import styles from '../ArchivalLightbox.module.css';
 import { ArchivalImage } from '../atoms/ArchivalImage.js';
+import type { LightboxLocationInput, LightboxTaggedPersonInput } from './lightboxFolioContext.js';
 
 export interface ArchivalLightboxItem {
   readonly id: string;
@@ -29,6 +30,13 @@ export interface ArchivalLightboxItem {
   readonly kind?: string | undefined;
   readonly kindLabel?: string | undefined;
   readonly dateLabel?: string | undefined;
+  readonly dateEdtf?: string | undefined;
+  readonly personIds?: readonly string[] | undefined;
+  readonly people?: readonly LightboxTaggedPersonInput[] | undefined;
+  readonly placeId?: string | null | undefined;
+  readonly placeIds?: readonly string[] | undefined;
+  readonly place?: LightboxLocationInput | undefined;
+  readonly extensions?: Record<string, unknown> | undefined;
   readonly provenance?: string | undefined;
   readonly citation?: string | undefined;
   readonly downloadUrl?: string | undefined;

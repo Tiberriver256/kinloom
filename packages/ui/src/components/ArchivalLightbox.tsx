@@ -921,6 +921,7 @@ export const ArchivalLightbox: React.FC<ArchivalLightboxProps> = ({
           activeCalloutIndex={transform.activeCalloutIndex}
           singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
           onToggleOpen={toggleDrawer}
+          onClose={handleCloseButton}
           onRotate={rotateWithStatus}
           onSetFilter={(filter) => {
             transform.applyOpticalFilter(filter);
