@@ -3,6 +3,10 @@ import { KinloomHttpError } from '../errors.js';
 export const STRIPPABLE_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export type StrippableImageMime = (typeof STRIPPABLE_IMAGE_MIMES)[number];
 
+export function isStrippableImageMime(mime: string): mime is StrippableImageMime {
+  return (STRIPPABLE_IMAGE_MIMES as readonly string[]).includes(mime);
+}
+
 export interface StrippedImageResult {
   readonly bytes: Uint8Array;
   readonly mimeType: StrippableImageMime;
@@ -61,8 +65,8 @@ function buildCrc32SlicingTables(): Int32Array {
     const prevBase = (slice - 1) * 256;
     const curBase = slice * 256;
     for (let n = 0; n < 256; n += 1) {
-      const prev = tables[prevBase + n] ?? 0;
-      tables[curBase + n] = (tables[prev & 0xff] ?? 0) ^ (prev >>> 8);
+      const prev = tables[prevBase + n] as number;
+      tables[curBase + n] = (tables[prev & 0xff] as number) ^ (prev >>> 8);
     }
   }
   return tables;
@@ -85,7 +89,7 @@ export function computeCrc32(bytes: Uint8Array, start = 0, end = bytes.byteLengt
     const alignLead = (4 - ((bytes.byteOffset + i) & 3)) & 3;
     const alignEnd = i + alignLead;
     while (i < alignEnd) {
-      crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+      crc = (table[(crc ^ (bytes[i] as number)) & 0xff] as number) ^ (crc >>> 8);
       i += 1;
     }
     const wordCount = (limit - i) >>> 2;
@@ -93,57 +97,59 @@ export function computeCrc32(bytes: Uint8Array, start = 0, end = bytes.byteLengt
     let w = 0;
     const wEnd = wordCount - 1;
     while (w < wEnd) {
-      const lo = crc ^ (words[w] ?? 0);
-      const hi = words[w + 1] ?? 0;
+      const lo = crc ^ (words[w] as number);
+      const hi = words[w + 1] as number;
       crc =
-        (table[1792 | (lo & 0xff)] ?? 0) ^
-        (table[1536 | ((lo >>> 8) & 0xff)] ?? 0) ^
-        (table[1280 | ((lo >>> 16) & 0xff)] ?? 0) ^
-        (table[1024 | (lo >>> 24)] ?? 0) ^
-        (table[768 | (hi & 0xff)] ?? 0) ^
-        (table[512 | ((hi >>> 8) & 0xff)] ?? 0) ^
-        (table[256 | ((hi >>> 16) & 0xff)] ?? 0) ^
-        (table[hi >>> 24] ?? 0);
+        (table[1792 | (lo & 0xff)] as number) ^
+        (table[1536 | ((lo >>> 8) & 0xff)] as number) ^
+        (table[1280 | ((lo >>> 16) & 0xff)] as number) ^
+        (table[1024 | (lo >>> 24)] as number) ^
+        (table[768 | (hi & 0xff)] as number) ^
+        (table[512 | ((hi >>> 8) & 0xff)] as number) ^
+        (table[256 | ((hi >>> 16) & 0xff)] as number) ^
+        (table[hi >>> 24] as number);
       w += 2;
     }
     i += w << 2;
   }
 
   while (i < limit) {
-    crc = (table[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+    crc = (table[(crc ^ (bytes[i] as number)) & 0xff] as number) ^ (crc >>> 8);
     i += 1;
   }
   return ~crc >>> 0;
 }
 
 function readUint16BE(bytes: Uint8Array, offset: number): number {
-  return ((bytes[offset] ?? 0) << 8) | (bytes[offset + 1] ?? 0);
+  return ((bytes[offset] as number) << 8) | (bytes[offset + 1] as number);
 }
 
 function readUint16LE(bytes: Uint8Array, offset: number): number {
-  return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8);
+  return (bytes[offset] as number) | ((bytes[offset + 1] as number) << 8);
 }
 
 function readUint24LE(bytes: Uint8Array, offset: number): number {
-  return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8) | ((bytes[offset + 2] ?? 0) << 16);
+  return (
+    (bytes[offset] as number) | ((bytes[offset + 1] as number) << 8) | ((bytes[offset + 2] as number) << 16)
+  );
 }
 
 function readUint32BE(bytes: Uint8Array, offset: number): number {
   return (
-    (((bytes[offset] ?? 0) << 24) |
-      ((bytes[offset + 1] ?? 0) << 16) |
-      ((bytes[offset + 2] ?? 0) << 8) |
-      (bytes[offset + 3] ?? 0)) >>>
+    (((bytes[offset] as number) << 24) |
+      ((bytes[offset + 1] as number) << 16) |
+      ((bytes[offset + 2] as number) << 8) |
+      (bytes[offset + 3] as number)) >>>
     0
   );
 }
 
 function readUint32LE(bytes: Uint8Array, offset: number): number {
   return (
-    ((bytes[offset] ?? 0) |
-      ((bytes[offset + 1] ?? 0) << 8) |
-      ((bytes[offset + 2] ?? 0) << 16) |
-      ((bytes[offset + 3] ?? 0) << 24)) >>>
+    ((bytes[offset] as number) |
+      ((bytes[offset + 1] as number) << 8) |
+      ((bytes[offset + 2] as number) << 16) |
+      ((bytes[offset + 3] as number) << 24)) >>>
     0
   );
 }
@@ -169,10 +175,10 @@ function matchesPrefixAt(bytes: Uint8Array, offset: number, prefix: readonly num
 
 function readAscii4(bytes: Uint8Array, offset: number): string {
   return String.fromCharCode(
-    bytes[offset] ?? 0,
-    bytes[offset + 1] ?? 0,
-    bytes[offset + 2] ?? 0,
-    bytes[offset + 3] ?? 0
+    bytes[offset] as number,
+    bytes[offset + 1] as number,
+    bytes[offset + 2] as number,
+    bytes[offset + 3] as number
   );
 }
 
