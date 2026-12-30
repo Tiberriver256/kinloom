@@ -2,9 +2,11 @@ import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
 import { describe, expect, it } from 'vitest';
 import {
+  constantTimeEqualBytes,
   type DigestTokenPurpose,
   InvalidTokenRateLimiter,
   RESUB_TOKEN_TTL_SECONDS,
+  sanitizeDigestError,
   signDigestToken,
   UNSUB_TOKEN_TTL_SECONDS,
   verifyDigestToken,
@@ -143,5 +145,65 @@ describe('weeklyDigest unsubscribeToken (60-case Hegel property suite)', () => {
     expect(limiter.isBlocked('5.6.7.8', 4000)).toBe(false);
     // Window expires cleanly
     expect(limiter.isBlocked('1.2.3.4', 14_000)).toBe(false);
+  });
+
+  it('normalizes trailing slashes in linear time without polynomial backtracking', async () => {
+    const issuedAtUnix = 1_796_000_000;
+    const secret = 'primary-digest-secret-key-2026-01';
+
+    const token = await signDigestToken(
+      {
+        purpose: 'unsub',
+        canonicalOrigin: 'https://archive.example.org///',
+        email: 'alex@example.org',
+        subscriptionNonce: 1,
+        issuedAtUnix,
+      },
+      secret
+    );
+
+    const verified = await verifyDigestToken({
+      token,
+      expectedPurpose: 'unsub',
+      expectedOrigin: 'https://archive.example.org/',
+      primarySecret: secret,
+      nowUnixSeconds: issuedAtUnix + 60,
+    });
+    expect(verified.ok).toBe(true);
+    if (verified.ok) {
+      expect(verified.claims.canonicalOrigin).toBe('https://archive.example.org');
+    }
+
+    // Pathological repeated-slash input that triggered O(n^2) backtracking with /\/+$/
+    const pathologicalOrigin = `${'/'.repeat(60_000)}a`;
+    const t0 = performance.now();
+    const pathologicalToken = await signDigestToken(
+      {
+        purpose: 'unsub',
+        canonicalOrigin: pathologicalOrigin,
+        email: 'alex@example.org',
+        subscriptionNonce: 1,
+        issuedAtUnix,
+      },
+      secret
+    );
+    const pathologicalRes = await verifyDigestToken({
+      token: pathologicalToken,
+      expectedPurpose: 'unsub',
+      expectedOrigin: pathologicalOrigin,
+      primarySecret: secret,
+      nowUnixSeconds: issuedAtUnix + 60,
+    });
+    const elapsedMs = performance.now() - t0;
+
+    expect(pathologicalRes.ok).toBe(true);
+    expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it('handles sanitizeDigestError and constantTimeEqualBytes edge cases', () => {
+    expect(sanitizeDigestError(null)).toBe('Unknown error');
+    expect(sanitizeDigestError('   \n\t  ')).toBe('Unknown delivery error');
+    expect(constantTimeEqualBytes(new Uint8Array([1, 2]), new Uint8Array([1]))).toBe(false);
+    expect(constantTimeEqualBytes(new Uint8Array([1, 2]), new Uint8Array([1, 2]))).toBe(true);
   });
 });
