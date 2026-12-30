@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fastLocaleCompare, type MediaItem } from '@kinloom/core';
+import {
+  type ArchiveBundle,
+  fastLocaleCompare,
+  type MediaItem,
+  type MediaLifespanFinding,
+  validateMediaLifespan,
+} from '@kinloom/core';
 import {
   canonicalExtensionForRasterFormat,
   detectRasterFormatFromMagicBytes,
@@ -20,6 +26,36 @@ import type {
 } from './types.js';
 
 export { findDuplicateNormalizedMediaFiles };
+
+function formatPersonLifespan(birthYear: number | null, deathYear: number | null): string {
+  const birth = birthYear !== null ? String(birthYear) : '?';
+  const death = deathYear !== null ? String(deathYear) : '?';
+  return `${birth}-${death}`;
+}
+
+function formatPhotoYear(mediaDateEdtf: string, yearRange: readonly [number | null, number | null]): string {
+  const [minYear, maxYear] = yearRange;
+  if (minYear !== null && maxYear !== null) {
+    return minYear === maxYear ? String(minYear) : `${minYear}-${maxYear}`;
+  }
+  if (minYear !== null) {
+    return `>=${minYear}`;
+  }
+  if (maxYear !== null) {
+    return `<=${maxYear}`;
+  }
+  return mediaDateEdtf;
+}
+
+export function checkMediaLifespan(bundle: ArchiveBundle): MediaLifespanFinding[] {
+  return validateMediaLifespan(bundle);
+}
+
+export function formatMediaLifespanWarning(finding: MediaLifespanFinding): string {
+  const photoYear = formatPhotoYear(finding.mediaDateEdtf, finding.mediaYearRange);
+  const lifespan = formatPersonLifespan(finding.personBirthYear, finding.personDeathYear);
+  return `[media-lifespan] ${finding.mediaId}: person '${finding.personId}' (${finding.personName}, lifespan ${lifespan}) tagged in media dated ${finding.mediaDateEdtf} (year ${photoYear}). ${finding.message}`;
+}
 
 const MEDIA_CHECK_CONCURRENCY = 32;
 const RUNNING_AS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;

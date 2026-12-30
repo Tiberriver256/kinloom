@@ -3,10 +3,18 @@ import fs from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fastLocaleCompare, type MediaItem } from '@kinloom/core';
+import { fastLocaleCompare, type MediaItem, type MediaLifespanFinding } from '@kinloom/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runCli } from '../../../cli/runCli.js';
+import { EXIT_OK } from '../../../errors.js';
 import { hashFileSha256Async } from '../shared/mediaFiles.js';
-import { verifyMediaFilesOnDisk, verifyMediaFilesOnDiskAsync } from './mediaCheck.js';
+import { runVerifyCommand } from '../verify.js';
+import {
+  checkMediaLifespan,
+  formatMediaLifespanWarning,
+  verifyMediaFilesOnDisk,
+  verifyMediaFilesOnDiskAsync,
+} from './mediaCheck.js';
 import { collectVerifyDiagnostics, formatVerifyTextReport } from './report.js';
 import type { VerifyCommandResult } from './types.js';
 
@@ -551,15 +559,62 @@ describe('verifyMediaFilesOnDiskAsync parity and hashFileSha256Async deduplicati
     const repoDir = await makeTempDir('kinloom-media-async-misc-');
     const mediaDir = path.join(repoDir, 'media');
     await mkdir(path.join(mediaDir, 'subdir'), { recursive: true });
+    await mkdir(path.join(mediaDir, 'folder-as-jpg.jpg'), { recursive: true });
     await mkdir(path.join(repoDir, 'public', 'media'), { recursive: true });
 
     expect(await verifyMediaFilesOnDiskAsync(repoDir, [])).toEqual(verifyMediaFilesOnDisk(repoDir, []));
 
     const items: MediaItem[] = [
+      makeMediaItem('med_http', 'http://archive.example.com/a.jpg'),
+      makeMediaItem('med_http_upper', 'HTTP://archive.example.com/b.jpg'),
+      makeMediaItem('med_empty_seg', '/media//double.jpg'),
+      makeMediaItem('med_dot_seg', '/media/./dot.jpg'),
       makeMediaItem('med_dir', '/media/subdir'),
+      makeMediaItem('med_dir_jpg', '/media/folder-as-jpg.jpg'),
       makeMediaItem('med_missing', '/media/missing.jpg'),
+      makeMediaItem('med_missing_txt', '/media/missing.txt'),
     ];
     expect(await verifyMediaFilesOnDiskAsync(repoDir, items)).toEqual(verifyMediaFilesOnDisk(repoDir, items));
+
+    // Verify ENOTDIR paths under a regular file in both sync and async checks.
+    const regularFile = path.join(mediaDir, 'regular.txt');
+    await writeFile(regularFile, Buffer.from('not-a-directory'));
+    const enotdirItems: MediaItem[] = [
+      makeMediaItem('med_enotdir_jpg', '/media/regular.txt/child.jpg'),
+      makeMediaItem('med_enotdir_txt', '/media/regular.txt/child.txt'),
+    ];
+    expect(await verifyMediaFilesOnDiskAsync(repoDir, enotdirItems)).toEqual(
+      verifyMediaFilesOnDisk(repoDir, enotdirItems)
+    );
+
+    // Verify async fast-path handles EISDIR, fallback-missing on open error, read failure, and stat rethrow.
+    const goodPath = path.join(mediaDir, 'read-fail.jpg');
+    await writeFile(goodPath, Buffer.concat([jpegHeader, Buffer.alloc(16, 0xaa)]));
+    const realOpen = fs.promises.open.bind(fs.promises);
+    vi.spyOn(fs.promises, 'open')
+      .mockRejectedValueOnce(Object.assign(new Error('EISDIR'), { code: 'EISDIR' }))
+      .mockRejectedValueOnce(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
+      .mockImplementationOnce(async (target, flags) => {
+        const handle = await realOpen(target, flags);
+        vi.spyOn(handle, 'read').mockRejectedValueOnce(new Error('EIO: disk read failure'));
+        return handle;
+      });
+    const openErrResult = await verifyMediaFilesOnDiskAsync(repoDir, [
+      makeMediaItem('med_eisdir', '/media/folder-as-jpg.jpg'),
+      makeMediaItem('med_open_eacces_missing', '/media/vanished.jpg'),
+      makeMediaItem('med_read_fail', '/media/read-fail.jpg'),
+    ]);
+    expect(openErrResult.ok).toBe(false);
+    expect(openErrResult.missingFiles.map((entry) => ({ id: entry.id, reason: entry.reason }))).toEqual([
+      { id: 'med_eisdir', reason: 'path is not a regular file' },
+      { id: 'med_open_eacces_missing', reason: 'file not found on disk' },
+      { id: 'med_read_fail', reason: 'file is not readable' },
+    ]);
+
+    vi.spyOn(fs.promises, 'stat').mockRejectedValueOnce(Object.assign(new Error('EIO'), { code: 'EIO' }));
+    await expect(
+      verifyMediaFilesOnDiskAsync(repoDir, [makeMediaItem('med_stat_err', '/media/regular.txt')])
+    ).rejects.toThrow('EIO');
   });
 
   it('matches verifyMediaFilesOnDisk across missing, unreadable, empty, duplicate hashes, and format mismatches', async () => {
@@ -628,8 +683,254 @@ describe('verifyMediaFilesOnDiskAsync parity and hashFileSha256Async deduplicati
     } finally {
       if (!runningAsRoot) {
         await chmod(unreadablePath, 0o644);
+      }
+      if (!runningAsRoot) {
         await chmod(unreadablePngPath, 0o644);
       }
     }
+  });
+});
+
+describe('media-vs-lifespan integrity check in kinloom verify', () => {
+  const jpegHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+
+  it('formats media-vs-lifespan warnings across exact, ranged, open-ended, and unknown date/lifespan bounds', () => {
+    const baseFinding: MediaLifespanFinding = {
+      mediaId: 'med_1910_portrait',
+      mediaFile: '/media/portrait-1910.jpg',
+      mediaKind: 'portrait',
+      mediaDateEdtf: '1910',
+      mediaYearRange: [1910, 1910],
+      personId: 'per_sidney',
+      personName: 'Sidney Jones',
+      issue: 'born_after_media',
+      personBirthYear: 1915,
+      personDeathYear: 1992,
+      yearDelta: 5,
+      message: 'Sidney Jones was born in 1915, 5 years after media date 1910.',
+    };
+
+    expect(formatMediaLifespanWarning(baseFinding)).toBe(
+      "[media-lifespan] med_1910_portrait: person 'per_sidney' (Sidney Jones, lifespan 1915-1992) tagged in media dated 1910 (year 1910). Sidney Jones was born in 1915, 5 years after media date 1910."
+    );
+
+    expect(
+      formatMediaLifespanWarning({
+        ...baseFinding,
+        mediaDateEdtf: '1910/1912',
+        mediaYearRange: [1910, 1912],
+        personDeathYear: null,
+      })
+    ).toContain('(Sidney Jones, lifespan 1915-?) tagged in media dated 1910/1912 (year 1910-1912).');
+
+    expect(
+      formatMediaLifespanWarning({
+        ...baseFinding,
+        issue: 'died_before_media',
+        mediaDateEdtf: '1950/..',
+        mediaYearRange: [1950, null],
+        personBirthYear: null,
+        personDeathYear: 1902,
+      })
+    ).toContain('(Sidney Jones, lifespan ?-1902) tagged in media dated 1950/.. (year >=1950).');
+
+    expect(
+      formatMediaLifespanWarning({
+        ...baseFinding,
+        mediaDateEdtf: '../1900',
+        mediaYearRange: [null, 1900],
+      })
+    ).toContain('tagged in media dated ../1900 (year <=1900).');
+
+    expect(
+      formatMediaLifespanWarning({
+        ...baseFinding,
+        mediaDateEdtf: 'undated',
+        mediaYearRange: [null, null],
+      })
+    ).toContain('tagged in media dated undated (year undated).');
+  });
+
+  it('surfaces impossible non-memorial media-vs-lifespan warnings in kinloom verify text and --json without failing the run', async () => {
+    const repoDir = await makeTempDir('kinloom-verify-media-lifespan-');
+    const dataDir = path.join(repoDir, 'data');
+    const mediaDir = path.join(repoDir, 'media');
+    await mkdir(dataDir, { recursive: true });
+    await mkdir(mediaDir, { recursive: true });
+
+    await writeFile(path.join(mediaDir, 'early.jpg'), Buffer.concat([jpegHeader, Buffer.alloc(16, 0x11)]));
+    await writeFile(path.join(mediaDir, 'late.jpg'), Buffer.concat([jpegHeader, Buffer.alloc(24, 0x22)]));
+    await writeFile(path.join(mediaDir, 'valid.jpg'), Buffer.concat([jpegHeader, Buffer.alloc(32, 0x33)]));
+    await writeFile(
+      path.join(mediaDir, 'headstone.jpg'),
+      Buffer.concat([jpegHeader, Buffer.alloc(40, 0x44)])
+    );
+
+    await writeFile(
+      path.join(repoDir, 'kinloom.config.yaml'),
+      [
+        'schemaVersion: 1',
+        'site:',
+        '  title: Synthetic Archive',
+        '  familyName: Jones',
+        '  gedcomSourceName: SYNTHETIC_VERIFY',
+        'privacy:',
+        '  referenceYear: 2026',
+        '  livingCutoffYears: 100',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    await writeFile(
+      path.join(dataDir, 'people.yaml'),
+      [
+        '- id: per_sidney',
+        '  full_name: Sidney Jones',
+        '  given_name: Sidney',
+        '  surname: Jones',
+        '  slug: sidney-jones',
+        '  birth_edtf: "1915"',
+        '  death_edtf: "1992"',
+        '  is_living: false',
+        '- id: per_clara',
+        '  full_name: Clara Vance',
+        '  given_name: Clara',
+        '  surname: Vance',
+        '  slug: clara-vance',
+        '  birth_edtf: "1840"',
+        '  death_edtf: "1902"',
+        '  is_living: false',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    await writeFile(path.join(dataDir, 'places.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'sources.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'kinship.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'events.yaml'), '[]\n', 'utf8');
+    await writeFile(path.join(dataDir, 'narratives.yaml'), '[]\n', 'utf8');
+
+    await writeFile(
+      path.join(dataDir, 'media.yaml'),
+      [
+        '- id: med_early_photo',
+        '  kind: family_photo',
+        '  file: /media/early.jpg',
+        '  caption: Sidney Jones at family reunion',
+        '  date_edtf: "1910"',
+        '  person_id: per_sidney',
+        '- id: med_late_photo',
+        '  kind: family_photo',
+        '  file: /media/late.jpg',
+        '  caption: Clara Vance at autumn picnic',
+        '  date_edtf: "1920"',
+        '  person_id: per_clara',
+        '- id: med_valid_photo',
+        '  kind: family_photo',
+        '  file: /media/valid.jpg',
+        '  caption: Sidney Jones in 1940',
+        '  date_edtf: "1940"',
+        '  person_id: per_sidney',
+        '- id: med_clara_headstone',
+        '  kind: headstone',
+        '  file: /media/headstone.jpg',
+        '  caption: Gravestone of Clara Vance photographed in 1995',
+        '  date_edtf: "1995"',
+        '  person_id: per_clara',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const verifyRes = await runVerifyCommand({ repoDir });
+    expect(verifyRes.ok).toBe(true);
+    expect(verifyRes.checks.media.ok).toBe(true);
+    expect(verifyRes.checks.media.lifespanFindings).toHaveLength(2);
+    expect(
+      verifyRes.checks.media.lifespanFindings?.map((f) => ({
+        mediaId: f.mediaId,
+        personId: f.personId,
+        issue: f.issue,
+        mediaDateEdtf: f.mediaDateEdtf,
+        personBirthYear: f.personBirthYear,
+        personDeathYear: f.personDeathYear,
+      }))
+    ).toEqual([
+      {
+        mediaId: 'med_early_photo',
+        personId: 'per_sidney',
+        issue: 'born_after_media',
+        mediaDateEdtf: '1910',
+        personBirthYear: 1915,
+        personDeathYear: 1992,
+      },
+      {
+        mediaId: 'med_late_photo',
+        personId: 'per_clara',
+        issue: 'died_before_media',
+        mediaDateEdtf: '1920',
+        personBirthYear: 1840,
+        personDeathYear: 1902,
+      },
+    ]);
+
+    expect(verifyRes.rendered).toContain('Verify [PASS]');
+    expect(verifyRes.rendered).toContain('5. Media disk: WARN');
+    expect(verifyRes.rendered).toContain('lifespanWarnings=2');
+    expect(verifyRes.rendered).toContain(
+      "[media-lifespan] med_early_photo: person 'per_sidney' (Sidney Jones, lifespan 1915-1992) tagged in media dated 1910 (year 1910)."
+    );
+    expect(verifyRes.rendered).toContain(
+      "[media-lifespan] med_late_photo: person 'per_clara' (Clara Vance, lifespan 1840-1902) tagged in media dated 1920 (year 1920)."
+    );
+    expect(verifyRes.rendered).not.toContain('med_valid_photo');
+    expect(verifyRes.rendered).not.toContain('med_clara_headstone');
+
+    const jsonStdout: string[] = [];
+    const jsonStderr: string[] = [];
+    const exitCode = await runCli(['verify', '--repo', repoDir, '--json'], {
+      cwd: repoDir,
+      io: {
+        stdout: (line) => jsonStdout.push(line),
+        stderr: (line) => jsonStderr.push(line),
+      },
+    });
+    expect(exitCode).toBe(EXIT_OK);
+    const parsed = JSON.parse(jsonStdout.join('\n')) as VerifyCommandResult;
+    expect(parsed.ok).toBe(true);
+    expect(parsed.checks.media.lifespanFindings).toHaveLength(2);
+    expect(parsed.warnings.some((w) => w.includes('[media-lifespan] med_early_photo'))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes('[media-lifespan] med_late_photo'))).toBe(true);
+
+    // Direct checkMediaLifespan wrapper returns empty array on empty media bundle.
+    expect(
+      checkMediaLifespan({
+        meta: {
+          build_mode: 'private',
+          generated_at: '2026-01-01T00:00:00Z',
+          counts: {
+            people: 0,
+            living_redacted: 0,
+            events: 0,
+            residence_spans: 0,
+            places: 0,
+            sources: 0,
+            media: 0,
+            narratives: 0,
+          },
+        },
+        people: [],
+        events: [],
+        residence_spans: [],
+        places: [],
+        place_ancestors: {},
+        kinship: [],
+        sources: [],
+        media: [],
+        narratives: [],
+      })
+    ).toEqual([]);
   });
 });

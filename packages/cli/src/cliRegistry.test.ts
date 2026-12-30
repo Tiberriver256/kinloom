@@ -7,8 +7,10 @@ import {
   COMMAND_HELP,
   ROOT_HELP,
   resolveBuiltInCliCommand,
+  runRecordsCliCommand,
 } from './cli/builtinCommands.js';
 import { isRecordCommand, RECORD_COMMAND_SPECS, resolveRecordCommand } from './commands/records/registry.js';
+import { CliValidationError, EXIT_OK } from './errors.js';
 import { CORE_CLI_COMMANDS, isBuiltInCliCommand } from './plugins.js';
 
 const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -78,6 +80,26 @@ describe('BUILTIN_CLI_COMMANDS & ROOT_HELP single source of truth', () => {
         expect(spec.run).toBeTypeOf('function');
       }
     }
+  });
+
+  it('registers migration-gaps as an ops built-in and dispatches records subcommands directly', async () => {
+    expect(isBuiltInCliCommand('migration-gaps')).toBe(true);
+    expect(resolveBuiltInCliCommand('migration-gaps')?.category).toBe('ops');
+
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const captureIo = {
+      stdout: (line: string) => stdout.push(line),
+      stderr: (line: string) => stderr.push(line),
+    };
+    const ctx = {
+      io: captureIo,
+      rawIo: captureIo,
+      cwd: process.cwd(),
+    };
+    expect(await runRecordsCliCommand(['nara', '--help'], ctx)).toBe(EXIT_OK);
+    expect(stdout.join('\n')).toContain('nara');
+    await expect(runRecordsCliCommand(['--unknown-option'], ctx)).rejects.toBeInstanceOf(CliValidationError);
   });
 });
 

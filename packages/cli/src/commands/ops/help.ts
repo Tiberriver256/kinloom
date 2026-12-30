@@ -175,7 +175,7 @@ Run full-archive invariants across local data/*.yaml files:
   2. Place coordinate validation (-90..90, -180..180, finite, no (0, 0))
   3. SSN pattern scan across all data/*.yaml files
   4. Dual-mode compilation (private and public) with 0 review flags, 0 living leaks, and 0 duplicate residence_spans
-  5. Media file presence on disk under archive-media/ or media/, and no two media ids share one normalized file path
+  5. Media file presence on disk under archive-media/ or media/, no two media ids share one normalized file path, and non-memorial media-vs-lifespan warnings when a tagged person was born after the media date or died more than 1 year before it
   6. Living-name scan of public text. The scan reads narrative title, summary, and body after public redaction. It reads captions and provenance of media that public export keeps. It reads source citations. It reads titles and summaries of events that have no living participant. Living-only events and other events with a living participant are omitted, because public export drops or redacts them.
   7. Tree hygiene diagnostics (warnings by default; fail only with --strict-hygiene):
      - Excess parents (>2 non-adoptive parents or >1 non-adoptive mother/father)
@@ -482,6 +482,20 @@ Options:
   --fields <csv>           Comma-separated list of fields to project in table and JSON output
   --json                   Emit deterministic structured JSON instead of compact text/table output
   -h, --help               Show this help message`;
+
+export const MIGRATION_GAPS_HELP = `Usage: kinloom migration-gaps [options]
+       kinloom ops migration-gaps [options]
+
+Detect unexplained geographic jumps (> --min-km, default 50 km) across confirmed-deceased
+intra-life events and parent-to-child birthplaces, returning bounded inferred date windows.
+Compiles the archive in fail-closed public mode so living people are strictly excluded.
+
+Options:
+  --dir <path>         Archive repository root or data/ directory (default: current working directory; alias: --repo)
+  --min-km <number>    Minimum great-circle distance in kilometers to flag (default: 50)
+  --person <id>        Restrict migration-gap detection to a single person ID
+  --json               Emit structured JSON output
+  -h, --help           Show this help message`;
 
 export const PATCH_HELP = `Usage: kinloom patch <file-or-stdin> [options]
 

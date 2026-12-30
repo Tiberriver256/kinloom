@@ -47,7 +47,9 @@ import {
 import { checkExtensionThemeTokens, scanCssForHardcodedColors } from './verify/extensionThemeTokens.js';
 import { loadVerifyArchive } from './verify/loader.js';
 import {
+  checkMediaLifespan,
   findDuplicateNormalizedMediaFiles,
+  formatMediaLifespanWarning,
   verifyMediaFilesOnDisk,
   verifyMediaFilesOnDiskAsync,
 } from './verify/mediaCheck.js';
@@ -93,6 +95,7 @@ export type {
   VerifyInvalidPlace,
   VerifyLivingNamesResult,
   VerifyMediaFormatMismatch,
+  VerifyMediaLifespanFinding,
   VerifyMediaResult,
   VerifyMissingMediaFile,
   VerifyPlacesResult,
@@ -118,12 +121,14 @@ export {
   checkBrandkitManifest,
   checkDuplicateEntityIds,
   checkExtensionThemeTokens,
+  checkMediaLifespan,
   checkUnknownYamlKeys,
   diffTreeHygieneWarnings,
   extractExternalAssetHost,
   findDuplicateNormalizedMediaFiles,
   findDuplicateResidenceSpans,
   formatAuditHygieneWarningMessage,
+  formatMediaLifespanWarning,
   formatUnknownYamlKeyError,
   formatVerifyErrorText,
   formatVerifyTextReport,
@@ -223,6 +228,7 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
     //    Input entities were just schema-validated by loadVerifyArchive and placesCheck validates coordinate bounds.
     const {
       result: dualCompileResult,
+      privateBundle,
       publicNarratives,
       publicMedia,
       publicLivingIds,
@@ -311,6 +317,10 @@ export async function runVerifyCommand(options: VerifyCommandOptions = {}): Prom
       pronunciationCheckPromise,
       discoveredPluginsPromise,
     ]);
+    mediaCheck = {
+      ...mediaCheck,
+      lifespanFindings: checkMediaLifespan(privateBundle),
+    };
 
     let resolvedPluginVerifyChecks = resolvePluginCommands(options.plugins ?? []);
     if (discoveredPlugins !== null) {

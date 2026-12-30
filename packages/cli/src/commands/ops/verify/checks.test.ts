@@ -1,6 +1,11 @@
-import type { ArchiveBundle, ResidenceSpan } from '@kinloom/core';
+import { type ArchiveBundle, parseKinloomConfig, type ResidenceSpan } from '@kinloom/core';
 import { describe, expect, it } from 'vitest';
-import { findDuplicateResidenceSpans, scanPublicLivingNames } from './checks.js';
+import {
+  findDuplicateResidenceSpans,
+  runDualCompileCheck,
+  runDualCompileCheckWithArtifacts,
+  scanPublicLivingNames,
+} from './checks.js';
 
 function makeSpan(overrides: Partial<ResidenceSpan> & { id: string; person_id: string }): ResidenceSpan {
   return {
@@ -159,5 +164,121 @@ describe('findDuplicateResidenceSpans', () => {
     expect(locs).toContain('media:med_1:callout:c2');
     expect(locs).toContain('source:src_1:repository');
     expect(locs).toContain('event:evt_b:summary');
+  });
+
+  it('returns privateBundle from runDualCompileCheckWithArtifacts and matching result from runDualCompileCheck', () => {
+    const archive = {
+      people: [
+        {
+          id: 'per_sidney',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'M' as const,
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1870',
+          death_edtf: '1945',
+          portrait_url: null,
+        },
+      ],
+      events: [],
+      places: [],
+      sources: [],
+      kinship: [],
+      media: [],
+      narratives: [],
+      enrichments: [],
+      siteConfig: parseKinloomConfig({
+        site: {
+          title: 'Synthetic Archive',
+          familyName: 'Jones',
+          gedcomSourceName: 'SYNTHETIC',
+        },
+      }),
+    };
+
+    const withArtifacts = runDualCompileCheckWithArtifacts(archive);
+    expect(withArtifacts.result.ok).toBe(true);
+    expect(withArtifacts.privateBundle.meta.build_mode).toBe('private');
+    expect(withArtifacts.privateBundle.people.map((p) => p.id)).toEqual(['per_sidney']);
+
+    const summaryOnly = runDualCompileCheck(archive);
+    expect(summaryOnly).toEqual(withArtifacts.result);
+
+    // Exercise scanPublicLivingNames when precomputedLivingIds is supplied without precomputed matcher or narratives.
+    const precomputedScan = scanPublicLivingNames({
+      people: [
+        {
+          id: 'per_living',
+          slug: 'alex-garcia',
+          full_name: 'Alex Garcia',
+          given_name: 'Alex',
+          surname: 'Garcia',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'descendant',
+          birth_edtf: '1992',
+          death_edtf: '',
+          portrait_url: null,
+        },
+        {
+          id: 'per_sidney',
+          slug: 'sidney-jones',
+          full_name: 'Sidney Jones',
+          given_name: 'Sidney',
+          surname: 'Jones',
+          alt_names: [],
+          sex: 'M',
+          is_living: false,
+          lineage_group: 'ancestor',
+          birth_edtf: '1870',
+          death_edtf: '1945',
+          portrait_url: null,
+        },
+      ],
+      events: [],
+      sources: [
+        {
+          id: 'src_note',
+          citation: 'Letter mentioning Alex Garcia',
+          source_type: 'original',
+        },
+      ],
+      media: [],
+      narratives: [],
+      precomputedLivingIds: new Set(['per_living']),
+    });
+    expect(precomputedScan.ok).toBe(false);
+    expect(precomputedScan.hits[0]?.location).toBe('source:src_note:citation');
+
+    // Redacted 'Living' person yields empty living-name matcher -> returns ok cleanly.
+    const emptyMatcherScan = scanPublicLivingNames({
+      people: [
+        {
+          id: 'per_living_redacted',
+          slug: 'living-1',
+          full_name: 'Living',
+          given_name: 'Living',
+          surname: '',
+          alt_names: [],
+          sex: 'U',
+          is_living: true,
+          lineage_group: 'descendant',
+          birth_edtf: '',
+          death_edtf: '',
+          portrait_url: null,
+        },
+      ],
+      events: [],
+      sources: [],
+      media: [],
+      narratives: [],
+      precomputedLivingIds: new Set(['per_living_redacted']),
+    });
+    expect(emptyMatcherScan).toEqual({ ok: true, hits: [] });
   });
 });

@@ -395,6 +395,7 @@ export function runDualCompileCheckWithArtifacts(
   options?: { skipBundleRevalidation?: boolean }
 ): {
   result: VerifyCompileResult;
+  privateBundle: ArchiveBundle;
   publicNarratives: readonly Narrative[] | undefined;
   publicMedia: readonly MediaItem[] | undefined;
   publicLivingIds: ReadonlySet<string> | undefined;
@@ -448,6 +449,7 @@ export function runDualCompileCheckWithArtifacts(
       publicLivingLeaks,
       duplicateResidenceSpans,
     },
+    privateBundle: privateResult.bundle,
     publicNarratives: publicResult.bundle.narratives,
     publicMedia: publicResult.bundle.media,
     publicLivingIds: publicPrivacyContext?.livingIds,

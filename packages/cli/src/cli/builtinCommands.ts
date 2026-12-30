@@ -68,6 +68,8 @@ const BUILTIN_COMMAND_HANDLERS: Readonly<Record<BuiltInExecutableCommandName, Bu
   status: async (rest, ctx) => (await import('./statusCommand.js')).runStatus(rest, ctx),
   sync: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runSync(rest, ctx),
   migrate: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runMigrate(rest, ctx),
+  'migration-gaps': async (rest, ctx) =>
+    (await import('./migrationGapsCommand.js')).runMigrationGaps(rest, ctx),
   dates: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runDates(rest, ctx),
   pronounce: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runPronounce(rest, ctx),
   telemetry: async (rest, ctx) => (await import('./liveAndUtilityCommands.js')).runTelemetry(rest, ctx),

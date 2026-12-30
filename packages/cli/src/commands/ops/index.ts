@@ -206,6 +206,14 @@ export {
   runMigrateCommand,
 } from './migrate.js';
 export {
+  formatMigrationGapsTextReport,
+  MIGRATION_GAPS_HELP,
+  type MigrationGapsCommandOptions,
+  type MigrationGapsCommandResult,
+  type MigrationGapsReport,
+  runMigrationGapsCommand,
+} from './migration-gaps.js';
+export {
   applyPatchYamlWritesWithRollback,
   assertLivingPersonPrivacyInvariants,
   assertPatchedRelationsLivingPrivacy,
@@ -546,11 +554,13 @@ export {
   checkBrandkitManifest,
   checkDuplicateEntityIds,
   checkExtensionThemeTokens,
+  checkMediaLifespan,
   checkUnknownYamlKeys,
   diffTreeHygieneWarnings,
   extractExternalAssetHost,
   findDuplicateResidenceSpans,
   formatAuditHygieneWarningMessage,
+  formatMediaLifespanWarning,
   formatUnknownYamlKeyError,
   formatVerifyTextReport,
   runVerifyCommand,
@@ -577,6 +587,7 @@ export {
   type VerifyExternalMediaResult,
   type VerifyInvalidPlace,
   type VerifyMediaFormatMismatch,
+  type VerifyMediaLifespanFinding,
   type VerifyMediaResult,
   type VerifyMissingMediaFile,
   type VerifyPlacesResult,

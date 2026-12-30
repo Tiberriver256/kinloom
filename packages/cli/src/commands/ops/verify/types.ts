@@ -6,6 +6,7 @@ import type {
   KinshipEdge,
   LivingNameHit,
   MediaItem,
+  MediaLifespanFinding,
   Narrative,
   Place,
   parseNarrativeEnrichmentsYaml,
@@ -138,6 +139,8 @@ export interface VerifyMediaFormatMismatch {
   expectedExtension: string;
 }
 
+export type VerifyMediaLifespanFinding = MediaLifespanFinding;
+
 export interface VerifyMediaResult {
   ok: boolean;
   mediaLayout: 'archive-media' | 'media';
@@ -146,6 +149,7 @@ export interface VerifyMediaResult {
   duplicateFiles: VerifyDuplicateMediaFile[];
   duplicateHashes?: VerifyDuplicateMediaHash[];
   formatMismatches?: VerifyMediaFormatMismatch[];
+  lifespanFindings?: VerifyMediaLifespanFinding[];
 }
 
 export interface VerifyLivingNamesResult {

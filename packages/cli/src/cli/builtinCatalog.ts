@@ -6,6 +6,7 @@ import {
   INTEGRATE_HELP,
   MEDIA_HELP,
   MIGRATE_HELP,
+  MIGRATION_GAPS_HELP,
   PATCH_HELP,
   PRONOUNCE_HELP,
   QUERY_HELP,
@@ -291,6 +292,12 @@ Options:
     category: 'ops',
     summary: 'Idempotently inspect and apply pending Cloudflare D1 SQL migrations',
     help: MIGRATE_HELP,
+  },
+  {
+    name: 'migration-gaps',
+    category: 'ops',
+    summary: 'Detect unexplained geographic jumps with bounded inferred date windows',
+    help: MIGRATION_GAPS_HELP,
   },
   {
     name: 'dates',

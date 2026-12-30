@@ -5,6 +5,7 @@ import type { ExecutedPluginCheckResult } from '../../../plugins.js';
 import { ArchiveLoadError, type ArchiveLoadIssue } from '../../dataFiles.js';
 import { TREE_HYGIENE_CATEGORIES, type TreeHygieneSummary } from '../treeHygiene/types.js';
 import { formatUnknownYamlKeyError } from './checks.js';
+import { formatMediaLifespanWarning } from './mediaCheck.js';
 import type {
   VerifyBrandkitManifestResult,
   VerifyCitationsResult,
@@ -56,6 +57,7 @@ export function collectVerifyDiagnostics(input: {
       (dup) =>
         `[duplicate-sha256] ${dup.files.join(', ')} (${dup.mediaIds.join(', ')}) share identical SHA-256 ${dup.sha256.slice(0, 12)} (${dup.byteSize} bytes).`
     ),
+    ...(input.media.lifespanFindings ?? []).map((finding) => formatMediaLifespanWarning(finding)),
     ...input.pronunciation.warnings.map((w) => `[pronunciation] ${w}`),
     ...input.externalMedia.hits.map(
       (hit) =>
@@ -156,6 +158,8 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     : report.strictExtensionCss
       ? 'FAIL'
       : 'WARN';
+  const mediaLifespanCount = report.checks.media.lifespanFindings?.length ?? 0;
+  const mediaDiskStatus = !report.checks.media.ok ? 'FAIL' : mediaLifespanCount > 0 ? 'WARN' : 'PASS';
   const portraitMediaStatus = !report.checks.portraitMedia.ok
     ? 'FAIL'
     : report.checks.portraitMedia.warnings.length > 0
@@ -170,7 +174,7 @@ export function formatVerifyTextReport(report: Omit<VerifyCommandResult, 'render
     `  2. Places: ${report.checks.places.ok ? 'PASS' : 'FAIL'} | checked=${report.checks.places.placesChecked} invalid=${report.checks.places.invalidPlaces.length}`,
     `  3. SSN scan: ${report.checks.ssn.ok ? 'PASS' : 'FAIL'} | files=${report.checks.ssn.filesScanned} hits=${report.checks.ssn.hits.length}`,
     `  4. Dual compile: ${report.checks.compile.ok ? 'PASS' : 'FAIL'} | private(people=${report.checks.compile.privateCounts.people}, events=${report.checks.compile.privateCounts.events}, spans=${report.checks.compile.privateCounts.residence_spans}, flags=${report.checks.compile.privateReviewFlags.length}, leaks=${report.checks.compile.privateLivingLeaks.length}) public(people=${report.checks.compile.publicCounts.people}, living_redacted=${report.checks.compile.publicCounts.living_redacted}, flags=${report.checks.compile.publicReviewFlags.length}, leaks=${report.checks.compile.publicLivingLeaks.length}) dupSpans=${report.checks.compile.duplicateResidenceSpans.length}`,
-    `  5. Media disk: ${report.checks.media.ok ? 'PASS' : 'FAIL'} | layout=${report.checks.media.mediaLayout} checked=${report.checks.media.checkedCount} missing=${report.checks.media.missingFiles.length} duplicates=${report.checks.media.duplicateFiles.length} dupHashes=${report.checks.media.duplicateHashes?.length ?? 0} formatMismatches=${report.checks.media.formatMismatches?.length ?? 0}`,
+    `  5. Media disk: ${mediaDiskStatus} | layout=${report.checks.media.mediaLayout} checked=${report.checks.media.checkedCount} missing=${report.checks.media.missingFiles.length} duplicates=${report.checks.media.duplicateFiles.length} dupHashes=${report.checks.media.duplicateHashes?.length ?? 0} formatMismatches=${report.checks.media.formatMismatches?.length ?? 0} lifespanWarnings=${mediaLifespanCount}`,
     `  6. Living names: ${report.checks.livingNames.ok ? 'PASS' : 'FAIL'} | hits=${report.checks.livingNames.hits.length}`,
     `  7. Tree hygiene: ${hygieneStatus} | warnings=${hygieneWarningCount}${hygieneSuffix}`,
     `  8. Pronunciation: ${

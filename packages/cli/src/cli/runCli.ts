@@ -7,7 +7,7 @@ import {
 } from '../errors.js';
 import { type CliIo, DEFAULT_IO } from '../io.js';
 import { CliPluginValidationError } from '../plugins.js';
-import { dispatchBuiltInCliCommand, ROOT_HELP } from './builtinCommands.js';
+import { dispatchBuiltInCliCommand, ROOT_HELP, resolveBuiltInCliCommand } from './builtinCommands.js';
 import {
   dispatchPluginOrUnknownCommand,
   loadSitePlugins,
@@ -47,7 +47,11 @@ export async function runCli(argv: readonly string[], options?: RunCliOptions): 
       return rootHelpExit;
     }
 
-    const [command = '', ...rest] = argv;
+    const [rawCommand = '', ...rawRest] = argv;
+    const opsSubcommand =
+      rawCommand === 'ops' && rawRest[0] !== undefined ? resolveBuiltInCliCommand(rawRest[0]) : undefined;
+    const command = opsSubcommand?.category === 'ops' ? opsSubcommand.name : rawCommand;
+    const rest = opsSubcommand?.category === 'ops' ? rawRest.slice(1) : rawRest;
 
     // Dispatch record, archive-search, guide, and scan/OCR commands before generic --help parsing
     // so subcommand --help (e.g. `kinloom ia grep --help`) and `--script-help` pass through intact.
