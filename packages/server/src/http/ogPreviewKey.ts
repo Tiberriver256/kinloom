@@ -2,7 +2,6 @@ import {
   type AssetHandler,
   type BookOgFormat,
   type Clock,
-  type EntityReadStore,
   isOgPersonRedacted,
   type KinloomSiteConfig,
   type OgAudioEpisodeMetadataInput,
@@ -13,13 +12,15 @@ import {
   type OgRecipeMetadataInput,
   type OgStoryMetadataInput,
   type Place,
-  parseEntityPayload,
   parseOgRouteTarget,
   type RawPerson,
-  storedRecordToEntityPayload,
+  type RouteOgMetadata,
+  resolveRouteOgMetadata,
 } from '@kinloom/core';
 import { hmacSignBase64Url, hmacVerifyBase64Url } from '../crypto.js';
 import {
+  lookupOgPersonEntity,
+  lookupOgPlaceEntity,
   type OgEntityStore,
   resolvePluginOgContentForRoute,
   resolveSafeAudioEpisodeForOg,
@@ -291,40 +292,65 @@ export function isPersonLivingForOg(
   );
 }
 
-export async function lookupActivePersonForOg(
-  entityStore: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
-  idOrSlug: string
-): Promise<RawPerson | null> {
-  if (entityStore.getEntityBySlug) {
-    const bySlug = await entityStore.getEntityBySlug('person', idOrSlug);
-    if (bySlug && !bySlug.deleted_at) {
-      return parseEntityPayload('person', bySlug.data);
-    }
-    return null;
-  }
-  const byId = await entityStore.getEntity('person', idOrSlug);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('person', storedRecordToEntityPayload(byId));
-  }
-  return null;
+/**
+ * Maps an eligible `ResolvedOgPreviewTarget` into route Open Graph metadata via
+ * `resolveRouteOgMetadata`, omitting `referenceYear` when `undefined`.
+ */
+export function resolveOgMetadataFromPreviewTarget(params: {
+  readonly resolved: Extract<ResolvedOgPreviewTarget, { readonly status: 'eligible' }>;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly kinship?: OgKinshipMetadataInput | null | undefined;
+  readonly referenceYear?: number | undefined;
+}): RouteOgMetadata {
+  const { resolved, siteConfig, kinship, referenceYear } = params;
+  return resolveRouteOgMetadata({
+    siteConfig,
+    route: resolved.target,
+    person: resolved.person ?? null,
+    place: resolved.place ?? null,
+    focusPerson: resolved.focusPerson ?? null,
+    anchorPerson: resolved.anchorPerson ?? null,
+    fromPerson: resolved.fromPerson ?? null,
+    toPerson: resolved.toPerson ?? null,
+    kinship: kinship !== undefined ? kinship : (resolved.kinship ?? null),
+    story: resolved.story ?? null,
+    recipe: resolved.recipe ?? null,
+    media: resolved.media ?? null,
+    audioEpisode: resolved.audioEpisode ?? null,
+    readingDocument: resolved.readingDocument ?? null,
+    book: resolved.book ?? null,
+    ...(referenceYear !== undefined ? { referenceYear } : {}),
+  });
 }
 
-export async function lookupActivePlaceForOg(
-  entityStore: Pick<EntityReadStore, 'getEntity'> & Partial<Pick<EntityReadStore, 'getEntityBySlug'>>,
-  idOrSlug: string
-): Promise<Place | null> {
-  if (entityStore.getEntityBySlug) {
-    const bySlug = await entityStore.getEntityBySlug('place', idOrSlug);
-    if (bySlug && !bySlug.deleted_at) {
-      return parseEntityPayload('place', bySlug.data);
-    }
-    return null;
-  }
-  const byId = await entityStore.getEntity('place', idOrSlug);
-  if (byId && !byId.deleted_at) {
-    return parseEntityPayload('place', storedRecordToEntityPayload(byId));
-  }
-  return null;
+/**
+ * Resolves route Open Graph metadata for a verified OG preview target, computing
+ * `resolveKinshipOgSummary` only when the verified target is an eligible kinship
+ * route with both `fromPerson` and `toPerson` resolved.
+ */
+export async function resolveVerifiedOgPreviewMetadata(params: {
+  readonly resolved: Extract<ResolvedOgPreviewTarget, { readonly status: 'eligible' }>;
+  readonly entityStore: OgEntityStore;
+  readonly siteConfig: KinloomSiteConfig;
+  readonly referenceYear?: number | undefined;
+}): Promise<RouteOgMetadata> {
+  const { resolved, entityStore, siteConfig, referenceYear } = params;
+  const kinship =
+    resolved.target.kind === 'kinship' && resolved.fromPerson && resolved.toPerson
+      ? await resolveKinshipOgSummary({
+          fromPerson: resolved.fromPerson,
+          toPerson: resolved.toPerson,
+          entityStore,
+          siteConfig,
+          refYear: referenceYear,
+        })
+      : (resolved.kinship ?? null);
+  return resolveOgMetadataFromPreviewTarget({
+    resolved,
+    siteConfig,
+    kinship,
+    referenceYear,
+  });
 }
 
 /**
@@ -408,8 +434,8 @@ export async function resolveOgPreviewTargetForPath(params: {
   if (descriptor.kind === 'tree') {
     const { surface, anchor: anchorParam, focus: focusParam, branch } = descriptor;
     const [lookedUpFocus, lookedUpAnchor] = await Promise.all([
-      focusParam ? lookupActivePersonForOg(entityStore, focusParam) : Promise.resolve(null),
-      anchorParam ? lookupActivePersonForOg(entityStore, anchorParam) : Promise.resolve(null),
+      focusParam ? lookupOgPersonEntity(entityStore, focusParam) : Promise.resolve(null),
+      anchorParam ? lookupOgPersonEntity(entityStore, anchorParam) : Promise.resolve(null),
     ]);
     if (
       (lookedUpFocus && isPersonLivingForOg(lookedUpFocus, siteConfig, clock)) ||
@@ -436,8 +462,8 @@ export async function resolveOgPreviewTargetForPath(params: {
   if (descriptor.kind === 'map') {
     const { person: personParam, place: placeParam, era, year } = descriptor;
     const [mapPerson, mapPlace] = await Promise.all([
-      personParam ? lookupActivePersonForOg(entityStore, personParam) : Promise.resolve(null),
-      placeParam ? lookupActivePlaceForOg(entityStore, placeParam) : Promise.resolve(null),
+      personParam ? lookupOgPersonEntity(entityStore, personParam) : Promise.resolve(null),
+      placeParam ? lookupOgPlaceEntity(entityStore, placeParam) : Promise.resolve(null),
     ]);
     if (mapPerson && isPersonLivingForOg(mapPerson, siteConfig, clock)) {
       return { status: 'living' };
@@ -459,8 +485,8 @@ export async function resolveOgPreviewTargetForPath(params: {
   if (descriptor.kind === 'kinship') {
     const { from: fromParam, to: toParam } = descriptor;
     const [fromPerson, toPerson] = await Promise.all([
-      fromParam ? lookupActivePersonForOg(entityStore, fromParam) : Promise.resolve(null),
-      toParam ? lookupActivePersonForOg(entityStore, toParam) : Promise.resolve(null),
+      fromParam ? lookupOgPersonEntity(entityStore, fromParam) : Promise.resolve(null),
+      toParam ? lookupOgPersonEntity(entityStore, toParam) : Promise.resolve(null),
     ]);
     if (
       (fromPerson && isPersonLivingForOg(fromPerson, siteConfig, clock)) ||
@@ -674,7 +700,7 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   if (descriptor.kind === 'person' && descriptor.id) {
-    const person = await lookupActivePersonForOg(entityStore, descriptor.id);
+    const person = await lookupOgPersonEntity(entityStore, descriptor.id);
     if (!person) {
       return { status: 'ineligible' };
     }
@@ -744,7 +770,7 @@ export async function resolveOgPreviewTargetForPath(params: {
   }
 
   if (descriptor.kind === 'place' && descriptor.id) {
-    const place = await lookupActivePlaceForOg(entityStore, descriptor.id);
+    const place = await lookupOgPlaceEntity(entityStore, descriptor.id);
     if (!place) {
       return { status: 'ineligible' };
     }
@@ -824,7 +850,7 @@ export async function resolveOgPreviewTargetForPath(params: {
     }
     let attributedPerson: RawPerson | null = resolvedRecipe.attributedPerson ?? null;
     if (!attributedPerson && resolvedRecipe.attributedPersonId) {
-      attributedPerson = await lookupActivePersonForOg(entityStore, resolvedRecipe.attributedPersonId);
+      attributedPerson = await lookupOgPersonEntity(entityStore, resolvedRecipe.attributedPersonId);
     }
     if (attributedPerson && isPersonLivingForOg(attributedPerson, siteConfig, clock)) {
       return { status: 'living' };

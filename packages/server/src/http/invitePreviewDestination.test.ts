@@ -1571,4 +1571,99 @@ describe('resolveInvitePreviewDestination', () => {
     });
     expect(redactedPlace).toBeNull();
   });
+
+  it('covers narrative fallback getEntity, malformed segments, empty narrative title, and empty site title branches', async () => {
+    const ports = createInMemoryServerPorts(SITE_CONFIG);
+    const baseNoSlugRepo = {
+      getEntity: async (type: EntityType, id: string) => {
+        if (type !== 'narrative') return null;
+        if (id === 'nar-ok') {
+          return makeStored('narrative', id, {
+            id,
+            slug: id,
+            title: 'Harbor Letters',
+            summary: '1884 letters.',
+            body_md: 'Old letters.',
+            person_ids: [],
+            place_ids: [],
+            source_ids: [],
+          });
+        }
+        if (id === 'nar-empty') {
+          return makeStored('narrative', id, {
+            id,
+            slug: id,
+            title: '   ',
+            summary: 'Blank title.',
+            body_md: 'Blank title.',
+            person_ids: [],
+            place_ids: [],
+            source_ids: [],
+          });
+        }
+        if (id === 'nar-deleted') {
+          return makeStored('narrative', id, { id, slug: id, title: 'Deleted' }, '2026-12-01T00:00:00Z');
+        }
+        if (id === 'nar-malformed') {
+          return makeStored('narrative', id, { broken: true });
+        }
+        return null;
+      },
+      getEntitiesBatch: async () => new Map(),
+      getLivingPersonIds: async () => new Set<string>(),
+    } as unknown as Parameters<typeof resolveInvitePreviewDestination>[0]['repository'];
+
+    // Malformed percent-encoding in /stories/:slug -> null
+    expect(
+      await resolveInvitePreviewDestination({
+        nextPath: '/stories/%E0%A4%A',
+        repository: baseNoSlugRepo,
+        clock: CLOCK,
+        siteConfig: SITE_CONFIG,
+        plugins: [],
+        ports,
+      })
+    ).toBeNull();
+
+    // Valid narrative via getEntity fallback (no getEntityBySlug) with empty living set (livingPattern === null)
+    expect(
+      await resolveInvitePreviewDestination({
+        nextPath: '/stories/nar-ok',
+        repository: baseNoSlugRepo,
+        clock: CLOCK,
+        siteConfig: SITE_CONFIG,
+        plugins: [],
+        ports,
+      })
+    ).toEqual({ kind: 'story', title: 'Harbor Letters' });
+
+    // Whitespace-only narrative title, deleted narrative, malformed narrative -> null
+    for (const slug of ['nar-empty', 'nar-deleted', 'nar-malformed', 'nar-missing']) {
+      expect(
+        await resolveInvitePreviewDestination({
+          nextPath: `/stories/${slug}`,
+          repository: baseNoSlugRepo,
+          clock: CLOCK,
+          siteConfig: SITE_CONFIG,
+          plugins: [],
+          ports,
+        })
+      ).toBeNull();
+    }
+
+    // Empty site title exercises stripSiteTitleSuffix early return
+    const emptyTitleConfig = {
+      ...SITE_CONFIG,
+      site: { ...SITE_CONFIG.site, title: '   ' },
+    };
+    const treeResult = await resolveInvitePreviewDestination({
+      nextPath: '/tree',
+      repository: baseNoSlugRepo,
+      clock: CLOCK,
+      siteConfig: emptyTitleConfig,
+      plugins: [],
+      ports,
+    });
+    expect(treeResult?.kind).toBe('tree');
+  });
 });

@@ -60,7 +60,9 @@ import {
   appendOgPreviewKeyToUrl,
   isWellFormedOgPreviewKey,
   OG_PREVIEW_QUERY_PARAM,
+  resolveOgMetadataFromPreviewTarget,
   resolveOgPreviewTargetForPath,
+  resolveVerifiedOgPreviewMetadata,
   signOgPreviewKey,
   verifyOgPreviewKey,
 } from './ogPreviewKey.js';
@@ -856,23 +858,10 @@ export async function resolveRouteHeadTagsBlock(params: {
           mode,
         });
         if (resolved.status === 'eligible') {
-          const metadata = resolveRouteOgMetadata({
+          const metadata = resolveOgMetadataFromPreviewTarget({
+            resolved,
             siteConfig,
-            route: resolved.target,
-            person: resolved.person ?? null,
-            place: resolved.place ?? null,
-            focusPerson: resolved.focusPerson ?? null,
-            anchorPerson: resolved.anchorPerson ?? null,
-            fromPerson: resolved.fromPerson ?? null,
-            toPerson: resolved.toPerson ?? null,
-            kinship: resolved.kinship ?? null,
-            story: resolved.story ?? null,
-            recipe: resolved.recipe ?? null,
-            media: resolved.media ?? null,
-            audioEpisode: resolved.audioEpisode ?? null,
-            readingDocument: resolved.readingDocument ?? null,
-            book: resolved.book ?? null,
-            ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+            referenceYear: refYear,
           });
           if (!metadata.redacted) {
             const ogKey = await signOgPreviewKey(resolved.target, sessionSecret);
@@ -955,33 +944,11 @@ export async function resolveRouteHeadTagsBlock(params: {
           previousSessionSecret,
         });
         if (verified) {
-          const kinship =
-            resolved.target.kind === 'kinship' && resolved.fromPerson && resolved.toPerson
-              ? await resolveKinshipOgSummary({
-                  fromPerson: resolved.fromPerson,
-                  toPerson: resolved.toPerson,
-                  entityStore,
-                  siteConfig,
-                  refYear,
-                })
-              : (resolved.kinship ?? null);
-          const metadata = resolveRouteOgMetadata({
+          const metadata = await resolveVerifiedOgPreviewMetadata({
+            resolved,
+            entityStore,
             siteConfig,
-            route: resolved.target,
-            person: resolved.person ?? null,
-            place: resolved.place ?? null,
-            focusPerson: resolved.focusPerson ?? null,
-            anchorPerson: resolved.anchorPerson ?? null,
-            fromPerson: resolved.fromPerson ?? null,
-            toPerson: resolved.toPerson ?? null,
-            kinship,
-            story: resolved.story ?? null,
-            recipe: resolved.recipe ?? null,
-            media: resolved.media ?? null,
-            audioEpisode: resolved.audioEpisode ?? null,
-            readingDocument: resolved.readingDocument ?? null,
-            book: resolved.book ?? null,
-            ...(refYear !== undefined ? { referenceYear: refYear } : {}),
+            referenceYear: refYear,
           });
           if (!metadata.redacted) {
             const canonicalBase = buildCanonicalUrlForRoute({
