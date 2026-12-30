@@ -6,9 +6,7 @@ import {
   jsonOptionSpec,
   limitOptionSpec,
   type OptionSpec,
-  type ParsedCommandArgs,
   type ParseOrHelpResult,
-  parseCommandArgs,
   parseCommandArgsOrHelp,
 } from '../../runtime/args.js';
 import type { RecordCommandContext } from '../../runtime/types.js';
@@ -1027,20 +1025,6 @@ export function buildUnknownOptionError(
       hint,
     }
   );
-}
-
-export function parseFamilySearchArgs(argv: readonly string[], spec: CommandParseSpec): ParsedCommandArgs {
-  try {
-    return parseCommandArgs(argv, spec);
-  } catch (err: unknown) {
-    if (err instanceof CliValidationError) {
-      const match = UNKNOWN_OPTION_ERROR_RE.exec(err.message);
-      if (match?.[1]) {
-        throw buildUnknownOptionError(match[1], spec.options);
-      }
-    }
-    throw err;
-  }
 }
 
 export function parseFamilySearchArgsOrHelp(

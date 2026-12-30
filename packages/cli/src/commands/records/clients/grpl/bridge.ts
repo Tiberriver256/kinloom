@@ -16,12 +16,10 @@ import {
   probeCdpBridge,
   readBridgeMetadataFile,
   resolveBridgeMetadataPathForDir,
-  resolveBridgeSocketPathForDir,
   resolveCdpBridgeCliEntry,
   spawnDetachedBridgeDaemon,
   startCdpBridgeServer,
   stopCdpBridge,
-  verifyCdpBridgeAuthToken,
 } from '../../runtime/cdpBridge.js';
 import { isPlainRecord } from '../../runtime/primitives.js';
 import { resolveGrplConfigDir, resolveGrplProfileDir } from './session.js';
@@ -59,23 +57,12 @@ interface GrplBridgeSerializedError {
 
 export type GrplBridgeServerHandle = CdpBridgeServerHandle<GrplBridgeMetadata>;
 
-export function resolveGrplBridgeSocketPath(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform
-): string {
-  return resolveBridgeSocketPathForDir(resolveGrplConfigDir(env), GRPL_PIPE_PREFIX, platform);
-}
-
 export function resolveGrplBridgeMetadataPath(env: NodeJS.ProcessEnv): string {
   return resolveBridgeMetadataPathForDir(resolveGrplConfigDir(env));
 }
 
 export function isGrplBridgeDisabled(env: NodeJS.ProcessEnv): boolean {
   return env[GRPL_BRIDGE_ENV_NO_BRIDGE_VAR]?.trim() === '1';
-}
-
-export function verifyGrplBridgeAuthToken(expected: string, received: string): boolean {
-  return verifyCdpBridgeAuthToken(expected, received);
 }
 
 export function readGrplBridgeMetadata(env: NodeJS.ProcessEnv): GrplBridgeMetadata | null {

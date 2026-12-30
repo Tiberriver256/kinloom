@@ -828,10 +828,6 @@ export function maskVerbatimQuotesInLines(lines: readonly string[]): string[] {
   return result;
 }
 
-export function maskVerbatimQuotes(text: string): string {
-  return maskVerbatimQuotesInLines(text.split(/\r?\n/)).join('\n');
-}
-
 function splitMarkdownTableRow(line: string): string[] | null {
   const trimmed = line.trim();
   if (!trimmed.startsWith('|') || !trimmed.endsWith('|') || trimmed.length < 3) {

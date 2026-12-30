@@ -3,6 +3,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  resolveBridgeLockPathForDir,
+  resolveBridgeSocketPathForDir,
+  writeBridgeMetadataFile,
+} from '../../runtime/cdpBridge.js';
 import { createRecordContext, type RecordCommandContext } from '../../runtime/types.js';
 import { createFamilySearchCommand } from '../familysearch.js';
 import {
@@ -30,18 +35,14 @@ import {
   readBridgeMetadata,
   resolveBridgeCliEntry,
   resolveBridgeIdleTimeoutMs,
-  resolveBridgeLockPath,
   resolveBridgeMetadataPath,
-  resolveBridgeSocketPath,
   resolveBridgeStartTimeoutMs,
   startFamilySearchBridgeServer,
   stopRunningBridge,
-  verifyBridgeAuthToken,
-  writeBridgeMetadata,
 } from './bridge.js';
 import { renderFamilySearchRootHelp } from './commandArgs.js';
 import { defaultHeadedBrowserFactory, type PlaywrightHeadedModule } from './playwrightLifecycle.js';
-import { loadSession, redactFamilySearchSecrets, saveSession } from './session.js';
+import { loadSession, redactFamilySearchSecrets, resolveConfigDir, saveSession } from './session.js';
 import {
   type BridgeDaemonSpawner,
   FAMILYSEARCH_LIVING_WARNING,
@@ -374,7 +375,9 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     if (process.platform !== 'win32') {
       expect(fs.statSync(cfgDir).mode & 0o777).toBe(0o700);
       expect(fs.statSync(resolveBridgeMetadataPath(env)).mode & 0o777).toBe(0o600);
-      expect(fs.statSync(resolveBridgeSocketPath(env)).mode & 0o777).toBe(0o600);
+      expect(
+        fs.statSync(resolveBridgeSocketPathForDir(resolveConfigDir(env), 'kinloom-fs-')).mode & 0o777
+      ).toBe(0o600);
     }
 
     // Sequential follow-up call reuses the exact same bridge with zero new CDP connection.
@@ -498,7 +501,7 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     await server.closed;
     expect(browser.getCloseCalls()).toBe(1);
     expect(fs.existsSync(resolveBridgeMetadataPath(env))).toBe(false);
-    expect(fs.existsSync(resolveBridgeSocketPath(env))).toBe(false);
+    expect(fs.existsSync(resolveBridgeSocketPathForDir(resolveConfigDir(env), 'kinloom-fs-'))).toBe(false);
 
     const status = await inspectBridgeStatus(env);
     expect(status).toEqual({
@@ -633,10 +636,6 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     });
     activeServers.push(server);
 
-    expect(verifyBridgeAuthToken('abc', 'abc')).toBe(true);
-    expect(verifyBridgeAuthToken('abc', 'abcd')).toBe(false);
-    expect(verifyBridgeAuthToken('abc', 'abd')).toBe(false);
-
     // Invalid auth token is rejected cleanly.
     await expect(
       callBridgeRpc(server.socketPath, 'invalid-token-value', { method: 'ping' }, 2_000)
@@ -692,8 +691,8 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir };
 
     // Write stale bridge.json and stale bridge.sock.
-    const sockPath = resolveBridgeSocketPath(env);
-    writeBridgeMetadata(env, {
+    const sockPath = resolveBridgeSocketPathForDir(resolveConfigDir(env), 'kinloom-fs-');
+    writeBridgeMetadataFile(resolveBridgeMetadataPath(env), {
       schema: 1,
       pid: 999_999,
       socket_path: sockPath,
@@ -720,7 +719,7 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
 
     // Write a stale bridge.lock owned by a non-existent PID, then launch 3 concurrent ensureBridgeRunning calls.
     fs.writeFileSync(
-      resolveBridgeLockPath(env),
+      resolveBridgeLockPathForDir(resolveConfigDir(env)),
       JSON.stringify({ pid: 999_999_999, started_at: Date.now() })
     );
     const browser1 = createFakeBridgeBrowser();
@@ -817,7 +816,9 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     expect(rootHelp).not.toContain('_bridge');
 
     // Platform path and idle timeout validation helpers.
-    expect(resolveBridgeSocketPath(env, 'win32')).toMatch(/^\\\\\.\\pipe\\kinloom-fs-[a-f0-9]{16}$/);
+    expect(resolveBridgeSocketPathForDir(resolveConfigDir(env), 'kinloom-fs-', 'win32')).toMatch(
+      /^\\\\\.\\pipe\\kinloom-fs-[a-f0-9]{16}$/
+    );
     expect(DEFAULT_BRIDGE_IDLE_TIMEOUT_MS).toBe(4 * 60 * 60 * 1000);
     expect(MAX_ENV_BRIDGE_IDLE_TIMEOUT_MS).toBeGreaterThanOrEqual(DEFAULT_BRIDGE_IDLE_TIMEOUT_MS);
     expect(resolveBridgeIdleTimeoutMs({})).toBe(DEFAULT_BRIDGE_IDLE_TIMEOUT_MS);
@@ -1126,8 +1127,8 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     await errServer.stop();
 
     // ensureBridgeRunning cleans stale bridge.json + bridge.sock directly on startup.
-    const staleSock = resolveBridgeSocketPath(env);
-    writeBridgeMetadata(env, {
+    const staleSock = resolveBridgeSocketPathForDir(resolveConfigDir(env), 'kinloom-fs-');
+    writeBridgeMetadataFile(resolveBridgeMetadataPath(env), {
       schema: 1,
       pid: 999_999,
       socket_path: staleSock,
@@ -1169,8 +1170,9 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     // Fake timers decouple both deadline branches from host CPU scheduling jitter.
     vi.useFakeTimers();
     try {
+      const lockPath = resolveBridgeLockPathForDir(resolveConfigDir(env));
       for (const badLock of ['{bad', '"str"', JSON.stringify({ pid: -1, started_at: Date.now() })]) {
-        fs.writeFileSync(resolveBridgeLockPath(env), badLock);
+        fs.writeFileSync(lockPath, badLock);
         let spawnCalls = 0;
         const pending = ensureBridgeRunning({
           env,
@@ -1189,14 +1191,11 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
         await vi.advanceTimersByTimeAsync(100);
         await expectedRejection;
         expect(spawnCalls).toBe(1);
-        expect(fs.existsSync(resolveBridgeLockPath(env))).toBe(false);
+        expect(fs.existsSync(lockPath)).toBe(false);
       }
 
       // Active peer lock owned by live process.pid causes peer startup wait to time out cleanly.
-      fs.writeFileSync(
-        resolveBridgeLockPath(env),
-        JSON.stringify({ pid: process.pid, started_at: Date.now() })
-      );
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, started_at: Date.now() }));
       let peerSpawnCalls = 0;
       const pendingPeer = ensureBridgeRunning({
         env,
@@ -1215,7 +1214,7 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
       await vi.advanceTimersByTimeAsync(100);
       await expectedPeerRejection;
       expect(peerSpawnCalls).toBe(0);
-      fs.rmSync(resolveBridgeLockPath(env), { force: true });
+      fs.rmSync(lockPath, { force: true });
     } finally {
       vi.useRealTimers();
     }
@@ -1337,7 +1336,7 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     activeServers.push(server);
 
     const metaPath = resolveBridgeMetadataPath(env);
-    const socketPath = resolveBridgeSocketPath(env);
+    const socketPath = resolveBridgeSocketPathForDir(resolveConfigDir(env), 'kinloom-fs-');
     const initialToken = server.metadata.auth_token;
 
     const slowClient = createBridgeClientHandle(server.metadata);
@@ -1429,7 +1428,7 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
     const cfgDir = makeTempDir();
     const env: NodeJS.ProcessEnv = { KINLOOM_FAMILYSEARCH_CONFIG_DIR: cfgDir };
     const metaPath = resolveBridgeMetadataPath(env);
-    const sockPath = resolveBridgeSocketPath(env);
+    const sockPath = resolveBridgeSocketPathForDir(resolveConfigDir(env), 'kinloom-fs-');
 
     let pingAttempts = 0;
     let answerAfterAttempt = Number.POSITIVE_INFINITY;
@@ -1474,7 +1473,7 @@ describe('FamilySearch auto-closing CDP bridge daemon', () => {
         last_activity_at: '2026-12-05T00:00:00.000Z',
         expires_at: '2026-12-05T00:01:00.000Z',
       };
-      writeBridgeMetadata(env, liveMeta);
+      writeBridgeMetadataFile(metaPath, liveMeta);
       expect(await pingBridge(liveMeta, 100)).toBeNull();
 
       let spawnCalls = 0;

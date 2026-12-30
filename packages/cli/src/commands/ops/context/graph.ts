@@ -473,22 +473,6 @@ export function scrubPersonNarratives(
   });
 }
 
-export function collectPersonNarratives(params: {
-  narrativeBlocks: readonly string[];
-  personId: string;
-  referencedPlaceIds: Set<string>;
-  referencedSourceIds: Set<string>;
-  privacyState: LivingPrivacyState;
-}): Record<string, unknown>[] {
-  const rawNarratives = selectRawPersonNarratives(params);
-  return scrubPersonNarratives(
-    rawNarratives,
-    params.referencedPlaceIds,
-    params.referencedSourceIds,
-    params.privacyState
-  );
-}
-
 export function collectReferencedPlacesAndSources(params: {
   placeBlocks: readonly string[];
   sourceBlocks: readonly string[];
