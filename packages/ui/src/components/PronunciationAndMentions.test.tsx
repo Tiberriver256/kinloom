@@ -1182,7 +1182,7 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
       </ArchiveProvider>
     );
 
-    expect(container.textContent).toContain('Personal override (optional)');
+    expect(container.textContent).toContain('Override for this person only (optional)');
     expect(container.querySelector('[data-testid="lexicon-probe"]')?.textContent).toBe('MER-ser|');
 
     const editSharedBtn = container.querySelector<HTMLButtonElement>(
@@ -1234,7 +1234,9 @@ describe('EntityEditDrawer pronunciation editing and audio generation', () => {
       'MUR-ser|/audio/shared-mercer.mp3'
     );
     expect(container.querySelector('.wiki-pronunciation-part-shared')?.textContent).toContain('MUR-ser');
-    expect(container.textContent).toContain('Saved shared pronunciation for "Mercer"');
+    expect(container.textContent).toContain(
+      'Saved shared pronunciation and generated audio for "Mercer" across the archive.'
+    );
 
     unmount();
   });

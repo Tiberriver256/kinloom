@@ -87,7 +87,7 @@ export const WeeklyDigestAdminSection: React.FC = () => {
     const result = await client.sendTest();
     if (!result.ok) {
       throw new Error(
-        result.outcome ? `Test email was not delivered (${result.outcome}).` : 'Test email was not delivered.'
+        result.outcome ? `Test email failed: ${result.outcome}` : 'Test email was not delivered.'
       );
     }
     return result;
@@ -101,12 +101,20 @@ export const WeeklyDigestAdminSection: React.FC = () => {
         throw new Error('Weekly family update failed to send. Check delivery diagnostics and recent runs.');
       }
       if (result.status === 'skipped_empty') {
-        return 'No eligible updates to send this week. Run skipped.';
+        return 'No new updates since the last scheduled digest. No emails were sent.';
+      }
+      if (result.recipient_count === 0) {
+        return 'No active subscribers. No emails were sent.';
+      }
+      if (result.status === 'sent') {
+        const sentCount = result.sent_count ?? result.recipient_count;
+        return `Sent weekly update to ${sentCount} of ${result.recipient_count} subscribers.`;
       }
       if (result.status === 'partial' || result.status === 'partial_complete') {
-        return `Weekly update partially sent (${result.sent_count ?? 0}/${result.recipient_count} delivered, ${result.failed_count ?? 0} failed).`;
+        const failedSuffix = result.failed_count ? `, ${result.failed_count} failed` : '';
+        return `Started sending weekly update (${result.sent_count ?? 0} of ${result.recipient_count} sent so far; remaining recipients deliver on the next cron tick${failedSuffix}).`;
       }
-      return undefined;
+      return 'Weekly family update processed.';
     },
     [client, loadAll, refreshSubscription]
   );

@@ -75,7 +75,6 @@ export function useSiteUpdatesState({
   );
 
   const [pendingRollbackId, setPendingRollbackId] = useState<string | null>(null);
-  const [restoreDataSnapshot, setRestoreDataSnapshot] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -170,11 +169,10 @@ export function useSiteUpdatesState({
     await runAction('rollback', false, async () => {
       const result = await onRollbackUpdate({
         checkpoint_id: checkpointId,
-        restore_data_snapshot: restoreDataSnapshot,
+        restore_data_snapshot: false,
       });
       setLastRun(result.run);
       setPendingRollbackId(null);
-      setRestoreDataSnapshot(false);
     });
   };
 
@@ -197,8 +195,6 @@ export function useSiteUpdatesState({
     setAutoRollback,
     pendingRollbackId,
     setPendingRollbackId,
-    restoreDataSnapshot,
-    setRestoreDataSnapshot,
     policyDirty: isPolicyDirty(updates, policyMode, autoBackup, autoRollback),
     canClickApply: canApplyRelease(updates, confirmMajor, busyAction),
     handleCopyIdentifier,

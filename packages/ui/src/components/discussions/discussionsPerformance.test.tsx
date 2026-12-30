@@ -532,7 +532,7 @@ describe('Discussion Mode performance regressions', () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(container.querySelector('mark[data-discussion-thread-id="thr_nar_deep"]')).toBeNull();
-    expect(container.textContent).toContain('Outdated on Rev #7 (1)');
+    expect(container.textContent).toContain('Quoted text changed since Rev #7 (1)');
 
     // 3. Direct deep link to media_region thread triggers lightbox handoff callback
     const photoContainer = document.createElement('div');

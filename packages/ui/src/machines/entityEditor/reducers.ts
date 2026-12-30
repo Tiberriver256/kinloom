@@ -186,6 +186,8 @@ export function createInitialEntityEditorContext(input: EntityEditorInput): Enti
     summary: '',
     citationMode: defaultCitationMode(input.hasPrimarySource),
     sourceIds: [],
+    changeKind: null,
+    lastSavedChangeKind: null,
     dirty: false,
     saveGen: 0,
     lastAppliedGen: 0,

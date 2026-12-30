@@ -199,16 +199,20 @@ export class SiteUpdateService {
       );
     }
 
+    const verifyStartMs = this.clock.now().getTime();
     const safety = verifyReleaseSafety({
       currentVersion,
       release,
       nowIso: this.clock.now().toISOString(),
     });
+    const verifyDurationMs = Math.max(0, Math.round(this.clock.now().getTime() - verifyStartMs));
     if (!safety.ok) {
       throw new KinloomHttpError(422, 'RELEASE_VERIFICATION_FAILED', safety.reasons.join(' '));
     }
 
+    const preflightStartMs = this.clock.now().getTime();
     const preflightChecks = await this.port.runPreflightChecks(release);
+    const preflightDurationMs = Math.max(0, Math.round(this.clock.now().getTime() - preflightStartMs));
     const failedPreflight = preflightChecks.filter((c) => c.status === 'fail');
     if (failedPreflight.length > 0) {
       throw new KinloomHttpError(
@@ -224,49 +228,51 @@ export class SiteUpdateService {
         step: 'preflight',
         status: 'pass',
         detail: `All ${preflightChecks.length} preflight checks passed.`,
-        duration_ms: 12,
+        duration_ms: preflightDurationMs,
       },
       {
         step: 'verify',
         status: 'pass',
         detail: release.sha256
-          ? `Verified HTTPS release metadata, monotonic version v${release.version}, and SHA-256 digest.`
-          : `Verified HTTPS release metadata and monotonic version v${release.version}.`,
-        duration_ms: 18,
+          ? `Validated HTTPS release metadata, version order for v${release.version}, and SHA-256 format. Artifact hash and provenance verify during deploy.`
+          : `Validated HTTPS release metadata and version order for v${release.version}.`,
+        duration_ms: verifyDurationMs,
       },
     ];
 
     let checkpoint: SiteUpdateCheckpoint | null = null;
     const shouldBackup = input.create_backup || policy.auto_backup_before_update;
     if (shouldBackup) {
+      const backupStartMs = this.clock.now().getTime();
       checkpoint = await this.port.createCheckpoint({
         fromVersion: currentVersion,
         targetVersion: release.version,
         createdBy: triggeredBy,
-        note: `Automatic pre-update snapshot before v${release.version}`,
+        note: `Automatic pre-update checkpoint before v${release.version}`,
       });
       steps.push({
         step: 'backup',
         status: 'pass',
-        detail: `Created safety checkpoint ${checkpoint.checkpoint_id} at revision r${checkpoint.head_revision_id} (${checkpoint.entity_count} entities).`,
-        duration_ms: 45,
+        detail: `Recorded version checkpoint ${checkpoint.checkpoint_id} at revision r${checkpoint.head_revision_id} (${checkpoint.entity_count} entities).`,
+        duration_ms: Math.max(0, Math.round(this.clock.now().getTime() - backupStartMs)),
       });
     } else {
       steps.push({
         step: 'backup',
         status: 'skipped',
-        detail: 'Backup snapshot skipped by request.',
+        detail: 'Version checkpoint skipped by request.',
         duration_ms: 0,
       });
     }
 
     if (release.requires_migrations.length > 0 && this.port.runMigrations) {
+      const migStartMs = this.clock.now().getTime();
       const migResult = await this.port.runMigrations(release.requires_migrations);
       steps.push({
         step: 'migrate',
         status: migResult.ok ? 'pass' : 'fail',
         detail: migResult.detail,
-        duration_ms: 35,
+        duration_ms: Math.max(0, Math.round(this.clock.now().getTime() - migStartMs)),
       });
       if (!migResult.ok) {
         const failedRun: SiteUpdateRunRecord = {
@@ -295,12 +301,13 @@ export class SiteUpdateService {
       });
     }
 
+    const applyStartMs = this.clock.now().getTime();
     const applyResult = await this.port.applyRelease({ release, checkpoint });
     steps.push({
       step: 'apply',
       status: applyResult.ok ? 'pass' : 'fail',
       detail: applyResult.detail,
-      duration_ms: 60,
+      duration_ms: Math.max(0, Math.round(this.clock.now().getTime() - applyStartMs)),
     });
 
     let finalStatus: SiteUpdateRunRecord['status'] = 'succeeded';
@@ -310,17 +317,19 @@ export class SiteUpdateService {
       finalStatus = 'failed';
       errorMessage = applyResult.detail;
     } else {
+      const healthStartMs = this.clock.now().getTime();
       const health = await this.port.verifyPostUpdateHealth(release.version);
       steps.push({
         step: 'health_check',
         status: health.ok ? 'pass' : 'fail',
         detail: health.detail,
-        duration_ms: 25,
+        duration_ms: Math.max(0, Math.round(this.clock.now().getTime() - healthStartMs)),
       });
 
       if (!health.ok) {
         errorMessage = health.detail;
         if (policy.auto_rollback_on_health_failure && checkpoint) {
+          const rbStartMs = this.clock.now().getTime();
           const rb = await this.port.rollbackToCheckpoint({
             checkpoint,
             restoreDataSnapshot: false,
@@ -329,7 +338,7 @@ export class SiteUpdateService {
             step: 'rollback',
             status: rb.ok ? 'pass' : 'fail',
             detail: rb.detail,
-            duration_ms: 40,
+            duration_ms: Math.max(0, Math.round(this.clock.now().getTime() - rbStartMs)),
           });
           finalStatus = rb.ok ? 'rolled_back' : 'failed';
         } else {
@@ -393,6 +402,7 @@ export class SiteUpdateService {
     }
 
     const startedAt = this.clock.now().toISOString();
+    const rbStartMs = this.clock.now().getTime();
     const rb = await this.port.rollbackToCheckpoint({
       checkpoint,
       restoreDataSnapshot: input.restore_data_snapshot,
@@ -402,7 +412,7 @@ export class SiteUpdateService {
         step: 'rollback',
         status: rb.ok ? 'pass' : 'fail',
         detail: rb.detail,
-        duration_ms: 40,
+        duration_ms: Math.max(0, Math.round(this.clock.now().getTime() - rbStartMs)),
       },
     ];
 
@@ -410,12 +420,13 @@ export class SiteUpdateService {
     let errorMessage: string | null = rb.ok ? null : rb.detail;
 
     if (rb.ok) {
+      const healthStartMs = this.clock.now().getTime();
       const health = await this.port.verifyPostUpdateHealth(checkpoint.from_version);
       steps.push({
         step: 'health_check',
         status: health.ok ? 'pass' : 'fail',
         detail: health.detail,
-        duration_ms: 20,
+        duration_ms: Math.max(0, Math.round(this.clock.now().getTime() - healthStartMs)),
       });
       if (!health.ok) {
         status = 'failed';

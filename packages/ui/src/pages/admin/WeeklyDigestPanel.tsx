@@ -53,6 +53,23 @@ function formatRunTrigger(kind: WeeklyDigestRunSummary['trigger_kind']): string 
   return 'Scheduled';
 }
 
+function formatDigestDiagnosticWarning(code: string): string {
+  switch (code) {
+    case 'MISCONFIGURED_SITE_ORIGIN':
+      return 'Set a public HTTPS SITE_ORIGIN before sending weekly emails.';
+    case 'INVALID_FROM_EMAIL':
+      return 'Set a valid sender email address (from_email) in Weekly Digest settings.';
+    case 'MISSING_RESEND_API_KEY':
+      return 'Configure a Resend API key in Worker secrets or Weekly Digest settings before sending via Resend.';
+    case 'SEND_EMAIL_MULTI_RECIPIENT_WARNING':
+      return 'Cloudflare Email Sending only delivers to verified destination addresses; switch to Resend for multiple subscribers.';
+    case 'CRON_CADENCE_MISMATCH':
+      return 'Cron trigger interval exceeds 90 minutes, which may delay scheduled delivery.';
+    default:
+      return code;
+  }
+}
+
 function formatRunStatus(run: WeeklyDigestRunSummary): string {
   if (run.status === 'skipped_empty') {
     return 'Skipped · No new updates';
@@ -185,14 +202,18 @@ function WeeklyDigestPreviewPane({
 
 function WeeklyDigestSidebar({
   runs,
+  diagnostics,
   disabled,
   onConfirmForceSend,
 }: {
   readonly runs: readonly WeeklyDigestRunSummary[];
+  readonly diagnostics: WeeklyDigestDiagnosticsData | null;
   readonly disabled: boolean;
   readonly onConfirmForceSend?: (() => void) | undefined;
 }) {
   const [forceConfirmOpen, setForceConfirmOpen] = useState(false);
+  const subscriberCount = diagnostics?.subscriber_count ?? 0;
+  const subscriberLabel = subscriberCount === 1 ? 'subscriber' : 'subscribers';
 
   return (
     <aside className={cx(styles, 'digest-sidebar')}>
@@ -224,7 +245,9 @@ function WeeklyDigestSidebar({
       <div className={cx(styles, 'digest-side-card')}>
         <h3 className={cx(styles, 'digest-side-heading')}>Member Discovery</h3>
         <p className={cx(styles, 'digest-discovery-copy')}>
-          Opt-in banner shown to signed-in family members:
+          {diagnostics && !diagnostics.enabled
+            ? 'Opt-in banner is currently hidden because weekly emails are disabled. When enabled, signed-in family members see:'
+            : 'Opt-in banner shown to signed-in family members:'}
         </p>
         <div className={cx(styles, 'digest-discovery-preview')}>
           <p className={cx(styles, 'digest-discovery-text')}>
@@ -251,8 +274,8 @@ function WeeklyDigestSidebar({
           ) : (
             <div className={cx(styles, 'digest-force-box')} role="group" aria-label="Confirm force send">
               <p className={cx(styles, 'digest-empty-note')}>
-                Send an extra weekly summary even if one was already sent this week. Subscribers will receive
-                a new email immediately.
+                Bypass the once-per-week limit and send any edits made since the last scheduled digest to all{' '}
+                {subscriberCount} active {subscriberLabel} (skipped if there are no newer edits).
               </p>
               <div className={cx(styles, 'digest-force-actions')}>
                 <button
@@ -264,7 +287,7 @@ function WeeklyDigestSidebar({
                     onConfirmForceSend();
                   }}
                 >
-                  Confirm Force Send
+                  Send Now
                 </button>
                 <button
                   type="button"
@@ -280,6 +303,64 @@ function WeeklyDigestSidebar({
         </div>
       )}
     </aside>
+  );
+}
+
+function WeeklyDigestSendConfirmBanner({
+  diagnostics,
+  disabled,
+  onConfirm,
+  onCancel,
+}: {
+  readonly diagnostics: WeeklyDigestDiagnosticsData | null;
+  readonly disabled: boolean;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}) {
+  const subscriberCount = diagnostics?.subscriber_count ?? 0;
+  const subscriberLabel = subscriberCount === 1 ? 'subscriber' : 'subscribers';
+  const subscriberButtonLabel = subscriberCount === 1 ? 'Subscriber' : 'Subscribers';
+  const disabledNote =
+    diagnostics && !diagnostics.enabled
+      ? ' and still send even while automatic weekly delivery is disabled'
+      : '';
+
+  return (
+    <div className={cx(styles, 'digest-force-box')} role="group" aria-label="Confirm weekly send">
+      <p className={cx(styles, 'digest-empty-note')}>
+        Send this week&apos;s update to {subscriberCount} active {subscriberLabel} now? Manual sends have a
+        10-minute cooldown{disabledNote}.
+      </p>
+      <div className={cx(styles, 'digest-force-actions')}>
+        <button
+          type="button"
+          className={joinClasses(cx(styles, 'digest-btn'), cx(styles, 'digest-btn-primary'))}
+          disabled={disabled}
+          onClick={onConfirm}
+        >
+          Send to {subscriberCount} {subscriberButtonLabel}
+        </button>
+        <button type="button" className={cx(styles, 'digest-btn')} disabled={disabled} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function WeeklyDigestDiagnosticsAlert({ warnings }: { readonly warnings: readonly string[] }) {
+  if (warnings.length === 0) {
+    return null;
+  }
+  return (
+    <div role="alert" aria-label="Delivery diagnostics warnings" className={cx(styles, 'digest-alert')}>
+      <strong>Configuration checks needed:</strong>
+      <ul className={cx(styles, 'digest-alert-list')}>
+        {warnings.map((w) => (
+          <li key={w}>{formatDigestDiagnosticWarning(w)}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -300,6 +381,7 @@ export function WeeklyDigestPanel({
 }: WeeklyDigestPanelProps) {
   const [mode, setMode] = useState<PreviewMode>('light');
   const [busy, setBusy] = useState(false);
+  const [sendNowConfirmOpen, setSendNowConfirmOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -321,6 +403,7 @@ export function WeeklyDigestPanel({
   }
 
   const combinedError = actionError ?? error;
+  const isDisabled = loading || busy;
 
   return (
     <section
@@ -330,21 +413,28 @@ export function WeeklyDigestPanel({
     >
       <WeeklyDigestHeader
         diagnostics={diagnostics}
-        disabled={loading || busy}
+        disabled={isDisabled}
         onRefresh={onRefresh}
         onSendTest={
           onSendTest ? () => void runAction(onSendTest, 'Test email sent to your admin address.') : undefined
         }
-        onSendNow={
-          onSendNow
-            ? () =>
-                void runAction(
-                  () => onSendNow({ force: false, confirmForce: false }),
-                  'Weekly family update queued for delivery.'
-                )
-            : undefined
-        }
+        onSendNow={onSendNow ? () => setSendNowConfirmOpen(true) : undefined}
       />
+
+      {sendNowConfirmOpen && onSendNow && (
+        <WeeklyDigestSendConfirmBanner
+          diagnostics={diagnostics}
+          disabled={isDisabled}
+          onConfirm={() => {
+            setSendNowConfirmOpen(false);
+            void runAction(
+              () => onSendNow({ force: false, confirmForce: false }),
+              'Weekly family update processed.'
+            );
+          }}
+          onCancel={() => setSendNowConfirmOpen(false)}
+        />
+      )}
 
       {statusMessage && (
         <div role="status" aria-live="polite" className={cx(styles, 'digest-status')}>
@@ -358,16 +448,7 @@ export function WeeklyDigestPanel({
         </div>
       )}
 
-      {diagnostics && diagnostics.warnings.length > 0 && (
-        <div role="alert" aria-label="Delivery diagnostics warnings" className={cx(styles, 'digest-alert')}>
-          <strong>Configuration checks needed:</strong>
-          <ul className={cx(styles, 'digest-alert-list')}>
-            {diagnostics.warnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {diagnostics && <WeeklyDigestDiagnosticsAlert warnings={diagnostics.warnings} />}
 
       <div className={cx(styles, 'digest-workspace')}>
         {preview ? (
@@ -380,13 +461,14 @@ export function WeeklyDigestPanel({
 
         <WeeklyDigestSidebar
           runs={runs}
-          disabled={loading || busy}
+          diagnostics={diagnostics}
+          disabled={isDisabled}
           onConfirmForceSend={
             onSendNow
               ? () =>
                   void runAction(
                     () => onSendNow({ force: true, confirmForce: true }),
-                    'Forced weekly family update queued for delivery.'
+                    'Forced weekly family update processed.'
                   )
               : undefined
           }

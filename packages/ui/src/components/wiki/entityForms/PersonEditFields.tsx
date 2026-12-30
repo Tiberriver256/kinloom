@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useId, useState } from 'react';
+import { useOptionalArchiveData } from '../../../context/ArchiveDataContext.js';
 import { cx } from '../../../lib/cx.js';
 import formStyles from '../WikiForms.module.css';
 import type { EntityEditFieldProps } from './fieldTypes.js';
@@ -89,6 +90,9 @@ const PersonEditNameSection: React.FC<PersonEditNameSectionProps> = ({
           }}
           disabled={isBusy}
         />
+        <span className={cx(uiStyles, 'wiki-field-helper')}>
+          Enter a birth surname if known, or leave blank rather than writing “Unknown” or “UNK”.
+        </span>
       </div>
       <div className={cx(uiStyles, 'wiki-field wiki-field-full')}>
         <div className={cx(uiStyles, 'wiki-field-label-row')}>
@@ -183,8 +187,7 @@ const PersonEditAltNamesSection: React.FC<PersonEditAltNamesSectionProps> = ({
           Nicknames or maiden names (optional)
         </label>
         <span id={altNamesHintId} className={cx(uiStyles, 'wiki-field-helper')}>
-          Separate multiple names with commas. Enter a birth surname if known, or leave blank rather than
-          writing “Unknown” or “UNK”.
+          Separate multiple names with commas.
         </span>
         <input
           id={altNamesId}
@@ -236,6 +239,8 @@ export const PersonEditFields: React.FC<EntityEditFieldProps> = ({
   updateField,
   replaceDraft,
 }) => {
+  const archive = useOptionalArchiveData();
+  const showsLivingBirthDate = Boolean(archive?.siteConfig.privacy?.privateModeShowsBirthDate);
   const chronologyId = useId();
   const [birthTouched, setBirthTouched] = useState(false);
   const [deathTouched, setDeathTouched] = useState(false);
@@ -317,7 +322,11 @@ export const PersonEditFields: React.FC<EntityEditFieldProps> = ({
         <PersonVitalDateField
           label="Birth date (optional)"
           helperText={
-            isLiving ? 'Year or month (hidden from public views).' : 'Year, full date, or “about 1850”.'
+            isLiving
+              ? showsLivingBirthDate
+                ? 'Birth year or full date (hidden from public views and book exports).'
+                : 'Birth year only (month and day are removed on save for living people).'
+              : 'Year, full date, or “about 1850”.'
           }
           placeholder={isLiving ? '1984' : '1850'}
           value={birthEdtf}

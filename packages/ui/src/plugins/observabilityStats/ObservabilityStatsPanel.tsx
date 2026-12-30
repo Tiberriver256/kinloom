@@ -23,6 +23,7 @@ import { useObservabilityAdminStats } from './useObservabilityAdminStats.js';
 
 interface ObservabilityStatsPanelContentProps {
   readonly activeWindow: UiObservabilityStatsWindow;
+  readonly requestedWindow: UiObservabilityStatsWindow | undefined;
   readonly categoryFilter: TopPagesCategoryFilter;
   readonly onSelectWindow: (nextWin: UiObservabilityStatsWindow) => void;
   readonly onSelectCategory: (nextCat: TopPagesCategoryFilter) => void;
@@ -30,13 +31,14 @@ interface ObservabilityStatsPanelContentProps {
 
 const ObservabilityStatsPanelContent: React.FC<ObservabilityStatsPanelContentProps> = ({
   activeWindow,
+  requestedWindow,
   categoryFilter,
   onSelectWindow,
   onSelectCategory,
 }) => {
   const idPrefix = useId();
   const { stats, endpointDisabled, loading, error, toggling, toggleFeedback, reload, togglePublicBadges } =
-    useObservabilityAdminStats(activeWindow);
+    useObservabilityAdminStats(requestedWindow);
 
   const headingId = `${idPrefix}-heading`;
 
@@ -91,8 +93,8 @@ const ObservabilityStatsPanelContent: React.FC<ObservabilityStatsPanelContentPro
 
       {endpointDisabled && !error && (
         <p className={cx(controlStyles, 'empty-ring-note')} data-testid="obs-stats-disabled-note">
-          Page visit stats are not turned on for this archive yet. Ask your archive host to enable aggregate
-          visit tracking.
+          Page visit stats are not enabled for this archive yet. Enable aggregate visit tracking in your
+          deployment configuration.
         </p>
       )}
 
@@ -134,10 +136,13 @@ const RouterObservabilityStatsPanel: React.FC<{
   const location = useLocation();
   const navigate = useNavigate();
 
-  const { activeWindow, categoryFilter } = useMemo(() => {
+  const { activeWindow, requestedWindow, categoryFilter } = useMemo(() => {
     const params = new URLSearchParams(location.search);
+    const rawWin = params.get('obsWin');
+    const parsedWin = rawWin !== null ? parseObsWindowParam(rawWin, defaultWindow) : undefined;
     return {
-      activeWindow: parseObsWindowParam(params.get('obsWin'), defaultWindow),
+      activeWindow: parsedWin ?? defaultWindow,
+      requestedWindow: rawWin === '7d' || rawWin === '30d' || rawWin === 'all' ? rawWin : undefined,
       categoryFilter: parseObsCatParam(params.get('obsCat')),
     };
   }, [location.search, defaultWindow]);
@@ -185,6 +190,7 @@ const RouterObservabilityStatsPanel: React.FC<{
   return (
     <ObservabilityStatsPanelContent
       activeWindow={activeWindow}
+      requestedWindow={requestedWindow}
       categoryFilter={categoryFilter}
       onSelectWindow={handleSelectWindow}
       onSelectCategory={handleSelectCategory}
@@ -195,14 +201,15 @@ const RouterObservabilityStatsPanel: React.FC<{
 const StandaloneObservabilityStatsPanel: React.FC<{
   readonly defaultWindow: UiObservabilityStatsWindow;
 }> = ({ defaultWindow }) => {
-  const [activeWindow, setActiveWindow] = useState<UiObservabilityStatsWindow>(defaultWindow);
+  const [selectedWindow, setSelectedWindow] = useState<UiObservabilityStatsWindow | undefined>(undefined);
   const [categoryFilter, setCategoryFilter] = useState<TopPagesCategoryFilter>('all');
 
   return (
     <ObservabilityStatsPanelContent
-      activeWindow={activeWindow}
+      activeWindow={selectedWindow ?? defaultWindow}
+      requestedWindow={selectedWindow}
       categoryFilter={categoryFilter}
-      onSelectWindow={setActiveWindow}
+      onSelectWindow={setSelectedWindow}
       onSelectCategory={setCategoryFilter}
     />
   );

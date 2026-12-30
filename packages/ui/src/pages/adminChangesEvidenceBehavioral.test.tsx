@@ -482,7 +482,7 @@ describe('AdminPage, RecentChangesPage, EvidencePage, PlacePage, and KinloomApp 
       });
       await flushUi();
       const confirmBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-        /confirm/i.test(b.textContent || '')
+        /^revert \d+ changes?$/i.test((b.textContent || '').trim())
       );
       if (confirmBtn) {
         act(() => {
@@ -502,7 +502,7 @@ describe('AdminPage, RecentChangesPage, EvidencePage, PlacePage, and KinloomApp 
       });
       await flushUi();
       const confirmBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-        /confirm/i.test(b.textContent || '')
+        /^(revert r\d+|hide record|restore record)$/i.test((b.textContent || '').trim())
       );
       if (confirmBtn) {
         act(() => {

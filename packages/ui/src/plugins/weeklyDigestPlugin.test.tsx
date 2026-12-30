@@ -253,7 +253,7 @@ describe('createWeeklyDigestPlugin UI integration', () => {
     expect(client.sendNow).not.toHaveBeenCalled();
 
     const confirmForceBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Confirm Force Send'
+      (b) => b.textContent === 'Send Now'
     );
     expect(confirmForceBtn).toBeTruthy();
     await act(async () => {
@@ -584,7 +584,7 @@ describe('createWeeklyDigestPlugin UI integration', () => {
       sendTestBtn()?.click();
     });
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('Test email was not delivered (suppressed).');
+      expect(container.textContent).toContain('Test email failed: suppressed');
     });
 
     sendTestImpl = async () => ({ ok: false, to: 'admin@archive.example.org' });
@@ -607,14 +607,22 @@ describe('createWeeklyDigestPlugin UI integration', () => {
       expect(container.textContent).toContain('Test email sent');
     });
 
-    const sendNowBtn = () =>
-      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+    const triggerConfirmedSendNow = async () => {
+      const openBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
         (b) => b.textContent === "Send This Week's Email"
       );
+      await act(async () => {
+        openBtn?.click();
+      });
+      const confirmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        b.textContent?.startsWith('Send to ')
+      );
+      await act(async () => {
+        confirmBtn?.click();
+      });
+    };
 
-    await act(async () => {
-      sendNowBtn()?.click();
-    });
+    await triggerConfirmedSendNow();
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Weekly family update failed to send.');
     });
@@ -624,11 +632,33 @@ describe('createWeeklyDigestPlugin UI integration', () => {
       status: 'skipped_empty',
       recipient_count: 0,
     });
-    await act(async () => {
-      sendNowBtn()?.click();
-    });
+    await triggerConfirmedSendNow();
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('No eligible updates to send this week. Run skipped.');
+      expect(container.textContent).toContain(
+        'No new updates since the last scheduled digest. No emails were sent.'
+      );
+    });
+
+    sendNowImpl = async () => ({
+      run_id: 'run_zero_subs',
+      status: 'sent',
+      sent_count: 0,
+      recipient_count: 0,
+    });
+    await triggerConfirmedSendNow();
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('No active subscribers. No emails were sent.');
+    });
+
+    sendNowImpl = async () => ({
+      run_id: 'run_sent_ok',
+      status: 'sent',
+      sent_count: 3,
+      recipient_count: 3,
+    });
+    await triggerConfirmedSendNow();
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Sent weekly update to 3 of 3 subscribers.');
     });
 
     sendNowImpl = async () => ({
@@ -638,11 +668,11 @@ describe('createWeeklyDigestPlugin UI integration', () => {
       failed_count: 1,
       recipient_count: 3,
     });
-    await act(async () => {
-      sendNowBtn()?.click();
-    });
+    await triggerConfirmedSendNow();
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('Weekly update partially sent (2/3 delivered, 1 failed).');
+      expect(container.textContent).toContain(
+        'Started sending weekly update (2 of 3 sent so far; remaining recipients deliver on the next cron tick, 1 failed).'
+      );
     });
 
     sendNowImpl = async () => ({
@@ -650,11 +680,11 @@ describe('createWeeklyDigestPlugin UI integration', () => {
       status: 'partial',
       recipient_count: 2,
     });
-    await act(async () => {
-      sendNowBtn()?.click();
-    });
+    await triggerConfirmedSendNow();
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('Weekly update partially sent (0/2 delivered, 0 failed).');
+      expect(container.textContent).toContain(
+        'Started sending weekly update (0 of 2 sent so far; remaining recipients deliver on the next cron tick).'
+      );
     });
 
     unmount();
@@ -751,7 +781,7 @@ describe('createWeeklyDigestPlugin UI integration', () => {
 
     await vi.waitFor(() => {
       expect(container.textContent).toContain(
-        'Weekly emails are paused because a previous delivery bounced.'
+        'Weekly emails are paused because a previous email bounced or was marked as spam.'
       );
     });
 
@@ -930,5 +960,86 @@ describe('createWeeklyDigestPlugin UI integration', () => {
 
     storageGetSpy.mockRestore();
     storageSetSpy.mockRestore();
+  });
+
+  it('translates all weekly digest diagnostic warning codes, handles disabled-mode confirmation & discovery copy, and unknown sendNow status', async () => {
+    const client = makeFakeClient({
+      getDiagnostics: vi.fn(async () => ({
+        enabled: false,
+        delivery_provider: 'resend' as const,
+        subscriber_count: 1,
+        cron_status: 'awaiting_first_tick' as const,
+        warnings: [
+          'MISCONFIGURED_SITE_ORIGIN',
+          'INVALID_FROM_EMAIL',
+          'MISSING_RESEND_API_KEY',
+          'SEND_EMAIL_MULTI_RECIPIENT_WARNING',
+          'CRON_CADENCE_MISMATCH',
+          'CUSTOM_DIAGNOSTIC_NOTE',
+        ],
+      })),
+      sendNow: vi.fn(async () => ({
+        run_id: 'run_other',
+        status: 'queued',
+        recipient_count: 1,
+      })),
+    });
+    const plugin = createWeeklyDigestPlugin({ client });
+
+    const { container, unmount } = mount(
+      <MemoryRouter>
+        <ArchiveDataProvider
+          siteConfig={SITE_CONFIG}
+          dataSource={makeDataSource(ADMIN_SESSION, ADMIN_CAPS)}
+          initialAuthState={{ session: ADMIN_SESSION, capabilities: ADMIN_CAPS }}
+        >
+          <KinloomPluginProvider plugins={[plugin]}>
+            <AdminSettingsShell
+              activeTab="plugins"
+              onSelectTab={() => {}}
+              isAdmin
+              memberCount={1}
+              activeInviteCount={0}
+              activeTokenCount={0}
+              peoplePanel={null}
+              updatesPanel={null}
+              pluginsPanel={null}
+              diagnosticsPanel={null}
+            />
+          </KinloomPluginProvider>
+        </ArchiveDataProvider>
+      </MemoryRouter>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Set a public HTTPS SITE_ORIGIN');
+    });
+    expect(container.textContent).toContain('Set a valid sender email address');
+    expect(container.textContent).toContain('Configure a Resend API key');
+    expect(container.textContent).toContain('Cloudflare Email Sending only delivers to verified');
+    expect(container.textContent).toContain('Cron trigger interval exceeds 90 minutes');
+    expect(container.textContent).toContain('CUSTOM_DIAGNOSTIC_NOTE');
+    expect(container.textContent).toContain(
+      'Opt-in banner is currently hidden because weekly emails are disabled'
+    );
+
+    const sendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === "Send This Week's Email"
+    );
+    await act(async () => {
+      sendBtn?.click();
+    });
+    expect(container.textContent).toContain('still send even while automatic weekly delivery is disabled');
+    const confirmBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Send to 1 Subscriber'
+    );
+    await act(async () => {
+      confirmBtn?.click();
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Weekly family update processed.');
+    });
+
+    unmount();
   });
 });

@@ -120,7 +120,8 @@ const RevisionDiffViewComponent: React.FC<RevisionDiffViewProps> = ({
   if (!summary.hasChanges || formattedRows.length === 0) {
     return (
       <div className={cx(wikiPanelStyles, 'wiki-diff-empty')}>
-        No field differences between {beforeLabel.toLowerCase()} and {afterLabel.toLowerCase()}.
+        No visible field differences between {beforeLabel.toLowerCase()} and {afterLabel.toLowerCase()} (some
+        fields may be hidden by living-person privacy rules).
       </div>
     );
   }

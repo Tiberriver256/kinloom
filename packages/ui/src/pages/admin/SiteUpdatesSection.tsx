@@ -70,8 +70,9 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
             Updates &amp; Rollback
           </h2>
           <p className={cx(styles, 'updates-subtitle')}>
-            Upgrade Kinloom directly from this panel — no GitHub write tokens needed on the server. Kinloom
-            backs up your family archive data automatically before any change.
+            {updates && !updates.supports_live_apply
+              ? 'Inspect verified Kinloom releases and preflight checks. Configure a self-update adapter or deploy hook to install from this panel.'
+              : 'Upgrade Kinloom from this panel without GitHub write tokens. Before each update, Kinloom records a version checkpoint so you can roll back the app version. Use Export or D1 Time Travel for full archive data backups.'}
           </p>
         </div>
         <div className={cx(styles, 'updates-actions')}>
@@ -118,6 +119,7 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
             policyMode={state.policyMode}
             autoBackup={state.autoBackup}
             autoRollback={state.autoRollback}
+            maintenanceWindowUtc={updates.policy.maintenance_window_utc ?? '03:00-05:00'}
             policyDirty={state.policyDirty}
             busyAction={state.busyAction}
             policySavedNotice={state.policySavedNotice}
@@ -144,16 +146,13 @@ export const SiteUpdatesSection: React.FC<SiteUpdatesSectionProps> = ({
           busyAction={state.busyAction}
           copiedIdKey={state.copiedIdKey}
           pendingRollbackId={state.pendingRollbackId}
-          restoreDataSnapshot={state.restoreDataSnapshot}
           onCopyIdentifier={state.handleCopyIdentifier}
           onStartRollback={(checkpointId) => {
             state.setPendingRollbackId(checkpointId);
-            state.setRestoreDataSnapshot(false);
           }}
           onCancelRollback={() => {
             state.setPendingRollbackId(null);
           }}
-          onRestoreDataSnapshotChange={state.setRestoreDataSnapshot}
           onConfirmRollback={state.handleConfirmRollback}
         />
       )}

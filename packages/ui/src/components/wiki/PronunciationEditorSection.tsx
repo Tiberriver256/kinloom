@@ -66,7 +66,7 @@ const PersonalOverrideHeaderRow: React.FC<PersonalOverrideHeaderRowProps> = ({
 }) => (
   <div className={localStyles['override-header-row']}>
     <div className={cx(pronunciationBadgeStyles, 'wiki-pronunciation-override-heading')}>
-      Personal override (optional)
+      Override for this person only (optional)
     </div>
 
     {hasPersonalOverride && hasAnySharedToken && (
@@ -76,7 +76,7 @@ const PersonalOverrideHeaderRow: React.FC<PersonalOverrideHeaderRowProps> = ({
         disabled={isBusy}
         onClick={onClearPersonalOverride}
       >
-        Use shared names (clear personal override)
+        Use shared name pronunciations (clear override)
       </button>
     )}
 
@@ -89,7 +89,7 @@ const PersonalOverrideHeaderRow: React.FC<PersonalOverrideHeaderRowProps> = ({
         aria-controls={overridePanelId}
         onClick={onToggleExpand}
       >
-        {userExpandedOverride ? 'Hide personal override' : 'Customize for this person only'}
+        {userExpandedOverride ? 'Hide person override' : 'Customize for this person only'}
       </button>
     )}
   </div>

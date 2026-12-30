@@ -15,6 +15,14 @@ import { AuthorPill, CitationBadge } from './WikiBadges.js';
 import wikiFormStyles from './WikiForms.module.css';
 import wikiPanelStyles from './WikiPanels.module.css';
 
+const REVISION_ACTION_LABELS: Readonly<Record<RevisionRecord['action'], string>> = {
+  create: 'Added',
+  update: 'Updated',
+  delete: 'Removed',
+  restore: 'Restored',
+  revert: 'Reverted',
+};
+
 export interface RevisionHistoryPanelProps {
   entityType: EntityType;
   entityId: string;
@@ -119,8 +127,15 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
       )}
 
       <div className={cx(wikiPanelStyles, 'wiki-revision-list')}>
-        {revisions.map((rev) => {
+        {revisions.map((rev, index) => {
           const isExpanded = expandedId === rev.revision_id;
+          const isOlderThanLatest = index > 0;
+          const confirmLabel =
+            rev.action === 'create'
+              ? 'Hide Record'
+              : rev.action === 'delete'
+                ? 'Restore Record'
+                : `Revert r${rev.revision_id}`;
           return (
             <article key={rev.revision_id} className={cx(wikiPanelStyles, 'wiki-revision-item')}>
               <div className={cx(wikiPanelStyles, 'wiki-revision-row')}>
@@ -130,10 +145,12 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
                       r{rev.revision_id}
                     </code>
                     <span className={cx(wikiPanelStyles, `wiki-action-tag action-${rev.action}`)}>
-                      {rev.action}
+                      {REVISION_ACTION_LABELS[rev.action]}
                     </span>
                     <AuthorPill authorType={rev.author_type} authorName={rev.author_name} />
-                    <CitationBadge hasPrimarySource={rev.has_primary_source} />
+                    {rev.action !== 'delete' && rev.action !== 'revert' && (
+                      <CitationBadge hasPrimarySource={rev.has_primary_source} />
+                    )}
                     {rev.batch_id && (
                       <code
                         translate="no"
@@ -177,7 +194,7 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
                           setConfirmingRevertId(rev.revision_id);
                         }}
                       >
-                        {revertingId === rev.revision_id ? 'Reverting…' : 'Undo / Revert'}
+                        {revertingId === rev.revision_id ? 'Reverting…' : 'Revert'}
                       </button>
                     )}
                 </div>
@@ -186,8 +203,24 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
               {confirmingRevertId === rev.revision_id && (
                 <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
                   <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-                    Revert revision <code translate="no">r{rev.revision_id}</code>? This appends a new
-                    revision restoring the prior version.
+                    {rev.action === 'create' ? (
+                      <>
+                        Revert <code translate="no">r{rev.revision_id}</code>? This hides this record from the
+                        archive in a new revert revision. Any editor can restore it later from Revision
+                        History.
+                      </>
+                    ) : rev.action === 'delete' ? (
+                      <>
+                        Revert <code translate="no">r{rev.revision_id}</code>? This restores the removed
+                        record to the live archive in a new revision.
+                      </>
+                    ) : (
+                      <>
+                        Revert <code translate="no">r{rev.revision_id}</code>? This creates a new revision
+                        restoring the version before <code translate="no">r{rev.revision_id}</code>
+                        {isOlderThanLatest ? ' and overwrites all newer edits since then' : ''}.
+                      </>
+                    )}
                   </p>
                   <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
                     <button
@@ -201,7 +234,7 @@ export const RevisionHistoryPanel: React.FC<RevisionHistoryPanelProps> = ({
                         void handleRevert(rev);
                       }}
                     >
-                      Confirm Revert
+                      {confirmLabel}
                     </button>
                     <button
                       type="button"

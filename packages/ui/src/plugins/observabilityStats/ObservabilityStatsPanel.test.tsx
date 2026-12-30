@@ -409,4 +409,46 @@ describe('ObservabilityStatsPanel comparative KPIs, direct chart labels, context
     expect(tiedRows[2]?.textContent).toContain('Peak day');
     expect(tiedRows[2]?.textContent).toContain('40.0%');
   });
+
+  it('honors server-configured default_window when no obsWin query param is set', async () => {
+    const requestedWindows: Array<string | undefined> = [];
+    const client: ObservabilityStatsClient = {
+      async getAdminStats(win) {
+        requestedWindows.push(win);
+        return makeStats({ window: win ?? '7d' });
+      },
+      async setPublicBadgesEnabled(enabled) {
+        return enabled;
+      },
+      async getPublicPageVisitCount() {
+        return null;
+      },
+    };
+
+    const c = document.createElement('div');
+    document.body.append(c);
+    const root = createRoot(c);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      c.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/admin?tab=plugins']}>
+          <KinloomPluginProvider plugins={[]}>
+            <ObservabilityStatsProvider client={client} defaultWindow="30d" initialShowPublicBadges={true}>
+              <ObservabilityStatsPanel />
+            </ObservabilityStatsProvider>
+          </KinloomPluginProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(requestedWindows[0]).toBeUndefined();
+    const sevenDayBtn = [...c.querySelectorAll('button')].find((b) => b.textContent === '7 Days');
+    expect(sevenDayBtn?.getAttribute('aria-pressed')).toBe('true');
+  });
 });

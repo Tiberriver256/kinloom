@@ -68,6 +68,8 @@ const RecentChangesFeedBody: React.FC<{
           onlyUnreviewed={feed.onlyUnreviewed}
           changeKindFilter={feed.changeKindFilter}
           hideMaintenance={feed.hideMaintenance}
+          loadedCount={feed.filteredRevisions.length}
+          hasMore={feed.nextCursor !== null}
           canEdit={permissions.canEdit}
           onApplyFilters={feed.applyFilters}
           onResetAllFilters={feed.resetAllFilters}
@@ -99,8 +101,8 @@ const RecentChangesFeedBody: React.FC<{
                 sourcesById={sourcesById}
                 onToggleBatchExpanded={feed.toggleBatchExpanded}
                 onToggleRevisionExpand={handleToggleRevisionExpand}
-                onRequestRevertBatch={(batchId, count) => {
-                  feed.setPendingConfirm({ kind: 'batch', batchId, count });
+                onRequestRevertBatch={(batchId, chunkBatchIds, count) => {
+                  feed.setPendingConfirm({ kind: 'batch', batchId, chunkBatchIds, count });
                 }}
                 onRequestRevertRevision={handleRequestRevertRevision}
                 onCancelRevert={handleCancelRevert}
@@ -185,6 +187,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
       feed.changeKindFilter !== 'all' ||
       feed.hideMaintenance);
   const batchCount = feed.allGroupedFeed.filter((g) => g.batchId !== null).length;
+  const visibleRevisionCount = feed.groupedFeed.reduce((sum, g) => sum + g.revisions.length, 0);
 
   const feedBody = (
     <RecentChangesFeedBody
@@ -205,6 +208,7 @@ export const RecentChangesPage: React.FC<RecentChangesPageProps> = ({ initialRev
         <RecentChangesBanner
           totalRevisionsCount={feed.revisions.length}
           filteredCount={feed.filteredRevisions.length}
+          visibleCount={visibleRevisionCount}
           totalCount={feed.totalCount}
           nextCursor={feed.nextCursor}
           batchCount={batchCount}

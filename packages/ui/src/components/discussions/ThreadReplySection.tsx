@@ -3,12 +3,20 @@ import { useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import styles from './Discussions.module.css';
 
+const REPLY_MAX_LENGTH = 4000;
+const REPLY_COUNTER_THRESHOLD = 3600;
+
 export interface ThreadReplySectionProps {
   readonly threadId: string;
+  readonly isAnsweredResearch?: boolean | undefined;
   readonly onReply: (threadId: string, bodyMd: string) => Promise<void>;
 }
 
-export const ThreadReplySection: React.FC<ThreadReplySectionProps> = ({ threadId, onReply }) => {
+export const ThreadReplySection: React.FC<ThreadReplySectionProps> = ({
+  threadId,
+  isAnsweredResearch = false,
+  onReply,
+}) => {
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [replyBusy, setReplyBusy] = useState(false);
@@ -60,12 +68,22 @@ export const ThreadReplySection: React.FC<ThreadReplySectionProps> = ({ threadId
         <span className={cx(styles, 'visually-hidden')}>Reply to thread</span>
         <textarea
           className={cx(styles, 'discussion-textarea')}
-          placeholder="Write a reply…"
+          maxLength={REPLY_MAX_LENGTH}
+          placeholder={
+            isAnsweredResearch
+              ? 'Add a follow-up reply (does not reopen this request or email the researcher)…'
+              : 'Write a reply…'
+          }
           value={replyText}
           onChange={(event) => {
             setReplyText(event.target.value);
           }}
         />
+        {replyText.length >= REPLY_COUNTER_THRESHOLD && (
+          <span role="status" aria-live="polite" className={cx(styles, 'discussion-callout-hint')}>
+            {REPLY_MAX_LENGTH - replyText.length} characters remaining
+          </span>
+        )}
       </label>
       {replyError && (
         <p className={cx(styles, 'discussion-error-banner')} role="alert">

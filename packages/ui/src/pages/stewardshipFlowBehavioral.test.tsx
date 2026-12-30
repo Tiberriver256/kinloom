@@ -726,7 +726,7 @@ describe('Issue #69 stewardship flows: EvidenceLegend, uncited CTA, completeness
     await flushUi();
 
     const undoButtons = Array.from(feedEl.querySelectorAll('button')).filter(
-      (b) => (b.textContent || '').trim() === 'Undo'
+      (b) => (b.textContent || '').trim() === 'Clear review'
     );
     for (const undoBtn of undoButtons) {
       act(() => {

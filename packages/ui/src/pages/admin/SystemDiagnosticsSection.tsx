@@ -39,7 +39,7 @@ export const SystemDiagnosticsSection: React.FC<SystemDiagnosticsSectionProps> =
       <div className={cx(diagStyles, 'diag-header')}>
         <div className={cx(diagStyles, 'diag-header-copy')}>
           <h2 id="admin-system-diagnostics-heading" className={cx(wikiPanelStyles, 'wiki-section-title')}>
-            Core Application Settings &amp; Diagnostics
+            System Diagnostics &amp; Runtime Status
           </h2>
           <p className={cx(diagStyles, 'diag-subtitle')}>
             Strictly redacted runtime versions, storage health, configuration flags, and installed plugins for

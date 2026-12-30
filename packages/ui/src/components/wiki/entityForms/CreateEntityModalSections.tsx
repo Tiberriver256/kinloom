@@ -355,6 +355,7 @@ export const CreateEntitySummaryField: React.FC<CreateEntitySummaryFieldProps> =
 
 export interface CreateEntityModalFooterProps {
   readonly confirmingDiscard: boolean;
+  readonly hasPendingCreatedPerson?: boolean | undefined;
   readonly readinessHint: string;
   readonly submitting: boolean;
   readonly submitLabel: string;
@@ -365,6 +366,7 @@ export interface CreateEntityModalFooterProps {
 
 export const CreateEntityModalFooter: React.FC<CreateEntityModalFooterProps> = ({
   confirmingDiscard,
+  hasPendingCreatedPerson = false,
   readinessHint,
   submitting,
   submitLabel,
@@ -376,14 +378,16 @@ export const CreateEntityModalFooter: React.FC<CreateEntityModalFooterProps> = (
     return (
       <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>
         <span className={cx(wikiFormStyles, 'wiki-drawer-footer-hint is-warning')} role="alert">
-          Unsaved entry — discard what you typed?
+          {hasPendingCreatedPerson
+            ? 'Person already saved without the family link. Close anyway?'
+            : 'Unsaved entry — discard what you typed?'}
         </span>
         <div className={cx(wikiPanelStyles, 'wiki-form-actions')}>
           <button type="button" className={cx(wikiFormStyles, 'wiki-btn-ghost')} onClick={onKeepEditing}>
             Keep Editing
           </button>
           <button type="button" className={cx(wikiFormStyles, 'wiki-danger-btn')} onClick={onDiscardAndClose}>
-            Discard &amp; Close
+            {hasPendingCreatedPerson ? 'Close Without Linking' : 'Discard & Close'}
           </button>
         </div>
       </div>

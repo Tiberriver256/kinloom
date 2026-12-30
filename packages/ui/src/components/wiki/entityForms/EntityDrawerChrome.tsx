@@ -11,19 +11,12 @@ import wikiPanelStyles from '../WikiPanels.module.css';
 export interface EntityDrawerStatusBannersProps {
   readonly syncingRevision: boolean;
   readonly isSaving: boolean;
-  readonly isConfirmingLeave: boolean;
-  readonly isSaved: boolean;
-  readonly baseRevisionId: number;
   readonly isConflict: boolean;
   readonly conflict: EntityEditorConflict | null;
   readonly draft: EntityPayload;
   readonly isNetworkError: boolean;
   readonly networkError: string | null;
   readonly validationErrors: readonly string[];
-  readonly onStayEditing: () => void;
-  readonly onConfirmLeave: () => void;
-  readonly onEditAgain: () => void;
-  readonly onDismissSaved: () => void;
   readonly onAcceptServer: () => void;
   readonly onRebaseAndRetry: () => void;
   readonly onRebaseToEdit: () => void;
@@ -69,19 +62,12 @@ const ActionAlertBanner: React.FC<ActionAlertBannerProps> = ({
 export const EntityDrawerStatusBanners: React.FC<EntityDrawerStatusBannersProps> = ({
   syncingRevision,
   isSaving,
-  isConfirmingLeave,
-  isSaved,
-  baseRevisionId,
   isConflict,
   conflict,
   draft,
   isNetworkError,
   networkError,
   validationErrors,
-  onStayEditing,
-  onConfirmLeave,
-  onEditAgain,
-  onDismissSaved,
   onAcceptServer,
   onRebaseAndRetry,
   onRebaseToEdit,
@@ -94,34 +80,6 @@ export const EntityDrawerStatusBanners: React.FC<EntityDrawerStatusBannersProps>
       <div className={cx(wikiPanelStyles, 'wiki-status-banner is-info')} role="status" aria-live="polite">
         Loading latest revision…
       </div>
-    )}
-
-    {isConfirmingLeave && (
-      <ActionAlertBanner
-        tone="is-warning"
-        heading="Unsaved changes."
-        message="Leaving will discard your local edits."
-        primaryLabel="Keep Editing"
-        onPrimary={onStayEditing}
-        secondaryLabel="Discard & Close"
-        onSecondary={onConfirmLeave}
-      />
-    )}
-
-    {isSaved && (
-      <output className={cx(wikiPanelStyles, 'wiki-status-banner is-success')} aria-live="polite">
-        <div>
-          Saved revision <code translate="no">r{baseRevisionId}</code>.
-        </div>
-        <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onEditAgain}>
-            Edit Again
-          </button>
-          <button type="button" className={cx(controlStyles, 'pill-btn active')} onClick={onDismissSaved}>
-            Done
-          </button>
-        </div>
-      </output>
     )}
 
     {isConflict && conflict && (
@@ -193,8 +151,9 @@ export const EntityDangerZone: React.FC<EntityDangerZoneProps> = ({
     ) : (
       <div className={'wiki-danger-confirm'}>
         <p>
-          Removing hides this page from the archive while keeping its full history so you can restore it
-          anytime.
+          Immediately hides this page (and any photos linked only to this person) from all archive viewers.
+          Full history stays intact; any Editor or Administrator can restore it later by reverting the removal
+          in Revision History.
         </p>
         {error && (
           <div className={cx(wikiPanelStyles, 'wiki-status-banner is-error')} role="alert">
@@ -230,7 +189,7 @@ export const EntityDangerZone: React.FC<EntityDangerZoneProps> = ({
               void onConfirmDelete();
             }}
           >
-            {busy ? 'Removing…' : 'Confirm Removal'}
+            {busy ? 'Removing…' : 'Remove from Archive'}
           </button>
           <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onCancelConfirm}>
             Cancel

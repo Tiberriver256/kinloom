@@ -31,6 +31,25 @@ export interface UseRecentChangesFeedOptions {
   readonly reloadArchive: () => void;
 }
 
+async function revertBatchChunksSequentially(
+  revertBatch: NonNullable<ArchiveDataSource['revertBatch']>,
+  targetIds: readonly string[],
+  index = 0,
+  runningTotal = 0
+): Promise<number> {
+  const chunkId = targetIds[index];
+  if (!chunkId) {
+    return runningTotal;
+  }
+  const res = await revertBatch(asBatchId(chunkId), `Batch revert ${chunkId}`);
+  return revertBatchChunksSequentially(
+    revertBatch,
+    targetIds,
+    index + 1,
+    runningTotal + res.revisions.length
+  );
+}
+
 export function useRecentChangesFeed({
   initialRevisions,
   initialBatches,
@@ -292,13 +311,18 @@ export function useRecentChangesFeed({
     });
   };
 
-  const handleRevertBatch = async (batchId: string): Promise<void> => {
+  const handleRevertBatch = async (batchId: string, chunkBatchIds?: readonly string[]): Promise<void> => {
     const revertBatch = dataSource.revertBatch?.bind(dataSource);
     if (!revertBatch) return;
+    const candidateIds = chunkBatchIds && chunkBatchIds.length > 0 ? chunkBatchIds : [batchId];
+    const activeIds = candidateIds.filter((id) => batchesById[id]?.reverted_at == null);
+    const targetIds = activeIds.length > 0 ? activeIds : [batchId];
     await runMutation(`batch:${batchId}`, true, async () => {
-      const res = await revertBatch(asBatchId(batchId), `Batch revert ${batchId}`);
+      const totalReverted = await revertBatchChunksSequentially(revertBatch, targetIds);
       setStatusMessage(
-        `Reverted batch ${middleTruncateId(batchId, 28)} across ${res.revisions.length} revision${res.revisions.length === 1 ? '' : 's'}.`
+        targetIds.length > 1
+          ? `Reverted ${targetIds.length} batch chunks across ${totalReverted} revision${totalReverted === 1 ? '' : 's'}.`
+          : `Reverted batch ${middleTruncateId(batchId, 28)} across ${totalReverted} revision${totalReverted === 1 ? '' : 's'}.`
       );
       reloadArchive();
       if (initialRevisions === undefined) {
@@ -340,35 +364,64 @@ export function useRecentChangesFeed({
     });
   };
 
-  const handleMarkBatchReviewed = async (batchId: string): Promise<void> => {
+  const handleMarkBatchReviewed = async (
+    batchId: string,
+    chunkBatchIds?: readonly string[]
+  ): Promise<void> => {
     const markBatchReviewed = dataSource.markBatchReviewed?.bind(dataSource);
     if (!markBatchReviewed) return;
+    const targetIds = chunkBatchIds && chunkBatchIds.length > 0 ? chunkBatchIds : [batchId];
+    const targetIdSet = new Set(targetIds);
     await runMutation(`review:batch:${batchId}`, false, async () => {
-      const { review } = await markBatchReviewed(asBatchId(batchId));
-      setRevisions((prev) =>
-        prev.map((item) =>
-          item.batch_id === batchId && item.review?.target_kind !== 'revision' ? { ...item, review } : item
-        )
+      const stampedEntries = await Promise.all(
+        targetIds.map(async (chunkId) => {
+          const { review } = await markBatchReviewed(asBatchId(chunkId));
+          return [chunkId, review] as const;
+        })
       );
-      setStatusMessage(`Marked research batch as reviewed by ${review.reviewer_name}.`);
+      const reviewByChunk = new Map<string, RevisionRecord['review']>(stampedEntries);
+      const lastReviewerName = stampedEntries.at(-1)?.[1].reviewer_name ?? '';
+      setRevisions((prev) =>
+        prev.map((item) => {
+          if (!item.batch_id || !targetIdSet.has(item.batch_id) || item.review?.target_kind === 'revision') {
+            return item;
+          }
+          const stamped = reviewByChunk.get(item.batch_id);
+          return stamped ? { ...item, review: stamped } : item;
+        })
+      );
+      setStatusMessage(
+        targetIds.length > 1
+          ? `Marked all ${targetIds.length} chunks in this batch as reviewed by ${lastReviewerName}.`
+          : `Marked research batch as reviewed by ${lastReviewerName}.`
+      );
     });
   };
 
-  const handleClearBatchReview = async (batchId: string): Promise<void> => {
+  const handleClearBatchReview = async (
+    batchId: string,
+    chunkBatchIds?: readonly string[]
+  ): Promise<void> => {
     const clearBatchReview = dataSource.clearBatchReview?.bind(dataSource);
     if (!clearBatchReview) return;
+    const targetIds = chunkBatchIds && chunkBatchIds.length > 0 ? chunkBatchIds : [batchId];
+    const targetIdSet = new Set(targetIds);
     await runMutation(`review:batch:${batchId}`, false, async () => {
-      await clearBatchReview(asBatchId(batchId));
+      await Promise.all(targetIds.map((chunkId) => clearBatchReview(asBatchId(chunkId))));
       setRevisions((prev) =>
         prev.map((item) => {
-          if (item.batch_id !== batchId || item.review?.target_kind === 'revision') {
+          if (!item.batch_id || !targetIdSet.has(item.batch_id) || item.review?.target_kind === 'revision') {
             return item;
           }
           const { review: _removed, ...rest } = item;
           return rest;
         })
       );
-      setStatusMessage('Cleared steward review stamp on research batch.');
+      setStatusMessage(
+        targetIds.length > 1
+          ? `Cleared steward review stamp on all ${targetIds.length} batch chunks.`
+          : 'Cleared steward review stamp on research batch.'
+      );
     });
   };
 

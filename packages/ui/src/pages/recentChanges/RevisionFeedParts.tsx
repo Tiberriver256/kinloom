@@ -77,7 +77,9 @@ export const RevisionMainColumn: React.FC<RevisionMainColumnProps> = ({
     <div className={cx(wikiPanelStyles, 'wiki-revision-summary')}>{rev.summary}</div>
     <div className={cx(wikiPanelStyles, 'wiki-revision-topline')}>
       {standalone && <AuthorPill authorType={rev.author_type} authorName={rev.author_name} />}
-      <CitationBadge hasPrimarySource={rev.has_primary_source} />
+      {rev.action !== 'delete' && rev.action !== 'revert' && (
+        <CitationBadge hasPrimarySource={rev.has_primary_source} />
+      )}
       {showReviewStamp && rev.review && <StewardReviewBadge review={rev.review} />}
       {canClearDirectReview && (
         <button
@@ -131,6 +133,7 @@ export const RevisionFeedActions: React.FC<RevisionFeedActionsProps> = ({
       <button
         type="button"
         className={cx(wikiPanelStyles, 'wiki-review-btn')}
+        title="Marks this change reviewed by you. Sends no notification and can be cleared anytime."
         disabled={busyKey !== null}
         onClick={() => {
           void onMarkReviewed(rev);
@@ -180,33 +183,45 @@ export const RevisionConfirmRevertBanner: React.FC<RevisionConfirmRevertBannerPr
   busyKey,
   onCancelRevert,
   onConfirmRevert,
-}) => (
-  <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
-    <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-      Revert this change ({headline})? This appends a new revert revision without deleting history.
-    </p>
-    <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
-      <button
-        type="button"
-        className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
-        disabled={busyKey !== null}
-        onClick={() => {
-          void onConfirmRevert(rev);
-        }}
-      >
-        Confirm Revert
-      </button>
-      <button
-        type="button"
-        className={cx(controlStyles, 'pill-btn')}
-        disabled={busyKey !== null}
-        onClick={onCancelRevert}
-      >
-        Cancel
-      </button>
+}) => {
+  const promptText =
+    rev.action === 'create'
+      ? `Revert this addition (${headline})? This hides the record from the archive in a new revert revision; history stays intact.`
+      : rev.action === 'delete'
+        ? `Restore this removed record (${headline})? This creates a new revert revision making it visible again.`
+        : `Revert this change (${headline})? This restores the version before r${rev.revision_id} in a new revision and overwrites any newer edits to this record.`;
+  const confirmLabel =
+    rev.action === 'create'
+      ? 'Hide Record'
+      : rev.action === 'delete'
+        ? 'Restore Record'
+        : `Revert r${rev.revision_id}`;
+  return (
+    <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
+      <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>{promptText}</p>
+      <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
+        <button
+          type="button"
+          className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
+          disabled={busyKey !== null}
+          onClick={() => {
+            void onConfirmRevert(rev);
+          }}
+        >
+          {confirmLabel}
+        </button>
+        <button
+          type="button"
+          className={cx(controlStyles, 'pill-btn')}
+          disabled={busyKey !== null}
+          onClick={onCancelRevert}
+        >
+          Cancel
+        </button>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export interface RevisionDiffDrawerProps {
   readonly rev: RevisionRecord;

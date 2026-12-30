@@ -26,9 +26,9 @@ const CHANGE_KIND_DESCRIPTIONS: Readonly<Record<ChangeKind, string>> = {
 };
 
 const SPLIT_REASON_COPY: Readonly<Record<ContinuationSplitReason, string>> = {
-  person: 'Starting a separate update for a different person.',
-  change_kind: 'Starting a separate update for a different change type.',
-  source: 'Starting a separate update for a different archival source.',
+  person: 'Starting a new summary for a different person.',
+  change_kind: 'Starting a new summary for a different change type.',
+  source: 'Starting a new summary for a different archival source.',
 };
 
 const REMAINING_COUNTER_THRESHOLD = 20;
@@ -88,7 +88,7 @@ const RecordChangeContinuationView: React.FC<{
     <div className={cx(wikiFormStyles, 'wiki-record-change')}>
       <div className={cx(wikiFormStyles, 'wiki-record-change-continuation')}>
         <div className={cx(wikiFormStyles, 'wiki-record-change-continuation-eyebrow')}>
-          <span>Adding to your update from {elapsedText}</span>
+          <span>Reusing summary from your edit {elapsedText}</span>
           <span className={cx(wikiFormStyles, 'wiki-record-change-continuation-meta')}>
             {CHANGE_KIND_LABELS[activeContinuation.changeKind]} · {editCountLabel}
           </span>
@@ -100,7 +100,7 @@ const RecordChangeContinuationView: React.FC<{
         {editingContinuationSummary && (
           <div className={cx(wikiFormStyles, 'wiki-field')}>
             <label htmlFor={summaryInputId} className={cx(wikiFormStyles, 'wiki-field-label')}>
-              Update grouped summary
+              Edit summary for this revision
             </label>
             <input
               id={summaryInputId}
@@ -148,7 +148,7 @@ const RecordChangeContinuationView: React.FC<{
             disabled={isBusy}
             onClick={onStartSeparate}
           >
-            Start a separate update
+            Write a new summary
           </button>
         </div>
       </div>
@@ -211,7 +211,7 @@ const RecordChangeFreshView: React.FC<{
             disabled={isBusy}
             onClick={onAddToPrevious}
           >
-            Add to previous update instead
+            Reuse previous summary instead
           </button>
         </div>
       )}
@@ -273,7 +273,7 @@ const RecordChangeFreshView: React.FC<{
           disabled={isBusy}
           onClick={onToggleKindPicker}
         >
-          Change
+          Change type
         </button>
       </div>
 

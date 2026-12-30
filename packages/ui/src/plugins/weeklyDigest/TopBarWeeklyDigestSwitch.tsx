@@ -33,7 +33,7 @@ export const TopBarWeeklyDigestSwitch: React.FC = () => {
         </div>
         {subscription.suppressed ? (
           <p className={cx(wikiChromeStyles, 'topbar-account-item')} role="status">
-            Weekly emails are paused because a previous delivery bounced.
+            Weekly emails are paused because a previous email bounced or was marked as spam.
           </p>
         ) : (
           <button

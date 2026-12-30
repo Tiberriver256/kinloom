@@ -106,7 +106,10 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
       const updated = await onUpdatePlugin(snapshot.plugin_id, prepared.payload);
       setSyncedSnapshot(updated);
       setDraft(createPluginSettingsDraft(updated));
-      setFeedback({ kind: 'success', message: 'Settings saved.' });
+      setFeedback({
+        kind: 'success',
+        message: 'Settings saved. Changes take effect across all workers within 30 seconds.',
+      });
     } catch (err) {
       const serverFieldErrors = extractPluginSettingsApiFieldErrors(err);
       if (Object.keys(serverFieldErrors).length > 0) {
@@ -221,7 +224,7 @@ const PluginSettingsCard: React.FC<PluginSettingsCardProps> = ({ snapshot, onUpd
                   disabled={saving}
                   onClick={handleReset}
                 >
-                  Reset Changes
+                  Discard Unsaved Changes
                 </button>
               )}
             </div>

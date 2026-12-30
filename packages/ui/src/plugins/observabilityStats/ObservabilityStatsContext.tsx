@@ -11,6 +11,7 @@ import { useKinloomPlugins } from '../PluginContext.js';
 export interface ObservabilityStatsContextValue {
   readonly client: ObservabilityStatsClient;
   readonly defaultWindow: UiObservabilityStatsWindow;
+  readonly setDefaultWindow: (next: UiObservabilityStatsWindow) => void;
   readonly showPublicBadges: boolean;
   readonly recordSpaBeacons: boolean;
   readonly initialLoadWasUnauthenticated: boolean;
@@ -35,6 +36,7 @@ export const ObservabilityStatsProvider: React.FC<ObservabilityStatsProviderProp
   const archiveData = useOptionalArchiveData();
   const { subscribePluginSettings } = useKinloomPlugins();
 
+  const [defaultWindowState, setDefaultWindowState] = useState<UiObservabilityStatsWindow>(defaultWindow);
   const [showPublicBadges, setShowPublicBadges] = useState<boolean>(initialShowPublicBadges);
   const [recordSpaBeacons, setRecordSpaBeacons] = useState<boolean>(true);
   const [initialLoadWasUnauthenticated, setInitialLoadWasUnauthenticated] = useState<boolean>(false);
@@ -88,6 +90,10 @@ export const ObservabilityStatsProvider: React.FC<ObservabilityStatsProviderProp
 
   useEffect(() => {
     return subscribePluginSettings(OBSERVABILITY_STATS_SERVER_PLUGIN_ID, (evt) => {
+      const nextWindow = evt.snapshot?.values['default_window'];
+      if (nextWindow === '7d' || nextWindow === '30d' || nextWindow === 'all') {
+        setDefaultWindowState(nextWindow);
+      }
       const nextFlag = evt.snapshot?.values['show_public_visit_badges'];
       if (typeof nextFlag === 'boolean') {
         setShowPublicBadges(nextFlag);
@@ -112,13 +118,14 @@ export const ObservabilityStatsProvider: React.FC<ObservabilityStatsProviderProp
   const value = useMemo<ObservabilityStatsContextValue>(
     () => ({
       client,
-      defaultWindow,
+      defaultWindow: defaultWindowState,
+      setDefaultWindow: setDefaultWindowState,
       showPublicBadges,
       recordSpaBeacons,
       initialLoadWasUnauthenticated,
       setShowPublicBadges,
     }),
-    [client, defaultWindow, showPublicBadges, recordSpaBeacons, initialLoadWasUnauthenticated]
+    [client, defaultWindowState, showPublicBadges, recordSpaBeacons, initialLoadWasUnauthenticated]
   );
 
   return <ObservabilityStatsContext.Provider value={value}>{children}</ObservabilityStatsContext.Provider>;

@@ -8,6 +8,8 @@ import styles from './Discussions.module.css';
 export interface ThreadCommentRowProps {
   readonly comment: DiscussionComment;
   readonly linkedSources: ResolvedDiscussionThread['thread']['linked_sources'];
+  readonly isSoleActiveComment?: boolean | undefined;
+  readonly isResearchRequest?: boolean | undefined;
   readonly canDelete: boolean;
   readonly confirmingDelete: boolean;
   readonly deleting: boolean;
@@ -19,6 +21,8 @@ export interface ThreadCommentRowProps {
 export const ThreadCommentRow: React.FC<ThreadCommentRowProps> = ({
   comment,
   linkedSources,
+  isSoleActiveComment = false,
+  isResearchRequest = false,
   canDelete,
   confirmingDelete,
   deleting,
@@ -29,6 +33,17 @@ export const ThreadCommentRow: React.FC<ThreadCommentRowProps> = ({
   if (comment.deleted_at !== null) {
     return null;
   }
+
+  const deletePrompt = isSoleActiveComment
+    ? `Delete this ${isResearchRequest ? 'research request' : 'discussion thread'} permanently? This cannot be undone.`
+    : comment.is_resolution
+      ? 'Delete this resolution comment permanently? The request will stay marked Answered.'
+      : 'Delete this comment permanently? This cannot be undone.';
+  const deleteActionLabel = isSoleActiveComment
+    ? isResearchRequest
+      ? 'Delete Request'
+      : 'Delete Thread'
+    : 'Delete Comment';
 
   return (
     <li className={cx(styles, 'discussion-comment-item')}>
@@ -64,7 +79,7 @@ export const ThreadCommentRow: React.FC<ThreadCommentRowProps> = ({
         <div className={cx(styles, 'discussion-confirm-row')}>
           {confirmingDelete ? (
             <>
-              <span>Delete this comment?</span>
+              <span>{deletePrompt}</span>
               <button
                 type="button"
                 className={cx(styles, 'discussion-danger-btn')}
@@ -74,7 +89,7 @@ export const ThreadCommentRow: React.FC<ThreadCommentRowProps> = ({
                   void onConfirmDelete(comment.comment_id);
                 }}
               >
-                {deleting ? 'Deleting…' : 'Confirm Delete'}
+                {deleting ? 'Deleting…' : deleteActionLabel}
               </button>
               <button
                 type="button"

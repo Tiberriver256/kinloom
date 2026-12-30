@@ -165,28 +165,41 @@ export const DiscussionThreadCard: React.FC<DiscussionThreadCardProps> = ({
       />
 
       <ul className={cx(styles, 'discussion-comments-list')}>
-        {thread.comments.map((comment) => {
-          const canDelete =
-            isAdmin || (canContribute && currentUserName !== null && comment.author_name === currentUserName);
-          return (
-            <ThreadCommentRow
-              key={comment.comment_id}
-              comment={comment}
-              linkedSources={thread.linked_sources}
-              canDelete={canDelete}
-              confirmingDelete={confirmDeleteId === comment.comment_id}
-              deleting={deleteBusy}
-              onRequestDelete={setConfirmDeleteId}
-              onCancelDelete={() => {
-                setConfirmDeleteId(null);
-              }}
-              onConfirmDelete={handleConfirmDelete}
-            />
-          );
-        })}
+        {(() => {
+          const activeCommentCount = thread.comments.filter((c) => c.deleted_at === null).length;
+          const isResearchRequest = thread.thread_kind === 'research_request';
+          return thread.comments.map((comment) => {
+            const canDelete =
+              isAdmin ||
+              (canContribute && currentUserName !== null && comment.author_name === currentUserName);
+            return (
+              <ThreadCommentRow
+                key={comment.comment_id}
+                comment={comment}
+                linkedSources={thread.linked_sources}
+                isSoleActiveComment={activeCommentCount === 1}
+                isResearchRequest={isResearchRequest}
+                canDelete={canDelete}
+                confirmingDelete={confirmDeleteId === comment.comment_id}
+                deleting={deleteBusy}
+                onRequestDelete={setConfirmDeleteId}
+                onCancelDelete={() => {
+                  setConfirmDeleteId(null);
+                }}
+                onConfirmDelete={handleConfirmDelete}
+              />
+            );
+          });
+        })()}
       </ul>
 
-      {canContribute && <ThreadReplySection threadId={thread.thread_id} onReply={onReply} />}
+      {canContribute && (
+        <ThreadReplySection
+          threadId={thread.thread_id}
+          isAnsweredResearch={thread.thread_kind === 'research_request' && thread.status === 'answered'}
+          onReply={onReply}
+        />
+      )}
     </article>
   );
 };

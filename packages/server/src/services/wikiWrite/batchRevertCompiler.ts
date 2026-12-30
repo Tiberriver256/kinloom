@@ -123,10 +123,16 @@ export async function compileBatchRevertOps(
   });
 
   if (!outcome.ok) {
+    const reason =
+      outcome.code === 'NO_OP_REVERT'
+        ? `Cannot revert batch ${params.batchId}: a record created in revision r${outcome.failedRevisionId} is already removed.`
+        : outcome.code === 'ENTITY_NOT_FOUND'
+          ? `Cannot revert batch ${params.batchId}: the record for revision r${outcome.failedRevisionId} could not be found.`
+          : `Cannot revert batch ${params.batchId}: revision r${outcome.failedRevisionId} conflicted with a newer change.`;
     throw new KinloomHttpError(
       outcome.status,
       outcome.status === 409 ? 'OPTIMISTIC_CONFLICT' : 'NOT_FOUND',
-      `Cannot revert batch ${params.batchId} at revision r${outcome.failedRevisionId}: ${outcome.code}.`
+      reason
     );
   }
 

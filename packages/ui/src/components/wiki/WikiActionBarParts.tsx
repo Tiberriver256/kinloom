@@ -86,7 +86,7 @@ export const WikiActionBarPrimary: React.FC<WikiActionBarPrimaryProps> = ({
             <circle cx="8" cy="8.25" r="2.25" />
             <path d="M5.5 3.5l1-1.5h3l1 1.5" />
           </svg>
-          Add Photo
+          Add Photo or Document
         </button>
       )}
     </div>

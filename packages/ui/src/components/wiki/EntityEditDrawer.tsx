@@ -261,7 +261,7 @@ function useEntityEditDrawerController(props: EntityEditDrawerProps) {
     ) {
       send({ type: 'EDIT_FIELD', draft: preparedDraft });
       resetFormFlags();
-      setNoOpNotice('No changes to save — dates already match the saved record.');
+      setNoOpNotice('No changes to save. Your entries already match the saved record.');
       return;
     }
     setSubmitted(true);
@@ -270,11 +270,18 @@ function useEntityEditDrawerController(props: EntityEditDrawerProps) {
       invalidFocusTimer.schedule(() => focusFirstInvalidControl(dialogRef.current), 0);
       return;
     }
-    commitPreparedDrawerSubmit(preparedDraft, ctx.summary, continuation.resolveSubmitFallbackSummary(), send);
+    commitPreparedDrawerSubmit(
+      preparedDraft,
+      ctx.summary,
+      continuation.resolveSubmitFallbackSummary(),
+      continuation.effectiveChangeKind,
+      send
+    );
   };
 
   return {
     dataSource,
+    bundle,
     baseUrl,
     reloadArchive,
     pronunciations,
@@ -324,6 +331,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = (props) => {
       closeBtnRef={controller.closeBtnRef}
       ariaLabel={`Edit ${title ?? `${entityType} ${entityId}`}`}
       headerTitle={title ?? `${entityType}/${entityId}`}
+      isPublicMode={controller.bundle?.meta.build_mode === 'public'}
       isBusy={controller.isBusy}
       dirty={ctx.dirty}
       onCloseAttempt={controller.handleCloseAttempt}
@@ -390,7 +398,7 @@ const EntityEditDrawerContent: React.FC<EntityEditDrawerProps> = (props) => {
         saveDisabledHint={derived.saveDisabledHint}
         entityDisplayName={entityDisplayName}
         isLivingPerson={entityType === 'person' && Boolean(ctx.draft['is_living'])}
-        savedChangeKindLabel={CHANGE_KIND_LABELS[continuation.lastSavedChangeKind]}
+        savedChangeKindLabel={CHANGE_KIND_LABELS[ctx.lastSavedChangeKind ?? continuation.lastSavedChangeKind]}
         canUndo={Boolean(controller.dataSource.revertRevision)}
         revertError={ctx.revertError}
         doneBtnRef={controller.doneBtnRef}
@@ -419,6 +427,7 @@ const EntityEditDrawerShell: React.FC<{
   readonly closeBtnRef: React.RefObject<HTMLButtonElement | null>;
   readonly ariaLabel: string;
   readonly headerTitle: string;
+  readonly isPublicMode: boolean;
   readonly isBusy: boolean;
   readonly dirty: boolean;
   readonly onCloseAttempt: () => void;
@@ -430,6 +439,7 @@ const EntityEditDrawerShell: React.FC<{
   closeBtnRef,
   ariaLabel,
   headerTitle,
+  isPublicMode,
   isBusy,
   dirty,
   onCloseAttempt,
@@ -453,7 +463,12 @@ const EntityEditDrawerShell: React.FC<{
     <aside
       className={joinClasses(cx(overlayStyles, 'drawer-panel'), cx(wikiFormStyles, 'wiki-edit-drawer-panel'))}
     >
-      <EntityEditDrawerHeader title={headerTitle} closeBtnRef={closeBtnRef} onCloseAttempt={onCloseAttempt} />
+      <EntityEditDrawerHeader
+        title={headerTitle}
+        isPublicMode={isPublicMode}
+        closeBtnRef={closeBtnRef}
+        onCloseAttempt={onCloseAttempt}
+      />
       <form
         ref={formRef}
         noValidate
@@ -496,11 +511,12 @@ function commitPreparedDrawerSubmit(
   preparedDraft: EntityPayload | null | undefined,
   currentSummary: string,
   fallbackSummary: string,
+  changeKind: import('@kinloom/core/changesets').ChangeKind,
   send: (
     event:
       | { type: 'EDIT_FIELD'; draft: EntityPayload }
       | { type: 'SET_SUMMARY'; summary: string }
-      | { type: 'SUBMIT' }
+      | { type: 'SUBMIT'; changeKind?: import('@kinloom/core/changesets').ChangeKind | undefined }
   ) => void
 ): void {
   if (preparedDraft) {
@@ -510,5 +526,5 @@ function commitPreparedDrawerSubmit(
   if (nextSummary && nextSummary !== currentSummary) {
     send({ type: 'SET_SUMMARY', summary: nextSummary });
   }
-  send({ type: 'SUBMIT' });
+  send({ type: 'SUBMIT', changeKind });
 }

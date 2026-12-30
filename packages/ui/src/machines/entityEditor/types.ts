@@ -6,6 +6,7 @@ import type {
   EntityType,
   OptimisticConflictError,
 } from '@kinloom/core';
+import type { ChangeKind } from '@kinloom/core/changesets';
 
 export interface PendingEntityTarget {
   entityType: EntityType;
@@ -28,6 +29,7 @@ export interface SaveEntityInput {
   summary: string;
   hasPrimarySource: boolean;
   sourceIds: readonly string[];
+  changeKind?: ChangeKind | undefined;
   reqGen: number;
   dataSource?: ArchiveDataSource | undefined;
 }
@@ -39,6 +41,7 @@ export type SaveEntityResult =
       revisionId: number;
       snapshot: EntityPayload;
       etag: string;
+      changeKind?: ChangeKind | undefined;
       reqGen: number;
     }
   | {
@@ -99,6 +102,8 @@ export interface EntityEditorContext {
   summary: string;
   citationMode: EditorCitationMode;
   sourceIds: readonly string[];
+  changeKind: ChangeKind | null;
+  lastSavedChangeKind: ChangeKind | null;
   dirty: boolean;
   saveGen: number;
   lastAppliedGen: number;
@@ -130,7 +135,7 @@ export type EntityEditorEvent =
   | { type: 'EDIT_FIELD'; draft: EntityPayload }
   | { type: 'SET_SUMMARY'; summary: string }
   | { type: 'SET_CITATION'; mode: EditorCitationMode; sourceIds: readonly string[] }
-  | { type: 'SUBMIT' }
+  | { type: 'SUBMIT'; changeKind?: ChangeKind | undefined }
   | { type: 'CANCEL_EDIT' }
   | { type: 'CANCEL_SAVE' }
   | { type: 'DISCARD_DRAFT' }

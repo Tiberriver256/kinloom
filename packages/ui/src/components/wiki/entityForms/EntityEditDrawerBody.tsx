@@ -93,7 +93,6 @@ export const EntityEditDrawerBody: React.FC<EntityEditDrawerBodyProps> = ({
   citationMode,
   sourceIds,
   availableSources,
-  baseRevisionId,
   syncingRevision,
   isSaving,
   isBusy,
@@ -140,25 +139,12 @@ export const EntityEditDrawerBody: React.FC<EntityEditDrawerBodyProps> = ({
       <EntityDrawerStatusBanners
         syncingRevision={syncingRevision}
         isSaving={isSaving}
-        isConfirmingLeave={false}
-        isSaved={false}
-        baseRevisionId={baseRevisionId}
         isConflict={isConflict}
         conflict={conflict}
         draft={draft}
         isNetworkError={isNetworkError}
         networkError={networkError}
         validationErrors={derived.combinedValidationErrors}
-        onStayEditing={() => onSend({ type: 'STAY_EDITING' })}
-        onConfirmLeave={() => {
-          onSend({ type: 'CONFIRM_LEAVE' });
-          onClose();
-        }}
-        onEditAgain={() => onSend({ type: 'START_EDIT' })}
-        onDismissSaved={() => {
-          onSend({ type: 'DISMISS_SAVED' });
-          onClose();
-        }}
         onAcceptServer={() => {
           onSend({ type: 'ACCEPT_SERVER' });
           onReloadArchive();

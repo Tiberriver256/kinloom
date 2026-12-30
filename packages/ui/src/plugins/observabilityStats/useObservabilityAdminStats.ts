@@ -21,9 +21,9 @@ export interface ObservabilityAdminStatsState {
 }
 
 export function useObservabilityAdminStats(
-  activeWindow: UiObservabilityStatsWindow
+  requestedWindow: UiObservabilityStatsWindow | undefined
 ): ObservabilityAdminStatsState {
-  const { client, setShowPublicBadges } = useObservabilityStatsContext();
+  const { client, setDefaultWindow, setShowPublicBadges } = useObservabilityStatsContext();
   const { subscribePluginSettings, notifyPluginSettingsUpdated } = useKinloomPlugins();
 
   const [stats, setStats] = useState<UiAdminObservabilityStats | null>(null);
@@ -34,7 +34,7 @@ export function useObservabilityAdminStats(
   const [toggleFeedback, setToggleFeedback] = useState<ToggleFeedback>({ kind: 'idle' });
 
   const loadStats = useCallback(
-    async (win: UiObservabilityStatsWindow, signal?: AbortSignal): Promise<void> => {
+    async (win: UiObservabilityStatsWindow | undefined, signal?: AbortSignal): Promise<void> => {
       setLoading(true);
       setError(null);
       try {
@@ -49,6 +49,9 @@ export function useObservabilityAdminStats(
           setEndpointDisabled(false);
           setStats(result);
           setShowPublicBadges(result.public_badges_enabled);
+          if (win === undefined) {
+            setDefaultWindow(result.window);
+          }
         }
       } catch (err) {
         if (signal?.aborted) {
@@ -64,16 +67,16 @@ export function useObservabilityAdminStats(
         setLoading((current) => (signal?.aborted ? current : false));
       }
     },
-    [client, setShowPublicBadges]
+    [client, setDefaultWindow, setShowPublicBadges]
   );
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadStats(activeWindow, controller.signal);
+    void loadStats(requestedWindow, controller.signal);
     return () => {
       controller.abort();
     };
-  }, [activeWindow, loadStats]);
+  }, [requestedWindow, loadStats]);
 
   useEffect(() => {
     return subscribePluginSettings(OBSERVABILITY_STATS_SERVER_PLUGIN_ID, (evt) => {
@@ -82,10 +85,14 @@ export function useObservabilityAdminStats(
         if (typeof nextFlag === 'boolean') {
           setStats((prev) => (prev ? { ...prev, public_badges_enabled: nextFlag } : prev));
         }
-        void loadStats(activeWindow);
+        const nextWindow = evt.snapshot?.values['default_window'];
+        if (nextWindow === '7d' || nextWindow === '30d' || nextWindow === 'all') {
+          setDefaultWindow(nextWindow);
+        }
+        void loadStats(requestedWindow);
       }
     });
-  }, [subscribePluginSettings, activeWindow, loadStats]);
+  }, [subscribePluginSettings, requestedWindow, loadStats, setDefaultWindow]);
 
   const togglePublicBadges = useCallback(
     (nextChecked: boolean): void => {
@@ -122,8 +129,8 @@ export function useObservabilityAdminStats(
   );
 
   const reload = useCallback(() => {
-    void loadStats(activeWindow);
-  }, [activeWindow, loadStats]);
+    void loadStats(requestedWindow);
+  }, [requestedWindow, loadStats]);
 
   return {
     stats,

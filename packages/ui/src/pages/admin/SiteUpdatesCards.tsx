@@ -82,7 +82,7 @@ export const SiteUpdateRunBanner: React.FC<{ readonly run: SiteUpdateRunRecord }
             {s.status === 'pass' ? '✓' : s.status === 'fail' ? '✕' : '–'} {s.step}
           </span>
           <span className={cx(styles, 'updates-step-detail')}>{s.detail}</span>
-          {typeof s.duration_ms === 'number' && (
+          {typeof s.duration_ms === 'number' && s.duration_ms > 0 && (
             <span className={cx(styles, 'updates-step-duration')} translate="no">
               {`${s.duration_ms}\u00A0ms`}
             </span>
@@ -175,7 +175,10 @@ const ReleaseApplyControls: React.FC<{
         }}
         disabled={busyAction !== null}
       />
-      <span>Save a backup checkpoint before updating (recommended — lets you restore in one step)</span>
+      <span>
+        Record a version checkpoint before updating (recommended so you can roll back the app version in one
+        step)
+      </span>
     </label>
 
     {release.bump_kind === 'major' && (
@@ -326,32 +329,35 @@ export const SiteUpdatesReleaseCard: React.FC<SiteUpdatesReleaseCardProps> = ({
   );
 };
 
-const POLICY_OPTIONS: readonly {
+function buildPolicyOptions(maintenanceWindowUtc: string): readonly {
   readonly value: AutoUpdateMode;
   readonly title: string;
   readonly description: string;
-}[] = [
-  {
-    value: 'patch_only',
-    title: 'Patch updates only (recommended)',
-    description: 'Automatically installs bug fixes and security patches during your maintenance window.',
-  },
-  {
-    value: 'minor_and_patch',
-    title: 'Minor & patch updates',
-    description: 'Installs new features and patches automatically; major upgrades always wait for you.',
-  },
-  {
-    value: 'manual',
-    title: 'Manual updates only',
-    description: 'Checks for releases and shows them here, but never installs automatically.',
-  },
-];
+}[] {
+  return [
+    {
+      value: 'patch_only',
+      title: 'Patch updates only (recommended)',
+      description: `Automatically installs bug fixes and security patches during the ${maintenanceWindowUtc} UTC maintenance window.`,
+    },
+    {
+      value: 'minor_and_patch',
+      title: 'Minor & patch updates',
+      description: `Installs new features and patches automatically during the ${maintenanceWindowUtc} UTC window; major upgrades always wait for you.`,
+    },
+    {
+      value: 'manual',
+      title: 'Manual updates only',
+      description: 'Checks for releases and shows them here, but never installs automatically.',
+    },
+  ];
+}
 
 export interface SiteUpdatesPolicyCardProps {
   readonly policyMode: AutoUpdateMode;
   readonly autoBackup: boolean;
   readonly autoRollback: boolean;
+  readonly maintenanceWindowUtc: string;
   readonly policyDirty: boolean;
   readonly busyAction: 'check' | 'policy' | 'apply' | 'rollback' | null;
   readonly policySavedNotice: string | null;
@@ -365,6 +371,7 @@ export const SiteUpdatesPolicyCard: React.FC<SiteUpdatesPolicyCardProps> = ({
   policyMode,
   autoBackup,
   autoRollback,
+  maintenanceWindowUtc,
   policyDirty,
   busyAction,
   policySavedNotice,
@@ -372,77 +379,80 @@ export const SiteUpdatesPolicyCard: React.FC<SiteUpdatesPolicyCardProps> = ({
   onAutoBackupChange,
   onAutoRollbackChange,
   onSavePolicy,
-}) => (
-  <div className={cx(styles, 'updates-card')} data-testid="site-updates-policy-card">
-    <h3 className={cx(styles, 'updates-card-title')}>
-      <span>Automatic Update Policy</span>
-      {policyDirty && <span className={cx(styles, 'updates-pill is-warn')}>Unsaved changes</span>}
-    </h3>
+}) => {
+  const policyOptions = buildPolicyOptions(maintenanceWindowUtc);
+  return (
+    <div className={cx(styles, 'updates-card')} data-testid="site-updates-policy-card">
+      <h3 className={cx(styles, 'updates-card-title')}>
+        <span>Automatic Update Policy</span>
+        {policyDirty && <span className={cx(styles, 'updates-pill is-warn')}>Unsaved changes</span>}
+      </h3>
 
-    <fieldset className={cx(styles, 'updates-radio-fieldset')}>
-      <legend className={cx(styles, 'updates-radio-legend')}>Update cadence</legend>
-      <div className={cx(styles, 'updates-radio-group')}>
-        {POLICY_OPTIONS.map((option) => (
-          <label key={option.value} className={cx(styles, 'updates-radio-card')}>
-            <input
-              type="radio"
-              name="kinloom-auto-update-mode"
-              value={option.value}
-              checked={policyMode === option.value}
-              onChange={() => {
-                onPolicyModeChange(option.value);
-              }}
-              disabled={busyAction !== null}
-            />
-            <span>
-              <span className={cx(styles, 'updates-radio-title')}>{option.title}</span>
-              <span className={cx(styles, 'updates-radio-desc')}>{option.description}</span>
-            </span>
-          </label>
-        ))}
+      <fieldset className={cx(styles, 'updates-radio-fieldset')}>
+        <legend className={cx(styles, 'updates-radio-legend')}>Update cadence</legend>
+        <div className={cx(styles, 'updates-radio-group')}>
+          {policyOptions.map((option) => (
+            <label key={option.value} className={cx(styles, 'updates-radio-card')}>
+              <input
+                type="radio"
+                name="kinloom-auto-update-mode"
+                value={option.value}
+                checked={policyMode === option.value}
+                onChange={() => {
+                  onPolicyModeChange(option.value);
+                }}
+                disabled={busyAction !== null}
+              />
+              <span>
+                <span className={cx(styles, 'updates-radio-title')}>{option.title}</span>
+                <span className={cx(styles, 'updates-radio-desc')}>{option.description}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <label className={cx(styles, 'updates-check-row')}>
+        <input
+          type="checkbox"
+          checked={autoBackup}
+          onChange={(e) => {
+            onAutoBackupChange(e.target.checked);
+          }}
+          disabled={busyAction !== null}
+        />
+        <span>Always record a version checkpoint before updating</span>
+      </label>
+
+      <label className={cx(styles, 'updates-check-row')}>
+        <input
+          type="checkbox"
+          checked={autoRollback}
+          onChange={(e) => {
+            onAutoRollbackChange(e.target.checked);
+          }}
+          disabled={busyAction !== null}
+        />
+        <span>Automatically roll back if the post-update health check fails</span>
+      </label>
+
+      <div className={cx(styles, 'updates-btn-row')}>
+        <button
+          type="button"
+          className={cx(styles, 'updates-btn-secondary')}
+          disabled={busyAction !== null}
+          onClick={() => {
+            void onSavePolicy();
+          }}
+        >
+          {busyAction === 'policy' ? 'Saving…' : 'Save Update Policy'}
+        </button>
+        {policySavedNotice && (
+          <span className={cx(styles, 'updates-pill is-pass')} role="status">
+            ✓ {policySavedNotice}
+          </span>
+        )}
       </div>
-    </fieldset>
-
-    <label className={cx(styles, 'updates-check-row')}>
-      <input
-        type="checkbox"
-        checked={autoBackup}
-        onChange={(e) => {
-          onAutoBackupChange(e.target.checked);
-        }}
-        disabled={busyAction !== null}
-      />
-      <span>Always create a data backup checkpoint before updating</span>
-    </label>
-
-    <label className={cx(styles, 'updates-check-row')}>
-      <input
-        type="checkbox"
-        checked={autoRollback}
-        onChange={(e) => {
-          onAutoRollbackChange(e.target.checked);
-        }}
-        disabled={busyAction !== null}
-      />
-      <span>Automatically roll back if the post-update health check fails</span>
-    </label>
-
-    <div className={cx(styles, 'updates-btn-row')}>
-      <button
-        type="button"
-        className={cx(styles, 'updates-btn-secondary')}
-        disabled={busyAction !== null}
-        onClick={() => {
-          void onSavePolicy();
-        }}
-      >
-        {busyAction === 'policy' ? 'Saving…' : 'Save Update Policy'}
-      </button>
-      {policySavedNotice && (
-        <span className={cx(styles, 'updates-pill is-pass')} role="status">
-          ✓ {policySavedNotice}
-        </span>
-      )}
     </div>
-  </div>
-);
+  );
+};

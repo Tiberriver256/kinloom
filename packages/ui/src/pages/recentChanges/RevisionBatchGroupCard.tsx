@@ -4,6 +4,7 @@ import {
   type Person,
   type RevisionRecord,
   type SourceRecord,
+  type StewardReviewStamp,
 } from '@kinloom/core';
 import type { ChangeKind } from '@kinloom/core/changesets';
 import type React from 'react';
@@ -23,31 +24,59 @@ import layoutStyles from '../../styles/Layout.module.css';
 import changesStyles from '../RecentChangesPage.module.css';
 import { ChangeKindBadge } from './ChangeKindBadge.js';
 import { DuplicateEventWarningList, RevisionFeedItem } from './RevisionFeedItem.js';
-import type { FeedGroup, PendingRevertConfirm, ResolvedEntityLink } from './recentChangesViewModel.js';
+import {
+  type FeedGroup,
+  isFeedGroupReviewed,
+  type PendingRevertConfirm,
+  type ResolvedEntityLink,
+} from './recentChangesViewModel.js';
 
 type BatchReportSummary = ReturnType<typeof formatBatchReportSummary>;
+
+function resolveGroupDisplayReview(group: FeedGroup, report: BatchReportSummary): StewardReviewStamp | null {
+  if (!isFeedGroupReviewed(group) || !report.batchReview) {
+    return null;
+  }
+  const distinctReviewers = new Set(
+    group.revisions
+      .map((rev) => rev.review?.reviewer_name?.trim())
+      .filter((name): name is string => Boolean(name))
+  );
+  if (distinctReviewers.size > 1) {
+    return {
+      ...report.batchReview,
+      reviewer_name: `${distinctReviewers.size} stewards`,
+      note: null,
+    };
+  }
+  return report.batchReview;
+}
 
 const BatchHeaderMain: React.FC<{
   readonly first: RevisionRecord;
   readonly groupBatchId: string;
+  readonly chunkBatchIds: readonly string[];
   readonly headline: string;
   readonly changeKind: ChangeKind | null;
   readonly loadedCount: number;
   readonly totalRevisionCount: number;
   readonly revertedAt: string | null;
   readonly report: BatchReportSummary;
+  readonly displayReview: StewardReviewStamp | null;
   readonly canClearBatchReview: boolean;
   readonly busyKey: string | null;
-  readonly onClearBatchReview: (batchId: string) => Promise<void>;
+  readonly onClearBatchReview: (batchId: string, chunkBatchIds: readonly string[]) => Promise<void>;
 }> = ({
   first,
   groupBatchId,
+  chunkBatchIds,
   headline,
   changeKind,
   loadedCount,
   totalRevisionCount,
   revertedAt,
   report,
+  displayReview,
   canClearBatchReview,
   busyKey,
   onClearBatchReview,
@@ -77,15 +106,15 @@ const BatchHeaderMain: React.FC<{
             Reverted
           </span>
         )}
-        {report.batchReview && <StewardReviewBadge review={report.batchReview} />}
-        {canClearBatchReview && report.batchReview?.target_kind === 'batch' && (
+        {displayReview && <StewardReviewBadge review={displayReview} />}
+        {canClearBatchReview && displayReview?.target_kind === 'batch' && (
           <button
             type="button"
             className={cx(wikiPanelStyles, 'wiki-review-undo-btn')}
             aria-label={`${KINLOOM_VOCABULARY.stewardship.clearReviewAria} for batch ${groupBatchId}`}
             disabled={busyKey !== null}
             onClick={() => {
-              void onClearBatchReview(groupBatchId);
+              void onClearBatchReview(groupBatchId, chunkBatchIds);
             }}
           >
             {KINLOOM_VOCABULARY.stewardship.clearReview}
@@ -118,6 +147,8 @@ const BatchHeaderMain: React.FC<{
 const BatchActionsBar: React.FC<{
   readonly groupKey: string;
   readonly groupBatchId: string;
+  readonly chunkBatchIds: readonly string[];
+  readonly isAgentBatch: boolean;
   readonly loadedCount: number;
   readonly totalRevisionCount: number;
   readonly isReverted: boolean;
@@ -127,12 +158,14 @@ const BatchActionsBar: React.FC<{
   readonly canRevertBatch: boolean;
   readonly confirmingBatch: boolean;
   readonly busyKey: string | null;
-  readonly onMarkBatchReviewed: (batchId: string) => Promise<void>;
+  readonly onMarkBatchReviewed: (batchId: string, chunkBatchIds: readonly string[]) => Promise<void>;
   readonly onToggleBatchExpanded: (batchId: string, currentlyExpanded: boolean) => void;
-  readonly onRequestRevertBatch: (batchId: string, count: number) => void;
+  readonly onRequestRevertBatch: (batchId: string, chunkBatchIds: readonly string[], count: number) => void;
 }> = ({
   groupKey,
   groupBatchId,
+  chunkBatchIds,
+  isAgentBatch,
   loadedCount,
   totalRevisionCount,
   isReverted,
@@ -147,9 +180,13 @@ const BatchActionsBar: React.FC<{
   onRequestRevertBatch,
 }) => {
   const revNoun = loadedCount === 1 ? 'change' : 'changes';
+  const totalNoun = totalRevisionCount === 1 ? 'change' : 'changes';
   const toggleLabel = batchExpanded
     ? `Hide ${loadedCount} individual record ${revNoun}`
     : `Show ${loadedCount} individual record ${revNoun}`;
+  const reviewTooltip = isAgentBatch
+    ? 'Marks this batch reviewed by you and allows it in the next Weekly Family Update email. Sends no immediate notification.'
+    : 'Marks this batch reviewed by you. Sends no notification and can be cleared anytime.';
 
   return (
     <div className={cx(wikiPanelStyles, 'wiki-revision-actions')}>
@@ -157,9 +194,10 @@ const BatchActionsBar: React.FC<{
         <button
           type="button"
           className={cx(wikiPanelStyles, 'wiki-review-btn')}
+          title={reviewTooltip}
           disabled={busyKey !== null}
           onClick={() => {
-            void onMarkBatchReviewed(groupBatchId);
+            void onMarkBatchReviewed(groupBatchId, chunkBatchIds);
           }}
         >
           {busyKey === `review:batch:${groupBatchId}`
@@ -183,10 +221,12 @@ const BatchActionsBar: React.FC<{
           className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
           disabled={busyKey !== null}
           onClick={() => {
-            onRequestRevertBatch(groupBatchId, totalRevisionCount);
+            onRequestRevertBatch(groupBatchId, chunkBatchIds, totalRevisionCount);
           }}
         >
-          {busyKey === groupKey ? 'Reverting Batch…' : 'Revert Entire Batch'}
+          {busyKey === groupKey || busyKey === `batch:${groupBatchId}`
+            ? 'Reverting Batch…'
+            : `Revert Batch (${totalRevisionCount} ${totalNoun})`}
         </button>
       )}
     </div>
@@ -195,17 +235,19 @@ const BatchActionsBar: React.FC<{
 
 const BatchConfirmRevertBanner: React.FC<{
   readonly groupBatchId: string;
+  readonly chunkBatchIds: readonly string[];
   readonly revisionCount: number;
   readonly busyKey: string | null;
-  readonly onConfirmRevertBatch: (batchId: string) => Promise<void>;
+  readonly onConfirmRevertBatch: (batchId: string, chunkBatchIds: readonly string[]) => Promise<void>;
   readonly onCancelRevert: () => void;
-}> = ({ groupBatchId, revisionCount, busyKey, onConfirmRevertBatch, onCancelRevert }) => {
+}> = ({ groupBatchId, chunkBatchIds, revisionCount, busyKey, onConfirmRevertBatch, onCancelRevert }) => {
   const revNoun = revisionCount === 1 ? 'change' : 'changes';
   return (
     <div className={cx(wikiPanelStyles, 'wiki-confirm-inline')} role="alert">
       <p className={cx(wikiPanelStyles, 'wiki-confirm-inline-text')}>
-        Revert all <strong>{revisionCount}</strong> {revNoun} in this update? This appends new revert
-        revisions without deleting history.
+        Revert all <strong>{revisionCount}</strong> {revNoun} in this batch? This creates new revert revisions
+        without deleting history, restores prior versions, removes records created in this batch, and
+        overwrites any newer edits to those records.
       </p>
       <div className={cx(wikiPanelStyles, 'wiki-inline-actions')}>
         <button
@@ -213,10 +255,10 @@ const BatchConfirmRevertBanner: React.FC<{
           className={joinClasses(cx(controlStyles, 'pill-btn'), cx(wikiFormStyles, 'wiki-danger-btn'))}
           disabled={busyKey !== null}
           onClick={() => {
-            void onConfirmRevertBatch(groupBatchId);
+            void onConfirmRevertBatch(groupBatchId, chunkBatchIds);
           }}
         >
-          Confirm Batch Revert
+          Revert {revisionCount} {revNoun}
         </button>
         <button
           type="button"
@@ -249,13 +291,13 @@ export interface RevisionBatchGroupCardProps {
   readonly sourcesById?: ReadonlyMap<string, SourceRecord> | undefined;
   readonly onToggleBatchExpanded: (batchId: string, currentlyExpanded: boolean) => void;
   readonly onToggleRevisionExpand: (revisionId: number) => void;
-  readonly onRequestRevertBatch: (batchId: string, count: number) => void;
+  readonly onRequestRevertBatch: (batchId: string, chunkBatchIds: readonly string[], count: number) => void;
   readonly onRequestRevertRevision: (rev: RevisionRecord) => void;
   readonly onCancelRevert: () => void;
-  readonly onConfirmRevertBatch: (batchId: string) => Promise<void>;
+  readonly onConfirmRevertBatch: (batchId: string, chunkBatchIds: readonly string[]) => Promise<void>;
   readonly onConfirmRevertRevision: (rev: RevisionRecord) => Promise<void>;
-  readonly onMarkBatchReviewed: (batchId: string) => Promise<void>;
-  readonly onClearBatchReview: (batchId: string) => Promise<void>;
+  readonly onMarkBatchReviewed: (batchId: string, chunkBatchIds: readonly string[]) => Promise<void>;
+  readonly onClearBatchReview: (batchId: string, chunkBatchIds: readonly string[]) => Promise<void>;
   readonly onMarkRevisionReviewed: (rev: RevisionRecord) => Promise<void>;
   readonly onClearRevisionReview: (rev: RevisionRecord) => Promise<void>;
 }
@@ -294,11 +336,13 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
   }
 
   const report = formatBatchReportSummary(group.revisions, entityLinkByKey);
+  const displayReview = resolveGroupDisplayReview(group, report);
   const headline = group.batchMeta?.title?.trim() ? group.batchMeta.title : report.headline;
   const loadedCount = group.revisions.length;
   const totalRevisionCount = Math.max(group.totalRevisionCount, loadedCount);
   const revertedAt = group.batchMeta?.reverted_at ?? null;
   const confirmingBatch = pendingConfirm?.kind === 'batch' && pendingConfirm.batchId === groupBatchId;
+  const chunkBatchIds = group.chunkBatchIds.length > 0 ? group.chunkBatchIds : [groupBatchId];
 
   return (
     <section
@@ -310,12 +354,14 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
         <BatchHeaderMain
           first={first}
           groupBatchId={groupBatchId}
+          chunkBatchIds={chunkBatchIds}
           headline={headline}
           changeKind={group.changeKind}
           loadedCount={loadedCount}
           totalRevisionCount={totalRevisionCount}
           revertedAt={revertedAt}
           report={report}
+          displayReview={displayReview}
           canClearBatchReview={canClearBatchReview}
           busyKey={busyKey}
           onClearBatchReview={onClearBatchReview}
@@ -323,10 +369,12 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
         <BatchActionsBar
           groupKey={group.key}
           groupBatchId={groupBatchId}
+          chunkBatchIds={chunkBatchIds}
+          isAgentBatch={first.author_type === 'agent'}
           loadedCount={loadedCount}
           totalRevisionCount={totalRevisionCount}
           isReverted={revertedAt !== null}
-          hasBatchReview={Boolean(report.batchReview)}
+          hasBatchReview={displayReview !== null}
           batchExpanded={batchExpanded}
           canReviewBatch={canReviewBatch}
           canRevertBatch={canRevertBatch}
@@ -343,6 +391,7 @@ export const RevisionBatchGroupCard: React.FC<RevisionBatchGroupCardProps> = ({
       {confirmingBatch && (
         <BatchConfirmRevertBanner
           groupBatchId={groupBatchId}
+          chunkBatchIds={chunkBatchIds}
           revisionCount={totalRevisionCount}
           busyKey={busyKey}
           onConfirmRevertBatch={onConfirmRevertBatch}

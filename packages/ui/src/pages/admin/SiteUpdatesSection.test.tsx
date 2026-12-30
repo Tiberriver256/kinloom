@@ -218,20 +218,15 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     act(() => {
       restoreBtnAgain.click();
     });
-    const restoreDataBox = c.querySelector<HTMLInputElement>('input[type="checkbox"]:not([checked])');
-    if (restoreDataBox) {
-      act(() => {
-        restoreDataBox.click();
-      });
-    }
+    expect(c.textContent).not.toContain('Also restore family archive data');
     const confirmBtn = Array.from(c.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Confirm Restore v0.90.0'
+      (b) => b.textContent === 'Restore v0.90.0'
     )!;
     await act(async () => {
       confirmBtn.click();
       await Promise.resolve();
     });
-    expect(rolledBackRestoreData).not.toBeNull();
+    expect(rolledBackRestoreData).toBe(false);
   });
 
   it('handles loading, unsupported, up-to-date, major confirmation, minor badge, failed preflight, run failure/rollback banners, and action errors', async () => {
@@ -394,7 +389,7 @@ describe('SiteUpdatesSection behavioral UX flows', () => {
     });
     await act(async () => {
       Array.from(majorEl.querySelectorAll('button'))
-        .find((b) => b.textContent === 'Confirm Restore v0.90.0')!
+        .find((b) => b.textContent === 'Restore v0.90.0')!
         .click();
       await Promise.resolve();
     });

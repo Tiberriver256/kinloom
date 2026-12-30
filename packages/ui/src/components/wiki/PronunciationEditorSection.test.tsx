@@ -222,7 +222,7 @@ describe('PronunciationEditorSection', () => {
       );
     };
 
-    // 1. Existing redundant personal override shows "Use shared names (clear personal override)"
+    // 1. Existing redundant personal override shows "Use shared name pronunciations (clear override)"
     const withOverride = renderIntoDom(
       <Harness
         initialOverride={{
@@ -232,7 +232,7 @@ describe('PronunciationEditorSection', () => {
       />
     );
     const clearBtn = Array.from(withOverride.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Use shared names (clear personal override)')
+      b.textContent?.includes('Use shared name pronunciations (clear override)')
     );
     expect(clearBtn).toBeDefined();
 

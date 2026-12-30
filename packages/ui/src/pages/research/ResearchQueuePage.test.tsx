@@ -411,9 +411,9 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     expect(tabs[2]?.getAttribute('aria-selected')).toBe('true');
     expect(container.textContent).toContain('Photo region');
 
-    // Complete & Notify thr_q1 (which opted in to email) with linked source picker
+    // Answer & Notify thr_q1 (which opted in to email) with linked source picker
     const completeButtons = [...container.querySelectorAll<HTMLButtonElement>('button')].filter((b) =>
-      b.textContent?.includes('Complete & Notify')
+      b.textContent?.includes('Answer & Notify')
     );
     expect(completeButtons.length).toBeGreaterThanOrEqual(1);
     act(() => {
@@ -472,7 +472,7 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
 
     // Complete thr_q2 (notify_on_complete: false -> email skipped reason)
     const remainingCompleteBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Complete & Notify')
+      b.textContent?.includes('Answer Request')
     )!;
     act(() => {
       remainingCompleteBtn.click();
@@ -487,7 +487,7 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     });
     await flushMicrotasks();
     expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
-      'Answered (email skipped: requester_opted_out).'
+      'Marked Answered. No notification email was sent.'
     );
 
     // End / Home / ArrowLeft keyboard navigation on tabs
@@ -636,9 +636,9 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     const notifSwitch = await waitForElement(
       () =>
         [...container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find(
-          (b) => b.textContent?.includes('Research email notifications') && !b.disabled
+          (b) => b.textContent?.includes('Answers to my research requests') && !b.disabled
         ),
-      'enabled Research email notifications switch'
+      'enabled Answers to my research requests switch'
     );
     expect(notifSwitch.getAttribute('aria-checked')).toBe('true');
 
@@ -754,8 +754,8 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
 
     // Verify viewer description is present in role options
     expect(container.textContent).toContain('Viewer — Read, comment & request research');
-    expect(container.textContent).toContain('Editor — Edit records & answer research requests');
-    expect(container.textContent).toContain('Admin — Full archive stewardship');
+    expect(container.textContent).toContain('Editor — Edit records');
+    expect(container.textContent).toContain('Admin —');
 
     // Add a new Viewer member
     const emailInput = container.querySelector<HTMLInputElement>('input[type="email"]')!;
@@ -880,9 +880,9 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
       'Already claimed by another researcher'
     );
 
-    // Complete & Notify with email_skipped_reason
+    // Answer & Notify with email_skipped_reason
     const completeBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Complete & Notify'
+      (b) => b.textContent?.trim() === 'Answer & Notify'
     )!;
     act(() => {
       completeBtn.click();
@@ -897,7 +897,7 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     });
     await flushMicrotasks();
     expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
-      'Answered (email skipped: requester_opted_out).'
+      'Marked Answered. No notification email was sent.'
     );
 
     // Also test source chip removal, Complete error banner, Cancel, email_sent=false without reason,
@@ -958,7 +958,7 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
 
     expect(container.textContent).toContain('Photo region');
     const openCompBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Complete & Notify'
+      (b) => b.textContent?.trim() === 'Answer Request'
     )!;
     act(() => {
       openCompBtn.click();
@@ -1004,5 +1004,113 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     });
     await flushMicrotasks();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Queue offline');
+  });
+
+  it('maps every completion email reason code to plain English, renders living-linked redaction note & counter, and handles unavailable/failing TopBar research email switch', async () => {
+    const items = makeQueueItems();
+    const livingItem = {
+      ...items[0]!,
+      thread_id: 'thr_living',
+      is_living_linked: true,
+      notify_on_complete: true,
+    };
+    const reasonCases: readonly (readonly [string, string])[] = [
+      ['delivery_failed', 'notification email failed to send'],
+      ['email_sender_unconfigured', 'archive email delivery is not configured'],
+      ['user_opted_out', 'requester opted out of research emails'],
+      ['requester_disabled_notifications', 'requester turned off notifications on this request'],
+      ['requester_not_found', 'requester account no longer exists'],
+      ['already_sent', 'A completion email was already sent'],
+    ];
+
+    let reasonIdx = 0;
+    const { client: baseClient } = createMockDiscussionsClient([livingItem]);
+    const reasonClient: DiscussionsClient = {
+      ...baseClient,
+      listResearchRequests: vi.fn(async () => ({
+        items: [livingItem],
+        counts: { all: 1, open: 1, in_progress: 0, answered: 0 },
+      })),
+      completeResearchRequest: vi.fn(async () => ({
+        thread: livingItem,
+        email_sent: false,
+        email_skipped_reason: reasonCases[reasonIdx]?.[0] ?? null,
+      })),
+      getPreferences: vi.fn(async () => {
+        throw new Error('Prefs offline');
+      }),
+      setPreferences: vi.fn(async () => {
+        throw new Error('Save preference denied');
+      }),
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/research']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={reasonClient}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              displayName: 'Clara Alder',
+              email: 'clara@example.com',
+            }}
+            capabilities={{ canEdit: true, hasTalk: true }}
+          >
+            <ResearchQueuePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+    await flushMicrotasks();
+
+    for (let i = 0; i < reasonCases.length; i += 1) {
+      reasonIdx = i;
+      const openBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Answer & Notify'
+      )!;
+      act(() => {
+        openBtn.click();
+      });
+      expect(container.textContent).toContain('generic privacy-safe alert without your summary text');
+      const ta = container.querySelector<HTMLTextAreaElement>('textarea')!;
+      act(() => {
+        setControlValue(ta, i === 0 ? 'x'.repeat(3650) : 'Verified in census.');
+      });
+      if (i === 0) {
+        expect(container.textContent).toContain('350 characters remaining');
+      }
+      const submitBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      await act(async () => {
+        submitBtn.click();
+      });
+      await flushMicrotasks();
+      expect(container.querySelector('output[aria-live="polite"]')?.textContent).toContain(
+        reasonCases[i]![1]
+      );
+    }
+
+    // Verify TopBarResearchEmailSwitch renders Unavailable when preferences failed to load (null)
+    const accountBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Account menu"]')!;
+    await act(async () => {
+      accountBtn.click();
+    });
+    await flushMicrotasks();
+    const unavailSwitch = [...container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find(
+      (b) => b.textContent?.includes('Answers to my research requests')
+    )!;
+    expect(unavailSwitch.disabled).toBe(true);
+    expect(unavailSwitch.textContent).toContain('Unavailable');
   });
 });

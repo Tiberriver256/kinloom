@@ -11,6 +11,7 @@ export interface DraftComposerCardProps {
   readonly draft: DiscussionDraftAnchor;
   readonly mediaById: ReadonlyMap<string, MediaItem>;
   readonly baseUrl?: string | undefined;
+  readonly onThreadKindChange?: ((kind: DiscussionThreadKind) => void) | undefined;
   readonly onCancel: () => void;
   readonly onSubmit: (params: DiscussionComposerSubmitPayload) => Promise<void>;
 }
@@ -19,6 +20,7 @@ export const DraftComposerCard: React.FC<DraftComposerCardProps> = ({
   draft,
   mediaById,
   baseUrl,
+  onThreadKindChange,
   onCancel,
   onSubmit,
 }) => {
@@ -63,7 +65,10 @@ export const DraftComposerCard: React.FC<DraftComposerCardProps> = ({
 
       <DiscussionComposerForm
         threadKind={threadKind}
-        onThreadKindChange={setThreadKind}
+        onThreadKindChange={(nextKind) => {
+          setThreadKind(nextKind);
+          onThreadKindChange?.(nextKind);
+        }}
         modeGroupLabel="Note type"
         textareaLabel={isResearch ? 'Research question' : 'Family comment'}
         textareaPlaceholder={
@@ -71,7 +76,7 @@ export const DraftComposerCard: React.FC<DraftComposerCardProps> = ({
             ? 'What should a family researcher verify or investigate?'
             : 'Share a family memory, detail, or note about this passage…'
         }
-        submitLabel={isResearch ? 'Submit Request' : 'Post Comment'}
+        submitLabel={isResearch ? 'Send Research Request' : 'Post Comment'}
         fallbackErrorMessage="Unable to save note."
         onCancel={onCancel}
         onSubmit={onSubmit}

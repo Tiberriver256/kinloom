@@ -1,3 +1,4 @@
+import type { DiscussionThreadKind } from '@kinloom/core';
 import type React from 'react';
 import { useId, useRef } from 'react';
 import { useNativeModalDialog } from '../../hooks/useNativeModalDialog.js';
@@ -7,6 +8,7 @@ import styles from './Discussions.module.css';
 
 export interface DiscussionMobileSheetProps {
   readonly draftAnchor: DiscussionDraftAnchor | null;
+  readonly draftThreadKind?: DiscussionThreadKind | undefined;
   readonly activeThread: ResolvedDiscussionThread | null;
   readonly canContribute: boolean;
   readonly onClose: () => void;
@@ -21,6 +23,7 @@ export interface DiscussionMobileSheetProps {
  */
 export const DiscussionMobileSheet: React.FC<DiscussionMobileSheetProps> = ({
   draftAnchor,
+  draftThreadKind,
   activeThread,
   canContribute,
   onClose,
@@ -56,8 +59,9 @@ export const DiscussionMobileSheet: React.FC<DiscussionMobileSheetProps> = ({
     onClose();
   };
 
+  const resolvedDraftKind = draftThreadKind ?? draftAnchor?.threadKind;
   const sheetTitle = showingDraft
-    ? draftAnchor?.threadKind === 'research_request'
+    ? resolvedDraftKind === 'research_request'
       ? 'Ask a Researcher'
       : 'Add Family Comment'
     : activeThread?.thread.thread_kind === 'research_request'

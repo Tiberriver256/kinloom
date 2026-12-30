@@ -267,7 +267,7 @@ describe('Wiki UI components and tree display polish helpers', () => {
     expect(container.textContent).toContain('Peer Editor');
 
     const rebaseBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Rebase & Save Again')
+      b.textContent?.includes('Keep My Edits & Save Now')
     );
     await act(async () => {
       rebaseBtn?.click();
@@ -355,7 +355,7 @@ describe('Wiki UI components and tree display polish helpers', () => {
     expect(container.textContent).not.toContain('Add family note');
 
     const revertBatchBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Revert Entire Batch')
+      b.textContent?.includes('Revert Batch (1 change)')
     );
     await act(async () => {
       revertBatchBtn?.click();
@@ -363,7 +363,7 @@ describe('Wiki UI components and tree display polish helpers', () => {
     });
     expect(revertedBatches).toEqual([]);
     const confirmBatchBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Confirm Batch Revert')
+      b.textContent?.includes('Revert 1 change')
     );
     expect(confirmBatchBtn).toBeDefined();
     await act(async () => {
@@ -457,8 +457,15 @@ describe('Wiki UI components and tree display polish helpers', () => {
       (b) => b.textContent === 'Delete'
     );
     expect(deleteButtons.length).toBe(2);
-    await act(async () => {
+    act(() => {
       deleteButtons[1]?.click();
+    });
+    expect(container.textContent).toContain('Delete this note permanently? It cannot be restored.');
+    const confirmDeleteBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Delete Note'
+    );
+    await act(async () => {
+      confirmDeleteBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(deleted).toEqual([2]);

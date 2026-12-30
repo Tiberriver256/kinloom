@@ -48,7 +48,7 @@ export function WeeklyDigestOptInBanner({
       <div className={cx(styles, 'digest-banner-copy')}>
         <p className={cx(styles, 'digest-banner-text')}>
           {suppressed
-            ? 'Weekly emails are paused for your address because a previous delivery bounced.'
+            ? 'Weekly emails are paused for your address because a previous email bounced or was marked as spam.'
             : subscribed
               ? 'You are subscribed to the calm weekly family updates email.'
               : 'Get a calm weekly email when new family stories or photos are added.'}

@@ -297,6 +297,7 @@ const LightboxDraftNoteForm: React.FC<{
   readonly onClearDraftRegion: () => void;
 }> = ({ mediaId, draftRegion, currentRevisionId, onSubmitThread, onClearDraftRegion }) => {
   const formRef = useRef<HTMLFormElement | null>(null);
+  const [threadKind, setThreadKind] = useState<'comment' | 'research_request'>('comment');
 
   useEffect(() => {
     const form = formRef.current;
@@ -314,15 +315,21 @@ const LightboxDraftNoteForm: React.FC<{
 
   return (
     <DiscussionComposerForm
+      threadKind={threadKind}
+      onThreadKindChange={setThreadKind}
       formRef={formRef}
       modeGroupLabel="Photo note type"
-      textareaLabel="Photo annotation note"
-      textareaPlaceholder="Who or what is shown in this marked area?"
-      submitLabel="Save Photo Note"
+      textareaLabel={threadKind === 'research_request' ? 'Photo research question' : 'Photo annotation note'}
+      textareaPlaceholder={
+        threadKind === 'research_request'
+          ? 'What should a researcher verify about this marked area?'
+          : 'Who or what is shown in this marked area?'
+      }
+      submitLabel={threadKind === 'research_request' ? 'Send Research Request' : 'Save Photo Note'}
       fallbackErrorMessage="Unable to save photo note."
       resetBodyOnSuccess
       onCancel={onClearDraftRegion}
-      onSubmit={async ({ threadKind, bodyMd, notifyOnComplete }) => {
+      onSubmit={async ({ threadKind: submittedKind, bodyMd, notifyOnComplete }) => {
         await onSubmitThread({
           anchor: {
             kind: 'media_region',
@@ -333,7 +340,7 @@ const LightboxDraftNoteForm: React.FC<{
             h: draftRegion.h,
             revision_id: currentRevisionId,
           },
-          thread_kind: threadKind,
+          thread_kind: submittedKind,
           body_md: bodyMd,
           notify_on_complete: notifyOnComplete,
         });
@@ -377,13 +384,22 @@ const LightboxPhotoThreadList: React.FC<{
                 }}
               >
                 <span className={cx(styles, 'discussion-card-top')}>
-                  <span className={cx(styles, 'discussion-kind-chip discussion-kind-comment')}>
+                  <span
+                    className={cx(
+                      styles,
+                      thread.thread_kind === 'research_request'
+                        ? 'discussion-kind-chip discussion-kind-research'
+                        : 'discussion-kind-chip discussion-kind-comment'
+                    )}
+                  >
                     #{idx + 1} · {thread.author_name}
                   </span>
                   <span className={cx(styles, 'discussion-role-chip')}>
-                    {opening
-                      ? formatDiscussionAuthorRoleLabel(opening.author_role)
-                      : formatDiscussionStatusLabel(thread.status)}
+                    {thread.thread_kind === 'research_request'
+                      ? `Research Request · ${formatDiscussionStatusLabel(thread.status)}`
+                      : opening
+                        ? formatDiscussionAuthorRoleLabel(opening.author_role)
+                        : formatDiscussionStatusLabel(thread.status)}
                   </span>
                 </span>
                 {opening && <span className={cx(styles, 'discussion-comment-body')}>{opening.body_md}</span>}
@@ -460,15 +476,9 @@ export const LightboxDiscussionDrawerSection: React.FC<LightboxDiscussionDrawerS
                 className={cx(styles, 'discussion-secondary-btn')}
                 onClick={onPinKeyboardRegion}
               >
-                Pin note to photo
+                Mark center area (keyboard)
               </button>
             </div>
-          )}
-
-          {isDrawing && (
-            <p className={cx(styles, 'discussion-callout-hint')}>
-              Drag across the photo to outline a face, caption, or detail.
-            </p>
           )}
 
           {draftRegion && discussion.permissions.canContribute && (

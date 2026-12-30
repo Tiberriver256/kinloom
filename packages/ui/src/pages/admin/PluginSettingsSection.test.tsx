@@ -455,7 +455,7 @@ describe('Schema-driven Admin Plugin Settings UI & HttpWikiDataSource client', (
     });
     expect(toggle?.checked).toBe(false);
     const resetBtn = [...(obsCard?.querySelectorAll('button') ?? [])].find((b) =>
-      b.textContent?.includes('Reset Changes')
+      b.textContent?.includes('Discard Unsaved Changes')
     );
     await act(async () => {
       resetBtn?.click();

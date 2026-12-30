@@ -11,12 +11,14 @@ import wikiPanelStyles from '../WikiPanels.module.css';
 
 export interface EntityEditDrawerHeaderProps {
   readonly title: string;
+  readonly isPublicMode?: boolean | undefined;
   readonly closeBtnRef: React.RefObject<HTMLButtonElement | null>;
   readonly onCloseAttempt: () => void;
 }
 
 export const EntityEditDrawerHeader: React.FC<EntityEditDrawerHeaderProps> = ({
   title,
+  isPublicMode = false,
   closeBtnRef,
   onCloseAttempt,
 }) => (
@@ -24,7 +26,10 @@ export const EntityEditDrawerHeader: React.FC<EntityEditDrawerHeaderProps> = ({
     <div>
       <h2 className={'drawer-title'}>Edit {title}</h2>
       <div className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
-        Nothing changes until you select Save Changes — and you can undo anytime.
+        Record edits go live for all{' '}
+        {isPublicMode ? 'public visitors and family members' : 'archive members and invite guests'} when you
+        select Save Changes and can be reverted in Revision History. Shared pronunciation saves and Remove
+        from Archive apply immediately.
       </div>
     </div>
     <button
@@ -78,7 +83,7 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
             setExpanded(true);
           }}
         >
-          Change
+          Change source
         </button>
       </div>
     );
@@ -123,7 +128,9 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
 
       {citationMode === 'cited' && availableSources.length > 0 && (
         <label className={cx(wikiFormStyles, 'wiki-field wiki-citation-source-field')}>
-          <span className={cx(wikiFormStyles, 'wiki-field-label')}>Link archival source (optional)</span>
+          <span className={cx(wikiFormStyles, 'wiki-field-label')}>
+            Mention archival source in change summary (optional)
+          </span>
           <Select
             value={sourceIds[0] ?? ''}
             onChange={(e) => {
@@ -138,6 +145,9 @@ export const EntityCitationFieldset: React.FC<EntityCitationFieldsetProps> = ({
               </option>
             ))}
           </Select>
+          <span className={cx(wikiFormStyles, 'wiki-field-helper')}>
+            Adds this source citation to the Revision History summary. Does not link the source to the record.
+          </span>
         </label>
       )}
     </fieldset>
@@ -238,8 +248,8 @@ const EntityEditDrawerSavedFooter: React.FC<{
   onDone,
 }) => {
   const subline = isLivingPerson
-    ? `Recorded privately in Recent Changes · ${savedChangeKindLabel}`
-    : `Recorded in Recent Changes · ${savedChangeKindLabel}`;
+    ? `Saved to Revision History (private archive members only) · ${savedChangeKindLabel}`
+    : `Saved to Revision History · ${savedChangeKindLabel}`;
 
   return (
     <div className={cx(wikiFormStyles, 'wiki-drawer-footer')}>

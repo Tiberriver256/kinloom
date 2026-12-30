@@ -105,6 +105,7 @@ export const defaultSaveEntityActor = fromPromise<SaveEntityResult, SaveEntityIn
         expected_parent_revision_id: asRevisionId(input.expectedParentRevisionId),
         summary: input.summary.trim(),
         has_primary_source: input.hasPrimarySource,
+        ...(input.changeKind ? { change_kind: input.changeKind } : {}),
       },
       { signal }
     );
@@ -123,6 +124,7 @@ export const defaultSaveEntityActor = fromPromise<SaveEntityResult, SaveEntityIn
       revisionId: res.revision.revision_id,
       snapshot: res.entity,
       etag: res.etag,
+      changeKind: res.revision.change_kind ?? input.changeKind,
       reqGen: input.reqGen,
     };
   }

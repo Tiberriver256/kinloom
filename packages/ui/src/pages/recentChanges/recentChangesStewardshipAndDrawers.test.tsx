@@ -452,14 +452,14 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
 
     const singleBatchRevertBtn = [
       ...c.querySelectorAll<HTMLButtonElement>('section[data-batch-id="batch_single"] button'),
-    ].find((b) => b.textContent?.includes('Revert Entire Batch'));
+    ].find((b) => b.textContent?.includes('Revert Batch (1 change)'));
     act(() => {
       singleBatchRevertBtn?.click();
     });
-    expect(c.textContent).toContain('Revert all 1 change in this update?');
+    expect(c.textContent).toContain('Revert all 1 change in this batch?');
     const confirmBatchRevertBtn = [
       ...c.querySelectorAll<HTMLButtonElement>('section[data-batch-id="batch_single"] button'),
-    ].find((b) => b.textContent === 'Confirm Batch Revert');
+    ].find((b) => b.textContent === 'Revert 1 change');
     await act(async () => {
       confirmBatchRevertBtn?.click();
     });
@@ -474,7 +474,7 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
     });
     const confirmStandaloneRevertBtn = [
       ...c.querySelectorAll<HTMLButtonElement>('article[data-entity-ref="person/per_henry"] button'),
-    ].find((b) => b.textContent === 'Confirm Revert');
+    ].find((b) => b.textContent === 'Revert r50');
     await act(async () => {
       confirmStandaloneRevertBtn?.click();
     });
@@ -624,31 +624,38 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
           onRebaseToEdit={() => {}}
           onDiscardDraft={() => {}}
         />
+        <ConflictMergeDialog
+          conflict={{
+            latestRevisionId: 10,
+            latestSnapshot: {},
+            lastAuthorName: 'Clara Alder',
+            lastUpdatedAt: '2026-11-24T14:20:00Z',
+            serverDeletedAt: '2026-11-24T14:20:00Z',
+          }}
+          localDraft={{ full_name: 'Henry M. Alder' }}
+          onAcceptServer={() => {}}
+          onRebaseAndRetry={() => {}}
+          onRebaseToEdit={() => {}}
+          onDiscardDraft={() => {
+            leaveCount += 1;
+          }}
+        />
         <EntityDrawerStatusBanners
           syncingRevision={false}
           isSaving={false}
-          isConfirmingLeave={true}
-          isSaved={false}
-          baseRevisionId={1}
           isConflict={false}
           conflict={null}
           draft={{}}
-          isNetworkError={false}
-          networkError={null}
+          isNetworkError={true}
+          networkError="Temporary network error"
           validationErrors={[]}
-          onStayEditing={() => {
-            stayCount += 1;
-          }}
-          onConfirmLeave={() => {
-            leaveCount += 1;
-          }}
-          onEditAgain={() => {}}
-          onDismissSaved={() => {}}
           onAcceptServer={() => {}}
           onRebaseAndRetry={() => {}}
           onRebaseToEdit={() => {}}
           onDiscardDraft={() => {}}
-          onRetrySave={() => {}}
+          onRetrySave={() => {
+            stayCount += 1;
+          }}
           onReturnToEdit={() => {}}
         />
         <EntityDangerZone
@@ -666,21 +673,22 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
       </div>
     );
     expect(chromeEl.textContent).toContain('Updated by another editor');
-    expect(chromeEl.querySelector('time')).toBeNull();
+    expect(chromeEl.textContent).toContain('Record Removed · Server at r10');
+    expect(chromeEl.textContent).toContain('Another editor removed this record');
 
-    const keepBtn = [...chromeEl.querySelectorAll('button')].find((b) => b.textContent === 'Keep Editing');
-    const discardBtn = [...chromeEl.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Discard & Close')
+    const retryBtn = [...chromeEl.querySelectorAll('button')].find((b) => b.textContent === 'Retry Save');
+    const discardBtn = [...chromeEl.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Discard Draft'
     );
     act(() => {
-      keepBtn?.click();
+      retryBtn?.click();
       discardBtn?.click();
     });
     expect(stayCount).toBe(1);
     expect(leaveCount).toBe(1);
 
     const confirmRemoveBtn = [...chromeEl.querySelectorAll('button')].find(
-      (b) => b.textContent === 'Confirm Removal'
+      (b) => b.textContent === 'Remove from Archive'
     );
     act(() => {
       confirmRemoveBtn?.click();
@@ -763,15 +771,11 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
     });
     expect(okHist.textContent).toContain('Hide Diff');
 
-    const undoBtn = [...okHist.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Undo / Revert')
-    );
+    const undoBtn = [...okHist.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Revert');
     act(() => {
       undoBtn?.click();
     });
-    const confirmRevBtn = [...okHist.querySelectorAll('button')].find(
-      (b) => b.textContent === 'Confirm Revert'
-    );
+    const confirmRevBtn = [...okHist.querySelectorAll('button')].find((b) => b.textContent === 'Revert r12');
     await act(async () => {
       confirmRevBtn?.click();
     });
@@ -843,8 +847,14 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
       </ArchiveProvider>
     );
     const delBtn = [...talkDelErr.querySelectorAll('button')].find((b) => b.textContent === 'Delete');
-    await act(async () => {
+    act(() => {
       delBtn?.click();
+    });
+    const confirmTalkDelBtn = [...talkDelErr.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Delete Note'
+    );
+    await act(async () => {
+      confirmTalkDelBtn?.click();
     });
     await flushUi();
     expect(talkDelErr.textContent).toContain('Delete denied');
@@ -1325,5 +1335,289 @@ describe('RecentChanges stewardship, SourceInspector/Reader drawers, and Wiki fo
       'https://en.wiktionary.org/wiki/alder'
     );
     expect(tokEl.querySelector<HTMLInputElement>('#tok-test-shared-source-label')?.value).toBe('Wiktionary');
+  });
+
+  it('covers create/delete revert copy, TalkPanel viewer/static/counter states, MediaUploader dynamic file kinds & private living allowance, and pronunciation clear/text-only outcomes', async () => {
+    // 1. RevisionHistoryPanel create, delete, and older update revert prompts
+    const histEl = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={BUNDLE}
+        dataSource={{
+          loadArchive: async () => ({ bundle: BUNDLE, etag: '"r3"', notModified: false }),
+          loadReadings: async () => null,
+          revertRevision: async (id) => ({
+            revision: makeRevision({ revision_id: 99, reverted_revision_id: id, action: 'revert' }),
+            etag: '"r99"',
+          }),
+        }}
+        capabilities={{ canEdit: true, hasRevisionHistory: true }}
+      >
+        <RevisionHistoryPanel
+          entityType="person"
+          entityId="per_henry"
+          initialRevisions={[
+            makeRevision({
+              revision_id: 30,
+              action: 'delete',
+              before_json: { full_name: 'Henry' },
+              after_json: null,
+            }),
+            makeRevision({
+              revision_id: 29,
+              action: 'update',
+              before_json: { full_name: 'H' },
+              after_json: { full_name: 'Henry' },
+            }),
+            makeRevision({
+              revision_id: 28,
+              action: 'create',
+              before_json: null,
+              after_json: { full_name: 'H' },
+            }),
+          ]}
+        />
+      </ArchiveProvider>
+    );
+    const revButtons = [...histEl.querySelectorAll('button')].filter((b) => b.textContent === 'Revert');
+    act(() => {
+      revButtons[0]?.click();
+    });
+    expect(histEl.textContent).toContain('Restore Record');
+    act(() => {
+      revButtons[1]?.click();
+    });
+    expect(histEl.textContent).toContain('overwrites all newer edits since then');
+    act(() => {
+      revButtons[2]?.click();
+    });
+    expect(histEl.textContent).toContain('Hide Record');
+
+    // 2. TalkPanel static archive, viewer role, and character counter near limit
+    const talkStatic = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={BUNDLE}
+        dataSource={{
+          loadArchive: async () => ({ bundle: BUNDLE, etag: '"r1"', notModified: false }),
+          loadReadings: async () => null,
+        }}
+        capabilities={{ canEdit: false, hasTalk: true }}
+      >
+        <TalkPanel entityType="person" entityId="per_henry" initialComments={[]} />
+      </ArchiveProvider>
+    );
+    expect(talkStatic.textContent).toContain('Family notes are read-only in this archive.');
+
+    const talkViewer = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={BUNDLE}
+        dataSource={{
+          loadArchive: async () => ({ bundle: BUNDLE, etag: '"r1"', notModified: false }),
+          loadReadings: async () => null,
+          postTalkComment: async () => {
+            throw new Error('forbidden');
+          },
+        }}
+        session={{ authenticated: true, principal_kind: 'user', role: 'viewer', email: 'v@example.com' }}
+        capabilities={{ canEdit: false, hasTalk: true }}
+      >
+        <TalkPanel entityType="person" entityId="per_henry" initialComments={[]} />
+      </ArchiveProvider>
+    );
+    expect(talkViewer.textContent).toContain('Only Editors and Administrators can add Family Notes.');
+
+    const talkUnauth = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={BUNDLE}
+        dataSource={{
+          loadArchive: async () => ({ bundle: BUNDLE, etag: '"r1"', notModified: false }),
+          loadReadings: async () => null,
+          postTalkComment: async () => {
+            throw new Error('auth required');
+          },
+        }}
+        capabilities={{ canEdit: false, hasTalk: true }}
+      >
+        <TalkPanel entityType="person" entityId="per_henry" initialComments={[]} />
+      </ArchiveProvider>
+    );
+    expect(talkUnauth.textContent).toContain(
+      'Sign in with an Editor or Administrator account to add Family Notes.'
+    );
+
+    const talkEditor = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={BUNDLE}
+        dataSource={{
+          loadArchive: async () => ({ bundle: BUNDLE, etag: '"r1"', notModified: false }),
+          loadReadings: async () => null,
+          postTalkComment: async () => ({
+            comment_id: 1,
+            entity_type: 'person',
+            entity_id: 'per_henry',
+            author_id: 'e@example.com',
+            author_name: 'Editor',
+            body_md: 'ok',
+            created_at: '2026-11-24T12:00:00Z',
+            edited_at: null,
+            deleted_at: null,
+          }),
+          deleteTalkComment: async () => {
+            throw new Error('delete denied');
+          },
+        }}
+        session={{ authenticated: true, principal_kind: 'user', role: 'editor', email: 'e@example.com' }}
+        capabilities={{ canEdit: true, hasTalk: true }}
+      >
+        <TalkPanel
+          entityType="person"
+          entityId="per_henry"
+          initialComments={[
+            {
+              comment_id: 99,
+              entity_type: 'person',
+              entity_id: 'per_henry',
+              author_id: 'e@example.com',
+              author_name: 'Editor',
+              body_md: 'Keep this note',
+              created_at: '2026-11-24T12:00:00Z',
+              edited_at: null,
+              deleted_at: null,
+            },
+          ]}
+        />
+      </ArchiveProvider>
+    );
+    const talkTa = talkEditor.querySelector<HTMLTextAreaElement>('textarea')!;
+    setFieldValue(talkTa, 'a'.repeat(7300));
+    expect(talkEditor.textContent).toContain('700 characters remaining');
+    const delBtn = [...talkEditor.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Delete'
+    );
+    act(() => {
+      delBtn?.click();
+    });
+    expect(talkEditor.textContent).toContain('Delete this note permanently? It cannot be restored.');
+    const cancelDelBtn = [...talkEditor.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel'
+    );
+    act(() => {
+      cancelDelBtn?.click();
+    });
+    expect(talkEditor.textContent).not.toContain('Delete this note permanently?');
+    const delBtnAgain = [...talkEditor.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Delete'
+    );
+    act(() => {
+      delBtnAgain?.click();
+    });
+    const confirmDelBtn = [...talkEditor.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Delete Note'
+    );
+    await act(async () => {
+      confirmDelBtn?.click();
+    });
+    expect(talkEditor.textContent).toContain('delete denied');
+
+    // 3. MediaUploaderModal dynamic button labels (PDF, video, audio) & private stripLivingPortraits: false
+    const privateAllowLivingConfig: KinloomSiteConfig = {
+      ...SITE_CONFIG,
+      privacy: {
+        ...SITE_CONFIG.privacy,
+        stripLivingPortraits: false,
+        privateModeShowsBirthDate: true,
+      },
+    };
+    const livingBundle: ArchiveBundle = {
+      ...BUNDLE,
+      meta: { ...BUNDLE.meta, build_mode: 'private' },
+      people: [
+        ...BUNDLE.people,
+        {
+          id: 'per_living_1',
+          slug: 'living-alder',
+          full_name: 'Living Alder',
+          given_name: 'Living',
+          surname: 'Alder',
+          is_living: true,
+        },
+      ],
+    };
+    const pdfFile = new File([new Uint8Array(64)], 'deed.pdf', { type: 'application/pdf' });
+    const videoFile = new File([new Uint8Array(64)], 'story.mp4', { type: 'video/mp4' });
+    const audioFile = new File([new Uint8Array(64)], 'oral.mp3', { type: 'audio/mpeg' });
+
+    const pdfUploader = mountEl(
+      <ArchiveProvider
+        siteConfig={privateAllowLivingConfig}
+        initialBundle={livingBundle}
+        capabilities={{ canEdit: true, canUploadMedia: true }}
+      >
+        <MediaUploaderModal open defaultPersonId="per_living_1" initialFile={pdfFile} onClose={() => {}} />
+      </ArchiveProvider>
+    );
+    expect(pdfUploader.textContent).toContain('Upload Document');
+    expect(pdfUploader.textContent).not.toContain('Media files cannot be attached to living people');
+    expect(pdfUploader.textContent).toContain('Metadata in PDFs and audio/video files is not stripped.');
+
+    const videoUploader = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={BUNDLE}
+        capabilities={{ canEdit: true, canUploadMedia: true }}
+      >
+        <MediaUploaderModal open initialFile={videoFile} onClose={() => {}} />
+      </ArchiveProvider>
+    );
+    expect(videoUploader.textContent).toContain('Upload Video');
+
+    const audioUploader = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={BUNDLE}
+        capabilities={{ canEdit: true, canUploadMedia: true }}
+      >
+        <MediaUploaderModal open initialFile={audioFile} onClose={() => {}} />
+      </ArchiveProvider>
+    );
+    expect(audioUploader.textContent).toContain('Upload Audio');
+
+    // 4. CreateEntityModal kinship_edge & public-mode subtitle + privateModeShowsBirthDate helper
+    const kinshipModal = mountEl(
+      <ArchiveProvider
+        siteConfig={SITE_CONFIG}
+        initialBundle={{ ...BUNDLE, meta: { ...BUNDLE.meta, build_mode: 'public' } }}
+        capabilities={{ canEdit: true }}
+      >
+        <CreateEntityModal open defaultKind="kinship_edge" onClose={() => {}} />
+      </ArchiveProvider>
+    );
+    expect(kinshipModal.textContent).toContain('Adds a live family link immediately for all public visitors');
+
+    // 5. ConflictMergeDialog inside Router when serverDeletedAt is set without author
+    const conflictRouterEl = mountEl(
+      <MemoryRouter>
+        <ConflictMergeDialog
+          conflict={{
+            latestRevisionId: 12,
+            latestSnapshot: {},
+            lastAuthorName: '',
+            lastUpdatedAt: '',
+            serverDeletedAt: '2026-11-24T12:00:00Z',
+          }}
+          localDraft={{ full_name: 'Draft' }}
+          onAcceptServer={() => {}}
+          onRebaseAndRetry={() => {}}
+          onRebaseToEdit={() => {}}
+          onDiscardDraft={() => {}}
+        />
+      </MemoryRouter>
+    );
+    expect(conflictRouterEl.textContent).toContain('Removed by another editor');
+    expect(conflictRouterEl.querySelector('a[href="/changes"]')).not.toBeNull();
   });
 });

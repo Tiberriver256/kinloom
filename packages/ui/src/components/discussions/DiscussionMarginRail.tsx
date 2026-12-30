@@ -1,4 +1,4 @@
-import type { MediaItem } from '@kinloom/core';
+import type { DiscussionThreadKind, MediaItem } from '@kinloom/core';
 import type React from 'react';
 import { useMemo, useRef, useState } from 'react';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
@@ -49,16 +49,20 @@ function findThreadById(
 
 const DiscussionRailStatusBanners: React.FC<{
   readonly isGuestPass: boolean;
+  readonly canContribute: boolean;
   readonly error: string | null;
   readonly loading: boolean;
   readonly hasThreads: boolean;
   readonly hasDraft: boolean;
-}> = ({ isGuestPass, error, loading, hasThreads, hasDraft }) => (
+}> = ({ isGuestPass, canContribute, error, loading, hasThreads, hasDraft }) => (
   <>
     {isGuestPass && (
       <p className={cx(styles, 'discussion-guest-note')}>
         You&apos;re viewing with a guest pass. Sign in for lasting access to add comments or ask a researcher.
       </p>
+    )}
+    {!isGuestPass && !canContribute && (
+      <p className={cx(styles, 'discussion-guest-note')}>Sign in to add comments or ask a researcher.</p>
     )}
     {error && (
       <p className={cx(styles, 'discussion-error-banner')} role="alert">
@@ -72,31 +76,49 @@ const DiscussionRailStatusBanners: React.FC<{
   </>
 );
 
-export const DiscussionMarginRail: React.FC = () => {
-  const archiveData = useOptionalArchiveData();
-  const discussion = useOptionalDiscussionMode();
-  const [snapshotTarget, setSnapshotTarget] = useState<RevisionSnapshotTarget | null>(null);
-  const isCompactViewport = useCompactDiscussionViewport();
-  const desktopDraftWrapRef = useRef<HTMLDivElement | null>(null);
+type DraftKindOverride = {
+  readonly anchorKey: string;
+  readonly kind: DiscussionThreadKind;
+};
 
-  const bundleMedia = archiveData?.bundle?.media ?? EMPTY_MEDIA;
-  const mediaById = useMemo<ReadonlyMap<string, MediaItem>>(
-    () => new Map(bundleMedia.map((m) => [m.id, m])),
-    [bundleMedia]
-  );
+function getDraftAnchorKey(draft: DiscussionDraftAnchor): string {
+  return `${draft.anchor.kind}-${draft.threadKind}-${draft.label ?? ''}`;
+}
 
-  const activeDraftAnchor = discussion?.isDiscussionMode ? discussion.draftAnchor : null;
-  useDesktopDraftAutoFocus(desktopDraftWrapRef, activeDraftAnchor, isCompactViewport);
-  useActiveThreadAutoScroll(
-    discussion?.isDiscussionMode ? discussion.activeThreadId : null,
-    discussion?.resolvedThreads ?? [],
-    Boolean(discussion?.isDiscussionMode)
-  );
-
-  if (!discussion?.isAvailable || !discussion.isDiscussionMode) {
-    return null;
+function resolveEffectiveDraftKind(
+  draftAnchor: DiscussionDraftAnchor | null,
+  draftKindOverride: DraftKindOverride | null
+): DiscussionThreadKind | undefined {
+  if (!draftAnchor) {
+    return undefined;
   }
+  const currentDraftKey = getDraftAnchorKey(draftAnchor);
+  return draftKindOverride?.anchorKey === currentDraftKey ? draftKindOverride.kind : draftAnchor.threadKind;
+}
 
+const DiscussionMarginRailBody: React.FC<{
+  readonly discussion: NonNullable<ReturnType<typeof useOptionalDiscussionMode>>;
+  readonly baseUrl: string | undefined;
+  readonly isPublicMode: boolean;
+  readonly mediaById: ReadonlyMap<string, MediaItem>;
+  readonly isCompactViewport: boolean;
+  readonly desktopDraftWrapRef: React.RefObject<HTMLDivElement | null>;
+  readonly draftKindOverride: DraftKindOverride | null;
+  readonly onDraftKindOverride: (next: DraftKindOverride) => void;
+  readonly snapshotTarget: RevisionSnapshotTarget | null;
+  readonly onSnapshotTarget: (next: RevisionSnapshotTarget | null) => void;
+}> = ({
+  discussion,
+  baseUrl,
+  isPublicMode,
+  mediaById,
+  isCompactViewport,
+  desktopDraftWrapRef,
+  draftKindOverride,
+  onDraftKindOverride,
+  snapshotTarget,
+  onSnapshotTarget,
+}) => {
   const {
     currentRevisionId,
     permissions,
@@ -117,29 +139,35 @@ export const DiscussionMarginRail: React.FC = () => {
     removeComment,
   } = discussion;
 
-  const baseUrl = archiveData?.baseUrl;
   const activeThreads = resolvedThreads.filter((item) => !item.isOutdated);
   const outdatedThreads = resolvedThreads.filter((item) => item.isOutdated);
   const mobileSheetThread = findThreadById(resolvedThreads, mobileSheetThreadId);
   const showDesktopDraft = !isCompactViewport && draftAnchor !== null && permissions.canContribute;
+  const effectiveDraftKind = resolveEffectiveDraftKind(draftAnchor, draftKindOverride);
 
-  const renderDraftCard = (draft: DiscussionDraftAnchor): React.ReactNode => (
-    <DraftComposerCard
-      key={`${draft.anchor.kind}-${draft.threadKind}-${draft.label ?? ''}`}
-      draft={draft}
-      mediaById={mediaById}
-      baseUrl={baseUrl}
-      onCancel={clearDraft}
-      onSubmit={async ({ threadKind, bodyMd, notifyOnComplete }) => {
-        await submitNewThread({
-          anchor: draft.anchor,
-          thread_kind: threadKind,
-          body_md: bodyMd,
-          notify_on_complete: notifyOnComplete,
-        });
-      }}
-    />
-  );
+  const renderDraftCard = (draft: DiscussionDraftAnchor): React.ReactNode => {
+    const anchorKey = getDraftAnchorKey(draft);
+    return (
+      <DraftComposerCard
+        key={anchorKey}
+        draft={draft}
+        mediaById={mediaById}
+        baseUrl={baseUrl}
+        onThreadKindChange={(nextKind) => {
+          onDraftKindOverride({ anchorKey, kind: nextKind });
+        }}
+        onCancel={clearDraft}
+        onSubmit={async ({ threadKind, bodyMd, notifyOnComplete }) => {
+          await submitNewThread({
+            anchor: draft.anchor,
+            thread_kind: threadKind,
+            body_md: bodyMd,
+            notify_on_complete: notifyOnComplete,
+          });
+        }}
+      />
+    );
+  };
 
   const renderThreadCard = (item: ResolvedDiscussionThread): React.ReactNode => (
     <DiscussionThreadCard
@@ -158,7 +186,7 @@ export const DiscussionMarginRail: React.FC = () => {
       onOpenMediaRegion={openMediaRegion}
       onReply={submitReply}
       onDeleteComment={removeComment}
-      onViewRevision={setSnapshotTarget}
+      onViewRevision={onSnapshotTarget}
     />
   );
 
@@ -170,9 +198,15 @@ export const DiscussionMarginRail: React.FC = () => {
           Rev #{currentRevisionId}
         </span>
       </div>
+      <p className={cx(styles, 'discussion-callout-hint')}>
+        Visible to{' '}
+        {isPublicMode ? 'anyone visiting this public archive' : 'all archive members and invite guests'}.
+        Replies do not send emails.
+      </p>
 
       <DiscussionRailStatusBanners
         isGuestPass={permissions.isGuestPass}
+        canContribute={permissions.canContribute}
         error={error}
         loading={loading}
         hasThreads={resolvedThreads.length > 0}
@@ -182,13 +216,13 @@ export const DiscussionMarginRail: React.FC = () => {
       {showDesktopDraft && <div ref={desktopDraftWrapRef}>{renderDraftCard(draftAnchor)}</div>}
 
       <DiscussionRailThreadGroup
-        title={`Active (${activeThreads.length})`}
+        title={`Attached to current text (${activeThreads.length})`}
         items={activeThreads}
         renderThreadCard={renderThreadCard}
       />
 
       <DiscussionRailThreadGroup
-        title={`Outdated on Rev #${currentRevisionId} (${outdatedThreads.length})`}
+        title={`Quoted text changed since Rev #${currentRevisionId} (${outdatedThreads.length})`}
         items={outdatedThreads}
         renderThreadCard={renderThreadCard}
       />
@@ -196,6 +230,7 @@ export const DiscussionMarginRail: React.FC = () => {
       {isCompactViewport && (
         <DiscussionMobileSheet
           draftAnchor={draftAnchor}
+          draftThreadKind={effectiveDraftKind}
           activeThread={mobileSheetThread}
           canContribute={permissions.canContribute}
           onClose={closeMobileSheet}
@@ -207,9 +242,52 @@ export const DiscussionMarginRail: React.FC = () => {
       <RevisionSnapshotDialog
         target={snapshotTarget}
         onClose={() => {
-          setSnapshotTarget(null);
+          onSnapshotTarget(null);
         }}
       />
     </aside>
+  );
+};
+
+export const DiscussionMarginRail: React.FC = () => {
+  const archiveData = useOptionalArchiveData();
+  const discussion = useOptionalDiscussionMode();
+  const [snapshotTarget, setSnapshotTarget] = useState<RevisionSnapshotTarget | null>(null);
+  const [draftKindOverride, setDraftKindOverride] = useState<DraftKindOverride | null>(null);
+  const isCompactViewport = useCompactDiscussionViewport();
+  const desktopDraftWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const bundleMedia = archiveData?.bundle?.media ?? EMPTY_MEDIA;
+  const mediaById = useMemo<ReadonlyMap<string, MediaItem>>(
+    () => new Map(bundleMedia.map((m) => [m.id, m])),
+    [bundleMedia]
+  );
+
+  const isDiscussionMode = Boolean(discussion?.isDiscussionMode);
+  const activeDraftAnchor = isDiscussionMode ? (discussion?.draftAnchor ?? null) : null;
+  useDesktopDraftAutoFocus(desktopDraftWrapRef, activeDraftAnchor, isCompactViewport);
+  useActiveThreadAutoScroll(
+    isDiscussionMode ? (discussion?.activeThreadId ?? null) : null,
+    discussion?.resolvedThreads ?? [],
+    isDiscussionMode
+  );
+
+  if (!discussion?.isAvailable || !discussion.isDiscussionMode) {
+    return null;
+  }
+
+  return (
+    <DiscussionMarginRailBody
+      discussion={discussion}
+      baseUrl={archiveData?.baseUrl}
+      isPublicMode={archiveData?.bundle?.meta.build_mode === 'public'}
+      mediaById={mediaById}
+      isCompactViewport={isCompactViewport}
+      desktopDraftWrapRef={desktopDraftWrapRef}
+      draftKindOverride={draftKindOverride}
+      onDraftKindOverride={setDraftKindOverride}
+      snapshotTarget={snapshotTarget}
+      onSnapshotTarget={setSnapshotTarget}
+    />
   );
 };

@@ -8,6 +8,7 @@ import type {
   UserRecord,
 } from './contractsPrimitives.js';
 import type { AdminDocsResponse } from './schemas/adminDocs.js';
+import type { ChangeKind } from './schemas/changeKind.js';
 import type { AdminChangelogsResponse } from './schemas/changelogs.js';
 import type { AdminDiagnosticsReport } from './schemas/diagnostics.js';
 import type {
@@ -145,6 +146,7 @@ export interface EntityWriteInput {
   merge?: boolean;
   summary: string;
   has_primary_source: boolean;
+  change_kind?: ChangeKind | undefined;
 }
 
 export type PublicAgentTokenRecord = Omit<AgentTokenRecord, 'token_hash'>;

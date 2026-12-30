@@ -11,11 +11,9 @@ export interface SiteUpdatesCheckpointsCardProps {
   readonly busyAction: 'check' | 'policy' | 'apply' | 'rollback' | null;
   readonly copiedIdKey: string | null;
   readonly pendingRollbackId: string | null;
-  readonly restoreDataSnapshot: boolean;
   readonly onCopyIdentifier: (key: string, value: string) => void;
   readonly onStartRollback: (checkpointId: string) => void;
   readonly onCancelRollback: () => void;
-  readonly onRestoreDataSnapshotChange: (checked: boolean) => void;
   readonly onConfirmRollback: (checkpointId: string) => Promise<void>;
 }
 
@@ -24,20 +22,19 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
   busyAction,
   copiedIdKey,
   pendingRollbackId,
-  restoreDataSnapshot,
   onCopyIdentifier,
   onStartRollback,
   onCancelRollback,
-  onRestoreDataSnapshotChange,
   onConfirmRollback,
 }) => (
   <div className={cx(styles, 'updates-card')}>
     <h3 id="admin-checkpoints-heading" className={cx(styles, 'updates-card-title')}>
-      Safety Checkpoints &amp; Rollback
+      Version Checkpoints &amp; Rollback
     </h3>
     {updates.checkpoints.length === 0 ? (
       <p className={cx(styles, 'updates-empty')}>
-        No update checkpoints yet. Kinloom creates a safety checkpoint automatically before your first update.
+        No update checkpoints yet. Kinloom records a version checkpoint automatically before your first
+        update.
       </p>
     ) : (
       <div
@@ -57,7 +54,7 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
               <th scope="col" className={cx(styles, 'is-num')}>
                 Entities
               </th>
-              <th scope="col">Backup Snapshot</th>
+              <th scope="col">Checkpoint Metadata</th>
               {updates.supports_live_apply && (
                 <th scope="col" className={cx(styles, 'is-actions')}>
                   Actions
@@ -105,7 +102,7 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
                     <td data-label="Entities" className={cx(styles, 'is-num')} translate="no">
                       {cp.entity_count.toLocaleString('en-US')}
                     </td>
-                    <td data-label="Backup Snapshot">
+                    <td data-label="Checkpoint Metadata">
                       <span
                         className={cx(styles, 'updates-checkpoint-meta')}
                         translate="no"
@@ -136,24 +133,11 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
                       <td colSpan={colCount}>
                         <div className={cx(styles, 'updates-rollback-confirm')}>
                           <div>
-                            <strong>Restore Kinloom to v{cp.from_version}?</strong> By default, this rolls
-                            back only the Kinloom app version so your recent family archive edits stay intact.
+                            <strong>Restore Kinloom to v{cp.from_version}?</strong> This rolls back the
+                            Kinloom app version only so your recent family archive edits stay intact. Archive
+                            database rows are not changed; use Export or D1 Time Travel to restore archive
+                            data.
                           </div>
-                          <label className={cx(styles, 'updates-check-row')}>
-                            <input
-                              type="checkbox"
-                              checked={restoreDataSnapshot}
-                              onChange={(e) => {
-                                onRestoreDataSnapshotChange(e.target.checked);
-                              }}
-                              disabled={busyAction !== null}
-                            />
-                            <span>
-                              Also restore family archive data to snapshot{' '}
-                              <span translate="no">r{cp.head_revision_id}</span> (overwrites newer edits — use
-                              only if data was corrupted)
-                            </span>
-                          </label>
                           <div className={cx(styles, 'updates-btn-row')}>
                             <button
                               type="button"
@@ -163,9 +147,7 @@ export const SiteUpdatesCheckpointsCard: React.FC<SiteUpdatesCheckpointsCardProp
                                 void onConfirmRollback(cp.checkpoint_id);
                               }}
                             >
-                              {busyAction === 'rollback'
-                                ? 'Restoring…'
-                                : `Confirm Restore v${cp.from_version}`}
+                              {busyAction === 'rollback' ? 'Restoring…' : `Restore v${cp.from_version}`}
                             </button>
                             <button
                               type="button"

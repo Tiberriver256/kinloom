@@ -287,7 +287,7 @@ describe('Admin Settings & SystemDiagnosticsSection behavioral flows', () => {
     await flushUi();
 
     expect(diagnosticsCalls).toBe(1);
-    expect(container.textContent).toContain('Core Application Settings & Diagnostics');
+    expect(container.textContent).toContain('System Diagnostics & Runtime Status');
     expect(container.textContent).toContain('Cloudflare Workers Observability');
     expect(container.textContent).toContain('Broken Probe Plugin');
     expect(container.textContent).toContain('Narrative Audio');

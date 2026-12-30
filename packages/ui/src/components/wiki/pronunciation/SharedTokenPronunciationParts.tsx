@@ -243,7 +243,8 @@ export const SharedTokenDraftForm: React.FC<SharedTokenDraftFormProps> = ({
       <div className={localStyles['shared-editor-header']}>
         <strong>Shared pronunciation for &ldquo;{activeTokenDraft.displayText}&rdquo;</strong>
         <span className={localStyles['shared-editor-hint']}>
-          Updates every archive record sharing this name and automatically generates audio.
+          Applies immediately to every archive record sharing this name (does not wait for Save Changes).
+          Generates audio if automatic audio is enabled.
         </span>
       </div>
 

@@ -49,11 +49,13 @@ export function createHttpObservabilityStatsClient(
 
   return {
     async getAdminStats(
-      window: UiObservabilityStatsWindow = '30d',
+      window?: UiObservabilityStatsWindow,
       reqOptions?: { readonly signal?: AbortSignal }
     ): Promise<UiAdminObservabilityStats | null> {
-      const qs = new URLSearchParams({ window }).toString();
-      const res = await fetchImpl(apiUrl(`/api/admin/observability/stats?${qs}`), {
+      const path = window
+        ? `/api/admin/observability/stats?${new URLSearchParams({ window }).toString()}`
+        : '/api/admin/observability/stats';
+      const res = await fetchImpl(apiUrl(path), {
         credentials,
         headers: { accept: 'application/json' },
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),

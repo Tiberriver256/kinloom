@@ -97,30 +97,48 @@ const WEEKLY_DIGEST_SETTINGS_SCHEMA: PluginSettingsSchema = {
         {
           key: 'schedule_day_local',
           label: 'Delivery day',
-          type: 'string',
+          type: 'select',
           defaultValue: 'sunday',
+          options: [
+            { value: 'sunday', label: 'Sunday' },
+            { value: 'monday', label: 'Monday' },
+            { value: 'tuesday', label: 'Tuesday' },
+            { value: 'wednesday', label: 'Wednesday' },
+            { value: 'thursday', label: 'Thursday' },
+            { value: 'friday', label: 'Friday' },
+            { value: 'saturday', label: 'Saturday' },
+          ],
         },
         {
           key: 'schedule_hour_local',
           label: 'Delivery hour (0-23)',
           type: 'number',
           defaultValue: 9,
+          min: 0,
+          max: 23,
+          step: 1,
         },
         {
           key: 'delivery_provider',
           label: 'Delivery provider',
-          type: 'string',
+          type: 'select',
           defaultValue: 'resend',
+          options: [
+            { value: 'resend', label: 'Resend' },
+            { value: 'cloudflare_email', label: 'Cloudflare Email Sending' },
+          ],
         },
         {
           key: 'resend_api_key',
           label: 'Resend API key (write-only fallback)',
           type: 'secret',
+          helpText: 'Worker environment variables override values saved here.',
         },
         {
           key: 'resend_webhook_secret',
           label: 'Resend Svix webhook secret (write-only fallback)',
           type: 'secret',
+          helpText: 'Worker environment variables override values saved here.',
         },
         {
           key: 'unsubscribe_hmac_secret',
@@ -153,8 +171,12 @@ const WEEKLY_DIGEST_SETTINGS_SCHEMA: PluginSettingsSchema = {
         {
           key: 'agent_batch_policy',
           label: 'AI research batch policy',
-          type: 'string',
+          type: 'select',
           defaultValue: 'require_review',
+          options: [
+            { value: 'require_review', label: 'Require steward review before digest' },
+            { value: 'include_all', label: 'Include all agent batches automatically' },
+          ],
         },
       ],
     },
@@ -1528,6 +1550,9 @@ export function createWeeklyDigestPlugin(options: WeeklyDigestPluginOptions = {}
 
           if (!isValidHttpsOrigin(options.siteOrigin)) warnings.push('MISCONFIGURED_SITE_ORIGIN');
           if (!isValidBareEmailAddress(settings.fromEmail)) warnings.push('INVALID_FROM_EMAIL');
+          if (settings.deliveryProvider === 'resend' && !settings.resendApiKey) {
+            warnings.push('MISSING_RESEND_API_KEY');
+          }
           if (settings.deliveryProvider === 'cloudflare_email' && subscribedCount > 1) {
             warnings.push('SEND_EMAIL_MULTI_RECIPIENT_WARNING');
           }

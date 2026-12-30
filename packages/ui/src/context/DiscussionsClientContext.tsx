@@ -12,6 +12,7 @@ export interface DiscussionsClientContextValue {
   readonly setOpenResearchCount: (count: number | null) => void;
   readonly researchEmailOptOut: boolean | null;
   readonly preferencesLoading: boolean;
+  readonly preferencesError: string | null;
   readonly refreshResearchPreferences: () => Promise<void>;
   readonly updateResearchEmailOptOut: (optOut: boolean) => Promise<void>;
 }
@@ -43,6 +44,7 @@ const DiscussionsClientContext = createContext<DiscussionsClientContextValue>({
   setOpenResearchCount: () => {},
   researchEmailOptOut: null,
   preferencesLoading: false,
+  preferencesError: null,
   refreshResearchPreferences: async () => {},
   updateResearchEmailOptOut: async () => {},
 });
@@ -85,6 +87,7 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
   const [openResearchCount, setOpenResearchCount] = useState<number | null>(null);
   const [researchEmailOptOut, setResearchEmailOptOut] = useState<boolean | null>(null);
   const [preferencesLoading, setPreferencesLoading] = useState(false);
+  const [preferencesError, setPreferencesError] = useState<string | null>(null);
   const openCountReqRef = useRef(0);
   const prefsReqRef = useRef(0);
 
@@ -120,10 +123,12 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
   const refreshResearchPreferences = useCallback(async (): Promise<void> => {
     if (!canManagePreferences) {
       setResearchEmailOptOut(null);
+      setPreferencesError(null);
       return;
     }
     const reqId = ++prefsReqRef.current;
     setPreferencesLoading(true);
+    setPreferencesError(null);
     try {
       const prefs = await client.getPreferences();
       if (reqId === prefsReqRef.current) {
@@ -146,9 +151,14 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
         return;
       }
       setPreferencesLoading(true);
+      setPreferencesError(null);
       try {
         const updated = await client.setPreferences({ research_email_opt_out: optOut });
         setResearchEmailOptOut(updated.research_email_opt_out);
+      } catch (err) {
+        setPreferencesError(
+          err instanceof Error ? err.message : 'Could not update research email preference.'
+        );
       } finally {
         setPreferencesLoading(false);
       }
@@ -165,6 +175,7 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
       setOpenResearchCount,
       researchEmailOptOut: canManagePreferences ? researchEmailOptOut : null,
       preferencesLoading,
+      preferencesError: canManagePreferences ? preferencesError : null,
       refreshResearchPreferences,
       updateResearchEmailOptOut,
     }),
@@ -176,6 +187,7 @@ export const DiscussionsClientProvider: React.FC<DiscussionsClientProviderProps>
       canManagePreferences,
       researchEmailOptOut,
       preferencesLoading,
+      preferencesError,
       refreshResearchPreferences,
       updateResearchEmailOptOut,
     ]

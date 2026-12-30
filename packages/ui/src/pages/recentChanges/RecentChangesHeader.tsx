@@ -31,55 +31,87 @@ const AUTHOR_TAB_IDS = ['all', 'human', 'agent', 'system_seed'] as const;
 export interface RecentChangesBannerProps {
   readonly totalRevisionsCount: number;
   readonly filteredCount: number;
+  readonly visibleCount?: number | undefined;
   readonly totalCount: number | null;
   readonly nextCursor: RevisionId | null;
   readonly batchCount: number;
   readonly unreviewedGroupCount: number;
 }
 
+const RecentChangesCountLine: React.FC<{
+  readonly effectiveVisibleCount: number;
+  readonly filteredCount: number;
+  readonly totalCount: number | null;
+  readonly nextCursor: RevisionId | null;
+}> = ({ effectiveVisibleCount, filteredCount, totalCount, nextCursor }) => {
+  if (effectiveVisibleCount !== filteredCount) {
+    return (
+      <>
+        Showing <strong>{effectiveVisibleCount.toLocaleString()}</strong> matching{' '}
+        {effectiveVisibleCount === 1 ? 'change' : 'changes'} ({filteredCount.toLocaleString()} loaded)
+      </>
+    );
+  }
+  if (totalCount !== null && totalCount > filteredCount) {
+    return (
+      <>
+        Showing <strong>{filteredCount.toLocaleString()}</strong> of{' '}
+        <strong>{totalCount.toLocaleString()}</strong> changes
+      </>
+    );
+  }
+  if (nextCursor !== null) {
+    return (
+      <>
+        Showing <strong>{filteredCount.toLocaleString()}</strong> of{' '}
+        <strong>{filteredCount.toLocaleString()}+</strong> changes
+      </>
+    );
+  }
+  return (
+    <>
+      <strong>{filteredCount.toLocaleString()}</strong> {filteredCount === 1 ? 'change' : 'changes'} shown
+    </>
+  );
+};
+
 export const RecentChangesBanner: React.FC<RecentChangesBannerProps> = ({
   totalRevisionsCount,
   filteredCount,
+  visibleCount,
   totalCount,
   nextCursor,
   batchCount,
   unreviewedGroupCount,
-}) => (
-  <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(changesStyles, 'changes-banner'))}>
-    <div>
-      <h1>{KINLOOM_VOCABULARY.stewardship.fieldReportsHeading}</h1>
-      <p>Plain-English record of family edits, research batches, and archive imports.</p>
-    </div>
-    {totalRevisionsCount > 0 && (
-      <div
-        className={joinClasses(cx(atomStyles, 'folio-metrics'), cx(changesStyles, 'changes-folio-metrics'))}
-      >
-        <div>
-          {totalCount !== null && totalCount > filteredCount ? (
-            <>
-              Showing <strong>{filteredCount.toLocaleString()}</strong> of{' '}
-              <strong>{totalCount.toLocaleString()}</strong> changes
-            </>
-          ) : nextCursor !== null ? (
-            <>
-              Showing <strong>{filteredCount.toLocaleString()}</strong> of{' '}
-              <strong>{filteredCount.toLocaleString()}+</strong> changes
-            </>
-          ) : (
-            <>
-              <strong>{filteredCount.toLocaleString()}</strong> {filteredCount === 1 ? 'change' : 'changes'}{' '}
-              shown
-            </>
-          )}
-        </div>
-        <div>
-          <strong>{batchCount}</strong> research {batchCount === 1 ? 'batch' : 'batches'} ·{' '}
-          <strong>{unreviewedGroupCount}</strong> awaiting review
-        </div>
+}) => {
+  const effectiveVisibleCount = visibleCount ?? filteredCount;
+  return (
+    <section className={joinClasses(cx(layoutStyles, 'wire-banner'), cx(changesStyles, 'changes-banner'))}>
+      <div>
+        <h1>{KINLOOM_VOCABULARY.stewardship.fieldReportsHeading}</h1>
+        <p>Plain-English record of family edits, research batches, and archive imports.</p>
       </div>
-    )}
-  </section>
-);
+      {totalRevisionsCount > 0 && (
+        <div
+          className={joinClasses(cx(atomStyles, 'folio-metrics'), cx(changesStyles, 'changes-folio-metrics'))}
+        >
+          <div>
+            <RecentChangesCountLine
+              effectiveVisibleCount={effectiveVisibleCount}
+              filteredCount={filteredCount}
+              totalCount={totalCount}
+              nextCursor={nextCursor}
+            />
+          </div>
+          <div>
+            <strong>{batchCount}</strong> {batchCount === 1 ? 'batch' : 'batches'} ·{' '}
+            <strong>{unreviewedGroupCount}</strong> {nextCursor !== null ? 'loaded ' : ''}awaiting review
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
 
 export interface RecentChangesToolbarProps {
   readonly tabBaseId: string;
@@ -190,7 +222,7 @@ export const RecentChangesToolbar: React.FC<RecentChangesToolbarProps> = ({
             )}
             onClick={onToggleHideMaintenance}
           >
-            Hide maintenance
+            Hide minor cleanup &amp; reverts
           </button>
         )}
 
@@ -217,6 +249,8 @@ export interface RecentChangesEmptyStateProps {
   readonly onlyUnreviewed: boolean;
   readonly changeKindFilter?: ChangeKindFilter | undefined;
   readonly hideMaintenance?: boolean | undefined;
+  readonly loadedCount?: number | undefined;
+  readonly hasMore?: boolean | undefined;
   readonly canEdit: boolean;
   readonly onApplyFilters: (nextAuthor: AuthorFilter, nextUnreviewed: boolean) => void;
   readonly onResetAllFilters?: (() => void) | undefined;
@@ -227,6 +261,8 @@ export const RecentChangesEmptyState: React.FC<RecentChangesEmptyStateProps> = (
   onlyUnreviewed,
   changeKindFilter = 'all',
   hideMaintenance = false,
+  loadedCount,
+  hasMore,
   canEdit,
   onApplyFilters,
   onResetAllFilters,
@@ -270,11 +306,14 @@ export const RecentChangesEmptyState: React.FC<RecentChangesEmptyStateProps> = (
       title={
         isDefaultView
           ? 'No archival changes have been recorded yet.'
-          : getEmptyRevisionFeedMessage(authorFilter, onlyUnreviewed, changeKindFilter, hideMaintenance)
+          : getEmptyRevisionFeedMessage(authorFilter, onlyUnreviewed, changeKindFilter, hideMaintenance, {
+              loadedCount,
+              hasMore,
+            })
       }
       body={
         isDefaultView
-          ? 'Family edits, steward reviews, and research batches appear here once contributors update records.'
+          ? 'Family edits and research batches appear here once contributors update records.'
           : undefined
       }
       action={action}

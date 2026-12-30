@@ -274,8 +274,8 @@ describe('RecordChangeCard', () => {
     expect(counter?.getAttribute('aria-live')).toBe('polite');
     expect(counter?.textContent).toContain('15 characters remaining');
 
-    // Compact 1-line Change type strip + Change disclosure opening single native <select>
-    const changeBtn = getButtonByName(container, 'Change');
+    // Compact 1-line Change type strip + Change type disclosure opening single native <select>
+    const changeBtn = getButtonByName(container, 'Change type');
     expect(changeBtn.getAttribute('aria-expanded')).toBe('false');
     act(() => {
       changeBtn.click();
@@ -320,17 +320,17 @@ describe('RecordChangeCard', () => {
       />
     );
 
-    expect(container.textContent).toContain('Adding to your update from 12 min ago');
+    expect(container.textContent).toContain('Reusing summary from your edit 12 min ago');
     expect(container.textContent).toContain('Added 1880 census details for Sidney Jones');
 
     act(() => {
       getButtonByName(container, 'Edit summary').click();
     });
     expect(onChangeSummary).toHaveBeenCalledWith('Added 1880 census details for Sidney Jones');
-    expect(getControlByLabel<HTMLInputElement>(container, 'Update grouped summary')).toBeTruthy();
+    expect(getControlByLabel<HTMLInputElement>(container, 'Edit summary for this revision')).toBeTruthy();
 
     act(() => {
-      getButtonByName(container, 'Start a separate update').click();
+      getButtonByName(container, 'Write a new summary').click();
     });
     expect(onContinuationModeChange).toHaveBeenCalledWith('separate');
     expect(getControlByLabel<HTMLInputElement>(container, 'Short summary (optional)')).toBeTruthy();
@@ -368,10 +368,10 @@ describe('RecordChangeCard', () => {
     // Defaults to separate update form with 1-tap override
     expect(getControlByLabel<HTMLInputElement>(container, 'Short summary (optional)')).toBeTruthy();
     act(() => {
-      getButtonByName(container, 'Add to previous update instead').click();
+      getButtonByName(container, 'Reuse previous summary instead').click();
     });
     expect(onContinuationModeChange).toHaveBeenCalledWith('continue');
-    expect(container.textContent).toContain('Adding to your update from 5 min ago');
+    expect(container.textContent).toContain('Reusing summary from your edit 5 min ago');
   });
 
   it('does not show continuation strip after the 60-minute sliding idle window expires', () => {
@@ -651,9 +651,9 @@ describe('entityEditorMachine saved -> editing and UNDO_SAVE -> Re-open', () => 
       </ArchiveDataProvider>
     );
 
-    // v4 header subtitle & plain family source verification copy
+    // Drawer header subtitle & plain family source verification copy
     expect(container.textContent).toContain(
-      'Nothing changes until you select Save Changes — and you can undo anytime.'
+      'Record edits go live for all public visitors and family members when you select Save Changes and can be reverted in Revision History. Shared pronunciation saves and Remove from Archive apply immediately.'
     );
     expect(container.textContent).toContain('Backed by a record (census, certificate, newspaper, or book)');
     expect(container.textContent).toContain('Family story or personal memory (you can add a record later)');
@@ -671,7 +671,7 @@ describe('entityEditorMachine saved -> editing and UNDO_SAVE -> Re-open', () => 
     expect(container.textContent).toContain('Saved changes to Sidney Jones.');
     const statusRegion = container.querySelector('[role="status"][aria-atomic="true"]');
     expect(statusRegion?.getAttribute('aria-live')).toBe('polite');
-    expect(statusRegion?.textContent).toContain('Recorded in Recent Changes · Correction');
+    expect(statusRegion?.textContent).toContain('Saved to Revision History · Correction');
 
     const doneBtn = getButtonByName(container, 'Done');
     expect(document.activeElement).toBe(doneBtn);

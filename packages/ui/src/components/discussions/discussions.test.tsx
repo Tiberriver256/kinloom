@@ -37,6 +37,7 @@ import {
   TextSelectionPopover,
   useDiscussionMode,
 } from './index.js';
+import { ThreadCommentRow } from './ThreadCommentRow.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -637,7 +638,7 @@ describe('Discussion Mode UI on PersonPage', () => {
     expect(rail.textContent).toContain('Rev #7');
     expect(rail.textContent).toContain('Anchored · added on Rev #5');
     expect(rail.textContent).toContain('Outdated · from Rev #3');
-    expect(rail.textContent).toContain('Outdated on Rev #7 (1)');
+    expect(rail.textContent).toContain('Quoted text changed since Rev #7 (1)');
     expect(rail.textContent).toContain('Resolution');
     expect(rail.textContent).toContain('1910 Cedar Falls City Directory');
 
@@ -730,7 +731,7 @@ describe('Discussion Mode UI on PersonPage', () => {
     act(() => {
       deleteBtn.click();
     });
-    expect(currentCard.textContent).toContain('Delete this comment?');
+    expect(currentCard.textContent).toContain('Delete this comment permanently?');
     act(() => {
       [...currentCard.querySelectorAll<HTMLButtonElement>('button')]
         .find((b) => b.textContent?.trim() === 'Cancel')
@@ -743,7 +744,7 @@ describe('Discussion Mode UI on PersonPage', () => {
     });
     await act(async () => {
       [...currentCard.querySelectorAll<HTMLButtonElement>('button')]
-        .find((b) => b.textContent?.trim() === 'Confirm Delete')
+        .find((b) => b.textContent?.trim() === 'Delete Comment')
         ?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
@@ -953,9 +954,9 @@ describe('Discussion Mode UI on PersonPage', () => {
     });
     expect(existingBox.getAttribute('data-region-active')).toBe('true');
 
-    // Keyboard fallback: Pin note to photo -> centered { 0.25, 0.25, 0.5, 0.5 }
+    // Keyboard fallback: Mark center area (keyboard) -> centered { 0.25, 0.25, 0.5, 0.5 }
     const pinKeyboardBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Pin note to photo'
+      (b) => b.textContent?.trim() === 'Mark center area (keyboard)'
     )!;
     act(() => {
       pinKeyboardBtn.click();
@@ -1529,7 +1530,7 @@ describe('Discussion Mode UI on PersonPage', () => {
       deleteBtnsAfter[1]?.click();
     });
     const confirmDelBtn = [...wholeCard.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent?.trim() === 'Confirm Delete'
+      (b) => b.textContent?.trim() === 'Delete Comment'
     )!;
     await act(async () => {
       confirmDelBtn.click();
@@ -3318,5 +3319,116 @@ describe('Discussion Mode UI on PersonPage', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('Unable to save photo note.');
     expect(submitBtn.disabled).toBe(false);
     expect(submitBtn.textContent?.trim()).toBe('Save Photo Note');
+
+    // Opted-out notice and character counter near 4000-char limit in DiscussionComposerForm
+    const optedOutClient: DiscussionsClient = {
+      ...createFakeDiscussionsClient([]).client,
+      getPreferences: async () => ({ research_email_opt_out: true }),
+    };
+    const optOutWrap = document.createElement('div');
+    document.body.append(optOutWrap);
+    const optOutRoot = createRoot(optOutWrap);
+    cleanups.push(() => {
+      act(() => optOutRoot.unmount());
+      optOutWrap.remove();
+    });
+    await act(async () => {
+      optOutRoot.render(
+        <ArchiveProvider
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          discussionsClient={optedOutClient}
+          session={{
+            authenticated: true,
+            principal_kind: 'user',
+            role: 'editor',
+            email: 'clara@example.com',
+            displayName: 'Clara Alder',
+          }}
+        >
+          <DiscussionComposerForm
+            defaultThreadKind="research_request"
+            modeGroupLabel="Type"
+            textareaLabel="Question"
+            textareaPlaceholder="Ask…"
+            submitLabel="Send Research Request"
+            fallbackErrorMessage="Failed"
+            onCancel={() => {}}
+            onSubmit={async () => {}}
+          />
+        </ArchiveProvider>
+      );
+      await Promise.resolve();
+    });
+    const optOutTa = optOutWrap.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => {
+      setTextareaValue(optOutTa, 'q'.repeat(3650));
+    });
+    expect(optOutWrap.textContent).toContain('350 characters remaining');
+
+    // ThreadCommentRow sole-comment & resolution delete prompts + ThreadReplySection answered placeholder
+    const rowWrap = document.createElement('div');
+    document.body.append(rowWrap);
+    const rowRoot = createRoot(rowWrap);
+    cleanups.push(() => {
+      act(() => rowRoot.unmount());
+      rowWrap.remove();
+    });
+    const sampleComment = {
+      comment_id: 'c_res',
+      thread_id: 't_1',
+      author_name: 'Clara',
+      author_role: 'editor' as const,
+      body_md: 'Found it.',
+      is_resolution: true,
+      created_at: '2026-11-24T12:00:00Z',
+      edited_at: null,
+      deleted_at: null,
+    };
+    act(() => {
+      rowRoot.render(
+        <ul>
+          <ThreadCommentRow
+            comment={sampleComment}
+            linkedSources={[]}
+            isSoleActiveComment={false}
+            isResearchRequest={true}
+            canDelete={true}
+            confirmingDelete={true}
+            deleting={false}
+            onRequestDelete={() => {}}
+            onCancelDelete={() => {}}
+            onConfirmDelete={async () => {}}
+          />
+          <ThreadCommentRow
+            comment={{ ...sampleComment, comment_id: 'c_sole', is_resolution: false }}
+            linkedSources={[]}
+            isSoleActiveComment={true}
+            isResearchRequest={true}
+            canDelete={true}
+            confirmingDelete={true}
+            deleting={false}
+            onRequestDelete={() => {}}
+            onCancelDelete={() => {}}
+            onConfirmDelete={async () => {}}
+          />
+          <ThreadCommentRow
+            comment={{ ...sampleComment, comment_id: 'c_sole_c', is_resolution: false }}
+            linkedSources={[]}
+            isSoleActiveComment={true}
+            isResearchRequest={false}
+            canDelete={true}
+            confirmingDelete={true}
+            deleting={false}
+            onRequestDelete={() => {}}
+            onCancelDelete={() => {}}
+            onConfirmDelete={async () => {}}
+          />
+        </ul>
+      );
+    });
+    expect(rowWrap.textContent).toContain('The request will stay marked Answered.');
+    expect(rowWrap.textContent).toContain('Delete Request');
+    expect(rowWrap.textContent).toContain('Delete Thread');
   });
 });

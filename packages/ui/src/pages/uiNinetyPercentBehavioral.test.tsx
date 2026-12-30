@@ -568,8 +568,8 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
 
     // Batch revert: open -> cancel -> open -> confirm
     const openBatchRevert = () =>
-      [...changesView.querySelectorAll<HTMLButtonElement>('button')].find(
-        (b) => b.textContent?.trim() === 'Revert Entire Batch'
+      [...changesView.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+        b.textContent?.trim().startsWith('Revert Batch (')
       );
     act(() => {
       openBatchRevert()?.click();
@@ -584,7 +584,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
     });
     await act(async () => {
       [...changesView.querySelectorAll<HTMLButtonElement>('button')]
-        .find((b) => b.textContent?.trim() === 'Confirm Batch Revert')
+        .find((b) => /^Revert \d+ changes?$/.test(b.textContent?.trim() ?? ''))
         ?.click();
     });
     expect(revertBatchMock).toHaveBeenCalledOnce();
@@ -607,7 +607,7 @@ describe('UI >=90% behavioral completion suite across pages, drawers, and machin
     });
     await act(async () => {
       [...changesView.querySelectorAll<HTMLButtonElement>('button')]
-        .find((b) => b.textContent?.trim() === 'Confirm Revert')
+        .find((b) => /^(Revert r\d+|Hide Record|Restore Record)$/.test(b.textContent?.trim() ?? ''))
         ?.click();
     });
     expect(revertRevMock).toHaveBeenCalledOnce();

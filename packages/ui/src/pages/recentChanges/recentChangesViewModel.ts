@@ -13,7 +13,12 @@ export type ChangeKindFilter = 'all' | ChangeKind;
 
 export type PendingRevertConfirm =
   | { readonly kind: 'revision'; readonly rev: RevisionRecord }
-  | { readonly kind: 'batch'; readonly batchId: string; readonly count: number };
+  | {
+      readonly kind: 'batch';
+      readonly batchId: string;
+      readonly chunkBatchIds: readonly string[];
+      readonly count: number;
+    };
 
 export interface FeedGroup {
   readonly key: string;
@@ -127,10 +132,14 @@ export function getEmptyRevisionFeedMessage(
   authorFilter: AuthorFilter,
   onlyUnreviewed: boolean,
   changeKindFilter: ChangeKindFilter = 'all',
-  hideMaintenance = false
+  hideMaintenance = false,
+  options?: { readonly loadedCount?: number | undefined; readonly hasMore?: boolean | undefined }
 ): string {
   if (onlyUnreviewed) {
     if (authorFilter === 'all' && changeKindFilter === 'all' && !hideMaintenance) {
+      if (options?.hasMore) {
+        return `All ${(options.loadedCount ?? 0).toLocaleString()} loaded changes have been reviewed. Select Load older changes to check earlier history.`;
+      }
       return 'Every recorded change has been marked reviewed by a steward.';
     }
     if (changeKindFilter === 'all' && !hideMaintenance) {
@@ -172,9 +181,16 @@ interface MutableBatchBucket {
 function resolveCombinedBatchMeta(
   bucket: MutableBatchBucket,
   batchesById?: Readonly<Record<string, RevisionBatchMeta>>
-): { batchMeta: RevisionBatchMeta | null; totalRevisionCount: number; changeKind: ChangeKind } {
+): {
+  batchMeta: RevisionBatchMeta | null;
+  totalRevisionCount: number;
+  changeKind: ChangeKind;
+  allChunkBatchIds: readonly string[];
+} {
   const metas: RevisionBatchMeta[] = [];
   const seenMetaIds = new Set<string>();
+  const allChunkBatchIds: string[] = [...bucket.chunkBatchIds];
+  const seenChunkIds = new Set<string>(bucket.chunkBatchIds);
 
   if (batchesById) {
     for (const chunkId of bucket.chunkBatchIds) {
@@ -189,6 +205,10 @@ function resolveCombinedBatchMeta(
         if (meta.batch_group_id === bucket.batchGroupId && !seenMetaIds.has(meta.batch_id)) {
           seenMetaIds.add(meta.batch_id);
           metas.push(meta);
+          if (!seenChunkIds.has(meta.batch_id)) {
+            seenChunkIds.add(meta.batch_id);
+            allChunkBatchIds.push(meta.batch_id);
+          }
         }
       }
     }
@@ -201,6 +221,7 @@ function resolveCombinedBatchMeta(
       batchMeta: null,
       totalRevisionCount: bucket.revisions.length,
       changeKind: explicitKind ?? inferLegacyBatchChangeKind(bucket.revisions),
+      allChunkBatchIds,
     };
   }
 
@@ -236,6 +257,7 @@ function resolveCombinedBatchMeta(
     },
     totalRevisionCount,
     changeKind: primaryMeta.change_kind,
+    allChunkBatchIds,
   };
 }
 
@@ -294,12 +316,15 @@ export function groupRevisionsByBatch(
     }
 
     const { bucket } = entry;
-    const { batchMeta, totalRevisionCount, changeKind } = resolveCombinedBatchMeta(bucket, batchesById);
+    const { batchMeta, totalRevisionCount, changeKind, allChunkBatchIds } = resolveCombinedBatchMeta(
+      bucket,
+      batchesById
+    );
     return {
       key: bucket.key,
       batchId: bucket.primaryBatchId,
       batchGroupId: bucket.batchGroupId,
-      chunkBatchIds: bucket.chunkBatchIds,
+      chunkBatchIds: allChunkBatchIds,
       batchMeta,
       totalRevisionCount,
       changeKind,

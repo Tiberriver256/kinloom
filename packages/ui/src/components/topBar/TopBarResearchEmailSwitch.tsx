@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
 import { cx } from '../../lib/cx.js';
 import wikiChromeStyles from '../wiki/WikiChrome.module.css';
 
@@ -13,7 +14,9 @@ export const TopBarResearchEmailSwitch: React.FC<TopBarResearchEmailSwitchProps>
   loading,
   onToggle,
 }) => {
-  const emailsEnabled = !(researchEmailOptOut ?? false);
+  const { preferencesError } = useDiscussionsClient();
+  const isUnavailable = researchEmailOptOut === null && !loading;
+  const emailsEnabled = researchEmailOptOut === false;
   return (
     <li>
       <hr className={cx(wikiChromeStyles, 'topbar-account-divider')} style={{ border: 0 }} />
@@ -29,18 +32,24 @@ export const TopBarResearchEmailSwitch: React.FC<TopBarResearchEmailSwitchProps>
           type="button"
           role="switch"
           aria-checked={emailsEnabled}
-          disabled={loading}
+          disabled={loading || isUnavailable}
+          title="Email me when a researcher answers my requests"
           className={cx(
             wikiChromeStyles,
             `topbar-account-item topbar-shortcut-switch ${emailsEnabled ? 'active' : ''}`
           )}
           onClick={onToggle}
         >
-          <span>Research email notifications</span>
+          <span>Answers to my research requests</span>
           <span className={cx(wikiChromeStyles, 'topbar-shortcut-switch-state')} aria-hidden="true">
-            {loading ? '…' : emailsEnabled ? 'On' : 'Off'}
+            {loading ? '…' : isUnavailable ? 'Unavailable' : emailsEnabled ? 'On' : 'Off'}
           </span>
         </button>
+        {preferencesError && (
+          <span role="alert" className={cx(wikiChromeStyles, 'topbar-account-item')}>
+            {preferencesError}
+          </span>
+        )}
       </div>
     </li>
   );

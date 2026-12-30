@@ -476,9 +476,9 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
       },
       {
         id: 'backup_storage',
-        label: 'R2 pre-update backup snapshot storage',
+        label: 'R2 pre-update checkpoint storage',
         status: 'pass',
-        detail: 'R2 bucket is bound and ready to store pre-update checkpoints.',
+        detail: 'R2 bucket is bound and ready to record pre-update version checkpoints.',
       },
       {
         id: 'github_writeback',
@@ -501,8 +501,8 @@ export class D1SiteUpdateAdapter implements SiteUpdatePort {
         label: 'Release metadata & provenance',
         status: 'pass',
         detail: targetRelease.provenance_url
-          ? `Verified HTTPS release v${targetRelease.version} with SLSA v1 provenance.`
-          : `Verified HTTPS release metadata for v${targetRelease.version}.`,
+          ? `Release metadata for v${targetRelease.version} uses an allowed HTTPS origin and includes an SLSA provenance URL (cryptographic verification runs during install).`
+          : `Release metadata for v${targetRelease.version} uses an allowed HTTPS origin.`,
       });
     }
     return checks;

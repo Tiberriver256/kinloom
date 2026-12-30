@@ -67,8 +67,9 @@ export const MediaUploadStatusBanners: React.FC<MediaUploadStatusBannersProps> =
     {targetIsLiving && (
       <div className={cx(wikiPanelStyles, 'wiki-status-banner is-warning')} role="alert">
         <p>
-          <strong>{KINLOOM_VOCABULARY.wiki.livingPrivacyRuleTitle}</strong> Portraits and photographs cannot
-          be attached to living people. Choose a deceased ancestor or historical record instead.
+          <strong>{KINLOOM_VOCABULARY.wiki.livingPrivacyRuleTitle}</strong> Media files cannot be attached to
+          living people in this archive configuration. Choose a deceased ancestor or general archive media
+          instead.
         </p>
       </div>
     )}
@@ -131,6 +132,7 @@ export const MediaUploadStatusBanners: React.FC<MediaUploadStatusBannersProps> =
 
 export interface MediaUploadFormFieldsProps {
   readonly allowAudioVideo: boolean;
+  readonly livingUploadsBlocked?: boolean | undefined;
   readonly isBusy: boolean;
   readonly selectedFile?: File | null | undefined;
   readonly kind: ArchivalMediaKind;
@@ -154,6 +156,7 @@ export interface MediaUploadFormFieldsProps {
 
 export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
   allowAudioVideo,
+  livingUploadsBlocked = true,
   isBusy,
   selectedFile = null,
   kind,
@@ -177,7 +180,7 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
   <div className={cx(wikiFormStyles, 'wiki-edit-form')}>
     <label className={cx(wikiFormStyles, 'wiki-field')}>
       <span className={cx(wikiFormStyles, 'wiki-field-label')}>
-        Choose a photo, document{allowAudioVideo ? ', or video' : ''}
+        Choose a photo, document{allowAudioVideo ? ', audio, or video' : ''}
       </span>
       <input
         type="file"
@@ -188,6 +191,11 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
           onFileSelect(e.target.files?.[0] ?? null);
         }}
       />
+      <span className={cx(wikiFormStyles, 'wiki-field-helper')}>
+        JPEG, PNG, WebP (up to 15 MB; EXIF/GPS stripped automatically), PDF (up to 25 MB)
+        {allowAudioVideo ? ', MP4/WebM/MP3/M4A/OGG/WAV (up to 100 MB)' : ''}. Metadata in PDFs and audio/video
+        files is not stripped.
+      </span>
       {selectedFile && (
         <span className={cx(wikiFormStyles, 'wiki-relative-hint')} data-testid="media-uploader-selected-file">
           Attached file: <strong>{selectedFile.name}</strong> (
@@ -220,7 +228,9 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
       </label>
 
       <label className={cx(wikiFormStyles, 'wiki-field')}>
-        <span className={cx(wikiFormStyles, 'wiki-field-label')}>Who is in this photo? (deceased only)</span>
+        <span className={cx(wikiFormStyles, 'wiki-field-label')}>
+          Who is in this item?{livingUploadsBlocked ? ' (deceased only)' : ''}
+        </span>
         <Select
           value={personId}
           disabled={isBusy}
@@ -232,7 +242,7 @@ export const MediaUploadFormFields: React.FC<MediaUploadFormFieldsProps> = ({
           {people.map((p) => (
             <option key={p.id} value={p.id}>
               {p.full_name}
-              {p.is_living ? ' (Living — blocked)' : ''}
+              {p.is_living && livingUploadsBlocked ? ' (Living — blocked)' : ''}
             </option>
           ))}
         </Select>

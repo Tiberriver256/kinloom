@@ -255,9 +255,9 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     expect(container.textContent).toContain('Showing 3 of 200 changes');
     expect(container.textContent).toContain('Verified against NARA microfilm roll 599.');
 
-    // Click Revert Entire Batch and verify updated confirmation copy
-    const revertBtn = Array.from(container.querySelectorAll('button')).find(
-      (btn) => btn.textContent?.trim() === 'Revert Entire Batch'
+    // Click Revert Batch and verify updated confirmation copy
+    const revertBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.trim().startsWith('Revert Batch (200 changes)')
     );
     expect(revertBtn).toBeTruthy();
 
@@ -266,12 +266,82 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     });
 
     const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain('Revert all 200 changes in this update?');
+    expect(alert?.textContent).toContain('Revert all 200 changes in this batch?');
+    expect(alert?.textContent).toContain('overwrites any newer edits');
 
-    // Strictly zero weekly-email UI controls in Phase 1
-    expect(container.textContent?.toLowerCase()).not.toContain('weekly email');
-    expect(container.textContent?.toLowerCase()).not.toContain('in next weekly');
-    expect(container.textContent?.toLowerCase()).not.toContain('edit digest');
+    // Confirming batch revert acts on BOTH sibling chunk IDs in the batch_group_id
+    const revertedBatchIds: string[] = [];
+    const reviewedBatchIds: string[] = [];
+    const clearedBatchIds: string[] = [];
+    const dsMulti: ArchiveDataSource = {
+      ...ds,
+      markBatchReviewed: async (batchId) => {
+        reviewedBatchIds.push(batchId);
+        return {
+          review: {
+            target_kind: 'batch',
+            target_id: batchId,
+            reviewer_id: 'steward@example.com',
+            reviewer_name: 'Steward One',
+            note: null,
+            reviewed_at: '2026-12-05T11:00:00Z',
+          },
+        };
+      },
+      clearBatchReview: async (batchId) => {
+        clearedBatchIds.push(batchId);
+        return { cleared: true };
+      },
+      revertBatch: async (batchId) => {
+        revertedBatchIds.push(batchId);
+        return {
+          reverted_batch_id: batchId,
+          revisions: [rev1],
+          head_revision_id: 999,
+          etag: '"r999"',
+        };
+      },
+    };
+    await act(async () => {
+      mountedRoot?.unmount();
+    });
+    mountedRoot = null;
+    mountedContainer?.remove();
+    mountedContainer = null;
+
+    const multiEl = await mountPage(dsMulti);
+    const markBtn = Array.from(multiEl.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Mark as Reviewed'
+    );
+    await act(async () => {
+      markBtn?.click();
+      await Promise.resolve();
+    });
+    expect(reviewedBatchIds).toEqual(['sync_chunk_2', 'sync_chunk_1']);
+    expect(multiEl.textContent).toContain('Marked all 2 chunks in this batch as reviewed by Steward One.');
+
+    const clearBtn = multiEl.querySelector<HTMLButtonElement>('button[aria-label^="Clear review stamp"]');
+    expect(clearBtn?.textContent?.trim()).toBe('Clear review');
+    await act(async () => {
+      clearBtn?.click();
+      await Promise.resolve();
+    });
+    expect(clearedBatchIds).toEqual(['sync_chunk_2', 'sync_chunk_1']);
+
+    const revertMultiBtn = Array.from(multiEl.querySelectorAll('button')).find((b) =>
+      b.textContent?.trim().startsWith('Revert Batch')
+    );
+    await act(async () => {
+      revertMultiBtn?.click();
+    });
+    const confirmMultiBtn = Array.from(multiEl.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Revert 200 changes'
+    );
+    await act(async () => {
+      confirmMultiBtn?.click();
+      await Promise.resolve();
+    });
+    expect(revertedBatchIds).toEqual(['sync_chunk_2', 'sync_chunk_1']);
   });
 
   it('renders muted Reverted badge when reverted_at is set and falls back to legacy formatter without batchMeta', async () => {
@@ -308,11 +378,11 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     expect(revertedSection?.textContent).toContain('Corrected 1880 spelling error');
     expect(revertedSection?.textContent).toContain('Correction');
     expect(revertedSection?.textContent).toContain('Reverted');
-    // Already-reverted batch should not offer Revert Entire Batch
+    // Already-reverted batch should not offer Revert Batch
     const revertedSectionButtons = Array.from(revertedSection?.querySelectorAll('button') ?? []).map((b) =>
       b.textContent?.trim()
     );
-    expect(revertedSectionButtons).not.toContain('Revert Entire Batch');
+    expect(revertedSectionButtons.some((label) => label?.startsWith('Revert Batch'))).toBe(false);
 
     // Legacy batch without batchMeta falls back to formatBatchReportSummary headline
     const legacySection = container.querySelector('[data-batch-id="batch_legacy_pre0011"]');
@@ -369,9 +439,9 @@ describe('P1.6 Recent Changes Feed & Chunk Grouping', () => {
     expect(container.textContent).toContain('Added homestead memoir');
     expect(container.textContent).toContain('Normalized citation keys');
 
-    // Toggle "Hide maintenance"
+    // Toggle "Hide minor cleanup & reverts"
     const hideMaintBtn = Array.from(container.querySelectorAll('button')).find(
-      (btn) => btn.textContent?.trim() === 'Hide maintenance'
+      (btn) => btn.textContent?.trim() === 'Hide minor cleanup & reverts'
     );
     expect(hideMaintBtn).toBeTruthy();
     expect(hideMaintBtn?.getAttribute('aria-pressed')).toBe('false');

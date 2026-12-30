@@ -199,12 +199,31 @@ function parseSubscriptionResponse(raw: unknown, defaultEnabled = true): WeeklyD
   };
 }
 
+function readOutcomeMessage(raw: Record<string, unknown>): string | null {
+  const rawOutcome = raw['outcome'];
+  if (typeof rawOutcome === 'string' && rawOutcome.trim().length > 0) {
+    return rawOutcome.trim();
+  }
+  if (isRecord(rawOutcome)) {
+    const errMsg = readNullableString(rawOutcome, 'errorMessage');
+    if (errMsg && errMsg.trim().length > 0) {
+      return errMsg.trim();
+    }
+    const errCode = readNullableString(rawOutcome, 'errorCode');
+    if (errCode && errCode.trim().length > 0) {
+      return errCode.trim();
+    }
+  }
+  const topErr = readNullableString(raw, 'errorMessage') ?? readNullableString(raw, 'error');
+  return topErr && topErr.trim().length > 0 ? topErr.trim() : null;
+}
+
 function parseSendTestResponse(raw: unknown): WeeklyDigestSendTestResult {
   if (!isRecord(raw)) {
     throw new Error('Expected object in weekly digest send-test payload');
   }
   const messageId = readNullableString(raw, 'messageId');
-  const outcome = readNullableString(raw, 'outcome');
+  const outcome = readOutcomeMessage(raw);
   return {
     ok: Boolean(raw['ok']),
     to: readString(raw, 'to'),

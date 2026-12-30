@@ -434,10 +434,16 @@ export class WikiWriteService {
     );
 
     if (!outcome.ok) {
+      const reason =
+        outcome.code === 'NO_OP_REVERT'
+          ? `This record is already removed, so reverting r${params.revisionId} has nothing to undo.`
+          : outcome.code === 'ENTITY_NOT_FOUND'
+            ? `The record for revision r${params.revisionId} could not be found.`
+            : `Cannot revert revision r${params.revisionId} because the record changed before this revert ran.`;
       throw new KinloomHttpError(
         outcome.status,
         outcome.status === 409 ? 'OPTIMISTIC_CONFLICT' : 'NOT_FOUND',
-        `Cannot revert revision r${params.revisionId}: ${outcome.code}.`
+        reason
       );
     }
 

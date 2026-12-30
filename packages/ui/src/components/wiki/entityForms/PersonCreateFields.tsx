@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useId, useRef, useState } from 'react';
+import { useOptionalArchiveData } from '../../../context/ArchiveDataContext.js';
 import { cx } from '../../../lib/cx.js';
 import formStyles from '../WikiForms.module.css';
 import type { EntityCreateFieldProps } from './fieldTypes.js';
@@ -96,6 +97,8 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
   showErrors = false,
   uiStyles = formStyles,
 }) => {
+  const archive = useOptionalArchiveData();
+  const showsLivingBirthDate = Boolean(archive?.siteConfig.privacy?.privateModeShowsBirthDate);
   const chronologyId = useId();
   const [birthTouched, setBirthTouched] = useState(false);
   const [deathTouched, setDeathTouched] = useState(false);
@@ -143,7 +146,11 @@ export const PersonCreateFields: React.FC<EntityCreateFieldProps> = ({
         <PersonVitalDateField
           label="Birth date (optional)"
           helperText={
-            draft.isLiving ? 'Year or month (hidden from public views).' : 'Year, full date, or “about 1842”.'
+            draft.isLiving
+              ? showsLivingBirthDate
+                ? 'Birth year or full date (hidden from public views and book exports).'
+                : 'Birth year only (month and day are removed on save for living people).'
+              : 'Year, full date, or “about 1842”.'
           }
           placeholder={draft.isLiving ? '1984' : '1845'}
           value={draft.birthEdtf}

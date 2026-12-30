@@ -55,6 +55,36 @@ function deriveCaptionFromFilename(fileName: string): string {
     .trim();
 }
 
+function defaultSummaryForMediaKind(kind: ArchivalMediaKind): string {
+  switch (kind) {
+    case 'video_story':
+      return 'Added video story';
+    case 'audio_oral_history':
+      return 'Added audio recording';
+    case 'document_scan':
+    case 'record_scan':
+      return 'Added archival document';
+    default:
+      return 'Added family photo';
+  }
+}
+
+function resolveUploadButtonLabel(selectedFile: File | null, kind: ArchivalMediaKind): string {
+  if (!selectedFile) {
+    return 'Upload File';
+  }
+  if (selectedFile.type.startsWith('video/') || kind === 'video_story') {
+    return 'Upload Video';
+  }
+  if (selectedFile.type.startsWith('audio/') || kind === 'audio_oral_history') {
+    return 'Upload Audio';
+  }
+  if (selectedFile.type === 'application/pdf' || kind === 'document_scan' || kind === 'record_scan') {
+    return 'Upload Document';
+  }
+  return 'Upload Photo';
+}
+
 function getBusyStageLabel(snapshot: {
   matches: (state: 'hashingSha256' | 'uploading' | 'attaching') => boolean;
 }): string {
@@ -65,7 +95,7 @@ function getBusyStageLabel(snapshot: {
     return 'Uploading file to the family archive…';
   }
   if (snapshot.matches('attaching')) {
-    return 'Saving photo to the archive…';
+    return 'Saving file to the archive…';
   }
   return '';
 }
@@ -98,13 +128,15 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
   });
   const [dateEdtf, setDateEdtf] = useState('');
   const [dateTouched, setDateTouched] = useState(false);
-  const [summary, setSummary] = useState('Added family photo');
+  const [summary, setSummary] = useState(() =>
+    defaultSummaryForMediaKind(inferArchivalMediaKind(initialFile))
+  );
+  const summaryEditedByUserRef = useRef(false);
 
   const [snapshot, send, actorRef] = useMachine(mediaUploadMachine, {
     input: {
       dataSource,
       allowAudioVideo,
-      maxUploadBytes: siteConfig.wiki?.maxUploadBytes,
     },
   });
 
@@ -149,7 +181,9 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
   }
 
   const targetPerson = personId ? peopleById.get(personId) : undefined;
-  const targetIsLiving = Boolean(targetPerson?.is_living);
+  const livingUploadsBlocked =
+    bundle?.meta.build_mode === 'public' || siteConfig.privacy?.stripLivingPortraits !== false;
+  const targetIsLivingBlocked = Boolean(targetPerson?.is_living) && livingUploadsBlocked;
   const dateParsed = parseNaturalHistoricalDate(dateEdtf);
   const showDateInvalid = dateTouched && dateParsed.status === 'invalid';
   const showDateValid = dateParsed.status === 'valid' || dateParsed.status === 'suggestion';
@@ -159,10 +193,12 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
     if (file && !caption) {
       setCaption(file.name.replace(/\.[^.]+$/, '').replaceAll(/[-_]+/g, ' '));
     }
-    if (file?.type.startsWith('video/')) {
-      setKind('video_story');
-    } else if (file?.type.startsWith('audio/')) {
-      setKind('audio_oral_history');
+    if (file) {
+      const nextKind = inferArchivalMediaKind(file);
+      setKind(nextKind);
+      if (!summaryEditedByUserRef.current) {
+        setSummary(defaultSummaryForMediaKind(nextKind));
+      }
     }
   };
 
@@ -176,6 +212,12 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
       return;
     }
     const normalizedDate = deriveUploadDateNormalized(dateParsed, dateEdtf);
+    const effectiveKind: ArchivalMediaKind = selectedFile.type.startsWith('video/')
+      ? 'video_story'
+      : selectedFile.type.startsWith('audio/')
+        ? 'audio_oral_history'
+        : kind;
+    const isImageFile = selectedFile.type.startsWith('image/');
     send({
       type: 'SELECT_FILE',
       file: selectedFile,
@@ -183,10 +225,13 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
         personIds: personId ? [personId] : [],
         eventId: defaultEventId ?? null,
       },
-      targetHasLiving: targetIsLiving,
+      targetHasLiving: targetIsLivingBlocked,
       allowAudioVideo,
+      ...(isImageFile && siteConfig.wiki?.maxUploadBytes !== undefined
+        ? { maxUploadBytes: siteConfig.wiki.maxUploadBytes }
+        : {}),
       metadata: {
-        kind,
+        kind: effectiveKind,
         caption: caption.trim() || selectedFile.name,
         summary: summary.trim() || `Upload ${selectedFile.name}`,
         dateEdtf: normalizedDate || undefined,
@@ -236,7 +281,7 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
         >
           <div className={cx(wikiFormStyles, 'wiki-modal-body')}>
             <MediaUploadStatusBanners
-              targetIsLiving={targetIsLiving}
+              targetIsLiving={targetIsLivingBlocked}
               isBusy={isBusy}
               busyStageLabel={getBusyStageLabel(snapshot)}
               isRejected={snapshot.matches('rejectedInvalid')}
@@ -265,6 +310,7 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
 
             <MediaUploadFormFields
               allowAudioVideo={allowAudioVideo}
+              livingUploadsBlocked={livingUploadsBlocked}
               isBusy={isBusy}
               selectedFile={selectedFile}
               kind={kind}
@@ -278,14 +324,22 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
               dateFeedbackId={dateFeedbackId}
               summary={summary}
               onFileSelect={handleFileSelect}
-              onKindChange={setKind}
+              onKindChange={(nextKind) => {
+                setKind(nextKind);
+                if (!summaryEditedByUserRef.current) {
+                  setSummary(defaultSummaryForMediaKind(nextKind));
+                }
+              }}
               onPersonChange={setPersonId}
               onCaptionChange={setCaption}
               onDateChange={setDateEdtf}
               onDateBlur={() => {
                 setDateTouched(true);
               }}
-              onSummaryChange={setSummary}
+              onSummaryChange={(nextSummary) => {
+                summaryEditedByUserRef.current = true;
+                setSummary(nextSummary);
+              }}
             />
           </div>
 
@@ -302,7 +356,7 @@ const MediaUploaderModalContent: React.FC<MediaUploaderModalProps> = ({
                 className={cx(wikiChromeStyles, 'wiki-btn-primary')}
                 disabled={!selectedFile || isBusy}
               >
-                {isBusy ? 'Uploading…' : 'Upload Photo'}
+                {isBusy ? 'Uploading…' : resolveUploadButtonLabel(selectedFile, kind)}
               </button>
             </div>
           </div>

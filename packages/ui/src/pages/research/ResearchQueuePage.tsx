@@ -51,6 +51,30 @@ function getTabCount(counts: ResearchQueueCounts, tab: QueueFilterTab): number {
   }
 }
 
+const RESEARCH_SUMMARY_MAX_LENGTH = 4000;
+const RESEARCH_SUMMARY_COUNTER_THRESHOLD = 3600;
+
+function formatCompletionEmailNotice(reason: string): string {
+  switch (reason) {
+    case 'delivery_failed':
+      return 'Marked Answered, but the notification email failed to send. Tell the requester directly or check email settings.';
+    case 'email_sender_unconfigured':
+      return 'Marked Answered. No email was sent because archive email delivery is not configured.';
+    case 'user_opted_out':
+      return 'Marked Answered. No email was sent because the requester opted out of research emails.';
+    case 'requester_disabled_notifications':
+    case 'disabled_by_request':
+      return 'Marked Answered. No email was sent because the requester turned off notifications on this request.';
+    case 'requester_not_found':
+      return 'Marked Answered. No email was sent because the requester account no longer exists.';
+    case 'already_sent':
+    case 'already_sending':
+      return 'Marked Answered. A completion email was already sent.';
+    default:
+      return 'Marked Answered. No notification email was sent.';
+  }
+}
+
 interface CompleteComposerProps {
   readonly item: ResearchQueueItem;
   readonly availableSources: readonly SourceRecord[];
@@ -132,12 +156,18 @@ const CompleteRequestComposer: React.FC<CompleteComposerProps> = ({
         <span>Findings &amp; resolution summary</span>
         <textarea
           className={cx(styles, 'research-textarea')}
+          maxLength={RESEARCH_SUMMARY_MAX_LENGTH}
           placeholder="Summarize what records showed and how this question was answered…"
           value={resolutionSummary}
           onChange={(event) => {
             setResolutionSummary(event.target.value);
           }}
         />
+        {resolutionSummary.length >= RESEARCH_SUMMARY_COUNTER_THRESHOLD && (
+          <span role="status" aria-live="polite">
+            {RESEARCH_SUMMARY_MAX_LENGTH - resolutionSummary.length} characters remaining
+          </span>
+        )}
       </label>
 
       <div className={cx(styles, 'research-source-picker')}>
@@ -202,6 +232,14 @@ const CompleteRequestComposer: React.FC<CompleteComposerProps> = ({
         </p>
       )}
 
+      <p className={cx(styles, 'research-lead')}>
+        {item.notify_on_complete
+          ? item.is_living_linked
+            ? 'Marks this request Answered (cannot be reopened). Emails the requester a generic privacy-safe alert without your summary text (unless they opted out).'
+            : 'Marks this request Answered (cannot be reopened). Emails your summary and linked sources to the requester (unless they opted out).'
+          : 'Marks this request Answered (cannot be reopened). No email will be sent because the requester turned off notifications.'}
+      </p>
+
       <div className={cx(styles, 'research-actions-row')}>
         <button
           type="submit"
@@ -231,7 +269,7 @@ const ResearchQueueAccessGuard: React.FC<{ readonly isAvailable: boolean }> = ({
         <h1 className={cx(styles, 'research-title')}>Research Queue</h1>
         <p className={cx(styles, 'research-lead')}>
           {!isAvailable
-            ? 'The Researcher Queue is available when connected to a live Kinloom archive.'
+            ? 'The Research Queue is available when connected to a live Kinloom archive.'
             : 'Sign in with an Editor or Admin account to review and answer family research requests.'}
         </p>
         <div>
@@ -292,6 +330,7 @@ const ResearchQueueCardActions: React.FC<{
         <button
           type="button"
           className={cx(styles, 'research-btn-secondary')}
+          title="Marks this request In Progress under your name (cannot be unclaimed; any editor can still answer it)."
           disabled={isBusy}
           onClick={() => {
             onClaim(item.thread_id);
@@ -308,7 +347,7 @@ const ResearchQueueCardActions: React.FC<{
           onOpenComplete(item.thread_id);
         }}
       >
-        Complete &amp; Notify
+        {item.notify_on_complete ? 'Answer & Notify' : 'Answer Request'}
       </button>
     </div>
   );
@@ -511,7 +550,7 @@ export const ResearchQueuePage: React.FC = () => {
       if (result.email_sent) {
         setStatusMessage('Answered and emailed requester.');
       } else if (result.email_skipped_reason) {
-        setStatusMessage(`Answered (email skipped: ${result.email_skipped_reason}).`);
+        setStatusMessage(formatCompletionEmailNotice(result.email_skipped_reason));
       } else {
         setStatusMessage('Answered and recorded findings.');
       }

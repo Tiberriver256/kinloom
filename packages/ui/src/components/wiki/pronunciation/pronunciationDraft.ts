@@ -183,11 +183,18 @@ export async function saveSharedTokenPronunciation(
 
   try {
     const data = await dataSource.upsertPronunciationTerm(trimmedTerm, entry);
+    const savedPronunciation = data.pronunciation;
+    const message =
+      savedPronunciation === null
+        ? `Cleared shared pronunciation for "${trimmedTerm}" across the archive.`
+        : savedPronunciation.audio_url
+          ? `Saved shared pronunciation and generated audio for "${trimmedTerm}" across the archive.`
+          : `Saved shared pronunciation text for "${trimmedTerm}" across the archive (audio not generated).`;
     return {
       ok: true,
       pronunciations:
         data.pronunciations && typeof data.pronunciations === 'object' ? data.pronunciations : undefined,
-      message: `Saved shared pronunciation for "${trimmedTerm}". Updates every record sharing this name and generates audio.`,
+      message,
     };
   } catch (err) {
     return {

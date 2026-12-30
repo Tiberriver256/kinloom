@@ -52,7 +52,7 @@ describe('WeeklyDigestPanel & WeeklyDigestOptInBanner (P2b.5)', () => {
     expect(container.textContent).toContain('Schedule: Active');
     expect(container.textContent).not.toContain('Provider: resend');
     expect(container.textContent).not.toContain('Cron: active');
-    expect(container.textContent).toContain('MISCONFIGURED_SITE_ORIGIN');
+    expect(container.textContent).toContain('Set a public HTTPS SITE_ORIGIN before sending weekly emails.');
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
     expect(tabs.map((t) => t.textContent)).toEqual(['Light', 'Dark', 'Plain Text']);
@@ -94,6 +94,172 @@ describe('WeeklyDigestPanel & WeeklyDigestOptInBanner (P2b.5)', () => {
     expect(container.textContent).toContain('Schedule: Waiting for first scheduled run');
     expect(container.textContent).not.toContain('cloudflare_email');
     expect(container.textContent).not.toContain('awaiting_first_tick');
+
+    unmount();
+  });
+
+  it('translates diagnostic warning codes, confirms Send This Week with disabled-mode notice, and renders all run statuses', async () => {
+    const onSendNow = vi.fn(async () => 'No new archive edits since the last digest — skipped.');
+    const onRefresh = vi.fn(async () => {});
+    const onSendTestErr = vi.fn(async () => {
+      throw new Error('SMTP offline');
+    });
+    const { container, unmount } = mount(
+      <WeeklyDigestPanel
+        preview={null}
+        diagnostics={{
+          enabled: false,
+          delivery_provider: 'resend',
+          subscriber_count: 1,
+          cron_status: 'healthy',
+          warnings: [
+            'MISCONFIGURED_SITE_ORIGIN',
+            'INVALID_FROM_EMAIL',
+            'MISSING_RESEND_API_KEY',
+            'SEND_EMAIL_MULTI_RECIPIENT_WARNING',
+            'CRON_CADENCE_MISMATCH',
+            'CUSTOM_UNKNOWN_CODE',
+          ],
+        }}
+        runs={[
+          {
+            run_id: 'r1',
+            started_at: 'not-a-date',
+            trigger_kind: 'manual_force',
+            status: 'skipped_empty',
+            recipient_count: 1,
+            sent_count: 0,
+            failed_count: 0,
+          },
+          {
+            run_id: 'r2',
+            started_at: '2026-11-24T12:00:00Z',
+            trigger_kind: 'manual',
+            status: 'failed',
+            recipient_count: 2,
+            sent_count: 0,
+            failed_count: 2,
+          },
+          {
+            run_id: 'r3',
+            started_at: '2026-11-23T12:00:00Z',
+            trigger_kind: 'scheduled',
+            status: 'partial',
+            recipient_count: 2,
+            sent_count: 1,
+            failed_count: 1,
+          },
+          {
+            run_id: 'r4',
+            started_at: '2026-11-22T12:00:00Z',
+            trigger_kind: 'scheduled',
+            status: 'running',
+            recipient_count: 2,
+            sent_count: 1,
+            failed_count: 0,
+          },
+          {
+            run_id: 'r5',
+            started_at: '2026-11-21T12:00:00Z',
+            trigger_kind: 'scheduled',
+            status: 'sent',
+            recipient_count: 2,
+            sent_count: 2,
+            failed_count: 0,
+          },
+        ]}
+        onRefresh={onRefresh}
+        onSendTest={onSendTestErr}
+        onSendNow={onSendNow}
+      />
+    );
+
+    expect(container.textContent).toContain('Set a public HTTPS SITE_ORIGIN');
+    expect(container.textContent).toContain('Set a valid sender email address');
+    expect(container.textContent).toContain('Configure a Resend API key');
+    expect(container.textContent).toContain('verified destination addresses');
+    expect(container.textContent).toContain('exceeds 90 minutes');
+    expect(container.textContent).toContain('CUSTOM_UNKNOWN_CODE');
+    expect(container.textContent).toContain(
+      'Opt-in banner is currently hidden because weekly emails are disabled'
+    );
+    expect(container.textContent).toContain('Skipped · No new updates');
+    expect(container.textContent).toContain('Failed · 2 failed');
+    expect(container.textContent).toContain('Partial · 1/2 delivered');
+    expect(container.textContent).toContain('Sending · 1/2');
+    expect(container.textContent).toContain('Sent · 2 delivered');
+    expect(container.textContent).toContain('Manual force');
+
+    const sendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === "Send This Week's Email"
+    );
+    await act(async () => {
+      sendBtn?.click();
+    });
+    expect(container.textContent).toContain('still send even while automatic weekly delivery is disabled');
+    expect(container.textContent).toContain('Send to 1 Subscriber');
+
+    const cancelBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Cancel'
+    );
+    await act(async () => {
+      cancelBtn?.click();
+    });
+    expect(container.textContent).not.toContain('Send to 1 Subscriber');
+
+    await act(async () => {
+      sendBtn?.click();
+    });
+    const confirmSendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Send to 1 Subscriber'
+    );
+    await act(async () => {
+      confirmSendBtn?.click();
+    });
+    expect(onSendNow).toHaveBeenCalledWith({ force: false, confirmForce: false });
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('skipped');
+
+    const refreshBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Refresh Preview'
+    );
+    await act(async () => {
+      refreshBtn?.click();
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    const testErrBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Send Test Email'
+    );
+    await act(async () => {
+      testErrBtn?.click();
+    });
+    expect(container.textContent).toContain('SMTP offline');
+
+    const forceBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Force Re-send This Week'
+    );
+    await act(async () => {
+      forceBtn?.click();
+    });
+    const cancelForceBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Cancel'
+    );
+    await act(async () => {
+      cancelForceBtn?.click();
+    });
+    const forceBtnAgain = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Force Re-send This Week'
+    );
+    await act(async () => {
+      forceBtnAgain?.click();
+    });
+    const confirmForceBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Send Now'
+    );
+    await act(async () => {
+      confirmForceBtn?.click();
+    });
+    expect(onSendNow).toHaveBeenCalledWith({ force: true, confirmForce: true });
 
     unmount();
   });

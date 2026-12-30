@@ -752,7 +752,7 @@ describe('Person authoring & editing — canonical no-op, validation summary, op
     act(() => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(c.textContent).toContain('No changes to save — dates already match the saved record.');
+    expect(c.textContent).toContain('No changes to save. Your entries already match the saved record.');
     expect(updatePayloads).toHaveLength(0);
 
     // 2. Clearing all name fields and submitting triggers client-side validation error summary

@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useId } from 'react';
+import { useOptionalArchiveData } from '../../../context/ArchiveDataContext.js';
 import { cx } from '../../../lib/cx.js';
 import { Select } from '../../Select.js';
 import type { PersonLineageGroup, PersonSex } from './fieldTypes.js';
@@ -107,6 +108,9 @@ export const PersonLivingStatusFieldset: React.FC<PersonLivingStatusFieldsetProp
   uiStyles,
   onToggleLiving,
 }) => {
+  const archive = useOptionalArchiveData();
+  const showsBirthDate = Boolean(archive?.siteConfig.privacy?.privateModeShowsBirthDate);
+  const stripsPortraits = archive?.siteConfig.privacy?.stripLivingPortraits !== false;
   const livingGroupName = useId();
   const deceasedId = useId();
   const livingId = useId();
@@ -152,8 +156,10 @@ export const PersonLivingStatusFieldset: React.FC<PersonLivingStatusFieldsetProp
       <div role="status" aria-live="polite">
         {isLiving && (
           <div className={cx(uiStyles, 'wiki-privacy-shield')} data-testid="living-privacy-shield">
-            <strong>Privacy Shield active:</strong> Portraits, street addresses, and exact birth dates stay
-            hidden from public views — only invited family editors can see them.
+            <strong>Privacy Shield active:</strong>{' '}
+            {showsBirthDate || !stripsPortraits
+              ? 'Hidden from public views and permanent book exports. Signed-in family members and invite guests can view the private details enabled for this archive.'
+              : 'Hidden from public views and book exports. On save, exact birth months/days and portraits are stripped; signed-in family members and invite guests see only name, birth year, and family links.'}
             {privacyNoticeSuffix && <> {privacyNoticeSuffix}</>}
           </div>
         )}

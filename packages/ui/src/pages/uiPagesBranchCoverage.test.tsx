@@ -3421,7 +3421,7 @@ describe('CreateEntityModal, NarrativeAudioPlayers, useDialogFocusTrap, AppError
 
     // Undo -> Cancel
     act(() => {
-      findBtn('Undo / Revert')?.click();
+      findBtn('Revert')?.click();
     });
     act(() => {
       findBtn('Cancel')?.click();
@@ -3429,19 +3429,19 @@ describe('CreateEntityModal, NarrativeAudioPlayers, useDialogFocusTrap, AppError
 
     // Undo -> Confirm (fails first, then succeeds)
     act(() => {
-      findBtn('Undo / Revert')?.click();
+      findBtn('Revert')?.click();
     });
     act(() => {
-      findBtn('Confirm Revert')?.click();
+      findBtn('Revert r10')?.click();
     });
     await flushUi();
     expect(okMount.container.textContent).toContain('revert denied');
 
     act(() => {
-      findBtn('Undo / Revert')?.click();
+      findBtn('Revert')?.click();
     });
     act(() => {
-      findBtn('Confirm Revert')?.click();
+      findBtn('Revert r10')?.click();
     });
     await flushUi();
     expect(onReverted).toHaveBeenCalledTimes(1);
@@ -4178,13 +4178,13 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       hideDiffBtn?.click();
     });
     const undoBatchBtn = [...rcMount.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Revert Entire Batch')
+      b.textContent?.includes('Revert Batch')
     );
     act(() => {
       undoBatchBtn?.click();
     });
-    const confirmBatchBtn = [...rcMount.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Confirm Batch Revert')
+    const confirmBatchBtn = [...rcMount.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Revert 1 change'
     );
     act(() => {
       confirmBatchBtn?.click();

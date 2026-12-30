@@ -331,4 +331,22 @@ describe('createHttpWeeklyDigestClient', () => {
       code: 'INVALID_API_RESPONSE',
     });
   });
+
+  it('extracts structured object outcome errorMessage, errorCode, and top-level error fallbacks in sendTest', async () => {
+    const payloads = [
+      { ok: false, to: 'a@example.org', outcome: { ok: false, errorMessage: 'Domain not verified' } },
+      { ok: false, to: 'a@example.org', outcome: { ok: false, errorCode: 'RESEND_403' } },
+      { ok: false, to: 'a@example.org', errorMessage: 'API key missing' },
+      { ok: false, to: 'a@example.org', error: 'Transport timeout' },
+    ];
+    let idx = 0;
+    const client = createHttpWeeklyDigestClient({
+      fetchImpl: vi.fn(async () => jsonResponse(payloads[idx++] ?? { ok: false, to: 'a@example.org' })),
+    });
+
+    expect(await client.sendTest()).toMatchObject({ ok: false, outcome: 'Domain not verified' });
+    expect(await client.sendTest()).toMatchObject({ ok: false, outcome: 'RESEND_403' });
+    expect(await client.sendTest()).toMatchObject({ ok: false, outcome: 'API key missing' });
+    expect(await client.sendTest()).toMatchObject({ ok: false, outcome: 'Transport timeout' });
+  });
 });

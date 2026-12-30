@@ -54,6 +54,39 @@ export interface CreateEntityModalProps {
   onCreated?: (entityType: EntityType, entity: EntityPayload) => void;
 }
 
+function buildCreateModalSubtitle(resolvedKind: EntityType, isPublicMode: boolean): string {
+  const audience = isPublicMode ? 'public visitors and family members' : 'archive members and invite guests';
+  if (resolvedKind === 'kinship_edge') {
+    return `Adds a live family link immediately for all ${audience}. You can revert it anytime in Revision History.`;
+  }
+  return `Publishes live for all ${audience} when saved. You can update details or revert it anytime in Revision History.`;
+}
+
+const CreateEntityModalHeader: React.FC<{
+  readonly modalTitle: string;
+  readonly resolvedKind: EntityType;
+  readonly isPublicMode: boolean;
+  readonly closeBtnRef: React.RefObject<HTMLButtonElement | null>;
+  readonly onCloseAttempt: () => void;
+}> = ({ modalTitle, resolvedKind, isPublicMode, closeBtnRef, onCloseAttempt }) => (
+  <div className={cx(wikiFormStyles, 'wiki-modal-header')}>
+    <div>
+      <h2>{modalTitle}</h2>
+      <p className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
+        {buildCreateModalSubtitle(resolvedKind, isPublicMode)}
+      </p>
+    </div>
+    <button
+      ref={closeBtnRef}
+      type="button"
+      className={cx(wikiFormStyles, 'wiki-btn-ghost')}
+      onClick={onCloseAttempt}
+    >
+      Close
+    </button>
+  </div>
+);
+
 export const CreateEntityModal: React.FC<CreateEntityModalProps> = (props) => {
   if (!props.open) {
     return null;
@@ -244,22 +277,13 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
         onClick={handleCloseAttempt}
       />
       <div className={cx(wikiFormStyles, 'wiki-modal-card')}>
-        <div className={cx(wikiFormStyles, 'wiki-modal-header')}>
-          <div>
-            <h2>{derived.modalTitle}</h2>
-            <p className={cx(wikiFormStyles, 'wiki-drawer-subtitle')}>
-              You can update details or undo this addition at any time.
-            </p>
-          </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className={cx(wikiFormStyles, 'wiki-btn-ghost')}
-            onClick={handleCloseAttempt}
-          >
-            Close
-          </button>
-        </div>
+        <CreateEntityModalHeader
+          modalTitle={derived.modalTitle}
+          resolvedKind={resolvedKind}
+          isPublicMode={bundle?.meta.build_mode === 'public'}
+          closeBtnRef={closeBtnRef}
+          onCloseAttempt={handleCloseAttempt}
+        />
 
         <form
           ref={formRef}
@@ -345,6 +369,7 @@ const CreateEntityModalContent: React.FC<CreateEntityModalProps> = ({
 
           <CreateEntityModalFooter
             confirmingDiscard={confirmingDiscard}
+            hasPendingCreatedPerson={pendingRetryLink}
             readinessHint={derived.readinessHint}
             submitting={submitting}
             submitLabel={derived.submitLabel}

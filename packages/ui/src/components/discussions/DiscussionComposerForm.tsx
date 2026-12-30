@@ -1,8 +1,12 @@
 import type { DiscussionThreadKind } from '@kinloom/core';
 import type React from 'react';
 import { useState } from 'react';
+import { useDiscussionsClient } from '../../context/DiscussionsClientContext.js';
 import { cx } from '../../lib/cx.js';
 import styles from './Discussions.module.css';
+
+const DISCUSSION_BODY_MAX_LENGTH = 4000;
+const DISCUSSION_BODY_COUNTER_THRESHOLD = 3600;
 
 export interface DiscussionComposerSubmitPayload {
   readonly threadKind: DiscussionThreadKind;
@@ -39,14 +43,17 @@ export const DiscussionComposerForm: React.FC<DiscussionComposerFormProps> = ({
   onCancel,
   onSubmit,
 }) => {
+  const { researchEmailOptOut } = useDiscussionsClient();
   const [uncontrolledThreadKind, setUncontrolledThreadKind] =
     useState<DiscussionThreadKind>(defaultThreadKind);
   const [bodyMd, setBodyMd] = useState('');
-  const [notifyOnComplete, setNotifyOnComplete] = useState(true);
+  const [notifyOnComplete, setNotifyOnComplete] = useState(() => researchEmailOptOut !== true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const activeThreadKind = threadKind ?? uncontrolledThreadKind;
+  const globallyOptedOut = researchEmailOptOut === true;
+  const effectiveNotify = !globallyOptedOut && notifyOnComplete;
 
   const handleThreadKindChange = (nextKind: DiscussionThreadKind): void => {
     if (threadKind === undefined) {
@@ -67,7 +74,7 @@ export const DiscussionComposerForm: React.FC<DiscussionComposerFormProps> = ({
       await onSubmit({
         threadKind: activeThreadKind,
         bodyMd: trimmed,
-        notifyOnComplete: activeThreadKind === 'research_request' ? notifyOnComplete : false,
+        notifyOnComplete: activeThreadKind === 'research_request' ? effectiveNotify : false,
       });
       if (resetBodyOnSuccess) {
         setBodyMd('');
@@ -114,26 +121,38 @@ export const DiscussionComposerForm: React.FC<DiscussionComposerFormProps> = ({
         <span className={cx(styles, 'visually-hidden')}>{textareaLabel}</span>
         <textarea
           className={cx(styles, 'discussion-textarea')}
+          maxLength={DISCUSSION_BODY_MAX_LENGTH}
           placeholder={textareaPlaceholder}
           value={bodyMd}
           onChange={(event) => {
             setBodyMd(event.target.value);
           }}
         />
+        {bodyMd.length >= DISCUSSION_BODY_COUNTER_THRESHOLD && (
+          <span role="status" aria-live="polite" className={cx(styles, 'discussion-callout-hint')}>
+            {DISCUSSION_BODY_MAX_LENGTH - bodyMd.length} characters remaining
+          </span>
+        )}
       </label>
 
-      {activeThreadKind === 'research_request' && (
-        <label className={cx(styles, 'discussion-checkbox-label')}>
-          <input
-            type="checkbox"
-            checked={notifyOnComplete}
-            onChange={(event) => {
-              setNotifyOnComplete(event.target.checked);
-            }}
-          />
-          <span>Notify me by email when answered</span>
-        </label>
-      )}
+      {activeThreadKind === 'research_request' &&
+        (globallyOptedOut ? (
+          <p className={cx(styles, 'discussion-guest-note')}>
+            Research emails are turned off in your account menu. Turn them on to receive an email when this
+            request is answered.
+          </p>
+        ) : (
+          <label className={cx(styles, 'discussion-checkbox-label')}>
+            <input
+              type="checkbox"
+              checked={effectiveNotify}
+              onChange={(event) => {
+                setNotifyOnComplete(event.target.checked);
+              }}
+            />
+            <span>Notify me by email when answered</span>
+          </label>
+        ))}
 
       {submitError && (
         <p className={cx(styles, 'discussion-error-banner')} role="alert">
