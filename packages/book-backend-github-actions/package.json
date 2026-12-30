@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/book-backend-github-actions",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
@@ -30,6 +30,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@kinloom/core": "^1.6.4"
+    "@kinloom/core": "^1.6.5"
   }
 }
