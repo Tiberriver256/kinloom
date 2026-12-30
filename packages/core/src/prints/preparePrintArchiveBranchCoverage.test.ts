@@ -371,4 +371,310 @@ describe('preparePrintArchive & wall print edge-case branches', () => {
     expect(prepared.byId.get('cyc_tail')?.isDirectAncestor).toBe(false);
     expect(prepared.byId.get('solo')?.isDirectLine).toBe(false);
   });
+
+  it('merges >8 place bands deterministically across weight, earliest-year, score, undated, and far-geo tie-breaks', () => {
+    const places: Place[] = [
+      // Two distant anchors (>80 deg longitude apart) to exercise the >=80 geo cap and transition boost
+      makePlace('reg_01', 'Alpha', { place_type: 'state', lat: 40, lng: -120 }),
+      makePlace('reg_02', 'Beta', { place_type: 'state', lat: 40, lng: 10 }),
+      // Identical weights/years/coords to exercise exact score ties broken by compareVictim
+      makePlace('reg_03', 'Gamma', { place_type: 'state', lat: 42, lng: -80 }),
+      makePlace('reg_04', 'Delta', { place_type: 'state', lat: 42, lng: -80 }),
+      makePlace('reg_05', 'Epsilon', { place_type: 'state', lat: 42, lng: -80 }),
+      makePlace('reg_06', 'Zeta', { place_type: 'state', lat: 42, lng: -80 }),
+      makePlace('reg_07', 'Eta', { place_type: 'state', lat: 42, lng: -80 }),
+      makePlace('reg_08', 'Theta', { place_type: 'state', lat: 42, lng: -80 }),
+      // Undated + zero-coord victims and targets to exercise empty-years and missing-centroid paths
+      makePlace('reg_09', 'Iota', { place_type: 'state', lat: 0, lng: 0 }),
+      makePlace('reg_10', 'Kappa', { place_type: 'state', lat: 0, lng: 0 }),
+      makePlace('reg_11', 'Lambda', { place_type: 'state', lat: 42, lng: -80 }),
+      // Lowest-weight victim placed last in insertion order (minIdx === lastIdx) with interleaved years
+      makePlace('reg_12', 'Mu', { place_type: 'state', lat: 42, lng: -80 }),
+    ];
+
+    const people: Person[] = [
+      makePerson('p_01', 'Alex Alpha', { birth_year: 1750, death_year: 1820, primary_place_id: 'reg_01' }),
+      makePerson('p_02', 'Alex Beta', { birth_year: 1760, death_year: 1830, primary_place_id: 'reg_02' }),
+      makePerson('p_03', 'Alex Gamma', { birth_year: 1800, death_year: 1870, primary_place_id: 'reg_03' }),
+      makePerson('p_04', 'Alex Delta', { birth_year: 1800, death_year: 1870, primary_place_id: 'reg_04' }),
+      makePerson('p_05', 'Alex Epsilon', {
+        birth_year: 1800,
+        death_year: 1870,
+        primary_place_id: 'reg_05',
+      }),
+      makePerson('p_06', 'Alex Zeta', { birth_year: 1800, death_year: 1870, primary_place_id: 'reg_06' }),
+      makePerson('p_07', 'Alex Eta', { birth_year: 1800, death_year: 1870, primary_place_id: 'reg_07' }),
+      makePerson('p_08', 'Alex Theta', { birth_year: 1800, death_year: 1870, primary_place_id: 'reg_08' }),
+      // Undated people in reg_09 and reg_10 (years.length === 0)
+      makePerson('p_09', 'Alex Iota', { birth_year: null, death_year: null, primary_place_id: 'reg_09' }),
+      makePerson('p_10', 'Alex Kappa', { birth_year: null, death_year: null, primary_place_id: 'reg_10' }),
+      // Victim with later earliestYear tying weight with reg_09/reg_10
+      makePerson('p_11', 'Alex Lambda', {
+        birth_year: 1880,
+        death_year: 1940,
+        primary_place_id: 'reg_11',
+      }),
+      // Multiple people in reg_03..reg_08 so reg_09..reg_12 are merged into them
+      makePerson('p_12', 'Blair Gamma', { birth_year: 1805, death_year: 1875, primary_place_id: 'reg_03' }),
+      makePerson('p_13', 'Blair Delta', { birth_year: 1805, death_year: 1875, primary_place_id: 'reg_04' }),
+      makePerson('p_14', 'Blair Epsilon', {
+        birth_year: 1805,
+        death_year: 1875,
+        primary_place_id: 'reg_05',
+      }),
+      makePerson('p_15', 'Blair Zeta', { birth_year: 1805, death_year: 1875, primary_place_id: 'reg_06' }),
+      makePerson('p_16', 'Blair Eta', { birth_year: 1805, death_year: 1875, primary_place_id: 'reg_07' }),
+      makePerson('p_17', 'Blair Theta', { birth_year: 1805, death_year: 1875, primary_place_id: 'reg_08' }),
+      makePerson('p_18', 'Blair Alpha', { birth_year: 1755, death_year: 1825, primary_place_id: 'reg_01' }),
+      makePerson('p_19', 'Blair Beta', { birth_year: 1765, death_year: 1835, primary_place_id: 'reg_02' }),
+    ];
+
+    const events: ArchiveEvent[] = [
+      // Give reg_12 weight 1 (strictly smallest, at last index) and reg_03 interleaved years
+      {
+        id: 'ev_mu_1',
+        title: 'Mu Event',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'residence',
+        edtf_date: '1802',
+        display_date: '1802',
+        year: 1802,
+        time_min: null,
+        time_max: null,
+        place_id: 'reg_12',
+        summary: 'Mu summary',
+        severity_rank: null,
+        participants: [{ person_id: 'p_03', role: 'principal' }],
+        sources: [],
+      },
+      {
+        id: 'ev_gamma_late',
+        title: 'Gamma Late Event',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'residence',
+        edtf_date: '1820',
+        display_date: '1820',
+        year: 1820,
+        time_min: null,
+        time_max: null,
+        place_id: 'reg_03',
+        summary: 'Gamma late',
+        severity_rank: null,
+        participants: [{ person_id: 'p_03', role: 'principal' }],
+        sources: [],
+      },
+      // Give reg_10 extra weight so reg_09 (undated) merges into reg_10 (undated) first, then reg_11 (dated) merges into undated reg_10
+      {
+        id: 'ev_kappa_undated',
+        title: 'Kappa Undated',
+        scope: 'personal',
+        event_kind: 'point_event',
+        category: 'residence',
+        edtf_date: '',
+        display_date: '',
+        year: null,
+        time_min: null,
+        time_max: null,
+        place_id: 'reg_10',
+        summary: 'Kappa undated',
+        severity_rank: null,
+        participants: [{ person_id: 'p_10', role: 'principal' }],
+        sources: [],
+      },
+    ];
+
+    const residence_spans: ArchiveBundle['residence_spans'] = [
+      // Repeated transitions between reg_11 and reg_01 (and reg_01 <-> reg_02) to exercise transition adjacency map
+      {
+        id: 'sp_t1',
+        person_id: 'p_01',
+        place_id: 'reg_01',
+        time_min: 1760,
+        time_max: 1770,
+        start_year: 1760,
+        end_year: 1770,
+        confidence_tier: 'Confirmed',
+        from_event_id: null,
+        to_event_id: null,
+      },
+      {
+        id: 'sp_t2',
+        person_id: 'p_01',
+        place_id: 'reg_02',
+        time_min: 1770,
+        time_max: 1780,
+        start_year: 1770,
+        end_year: 1780,
+        confidence_tier: 'Confirmed',
+        from_event_id: null,
+        to_event_id: null,
+      },
+      {
+        id: 'sp_t3',
+        person_id: 'p_01',
+        place_id: 'reg_01',
+        time_min: 1780,
+        time_max: 1790,
+        start_year: 1780,
+        end_year: 1790,
+        confidence_tier: 'Confirmed',
+        from_event_id: null,
+        to_event_id: null,
+      },
+      {
+        id: 'sp_t4',
+        person_id: 'p_02',
+        place_id: 'reg_02',
+        time_min: 1780,
+        time_max: 1790,
+        start_year: 1780,
+        end_year: 1790,
+        confidence_tier: 'Confirmed',
+        from_event_id: null,
+        to_event_id: null,
+      },
+    ];
+
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-12-29T00:00:00Z',
+        counts: {
+          people: people.length,
+          living_redacted: 0,
+          events: events.length,
+          residence_spans: residence_spans.length,
+          places: places.length,
+          sources: 0,
+        },
+      },
+      people,
+      events,
+      residence_spans,
+      places,
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+
+    const prepared = preparePrintArchive(bundle);
+    expect(prepared.placeBands).toHaveLength(8);
+    // Every original place id is assigned to one of the 8 surviving bands
+    const assignedPlaces = new Set<string>();
+    for (const band of prepared.placeBands) {
+      for (const pid of band.placeIds) {
+        assignedPlaces.add(pid);
+      }
+    }
+    expect(assignedPlaces.size).toBe(12);
+    // reg_01 (1750) and reg_02 (1760) lead the chronological band order
+    expect(prepared.placeBands[0]?.title).toBe('ALPHA');
+    expect(prepared.placeBands[1]?.title).toBe('BETA');
+    // reg_12 (Mu, weight 1, year 1802) ties across Delta/Epsilon/Zeta/Eta/Theta; lowest key reg_04 (Delta) wins
+    const deltaBand = prepared.placeBands.find((b) => b.placeIds.has('reg_04'));
+    expect(deltaBand?.placeIds.has('reg_12')).toBe(true);
+    expect(deltaBand?.title).toBe('DELTA & MU');
+    // Undated reg_09 (weight 2) merges into undated reg_10 (weight 3), which later merges into Delta/Epsilon/etc.
+    const iotaBand = prepared.placeBands.find((b) => b.placeIds.has('reg_09'));
+    expect(iotaBand?.placeIds.has('reg_10')).toBe(true);
+    // Running twice produces byte-identical band structure
+    const secondRun = preparePrintArchive(bundle);
+    expect(secondRun.placeBands.map((b) => [b.id, b.title, [...b.placeIds]])).toEqual(
+      prepared.placeBands.map((b) => [b.id, b.title, [...b.placeIds]])
+    );
+  });
+
+  it('merges a band with >130,000 coordinates and years without hitting V8 spread argument-stack limits', () => {
+    const places: Place[] = Array.from({ length: 9 }, (_, i) =>
+      makePlace(`big_reg_${i}`, `Big Region ${i}`, {
+        place_type: 'state',
+        lat: 35 + i * 0.5,
+        lng: -90 + i * 0.5,
+      })
+    );
+    const people: Person[] = Array.from({ length: 9 }, (_, i) =>
+      makePerson(`bp_${i}`, `Zhang Member ${i}`, {
+        birth_year: 1800 + i * 5,
+        death_year: 1870 + i * 5,
+        primary_place_id: `big_reg_${i}`,
+      })
+    );
+    const residence_spans: ArchiveBundle['residence_spans'] = [];
+    for (let r = 0; r < 8; r += 1) {
+      const templateSpan: ArchiveBundle['residence_spans'][number] = {
+        id: `bs_${r}`,
+        person_id: `bp_${r}`,
+        place_id: `big_reg_${r}`,
+        time_min: 0,
+        time_max: 0,
+        start_year: null,
+        end_year: null,
+        confidence_tier: 'Confirmed',
+        from_event_id: null,
+        to_event_id: null,
+      };
+      for (let s = 0; s < 43_500; s += 1) {
+        residence_spans.push(templateSpan);
+      }
+    }
+    const earlyEvent: ArchiveEvent = {
+      id: 'bev_early',
+      title: 'Archive Entry',
+      scope: 'personal',
+      event_kind: 'point_event',
+      category: 'residence',
+      edtf_date: '1810',
+      display_date: '1810',
+      year: 1810,
+      time_min: null,
+      time_max: null,
+      place_id: 'big_reg_8',
+      summary: '',
+      severity_rank: null,
+      participants: [],
+      sources: [],
+    };
+    const lateEvent: ArchiveEvent = {
+      ...earlyEvent,
+      id: 'bev_late',
+      edtf_date: '1860',
+      display_date: '1860',
+      year: 1860,
+    };
+    const events: ArchiveEvent[] = new Array<ArchiveEvent>(130_000);
+    for (let i = 0; i < 130_000; i += 1) {
+      events[i] = i % 2 === 0 ? earlyEvent : lateEvent;
+    }
+
+    const bundle: ArchiveBundle = {
+      meta: {
+        build_mode: 'public',
+        generated_at: '2026-12-29T00:00:00Z',
+        counts: {
+          people: people.length,
+          living_redacted: 0,
+          events: events.length,
+          residence_spans: residence_spans.length,
+          places: places.length,
+          sources: 0,
+        },
+      },
+      people,
+      events,
+      residence_spans,
+      places,
+      place_ancestors: {},
+      kinship: [],
+      sources: [],
+    };
+
+    const prepared = preparePrintArchive(bundle);
+    expect(prepared.placeBands).toHaveLength(8);
+    // big_reg_8 (weight 130,002, 130,001 lats/lngs/years) merged cleanly into closest band big_reg_7
+    const targetBand = prepared.placeBands.find((b) => b.placeIds.has('big_reg_7'));
+    expect(targetBand?.placeIds.has('big_reg_8')).toBe(true);
+    expect(targetBand?.title).toBe('BIG REGION 7 & BIG REGION 8');
+  });
 });

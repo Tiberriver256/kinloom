@@ -481,6 +481,38 @@ function pickFocalPersonId(
   return bestId;
 }
 
+function mergeSortedNumbers(a: readonly number[], b: readonly number[]): number[] {
+  const aLen = a.length;
+  const bLen = b.length;
+  const merged = new Array<number>(aLen + bLen);
+  let i = 0;
+  let j = 0;
+  let k = 0;
+  while (i < aLen && j < bLen) {
+    const av = a[i] as number;
+    const bv = b[j] as number;
+    if (av <= bv) {
+      merged[k] = av;
+      i += 1;
+    } else {
+      merged[k] = bv;
+      j += 1;
+    }
+    k += 1;
+  }
+  while (i < aLen) {
+    merged[k] = a[i] as number;
+    i += 1;
+    k += 1;
+  }
+  while (j < bLen) {
+    merged[k] = b[j] as number;
+    j += 1;
+    k += 1;
+  }
+  return merged;
+}
+
 function buildPlaceBands(
   bundle: ArchiveBundle,
   people: readonly PrintPerson[],
@@ -565,10 +597,10 @@ function buildPlaceBands(
     readonly lngs: number[];
     latSum: number;
     lngSum: number;
-    readonly years: number[];
+    years: number[];
     earliestYear: number;
     weight: number;
-    cachedMedianYear: number | null;
+    cachedMedianYear: number;
   }
 
   const accumulators = new Map<string, BandAccumulator>();
@@ -580,6 +612,7 @@ function buildPlaceBands(
     const region = resolveRegionPlace(placeId) as Place;
     let acc = accumulators.get(region.id);
     if (!acc) {
+      const initialYear = yearHint ?? 9999;
       acc = {
         key: region.id,
         title: region.name.toUpperCase(),
@@ -592,9 +625,9 @@ function buildPlaceBands(
         latSum: 0,
         lngSum: 0,
         years: [],
-        earliestYear: yearHint ?? 9999,
+        earliestYear: initialYear,
         weight: 0,
-        cachedMedianYear: null,
+        cachedMedianYear: initialYear,
       };
       accumulators.set(region.id, acc);
     }
@@ -610,7 +643,6 @@ function buildPlaceBands(
     }
     if (yearHint !== null) {
       acc.years.push(yearHint);
-      acc.cachedMedianYear = null;
       if (yearHint < acc.earliestYear) {
         acc.earliestYear = yearHint;
       }
@@ -653,11 +685,27 @@ function buildPlaceBands(
     };
   }
 
-  const regionTransitions = new Map<string, number>();
+  for (const acc of accumulators.values()) {
+    if (acc.years.length > 1) {
+      acc.years.sort((a, b) => a - b);
+    }
+    acc.cachedMedianYear =
+      acc.years.length === 0 ? acc.earliestYear : (acc.years[Math.floor(acc.years.length / 2)] as number);
+  }
+
+  const regionTransitions = new Map<string, Map<string, number>>();
+  const recordDirectedTransition = (fromId: string, toId: string): void => {
+    let neighbors = regionTransitions.get(fromId);
+    if (!neighbors) {
+      neighbors = new Map<string, number>();
+      regionTransitions.set(fromId, neighbors);
+    }
+    neighbors.set(toId, (neighbors.get(toId) ?? 0) + 1);
+  };
   const addTransition = (r1: string, r2: string): void => {
     if (r1 === r2) return;
-    const k = r1 < r2 ? `${r1}|${r2}` : `${r2}|${r1}`;
-    regionTransitions.set(k, (regionTransitions.get(k) ?? 0) + 1);
+    recordDirectedTransition(r1, r2);
+    recordDirectedTransition(r2, r1);
   };
 
   const spansByPerson = new Map<string, Array<{ readonly place_id: string; readonly start_year: number }>>();
@@ -681,27 +729,8 @@ function buildPlaceBands(
     }
   }
 
-  const getCentroid = (acc: BandAccumulator): { readonly lat: number; readonly lng: number } | null => {
-    if (acc.lats.length === 0) return null;
-    return {
-      lat: acc.latSum / acc.lats.length,
-      lng: acc.lngSum / acc.lngs.length,
-    };
-  };
-
-  const getMedianYear = (acc: BandAccumulator): number => {
-    if (acc.cachedMedianYear !== null) {
-      return acc.cachedMedianYear;
-    }
-    if (acc.years.length === 0) {
-      acc.cachedMedianYear = acc.earliestYear;
-      return acc.earliestYear;
-    }
-    acc.years.sort((a, b) => a - b);
-    const med = acc.years[Math.floor(acc.years.length / 2)] as number;
-    acc.cachedMedianYear = med;
-    return med;
-  };
+  const compareVictim = (a: BandAccumulator, b: BandAccumulator): number =>
+    a.weight - b.weight || b.earliestYear - a.earliestYear || a.key.localeCompare(b.key);
 
   const MAX_BANDS = 8;
   const active: BandAccumulator[] = [...accumulators.values()];
@@ -710,11 +739,11 @@ function buildPlaceBands(
     const acc = active[i] as BandAccumulator;
     if (active.length > 1 && countriesWithStates.has(acc.key)) {
       active.splice(i, 1);
-      const med = getMedianYear(acc);
+      const med = acc.cachedMedianYear;
       let bestTarget = active[0] as BandAccumulator;
       let bestDist = Infinity;
       for (const cand of active) {
-        const d = Math.abs(getMedianYear(cand) - med);
+        const d = Math.abs(cand.cachedMedianYear - med);
         if (d < bestDist) {
           bestDist = d;
           bestTarget = cand;
@@ -726,30 +755,58 @@ function buildPlaceBands(
   }
 
   while (active.length > MAX_BANDS) {
-    active.sort(
-      (a, b) => a.weight - b.weight || b.earliestYear - a.earliestYear || a.key.localeCompare(b.key)
-    );
-    const victim = active.shift() as BandAccumulator;
-    const vMed = getMedianYear(victim);
-    const vCenter = getCentroid(victim);
+    let minIdx = 0;
+    let victim = active[0] as BandAccumulator;
+    for (let i = 1; i < active.length; i += 1) {
+      const cand = active[i] as BandAccumulator;
+      if (compareVictim(cand, victim) < 0) {
+        minIdx = i;
+        victim = cand;
+      }
+    }
+    const lastIdx = active.length - 1;
+    if (minIdx !== lastIdx) {
+      active[minIdx] = active[lastIdx] as BandAccumulator;
+    }
+    active.pop();
+
+    const vMed = victim.cachedMedianYear;
+    const vHasCenter = victim.lats.length > 0;
+    const vLat = vHasCenter ? victim.latSum / victim.lats.length : 0;
+    const vLng = vHasCenter ? victim.lngSum / victim.lngs.length : 0;
+    const victimTransitions = regionTransitions.get(victim.key);
 
     let bestTarget = active[0] as BandAccumulator;
     let bestScore = -Infinity;
 
-    for (const cand of active) {
-      const k = victim.key < cand.key ? `${victim.key}|${cand.key}` : `${cand.key}|${victim.key}`;
-      const transCount = regionTransitions.get(k) ?? 0;
-      const yearDist = Math.abs(vMed - getMedianYear(cand));
+    for (let i = 0; i < active.length; i += 1) {
+      const cand = active[i] as BandAccumulator;
+      const transCount = victimTransitions?.get(cand.key) ?? 0;
+      const yearDist = Math.abs(vMed - cand.cachedMedianYear);
       const earlyDist = Math.abs(victim.earliestYear - cand.earliestYear);
-      const cCenter = getCentroid(cand);
-      const geoDist =
-        vCenter && cCenter ? Math.hypot(vCenter.lat - cCenter.lat, vCenter.lng - cCenter.lng) : 20;
+      const baseScore = transCount * 120 - yearDist * 1.4 - earlyDist * 0.8;
+      if (baseScore < bestScore) {
+        continue;
+      }
 
-      const score = transCount * 120 - yearDist * 1.4 - earlyDist * 0.8 - Math.min(40, geoDist * 0.5);
-      if (score > bestScore) {
+      let geoPenalty = 10;
+      if (vHasCenter && cand.lats.length > 0) {
+        const dLat = vLat - cand.latSum / cand.lats.length;
+        const dLng = vLng - cand.lngSum / cand.lngs.length;
+        geoPenalty =
+          Math.abs(dLat) >= 80 || Math.abs(dLng) >= 80 ? 40 : Math.min(40, Math.hypot(dLat, dLng) * 0.5);
+      }
+
+      const score = baseScore - geoPenalty;
+      if (score > bestScore || (score === bestScore && compareVictim(cand, bestTarget) < 0)) {
         bestScore = score;
         bestTarget = cand;
       }
+    }
+
+    // Preserve pre-final-merge comparator order so the stable final sort matches baseline tie-breaks.
+    if (active.length === MAX_BANDS) {
+      active.sort(compareVictim);
     }
 
     for (const pid of victim.placeIds) {
@@ -764,22 +821,30 @@ function buildPlaceBands(
     for (const sub of victim.subNames) {
       bestTarget.subNames.add(sub);
     }
-    bestTarget.lats.push(...victim.lats);
-    bestTarget.lngs.push(...victim.lngs);
+    for (let i = 0; i < victim.lats.length; i += 1) {
+      bestTarget.lats.push(victim.lats[i] as number);
+      bestTarget.lngs.push(victim.lngs[i] as number);
+    }
     bestTarget.latSum += victim.latSum;
     bestTarget.lngSum += victim.lngSum;
-    bestTarget.years.push(...victim.years);
-    bestTarget.cachedMedianYear = null;
+    if (victim.years.length > 0) {
+      bestTarget.years =
+        bestTarget.years.length === 0 ? victim.years : mergeSortedNumbers(bestTarget.years, victim.years);
+    }
     if (victim.earliestYear < bestTarget.earliestYear) {
       bestTarget.earliestYear = victim.earliestYear;
     }
+    bestTarget.cachedMedianYear =
+      bestTarget.years.length === 0
+        ? bestTarget.earliestYear
+        : (bestTarget.years[Math.floor(bestTarget.years.length / 2)] as number);
     bestTarget.weight += victim.weight;
   }
 
   active.sort(
     (a, b) =>
       a.earliestYear - b.earliestYear ||
-      getMedianYear(a) - getMedianYear(b) ||
+      a.cachedMedianYear - b.cachedMedianYear ||
       b.weight - a.weight ||
       a.title.localeCompare(b.title)
   );
