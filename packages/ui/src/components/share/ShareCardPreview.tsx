@@ -18,7 +18,7 @@ const CAPTION_BY_MODE: Readonly<Record<ShareCardCaptionMode, string>> = {
   'private-invite':
     'Shown when this active invite link is shared in messages. Living family pages still keep previews generic.',
   'private-generic':
-    'Private links to this page keep chat previews generic. Save or share this image to attach it directly.',
+    'This private link shows the generic archive preview in chat apps so page details stay private.',
   default: 'Shown when this link is shared in messages.',
 };
 

@@ -111,7 +111,7 @@ export function resolveAuthFeedback(params: {
           title: 'That Google account isn’t on the family list yet',
           detail:
             'You may have a different email address already invited, or you can open a family invite link first and then sign in with Google.',
-          hint: 'Once you open a family invite link on this device, signing in with Google enrolls your account automatically.',
+          hint: 'Open a family invite link and select Sign in with Google on that invite page to enroll your account as an editor.',
           showSwitchGoogleAccount: hasGoogle,
           showInvitePaste: true,
           focusEmailInput: false,
@@ -123,7 +123,7 @@ export function resolveAuthFeedback(params: {
         tone: 'warning',
         title: 'That email isn’t on the family list yet',
         detail: 'Try another family email address, or open a family invite link first before signing in.',
-        hint: 'If you don’t have a family invite link yet, ask the family archivist to share one with you.',
+        hint: 'If you don’t have a family invite link yet, ask an archive administrator to share one with you.',
         showSwitchGoogleAccount: false,
         showInvitePaste: true,
         focusEmailInput: true,
@@ -200,8 +200,8 @@ export function resolveAuthFeedback(params: {
         title: 'That sign-in link was already used',
         detail: 'Sign-in links work once and last 15 minutes. Enter your email below to get a fresh link.',
         hint: hasGoogle
-          ? 'Some email apps preview links automatically. If this keeps happening, try Continue with Google.'
-          : 'Some email apps preview links automatically. Try opening the fresh link directly in your browser.',
+          ? 'Each sign-in link works only once. Open the newest email in your inbox, or select Continue with Google.'
+          : 'Each sign-in link works only once. Open the newest email in your inbox after requesting a fresh link.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
         focusEmailInput: true,
@@ -227,7 +227,7 @@ export function resolveAuthFeedback(params: {
         tone: 'warning',
         title: 'That family invite link has expired',
         detail:
-          'Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.',
+          'Ask an archive administrator for a fresh invite link, or sign in below if your email is already enrolled.',
         showSwitchGoogleAccount: false,
         showInvitePaste: true,
         focusEmailInput: false,
@@ -240,7 +240,7 @@ export function resolveAuthFeedback(params: {
         tone: 'warning',
         title: 'That family invite link is no longer active',
         detail:
-          'The archive administrator turned off this invite link. Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.',
+          'An archive administrator turned off this invite link. Ask an archive administrator for a fresh invite link, or sign in below if your email is already enrolled.',
         showSwitchGoogleAccount: false,
         showInvitePaste: true,
         focusEmailInput: false,
@@ -254,7 +254,7 @@ export function resolveAuthFeedback(params: {
         tone: 'warning',
         title: 'We didn’t recognize that family invite link',
         detail:
-          'The link may be incomplete or no longer active. Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.',
+          'The link may be incomplete or no longer active. Ask an archive administrator for a fresh invite link, or sign in below if your email is already enrolled.',
         showSwitchGoogleAccount: false,
         showInvitePaste: true,
         focusEmailInput: false,
@@ -267,7 +267,7 @@ export function resolveAuthFeedback(params: {
         tone: 'warning',
         title: 'Too many sign-in links requested',
         detail:
-          'Please wait a few minutes before asking for another link, and check your inbox or spam folder for one already sent.',
+          'You reached the hourly limit of 10 sign-in links for this email. Check your inbox or spam folder for an active link, or try again in up to an hour.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
         focusEmailInput: false,
@@ -280,8 +280,8 @@ export function resolveAuthFeedback(params: {
         tone: 'error',
         title: 'Email sign-in isn’t available right now',
         detail: hasGoogle
-          ? 'This archive cannot send sign-in emails yet. Use Continue with Google below, or ask the family archivist for help.'
-          : 'This archive cannot send sign-in emails yet. Ask the family archivist for help.',
+          ? 'This archive cannot send sign-in emails yet. Use Continue with Google below, or ask an archive administrator for help.'
+          : 'This archive cannot send sign-in emails yet. Ask an archive administrator for help.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
         focusEmailInput: false,
@@ -294,8 +294,8 @@ export function resolveAuthFeedback(params: {
         tone: 'error',
         title: 'We couldn’t send email to that address',
         detail: hasGoogle
-          ? 'This archive cannot deliver sign-in email to that address yet. Try Continue with Google below, or ask the family archivist for help.'
-          : 'This archive cannot deliver sign-in email to that address yet. Ask the family archivist for help.',
+          ? 'This archive cannot deliver sign-in email to that address yet. Try Continue with Google below, or ask an archive administrator for help.'
+          : 'This archive cannot deliver sign-in email to that address yet. Ask an archive administrator for help.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
         focusEmailInput: false,
@@ -357,7 +357,7 @@ export function resolveAuthFeedback(params: {
         provider,
         tone: 'error',
         title: 'We couldn’t complete sign-in',
-        detail: 'Please try again, or ask the family archivist for help.',
+        detail: 'Please try again, or ask an archive administrator for help.',
         showSwitchGoogleAccount: false,
         showInvitePaste: false,
         focusEmailInput: false,

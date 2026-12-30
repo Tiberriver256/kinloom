@@ -16,7 +16,9 @@ const SHARE_INVITE_FALLBACK_ERROR = 'We couldn’t prepare a private family link
 const SHARE_INVITE_NETWORK_ERROR =
   'We couldn’t reach the family archive. Check your internet connection and try again.';
 const SHARE_INVITE_CSRF_ERROR =
-  'Please reload and try again. Your browser blocked this request for security. Reload this page and try again.';
+  'Your browser blocked this request for security. Reload this page and try again.';
+const SHARE_INVITE_RATE_LIMITED_ERROR =
+  'You reached the limit of 25 active invite links. Ask an archive administrator to revoke older links before creating a new one.';
 
 function readErrorCode(err: unknown): string | null {
   if (typeof err !== 'object' || err === null || !('code' in err)) {
@@ -30,6 +32,12 @@ function formatPersonalShareInviteError(err: unknown): string {
   const code = readErrorCode(err);
   if (code === 'CSRF_ORIGIN_MISMATCH') {
     return SHARE_INVITE_CSRF_ERROR;
+  }
+  if (
+    code === 'RATE_LIMITED' ||
+    (typeof err === 'object' && err !== null && 'status' in err && err.status === 429)
+  ) {
+    return SHARE_INVITE_RATE_LIMITED_ERROR;
   }
   if (
     code === 'NETWORK_ERROR' ||
@@ -54,6 +62,7 @@ export interface UseShareInviteStateParams {
 export interface UseShareInviteStateResult {
   readonly plainLinkOnly: boolean;
   readonly inviteShareUrl: string | null;
+  readonly inviteExpiresAt: string | null;
   readonly loadingInvite: boolean;
   readonly inviteError: string | null;
   readonly ogPreviewKey: string | null;
@@ -104,6 +113,7 @@ export function useShareInviteState({
 }: UseShareInviteStateParams): UseShareInviteStateResult {
   const [plainLinkOnly, setPlainLinkOnly] = useState(false);
   const [inviteShareUrl, setInviteShareUrl] = useState<string | null>(null);
+  const [inviteExpiresAt, setInviteExpiresAt] = useState<string | null>(null);
   const [loadingInvite, setLoadingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [ogPreviewKey, setOgPreviewKey] = useState<string | null>(null);
@@ -153,6 +163,7 @@ export function useShareInviteState({
         next: mode === 'page' && cleanTargetPath ? cleanTargetPath : '/',
       });
       setInviteShareUrl(res.share_url);
+      setInviteExpiresAt(res.invite?.expires_at ?? null);
     } catch (err) {
       setInviteError(formatPersonalShareInviteError(err));
     } finally {
@@ -233,7 +244,9 @@ export function useShareInviteState({
         return;
       }
       const fallbackActions = nativeShareAvailable
-        ? 'Copy Link or Send by Text or Email'
+        ? includeInvite
+          ? 'Copy Link or Share Invite…'
+          : 'Copy Link or Share Link…'
         : 'Copy Link or Open Email App';
       setIsSendingEmail(true);
       setEmailNotice(null);
@@ -320,7 +333,7 @@ export function useShareInviteState({
           const copied = await copyToClipboard(effectiveUrl);
           if (copied) {
             markCopied('link');
-            setStatusMessage('Link copied — ready to paste into a text or email.');
+            setStatusMessage('Link copied.');
           } else {
             setManualCopyUrl(effectiveUrl);
             setStatusMessage('Select and copy the link below.');
@@ -359,6 +372,7 @@ export function useShareInviteState({
   return {
     plainLinkOnly,
     inviteShareUrl,
+    inviteExpiresAt,
     loadingInvite,
     inviteError,
     ogPreviewKey,

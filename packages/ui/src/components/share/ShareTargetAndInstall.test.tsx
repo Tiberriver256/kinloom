@@ -16,7 +16,12 @@ import { ArchiveProvider } from '../../context/ArchiveProvider.js';
 import { KinloomApp } from '../../KinloomApp.js';
 import { TopBarAccountMenu, type TopBarAccountMenuProps } from '../topBar/TopBarAccountMenu.js';
 import { MediaUploaderModal } from '../wiki/MediaUploaderModal.js';
-import { ShareTargetIntakeModal } from './ShareTargetIntakeModal.js';
+import {
+  deriveInitialShareCaption,
+  formatSharedFileKindLabel,
+  formatSharedFileSize,
+  ShareTargetIntakeModal,
+} from './ShareTargetIntakeModal.js';
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -324,7 +329,9 @@ describe('MediaUploaderModal pre-fill and ShareTargetIntakeModal handoff', () =>
     expect(dom.querySelector('h2')?.textContent).toBe('Shared with Kinloom');
     expect(dom.textContent).toContain('grandma-porch-1954.jpg');
     expect(dom.textContent).toContain('JPEG Photo');
-    expect(dom.textContent).toContain('Temporary handoff clears automatically after upload or sign-out.');
+    expect(dom.textContent).toContain(
+      'Temporary handoff is cleared from browser storage as soon as this dialog opens. Closing or reloading discards this file.'
+    );
 
     const uploadBtn = dom.querySelector<HTMLButtonElement>('[data-testid="share-intake-upload-archive"]');
     expect(uploadBtn?.textContent).toContain('Upload to Family Archive');
@@ -358,6 +365,32 @@ describe('MediaUploaderModal pre-fill and ShareTargetIntakeModal handoff', () =>
     expect(dom.querySelector('[data-testid="share-intake-upload-archive"]')).toBeNull();
     expect(dom.querySelector('[data-testid="share-intake-readonly-status"]')?.textContent).toContain(
       'read-only access'
+    );
+    expect(dom.querySelector('[data-testid="share-intake-readonly-status"]')?.textContent).toContain(
+      'archive administrator'
+    );
+    expect(dom.querySelector('[data-testid="share-intake-readonly-status"]')?.textContent).not.toContain(
+      'archive steward'
+    );
+
+    const onRequestSignIn = vi.fn();
+    act(() => {
+      root?.render(
+        <ShareTargetIntakeModal
+          open={true}
+          intakeResult={readyResult}
+          canUploadArchive={false}
+          isSignedInMember={false}
+          needsSignIn={true}
+          onClose={vi.fn()}
+          onRequestSignIn={onRequestSignIn}
+          onUploadToArchive={vi.fn()}
+        />
+      );
+    });
+    expect(dom.textContent).toContain('Sign In to Upload');
+    expect(dom.textContent).toContain(
+      'Signing in reloads this page, so share or choose this file again after you sign in.'
     );
 
     act(() => {
@@ -498,5 +531,130 @@ describe('MediaUploaderModal pre-fill and ShareTargetIntakeModal handoff', () =>
         value: originalIdb,
       });
     }
+  });
+
+  it('covers ShareTargetIntakeModal helpers, non-image badges, loading state, and all fallback recovery notices', () => {
+    expect(formatSharedFileSize(-1)).toBe('0 B');
+    expect(formatSharedFileSize(500)).toBe('500 B');
+    expect(formatSharedFileSize(2048)).toBe('2.0 KB');
+    expect(formatSharedFileSize(150 * 1024)).toBe('150 KB');
+    expect(formatSharedFileSize(3 * 1024 * 1024)).toBe('3.0 MB');
+
+    const png = new File([new Uint8Array(10)], 'photo.png', { type: 'image/png' });
+    const webp = new File([new Uint8Array(10)], 'photo.webp', { type: 'image/webp' });
+    const pdf = new File([new Uint8Array(10)], 'deed_1890.pdf', { type: 'application/pdf' });
+    const vid = new File([new Uint8Array(10)], 'clip.mp4', { type: 'video/mp4' });
+    const aud = new File([new Uint8Array(10)], 'memo.mp3', { type: 'audio/mpeg' });
+    const bin = new File([new Uint8Array(10)], 'raw.bin', { type: 'application/octet-stream' });
+
+    expect(formatSharedFileKindLabel(png)).toBe('PNG Photo');
+    expect(formatSharedFileKindLabel(webp)).toBe('WebP Photo');
+    expect(formatSharedFileKindLabel(pdf)).toBe('PDF Document');
+    expect(formatSharedFileKindLabel(vid)).toBe('Video');
+    expect(formatSharedFileKindLabel(aud)).toBe('Audio');
+    expect(formatSharedFileKindLabel(bin)).toBe('File');
+
+    expect(deriveInitialShareCaption(null)).toBe('');
+    expect(
+      deriveInitialShareCaption({
+        status: 'ready',
+        payload: { title: '', text: 'Family recollection', url: '', files: [pdf] },
+      })
+    ).toBe('Family recollection');
+    expect(
+      deriveInitialShareCaption({
+        status: 'ready',
+        payload: { title: '', text: '', url: '', files: [pdf] },
+      })
+    ).toBe('deed 1890');
+    expect(
+      deriveInitialShareCaption({
+        status: 'ready',
+        payload: { title: '', text: '', url: '', files: [] },
+      })
+    ).toBe('');
+
+    const onUpload = vi.fn();
+    const dom = renderNode(
+      <ShareTargetIntakeModal
+        open={false}
+        intakeResult={null}
+        canUploadArchive={true}
+        needsSignIn={false}
+        onClose={vi.fn()}
+        onUploadToArchive={onUpload}
+      />
+    );
+    expect(dom.querySelector('[data-testid="share-target-intake-modal"]')).toBeNull();
+
+    act(() => {
+      root?.render(
+        <ShareTargetIntakeModal
+          open={true}
+          intakeResult={null}
+          loading={true}
+          canUploadArchive={true}
+          needsSignIn={false}
+          onClose={vi.fn()}
+          onUploadToArchive={onUpload}
+        />
+      );
+    });
+    expect(dom.textContent).toContain('Preparing shared file…');
+
+    for (const file of [pdf, vid, aud, bin]) {
+      act(() => {
+        root?.render(
+          <ShareTargetIntakeModal
+            open={true}
+            intakeResult={{
+              status: 'ready',
+              payload: { title: '', text: '', url: '', files: [file, png] },
+            }}
+            canUploadArchive={true}
+            needsSignIn={false}
+            onClose={vi.fn()}
+            onUploadToArchive={onUpload}
+          />
+        );
+      });
+      expect(dom.textContent).toContain('+1 more');
+    }
+
+    const fallbackResults = [
+      { status: 'expired' as const },
+      {
+        status: 'too_large' as const,
+        fileName: 'huge.mp4',
+        fileSize: 20_000_000,
+        maxUploadBytes: 15_000_000,
+      },
+      { status: 'too_large' as const, maxUploadBytes: 15_000_000 },
+      { status: 'server_fallback' as const },
+      { status: 'missing' as const },
+      { status: 'unavailable' as const },
+    ];
+    for (const res of fallbackResults) {
+      act(() => {
+        root?.render(
+          <ShareTargetIntakeModal
+            open={true}
+            intakeResult={res}
+            canUploadArchive={true}
+            needsSignIn={false}
+            onClose={vi.fn()}
+            onUploadToArchive={onUpload}
+          />
+        );
+      });
+      const fallbackUploadBtn = dom.querySelector<HTMLButtonElement>(
+        'button[class*="share-intake-btn-primary"]'
+      );
+      expect(fallbackUploadBtn).not.toBeNull();
+      act(() => {
+        fallbackUploadBtn?.click();
+      });
+    }
+    expect(onUpload).toHaveBeenCalledWith(null, '');
   });
 });

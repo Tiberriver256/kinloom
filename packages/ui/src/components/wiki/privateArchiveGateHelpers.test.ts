@@ -122,22 +122,26 @@ describe('privateArchiveGateHelpers', () => {
 
   it('resolves secondary invite sign-in copy for all four provider combinations', () => {
     expect(resolveInviteSecondarySignInCopy(true, true)).toBe(
-      'Use Google or any email address — no password to remember.'
+      'New emails enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
     );
     expect(resolveInviteSecondarySignInCopy(true, false)).toBe(
-      'Sign in with your Google account — no password to remember.'
+      'New Google accounts enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
     );
     expect(resolveInviteSecondarySignInCopy(false, true)).toBe(
-      'Use any email address — no password to remember.'
+      'New emails enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
     );
     expect(resolveInviteSecondarySignInCopy(false, false)).toBeNull();
   });
 
   it('formats guest pass captions and builds guest preview URLs with fallback paths', () => {
-    expect(formatGuestPassCaption(false, '2026-12-31T00:00:00.000Z')).toBe('Temporary guest pass');
-    expect(formatGuestPassCaption(true, null)).toBe('Temporary guest pass');
+    expect(formatGuestPassCaption(false, '2026-12-31T00:00:00.000Z')).toBe(
+      'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.'
+    );
+    expect(formatGuestPassCaption(true, null)).toBe(
+      'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.'
+    );
     expect(formatGuestPassCaption(true, '2026-12-31T00:00:00.000Z')).toContain(
-      'Temporary guest pass — expires'
+      'Read-only guest access. This invite link expires'
     );
 
     const fallbackSource = {} as ArchiveDataSource;
@@ -161,8 +165,8 @@ describe('privateArchiveGateHelpers', () => {
       resolvedNextPath: undefined,
     });
 
-    expect(resolveGuestEntryButtonLabel('/')).toBe('Open family archive');
-    expect(resolveGuestEntryButtonLabel('/places')).toBe('Open shared page');
+    expect(resolveGuestEntryButtonLabel('/')).toBe('Browse as read-only guest');
+    expect(resolveGuestEntryButtonLabel('/places')).toBe('View shared page as guest');
 
     const activeDisplay = deriveGateDisplayState({
       resolvedInviteToken: 'tok-123',
@@ -179,10 +183,10 @@ describe('privateArchiveGateHelpers', () => {
     expect(activeDisplay.kickerText).toBe('Family Invitation');
     expect(activeDisplay.headingText).toBe('You’ve been invited to Example Archive');
     expect(activeDisplay.headingAriaLabel).toBe('You’ve been invited to Example Archive');
-    expect(activeDisplay.guestButtonLabel).toBe('Open shared page');
+    expect(activeDisplay.guestButtonLabel).toBe('View shared page as guest');
     expect(activeDisplay.leadCopy).toBe('A relative shared family places with you.');
     expect(activeDisplay.secondarySignInCopy).toBe(
-      'Use Google or any email address — no password to remember.'
+      'New emails enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
     );
 
     const expiredDisplay = deriveGateDisplayState({

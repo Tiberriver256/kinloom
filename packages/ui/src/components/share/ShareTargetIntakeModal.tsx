@@ -188,9 +188,9 @@ const ShareTargetReadyBody: React.FC<ShareTargetReadyBodyProps> = ({
         </p>
         {onRequestSignIn && (
           <button type="button" className={cx(styles, 'share-intake-btn-primary')} onClick={onRequestSignIn}>
-            <span className={cx(styles, 'share-intake-btn-label')}>Sign In to Continue</span>
+            <span className={cx(styles, 'share-intake-btn-label')}>Sign In to Upload</span>
             <span className={cx(styles, 'share-intake-btn-desc')}>
-              Sign in before attaching this file to the archive
+              Signing in reloads this page, so share or choose this file again after you sign in.
             </span>
           </button>
         )}
@@ -203,7 +203,7 @@ const ShareTargetReadyBody: React.FC<ShareTargetReadyBodyProps> = ({
           data-testid="share-intake-readonly-status"
         >
           {isSignedInMember
-            ? 'Your account has read-only access to this archive. Ask an archive steward for editor permissions to upload shared files.'
+            ? 'Your account has read-only access to this archive. Ask an archive administrator for editor permissions to upload shared files.'
             : 'This archive is read-only and does not accept direct file uploads.'}
         </p>
       </div>
@@ -356,7 +356,8 @@ export const ShareTargetIntakeModal: React.FC<ShareTargetIntakeModalProps> = ({
         )}
 
         <p className={cx(styles, 'share-intake-footer')}>
-          Temporary handoff clears automatically after upload or sign-out.
+          Temporary handoff is cleared from browser storage as soon as this dialog opens. Closing or reloading
+          discards this file.
         </p>
       </section>
     </dialog>

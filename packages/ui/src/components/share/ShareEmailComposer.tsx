@@ -68,7 +68,7 @@ export const ShareEmailComposer: React.FC<ShareEmailComposerProps> = ({
         onClick={onToggle}
       >
         <MailIcon />
-        <span>Send by Email</span>
+        <span>{open ? 'Hide Email Form' : includeInvite ? 'Email Invite…' : 'Email Link…'}</span>
       </button>
 
       {open && (

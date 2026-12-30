@@ -1229,7 +1229,7 @@ describe('authError feedbackCatalog branch coverage', () => {
       'Google'
     );
     expect(resolveAuthFeedback({ code: 'MAGIC_LINK_USED', hasGoogleProvider: false }).hint).toContain(
-      'browser'
+      'newest email'
     );
     expect(
       resolveAuthFeedback({ code: 'EMAIL_SENDER_UNCONFIGURED', hasGoogleProvider: true }).detail

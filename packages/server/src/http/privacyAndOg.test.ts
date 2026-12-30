@@ -281,12 +281,71 @@ describe('portable /privacy, /og/*.png, and HTML head rewriting on createKinloom
       'Public archives, public link previews, and public books redact all living people.'
     );
     expect(publicHtml).toContain(
-      'Authenticated private family archives and private-edition family books may include living relatives’ first and last name, birth year, and kinship links only, with zero biographies, portraits, document scans, or addresses.'
+      'Authenticated private family archives show living relatives’ names, birth years, and kinship links, and hide their portraits, document scans, biographies, and addresses. Public views and permanent PDF/EPUB books redact all living people.'
     );
+    expect(publicHtml).toContain('Use Sign Out in the account menu to end your session on this browser.');
+    expect(publicHtml).not.toContain('session revocation');
     expect(publicHtml).not.toMatch(/magic-link/i);
     expect(publicHtml).not.toMatch(/Family family/i);
     expect(publicHtml).not.toContain('Access to this archive is restricted');
     expect(publicHtml).toContain('Built with Kinloom');
+
+    const portraitsAllowedConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+        stripLivingPortraits: false,
+        privateModeShowsBirthDate: true,
+      },
+    });
+    const portraitsAndDatesHtml = renderPrivacyPolicyHtml(portraitsAllowedConfig, { mode: 'private' });
+    expect(portraitsAndDatesHtml).toContain(
+      'birth dates, and optional portraits enabled by this archive. Public views and permanent PDF/EPUB books redact all living people.'
+    );
+
+    const birthDateOnlyConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+        stripLivingPortraits: true,
+        privateModeShowsBirthDate: true,
+      },
+    });
+    const birthDateOnlyHtml = renderPrivacyPolicyHtml(birthDateOnlyConfig, { mode: 'private' });
+    expect(birthDateOnlyHtml).toContain(
+      'birth dates, and hide their portraits and living-linked media. Public views and permanent PDF/EPUB books redact all living people.'
+    );
+
+    const portraitsOnlyConfig = parseKinloomConfig({
+      schemaVersion: 1,
+      site: {
+        title: 'Alder Family Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: {
+        livingCutoffYears: 101,
+        referenceYear: 2026,
+        stripLivingPortraits: false,
+        privateModeShowsBirthDate: false,
+      },
+    });
+    const portraitsOnlyHtml = renderPrivacyPolicyHtml(portraitsOnlyConfig, { mode: 'private' });
+    expect(portraitsOnlyHtml).toContain(
+      'birth years, and optional portraits enabled by this archive. Public views and permanent PDF/EPUB books redact all living people.'
+    );
 
     const privateServer = createKinloomServer({
       siteConfig: starterConfig,

@@ -153,7 +153,7 @@ const PrivateArchiveGateBody: React.FC<PrivateArchiveGateBodyProps> = ({
 
             <div className={cx(wikiAuthStyles, 'private-archive-gate-signin-secondary')}>
               <h2 className={cx(wikiAuthStyles, 'private-archive-gate-signin-heading')}>
-                Create or sign in to your family account
+                Join as a family editor or sign in
               </h2>
               {secondarySignInCopy && (
                 <p className={cx(wikiAuthStyles, 'private-archive-gate-signin-subcopy')}>

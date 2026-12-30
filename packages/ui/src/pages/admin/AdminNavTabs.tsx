@@ -33,8 +33,8 @@ export const AdminBanner: React.FC<AdminBannerProps> = ({
     <div>
       <h1>Site Administration</h1>
       <p>
-        Manage enrolled family members, create read-only invite links, and issue access tokens for research
-        helpers or archive backups.
+        Manage enrolled family members, create family invite links, and issue access tokens for automation or
+        backups.
       </p>
     </div>
     <div className={`${cx(atomStyles, 'folio-metrics')} ${cx(navStyles, 'admin-folio-num')}`}>

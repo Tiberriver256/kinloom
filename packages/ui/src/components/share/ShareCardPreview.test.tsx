@@ -738,7 +738,7 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     await flushMicrotasks();
     expect(fetchMock).toHaveBeenLastCalledWith('/og/site.png', expect.anything());
     expect(document.body.querySelector('[data-testid="share-card-caption"]')?.textContent).toBe(
-      'Private links to this page keep chat previews generic. Save or share this image to attach it directly.'
+      'This private link shows the generic archive preview in chat apps so page details stay private.'
     );
 
     // Private archive invite link keeps crawler previews generic and explains direct image attachment

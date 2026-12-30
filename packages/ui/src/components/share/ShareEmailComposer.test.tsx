@@ -405,16 +405,21 @@ describe('ShareInviteModal direct email delivery', () => {
     });
 
     const plainOnlyBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
-      (btn) => btn.textContent?.includes('Has an Account')
+      (btn) => btn.textContent?.includes('Member-Only Link')
     );
     expect(plainOnlyBtn).toBeDefined();
     act(() => {
       plainOnlyBtn?.click();
     });
 
+    const emailToggleBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="share-send-email-toggle"]'
+    );
+    expect(emailToggleBtn?.textContent).toContain('Email Link…');
     act(() => {
-      document.body.querySelector<HTMLButtonElement>('[data-testid="share-send-email-toggle"]')?.click();
+      emailToggleBtn?.click();
     });
+    expect(emailToggleBtn?.textContent).toContain('Hide Email Form');
 
     const submitBtn = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="share-send-email-submit"]'
@@ -438,6 +443,12 @@ describe('ShareInviteModal direct email delivery', () => {
     });
     expect(submitBtn?.textContent).toBe('Sending Email…');
     expect(submitBtn?.getAttribute('aria-busy')).toBe('true');
+
+    // Submitting a second time while in flight is ignored
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(sendPersonalShareInviteEmail).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       resolveSend?.({ email_sent: true, recipient_email: 'cousin@alder.example.com' });
@@ -531,7 +542,7 @@ describe('ShareInviteModal direct email delivery', () => {
 
     const firstNotice = document.body.querySelector('[data-testid="share-email-notice"]');
     expect(firstNotice?.getAttribute('role')).toBe('alert');
-    expect(firstNotice?.textContent).toContain('Copy Link or Send by Text or Email');
+    expect(firstNotice?.textContent).toContain('Copy Link or Share Invite…');
     expect(firstNotice?.textContent).not.toContain('Open Email App');
 
     await act(async () => {
@@ -542,7 +553,91 @@ describe('ShareInviteModal direct email delivery', () => {
     const secondNotice = document.body.querySelector('[data-testid="share-email-notice"]');
     expect(secondNotice?.getAttribute('role')).toBe('alert');
     expect(secondNotice?.textContent).toContain('Email delivery failed.');
-    expect(secondNotice?.textContent).toContain('Copy Link or Send by Text or Email');
+    expect(secondNotice?.textContent).toContain('Copy Link or Share Invite…');
     expect(secondNotice?.textContent).not.toContain('Open Email App');
+
+    // Also verify plain-link mobile failure notice references Share Link…
+    sendPersonalShareInviteEmail.mockResolvedValueOnce({
+      email_sent: false,
+      recipient_email: 'relative@alder.example.com',
+    });
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/person/arthur-alder']}>
+          <ArchiveProvider
+            key="plain-mobile-fail"
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={dataSource}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              email: 'micah@alder.example.com',
+              displayName: 'Micah Alder',
+              role: 'admin',
+            }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: true,
+              canSendEmail: true,
+            }}
+          >
+            <ShareInviteModal
+              open={true}
+              onClose={() => {}}
+              mode="page"
+              targetPath="/person/arthur-alder"
+              pageTitle="Arthur Alder"
+            />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    const memberRadio = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
+      (btn) => btn.textContent?.includes('Member-Only Link')
+    );
+    act(() => {
+      memberRadio?.click();
+    });
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="share-send-email-toggle"]')?.click();
+    });
+    const plainRecipientInput = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="share-email-recipient-input"]'
+    );
+    const plainForm = document.body.querySelector<HTMLFormElement>('[data-testid="share-email-composer"]');
+    act(() => {
+      if (plainRecipientInput) setFieldValue(plainRecipientInput, 'relative@alder.example.com');
+    });
+    await act(async () => {
+      plainForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(document.body.querySelector('[data-testid="share-email-notice"]')?.textContent).toContain(
+      'Copy Link or Share Link…'
+    );
+
+    // Non-Error rejection falls back to generic warning and blank recipient submit is a no-op
+    sendPersonalShareInviteEmail.mockRejectedValueOnce('raw-failure');
+    await act(async () => {
+      plainForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(document.body.querySelector('[data-testid="share-email-notice"]')?.textContent).toContain(
+      'We could not send that email right now.'
+    );
+    const callCountBeforeBlank = sendPersonalShareInviteEmail.mock.calls.length;
+    act(() => {
+      if (plainRecipientInput) setFieldValue(plainRecipientInput, '   ');
+    });
+    await act(async () => {
+      plainForm?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(sendPersonalShareInviteEmail.mock.calls.length).toBe(callCountBeforeBlank);
   });
 });

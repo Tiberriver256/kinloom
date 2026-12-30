@@ -498,7 +498,8 @@ describe('PrivateArchiveGate, SignInModal, and AuthStatusBanner unhappy-path rec
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(requestedEmails).toEqual(['guest@example.test', 'cousin@example.test', 'cousin@example.test']);
-    expect(container.textContent).toContain('Fresh sign-in link sent');
+    expect(container.textContent).toContain('Check your email for a fresh sign-in link');
+    expect(container.textContent).not.toContain('Fresh sign-in link sent');
 
     const diffEmailBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Use a different email')
@@ -808,14 +809,18 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(container.textContent).not.toContain('arthur-alder');
 
     const guestBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Open shared page')
+      b.textContent?.includes('View shared page as guest')
     );
     expect(guestBtn).toBeDefined();
     expect(guestBtn?.className).toContain('wiki-btn-primary');
-    expect(container.textContent).toContain('Temporary guest pass — expires Dec 29, 2026');
+    expect(container.textContent).toContain(
+      'Read-only guest access. This invite link expires Dec 29, 2026 (guest sessions stay signed in for up to 30 days).'
+    );
     expect(container.textContent).toContain('Want lasting access?');
-    expect(container.textContent).toContain('Create or sign in to your family account');
-    expect(container.textContent).toContain('Use Google or any email address — no password to remember.');
+    expect(container.textContent).toContain('Join as a family editor or sign in');
+    expect(container.textContent).toContain(
+      'New emails enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
+    );
 
     const emailInput = container.querySelector<HTMLInputElement>('input[name="email"]')!;
     const magicSubmitBtn = [...container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
@@ -862,6 +867,15 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(container.textContent).toContain('We sent a one-time sign-in link to cousin.ann@example.test');
     expect(container.textContent).not.toContain('is enrolled in this archive');
 
+    const inviteResendBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Send another link')
+    );
+    await act(async () => {
+      inviteResendBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain('Fresh sign-in link sent');
+
     unmount();
   });
 
@@ -881,11 +895,11 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     });
     expect(expiredRender.container.textContent).toContain('That family invite link has expired');
     expect(expiredRender.container.textContent).toContain(
-      'Ask the family archivist for a fresh invite link, or sign in below if your email is already enrolled.'
+      'Ask an archive administrator for a fresh invite link, or sign in below if your email is already enrolled.'
     );
     expect(expiredRender.container.textContent).not.toContain('Try Again');
-    expect(expiredRender.container.textContent).not.toContain('Open shared page');
-    expect(expiredRender.container.textContent).not.toContain('Open family archive');
+    expect(expiredRender.container.textContent).not.toContain('View shared page as guest');
+    expect(expiredRender.container.textContent).not.toContain('Browse as read-only guest');
     const expiredSubmitBtn = [
       ...expiredRender.container.querySelectorAll<HTMLButtonElement>('button[type="submit"]'),
     ].find((b) => b.textContent?.includes('Send sign-in link'));
@@ -906,7 +920,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     });
     expect(revokedRender.container.textContent).toContain('That family invite link is no longer active');
     expect(revokedRender.container.textContent).toContain(
-      'The archive administrator turned off this invite link.'
+      'An archive administrator turned off this invite link.'
     );
     expect(revokedRender.container.textContent).not.toContain('Try Again');
     revokedRender.unmount();
@@ -940,10 +954,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(noExpiryRender.container.textContent).toContain('Open family archive');
+    expect(noExpiryRender.container.textContent).toContain('Browse as read-only guest');
     expect(noExpiryRender.container.textContent).toContain('A relative shared this family archive with you.');
-    expect(noExpiryRender.container.textContent).toContain('Temporary guest pass');
-    expect(noExpiryRender.container.textContent).not.toContain('expires');
+    expect(noExpiryRender.container.textContent).toContain(
+      'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.'
+    );
+    expect(noExpiryRender.container.textContent).not.toContain('This invite link expires');
     noExpiryRender.unmount();
 
     let previewAttempts = 0;
@@ -978,7 +994,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     });
     expect(previewAttempts).toBe(2);
     expect(errRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
-    expect(errRender.container.textContent).toContain('Open family archive');
+    expect(errRender.container.textContent).toContain('Browse as read-only guest');
     expect(errRender.container.textContent).not.toContain('We couldn’t reach the family archive');
     errRender.unmount();
 
@@ -994,9 +1010,9 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     });
     expect(winRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
     expect(winRender.container.textContent).toContain('A relative shared the family tree with you.');
-    expect(winRender.container.textContent).toContain('Create or sign in to your family account');
+    expect(winRender.container.textContent).toContain('Join as a family editor or sign in');
     const winGuestBtn = [...winRender.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Open shared page')
+      b.textContent?.includes('View shared page as guest')
     );
     act(() => {
       winGuestBtn?.click();
@@ -1062,7 +1078,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(container.textContent).toContain('Family Recipe');
     expect(container.textContent).toContain('Grandma’s Sunday Sourdough');
     expect(container.textContent).toContain('A relative shared a family recipe with you.');
-    expect(container.textContent).toContain('Open shared page');
+    expect(container.textContent).toContain('View shared page as guest');
 
     unmount();
   });
@@ -1084,7 +1100,7 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     );
     expect(anonRender.container.textContent).toContain('You’ve been invited to Alder Family Archive');
     expect(anonRender.container.textContent).toContain('Family Link');
-    expect(anonRender.container.textContent).toContain('Open shared page');
+    expect(anonRender.container.textContent).toContain('View shared page as guest');
     expect(anonRender.container.textContent).toContain('A relative shared family places with you.');
     anonRender.unmount();
 
@@ -1167,10 +1183,10 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
   });
 
   it('maps ?next= strictly to static zero-oracle route-class copy for both sign-in and invite modes without leaking raw slugs or querying archive data', async () => {
-    expect(resolveGuestEntryButtonLabel(undefined)).toBe('Open family archive');
-    expect(resolveGuestEntryButtonLabel('/')).toBe('Open family archive');
-    expect(resolveGuestEntryButtonLabel('//evil.com/person/phish')).toBe('Open family archive');
-    expect(resolveGuestEntryButtonLabel('/person/ada')).toBe('Open shared page');
+    expect(resolveGuestEntryButtonLabel(undefined)).toBe('Browse as read-only guest');
+    expect(resolveGuestEntryButtonLabel('/')).toBe('Browse as read-only guest');
+    expect(resolveGuestEntryButtonLabel('//evil.com/person/phish')).toBe('Browse as read-only guest');
+    expect(resolveGuestEntryButtonLabel('/person/ada')).toBe('View shared page as guest');
 
     expect(
       resolvePrivateGateDestinationCopy('/person/secret-living-relative', 'Alder Family Archive', 'invite')
@@ -1401,8 +1417,12 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(resolveGateLeadCopy(false, true, true)).toContain('Google account');
     expect(resolveGateLeadCopy(false, true, false)).toContain('invited Google account');
     expect(resolveGateLeadCopy(false, false, true)).toContain('invited family email address');
-    expect(formatGuestPassCaption(false, '2026-12-31T00:00:00Z')).toBe('Temporary guest pass');
-    expect(formatGuestPassCaption(true, null)).toBe('Temporary guest pass');
+    expect(formatGuestPassCaption(false, '2026-12-31T00:00:00Z')).toBe(
+      'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.'
+    );
+    expect(formatGuestPassCaption(true, null)).toBe(
+      'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.'
+    );
     expect(buildGuestPreviewUrl(makeAuthDataSource({}), 'tok_1', '/')).toBe('/api/auth/invite/tok_1');
     expect(buildGuestPreviewUrl(makeAuthDataSource({}), 'tok_1', '/tree')).toBe(
       '/api/auth/invite/tok_1?next=%2Ftree'
@@ -1918,5 +1938,64 @@ describe('Issue #133: Invite landing on Sign-In gate with subtle guest preview',
     expect(failed.container.querySelector('[role="alert"]')).toBeNull();
     expect(failed.container.textContent).toContain("Sign in to view this family member's page");
     failed.unmount();
+  });
+
+  it('preserves active invite confirmation in SignInModal via inviteLabel and matches handler-verified auth error copy', async () => {
+    const usedWithGoogle = resolveAuthFeedback({
+      code: 'MAGIC_LINK_USED',
+      provider: 'magic_link',
+      hasGoogleProvider: true,
+    });
+    expect(usedWithGoogle.hint).toBe(
+      'Each sign-in link works only once. Open the newest email in your inbox, or select Continue with Google.'
+    );
+    const usedWithoutGoogle = resolveAuthFeedback({
+      code: 'MAGIC_LINK_USED',
+      provider: 'magic_link',
+      hasGoogleProvider: false,
+    });
+    expect(usedWithoutGoogle.hint).toBe(
+      'Each sign-in link works only once. Open the newest email in your inbox after requesting a fresh link.'
+    );
+
+    const rateLimited = resolveAuthFeedback({
+      code: 'RATE_LIMITED',
+      provider: 'magic_link',
+      hasGoogleProvider: false,
+    });
+    expect(rateLimited.detail).toContain('hourly limit of 10 sign-in links');
+    expect(rateLimited.detail).toContain('up to an hour');
+
+    const inviteRequiredGoogle = resolveAuthFeedback({
+      code: 'INVITE_REQUIRED',
+      provider: 'google',
+      hasGoogleProvider: true,
+    });
+    expect(inviteRequiredGoogle.hint).toBe(
+      'Open a family invite link and select Sign in with Google on that invite page to enroll your account as an editor.'
+    );
+
+    const ds = makeAuthDataSource({ google: false, magicLink: true });
+    const modalRender = renderIntoDom(
+      <ArchiveProvider siteConfig={siteConfig} dataSource={ds} initialBundle={testBundle}>
+        <SignInModal open onClose={() => {}} inviteLabel="Shared by Clara Alder" />
+      </ArchiveProvider>
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const emailInput = modalRender.container.querySelector<HTMLInputElement>('input[name="email"]')!;
+    act(() => {
+      setInputValue(emailInput, 'guest-enroll@example.test');
+    });
+    await act(async () => {
+      emailInput.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(modalRender.container.textContent).toContain('Check your email for your sign-in link');
+    expect(modalRender.container.textContent).toContain(
+      'We sent a one-time sign-in link to guest-enroll@example.test'
+    );
+    modalRender.unmount();
   });
 });

@@ -117,7 +117,7 @@ function escapeHtmlAttr(value: string): string {
 
 function buildGenericInvitePreviewHtml(siteTitle: string): string {
   const safeTitle = escapeHtmlAttr(siteTitle || 'Family Archive');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Open our private family archive as a guest in one tap — no account or password needed." /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>You&#39;re invited to ${safeTitle}</title><meta property="og:title" content="You&#39;re invited to ${safeTitle}" /><meta property="og:description" content="Open our private family archive as a read-only guest without an account, or sign in to enroll as an editor." /><meta name="robots" content="noindex, nofollow" /></head><body><p>You&#39;re invited to ${safeTitle}.</p></body></html>`;
 }
 
 function buildGenericMagicLinkPreviewHtml(siteTitle: string): string {

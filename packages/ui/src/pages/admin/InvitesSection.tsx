@@ -110,7 +110,7 @@ const InviteRowEmailForm: React.FC<{
         className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
         disabled={!recipientEmail.trim() || disabled}
       >
-        {isSending ? 'Sending…' : 'Send'}
+        {isSending ? 'Sending…' : 'Send Invite Email'}
       </button>
     </div>
   </form>
@@ -163,7 +163,7 @@ const InviteRowActionButtons: React.FC<{
           onOpenRowEmail(inv.token);
         }}
       >
-        Send Email
+        Email Link…
       </button>
     )}
     {!isExpired && (
@@ -272,7 +272,7 @@ const InviteTableRow: React.FC<{
         {!isRevoked &&
           (confirmingRevoke ? (
             <AdminConfirmStack
-              consequence="Immediately blocks archive access for anyone using this invite link."
+              consequence="Immediately blocks new uses and active guest sessions for this link. Relatives who already created an editor account through it keep access until you change their role in Enrolled Family Members."
               confirmLabel="Confirm Revoke"
               disabled={busyKey !== null}
               onConfirm={() => {
@@ -392,7 +392,9 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
           />
         </label>
         <label className={cx(wikiFormStyles, 'wiki-field wiki-inline-field-days')}>
-          <span className={cx(wikiFormStyles, 'wiki-field-label')}>Expires (days)</span>
+          <span className={cx(wikiFormStyles, 'wiki-field-label')}>
+            Expires in days (blank = never expires, max 3650)
+          </span>
           <input
             type="text"
             inputMode="numeric"
@@ -425,7 +427,11 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
           className={cx(wikiChromeStyles, 'wiki-btn-primary wiki-btn-sm')}
           disabled={!inviteLabel.trim() || busyKey !== null}
         >
-          {busyKey === 'create_invite' ? 'Creating…' : 'Generate Invite Link'}
+          {busyKey === 'create_invite'
+            ? 'Creating…'
+            : emailConfigured && inviteRecipientEmail.trim()
+              ? 'Create & Email Invite'
+              : 'Create Invite Link'}
         </button>
       </form>
 
@@ -491,7 +497,7 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
             role="note"
             eyebrow="Family Access"
             title="No family invite links yet"
-            body="Create a revocable read-only invite link above to share this archive safely with relatives. Invitees can browse immediately and optionally sign in to contribute edits."
+            body="Create a reusable family invite link above. Anyone with an active link can browse the archive as a read-only guest, or sign in with Google or email to enroll permanently as an editor."
           />
         </div>
       ) : (

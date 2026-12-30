@@ -50,7 +50,7 @@ export type PrivateGateDestinationMode = 'signin' | 'invite';
  */
 export function resolveGuestEntryButtonLabel(rawNextPath: string | null | undefined): string {
   const safeNext = sanitizeUiNextPath(rawNextPath);
-  return safeNext === '/' ? 'Open family archive' : 'Open shared page';
+  return safeNext === '/' ? 'Browse as read-only guest' : 'View shared page as guest';
 }
 
 function matchesRoute(pathname: string, base: string): boolean {
@@ -188,13 +188,13 @@ export function resolveInviteSecondarySignInCopy(
   hasMagicLink: boolean
 ): string | null {
   if (canSignInWithGoogle && hasMagicLink) {
-    return 'Use Google or any email address — no password to remember.';
+    return 'New emails enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.';
   }
   if (canSignInWithGoogle) {
-    return 'Sign in with your Google account — no password to remember.';
+    return 'New Google accounts enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.';
   }
   if (hasMagicLink) {
-    return 'Use any email address — no password to remember.';
+    return 'New emails enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.';
   }
   return null;
 }
@@ -435,7 +435,9 @@ export function deriveGateDisplayState(params: {
 
 export function formatGuestPassCaption(isActiveInvite: boolean, expiresAt?: string | null): string {
   const formattedExpiry = isActiveInvite ? formatInviteExpiryDate(expiresAt) : null;
-  return formattedExpiry ? `Temporary guest pass — expires ${formattedExpiry}` : 'Temporary guest pass';
+  return formattedExpiry
+    ? `Read-only guest access. This invite link expires ${formattedExpiry} (guest sessions stay signed in for up to 30 days).`
+    : 'Read-only guest access. Sessions stay signed in for up to 30 days while this invite stays active.';
 }
 
 export function buildGuestPreviewUrl(dataSource: ArchiveDataSource, token: string, nextPath: string): string {

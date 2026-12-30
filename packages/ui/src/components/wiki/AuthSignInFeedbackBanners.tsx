@@ -19,15 +19,15 @@ export interface AuthSignInFeedbackBannersProps {
 
 function resolveInviteIntroCopy(hasMagicLink: boolean, canSignInWithGoogle: boolean): string {
   if (hasMagicLink && canSignInWithGoogle) {
-    return 'Sign in with your email or Google to add stories, photos, and updates.';
+    return 'Sign in with email or Google to enroll as an editor (existing members keep their current role).';
   }
   if (canSignInWithGoogle) {
-    return 'Sign in with Google to add stories, photos, and updates.';
+    return 'Sign in with Google to enroll as an editor (existing members keep their current role).';
   }
   if (hasMagicLink) {
-    return 'Enter your email below to receive a one-time sign-in link and add stories, photos, and updates.';
+    return 'Enter your email below to receive a one-time sign-in link and enroll as an editor (existing members keep their current role).';
   }
-  return 'Ask the archive owner to configure email or Google sign-in if you need a family editor account.';
+  return 'Ask an archive administrator to configure email or Google sign-in if you need a family editor account.';
 }
 
 export const AuthSignInFeedbackBanners: React.FC<AuthSignInFeedbackBannersProps> = ({
@@ -91,7 +91,7 @@ export const AuthSignInFeedbackBanners: React.FC<AuthSignInFeedbackBannersProps>
         <div className={cx(wikiPanelStyles, 'wiki-status-banner is-info')} role="status">
           <p>
             {isSelfHostedArchive
-              ? 'Use a family invite link if you have one, or ask the archive owner to configure email or Google sign-in.'
+              ? 'Use a family invite link if you have one, or ask an archive administrator to configure email or Google sign-in.'
               : 'Sign-in is not enabled on this read-only archive preview. Administrator and family editor sign-in is available on self-hosted Kinloom archives.'}
           </p>
         </div>

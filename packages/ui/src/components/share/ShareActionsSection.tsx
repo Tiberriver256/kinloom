@@ -145,7 +145,7 @@ const NativeShareActions: React.FC<
       data-testid="share-native-cta"
       onClick={onNativeShare}
     >
-      {isPreparing ? 'Preparing link…' : 'Send by Text or Email'}
+      {isPreparing ? 'Preparing link…' : includeInvite ? 'Share Invite…' : 'Share Link…'}
     </button>
     <button
       type="button"

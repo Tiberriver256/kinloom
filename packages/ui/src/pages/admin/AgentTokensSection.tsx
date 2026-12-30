@@ -95,8 +95,10 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
             onTokenScopeChange(e.target.value as AgentTokenScope);
           }}
         >
-          <option value="write_batch">Research assistant updates</option>
-          <option value="read_backup">Read-only archive backup</option>
+          <option value="write_batch">
+            Read &amp; batch write (entities, media, pronunciations — no backup exports)
+          </option>
+          <option value="read_backup">Read-only full archive backup (includes private records)</option>
         </Select>
       </label>
       <button
@@ -111,7 +113,9 @@ export const AgentTokensSection: React.FC<AgentTokensSectionProps> = ({
     {revealedSecret && (
       <div className={cx(wikiPanelStyles, 'wiki-status-banner is-warning')} role="alert">
         <div>
-          <strong>Copy this secret now — we will not show it again:</strong>
+          <strong>
+            Copy this secret now — we will not show it again. This token never expires until you revoke it.
+          </strong>
           <div style={{ marginTop: 6 }}>
             <code className={cx(wikiPanelStyles, 'wiki-secret-box')} translate="no">
               {revealedSecret.plaintext_secret}

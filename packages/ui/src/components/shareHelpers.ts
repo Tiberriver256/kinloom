@@ -300,12 +300,12 @@ export function buildShareCopy(params: {
       params.isPrivate && params.includeInvite ? `Invite family to ${archive}` : `Share ${archive}`;
     const modalSubtitle =
       params.isPrivate && params.includeInvite
-        ? 'Send a private guest link so relatives can open the archive right away — no password or account needed.'
+        ? 'Opens the private archive as a read-only guest without an account, and lets relatives sign in to enroll as editors.'
         : requiresAccountSignIn
           ? hasAccessDetails
-            ? 'Send a direct link to this private archive.'
+            ? ''
             : 'Send a direct link to this private archive. Recipients must sign in with an existing family account.'
-          : 'Send a link so family can explore our stories, photos, and family tree.';
+          : 'Anyone with this link can view this public archive.';
     const intro =
       params.isPrivate && params.includeInvite
         ? `Thought you’d enjoy seeing our ${archive} — lots of photos and family stories in here. Open it as a guest right away, no account or password needed:`
@@ -334,11 +334,11 @@ export function buildShareCopy(params: {
   const modalSubtitle =
     params.isPrivate && params.includeInvite
       ? hasAccessDetails
-        ? `Send a private guest link to ${spec.objectPhrase}.`
-        : `Send a private guest link to ${spec.objectPhrase} — they can open it right away without an account or password.`
+        ? ''
+        : `Opens the private archive as a read-only guest at ${spec.objectPhrase}, and lets relatives sign in to enroll as editors.`
       : requiresAccountSignIn
         ? hasAccessDetails
-          ? `Send a direct link to ${spec.objectPhrase}.`
+          ? ''
           : `Send a direct link to ${spec.objectPhrase}. Recipients must sign in with an existing family account.`
         : `Send a direct link so family can ${spec.actionPhrase}.`;
 

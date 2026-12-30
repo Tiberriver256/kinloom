@@ -120,7 +120,7 @@ describe('Deep-link invites & personal family sharing (#129)', () => {
     const botHtml = await botRes.text();
     expect(botHtml).toContain('You&#39;re invited to Alder Family Archive');
     expect(botHtml).toContain(
-      'Open our private family archive as a guest in one tap — no account or password needed.'
+      'Open our private family archive as a read-only guest without an account, or sign in to enroll as an editor.'
     );
     const inviteAfterBot = await ports.repository.getInvite(firstJson.invite.token);
     expect(inviteAfterBot?.uses).toBe(0);

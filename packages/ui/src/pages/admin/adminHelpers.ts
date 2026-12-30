@@ -2,11 +2,12 @@ import { type AgentTokenScope, joinPwaBasePath, type UserRole } from '@kinloom/c
 
 export type AdminConfirmState =
   | { readonly kind: 'demote'; readonly email: string; readonly targetRole?: UserRole | undefined }
+  | { readonly kind: 'promote'; readonly email: string }
   | { readonly kind: 'revoke_invite'; readonly token: string }
   | { readonly kind: 'revoke_token'; readonly tokenId: string };
 
 export function formatTokenScopeLabel(scope: AgentTokenScope): string {
-  return scope === 'read_backup' ? 'Read-only backup' : 'Research updates';
+  return scope === 'read_backup' ? 'Read-only backup' : 'Read & batch write';
 }
 
 export function buildInviteUrl(token: string, baseUrl?: string): string {

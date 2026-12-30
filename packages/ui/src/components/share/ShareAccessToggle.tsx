@@ -64,13 +64,13 @@ export const ShareAccessToggle: React.FC<ShareAccessToggleProps> = ({
             onSelect(true);
           }}
         >
-          Has an Account
+          Member-Only Link
         </button>
       </div>
       <p id={accessDescId} className={cx(styles, 'share-toggle-help')}>
         {plainLinkOnly
-          ? `Sends a direct link to ${objectPhrase} — they’ll sign in with their existing account.`
-          : `Includes a temporary read-only guest pass so they can open ${objectPhrase} right away — no account or password needed.`}
+          ? `Direct link to ${objectPhrase}. Recipients must sign in with an enrolled family account.`
+          : 'Opens the whole private archive as a read-only guest without an account, and lets relatives sign in to enroll as editors. Anyone with this link can reuse it until it expires or is revoked.'}
       </p>
     </div>
   );

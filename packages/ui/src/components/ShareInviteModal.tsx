@@ -33,6 +33,7 @@ import {
   parseAudioTimestampFromPath,
   type ShareContentKind,
 } from './shareHelpers.js';
+import { formatInviteExpiryDate } from './wiki/authErrorCopy.js';
 
 export interface ShareAudioPreview {
   readonly title: string;
@@ -81,7 +82,7 @@ function deriveShareModalFlags(params: {
   const linkReady = includeInvite ? Boolean(params.inviteShareUrl) : !isPreparingDirect;
   const isPreparing = isPreparingInvite || isPreparingDirect;
   const hasInviteError = Boolean(params.inviteError && includeInvite);
-  const showPrivacyCue = params.isPrivate && params.isLiving && includeInvite;
+  const showPrivacyCue = params.isPrivate && includeInvite;
   const showAccountRequiredNotice = params.isPrivate && !params.canMintInvite;
   const showAccessToggle = params.canMintInvite && params.mode === 'page';
   const linkPreviewText = isPreparing
@@ -377,7 +378,8 @@ const ShareInviteAccessNotices: React.FC<{
 
     {showPrivacyCue && (
       <p className={cx(styles, 'share-privacy-cue')}>
-        Includes private details for living family — share only with trusted relatives.
+        Grants access to the full private archive, including living family records. Share only with trusted
+        relatives.
       </p>
     )}
 
@@ -391,10 +393,25 @@ const ShareInviteAccessNotices: React.FC<{
   </>
 );
 
+function formatInviteExpiryNote(inviteExpiresAt: string | null): string {
+  const formattedExpiry = formatInviteExpiryDate(inviteExpiresAt);
+  if (formattedExpiry && inviteExpiresAt) {
+    const remainingMs = Date.parse(inviteExpiresAt) - Date.now();
+    if (remainingMs > 0) {
+      const remainingDays = Math.max(1, Math.ceil(remainingMs / 86_400_000));
+      const dayLabel = remainingDays === 1 ? 'day' : 'days';
+      return `Active for ${remainingDays} ${dayLabel} (until ${formattedExpiry}, reusable). An archive administrator can revoke it sooner.`;
+    }
+    return `Active until ${formattedExpiry} (reusable). An archive administrator can revoke it sooner.`;
+  }
+  return 'Stays active for 7 to 30 days and can be reused until an archive administrator revokes it.';
+}
+
 const ShareInviteModalFooter: React.FC<{
   readonly statusMessage: string | null;
   readonly includeInvite: boolean;
-}> = ({ statusMessage, includeInvite }) => (
+  readonly inviteExpiresAt: string | null;
+}> = ({ statusMessage, includeInvite, inviteExpiresAt }) => (
   <>
     {statusMessage && (
       <p className={cx(styles, 'share-status')} role="status" aria-live="polite">
@@ -403,9 +420,7 @@ const ShareInviteModalFooter: React.FC<{
     )}
 
     {includeInvite && (
-      <p className={cx(styles, 'share-meta-note')}>
-        Link stays active for 30 days. An archive administrator can turn it off at any time.
-      </p>
+      <p className={cx(styles, 'share-meta-note')}>{formatInviteExpiryNote(inviteExpiresAt)}</p>
     )}
   </>
 );
@@ -507,9 +522,7 @@ function deriveShareCardMetadata(params: {
     ogKeySettled: params.ogKeySettled,
     ogPreviewKey: params.ogPreviewKey,
   });
-  const copyMessageFeedback = includeInvite
-    ? 'Invite message copied — paste into email or text.'
-    : 'Message copied — paste into email or text.';
+  const copyMessageFeedback = includeInvite ? 'Invite message copied.' : 'Message copied.';
   return {
     ogImagePath,
     showEpisodePreviewCardHint,
@@ -660,7 +673,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           </button>
         </div>
 
-        <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>
+        {copy.modalSubtitle && <p className={cx(styles, 'share-subtitle')}>{copy.modalSubtitle}</p>}
 
         <ShareSubjectPreview
           isLiving={isLiving}
@@ -734,12 +747,7 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
             });
           }}
           onCopyLink={() => {
-            void state.handleCopy(
-              vm.linkReady,
-              vm.effectiveUrl,
-              'Link copied — ready to paste into a text or email.',
-              'link'
-            );
+            void state.handleCopy(vm.linkReady, vm.effectiveUrl, 'Link copied.', 'link');
           }}
           onCopyMessage={() => {
             void state.handleCopy(vm.linkReady, copy.messageText, cardMeta.copyMessageFeedback, 'message');
@@ -748,7 +756,11 @@ const ShareInviteModalContent: React.FC<ShareInviteModalProps> = ({
           onShareCardImage={cardActions.handleShareCardImage}
         />
 
-        <ShareInviteModalFooter statusMessage={state.statusMessage} includeInvite={vm.includeInvite} />
+        <ShareInviteModalFooter
+          statusMessage={state.statusMessage}
+          includeInvite={vm.includeInvite}
+          inviteExpiresAt={state.inviteExpiresAt}
+        />
       </div>
     </div>
   );

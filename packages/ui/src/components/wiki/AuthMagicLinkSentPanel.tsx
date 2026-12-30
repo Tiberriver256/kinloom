@@ -30,7 +30,9 @@ export const AuthMagicLinkSentPanel: React.FC<AuthMagicLinkSentPanelProps> = ({
 
   const headingText =
     resendCount > 0
-      ? 'Fresh sign-in link sent'
+      ? hasActiveInvite
+        ? 'Fresh sign-in link sent'
+        : 'Check your email for a fresh sign-in link'
       : hasActiveInvite
         ? 'Check your email for your sign-in link'
         : 'Check your email for a sign-in link';

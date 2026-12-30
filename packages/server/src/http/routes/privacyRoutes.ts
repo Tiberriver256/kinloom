@@ -53,6 +53,19 @@ function renderAnalyticsPrivacyBullets(disclosures?: readonly ServerPrivacyDiscl
   return items.join('\n');
 }
 
+function buildLivingRelativesPrivateParagraph(privacy: KinloomSiteConfig['privacy']): string {
+  const showsBirthDate = privacy.privateModeShowsBirthDate;
+  const stripPortraits = privacy.stripLivingPortraits;
+  if (stripPortraits && !showsBirthDate) {
+    return 'Authenticated private family archives show living relatives’ names, birth years, and kinship links, and hide their portraits, document scans, biographies, and addresses. Public views and permanent PDF/EPUB books redact all living people.';
+  }
+  const birthPhrase = showsBirthDate ? 'birth dates' : 'birth years';
+  const portraitClause = stripPortraits
+    ? ', and hide their portraits and living-linked media'
+    : ', and optional portraits enabled by this archive';
+  return `Authenticated private family archives show living relatives’ names, kinship links, and ${birthPhrase}${portraitClause}. Public views and permanent PDF/EPUB books redact all living people.`;
+}
+
 export function renderPrivacyPolicyHtml(
   siteConfig: KinloomSiteConfig,
   options?: RenderPrivacyPolicyOptions
@@ -67,6 +80,7 @@ export function renderPrivacyPolicyHtml(
       ? siteConfig.theme.accent
       : '#1B2A41';
   const analyticsBullets = renderAnalyticsPrivacyBullets(options?.disclosures);
+  const livingPrivateParagraph = escapeHtml(buildLivingRelativesPrivateParagraph(siteConfig.privacy));
   const leadParagraph = isPublic
     ? `${title} is a non-commercial, public family history archive maintained for ${familyAudience}.`
     : `${title} is a non-commercial, private family history archive maintained for members of ${familyAudience}.`;
@@ -76,8 +90,8 @@ export function renderPrivacyPolicyHtml(
     : `    <p>Access to this archive is restricted to invited family members and administrators. When you sign in with Google or a one-time email sign-in link, this archive stores only your email address and display name.</p>
     <p>We use this information solely to verify your identity, maintain your session cookie, and attribute historical record edits or notes inside the archive.</p>`;
   const accountRemovalParagraph = isPublic
-    ? 'If you would like to request account removal, revoke an active sign-in session, or correct your personal information, please contact the archive administrator directly.'
-    : 'To request account deletion, session revocation, or corrections to personal information, contact the archive administrator who provided your invitation.';
+    ? 'Use Sign Out in the account menu to end your session on this browser. To request account removal or correct your personal information, contact the archive administrator directly.'
+    : 'Use Sign Out in the account menu to end your session on this browser. To request account removal or correct your personal information, contact the archive administrator who provided your invitation.';
 
   return `<!doctype html>
 <html lang="en">
@@ -191,7 +205,7 @@ ${signInSectionHtml}
 
     <h2>Protection of Living Relatives</h2>
     <p>Living relatives are automatically protected under a two-tier privacy rule. Public archives, public link previews, and public books redact all living people.</p>
-    <p>Authenticated private family archives and private-edition family books may include living relatives’ first and last name, birth year, and kinship links only, with zero biographies, portraits, document scans, or addresses.</p>
+    <p>${livingPrivateParagraph}</p>
 
     <h2>No Advertising or Third-Party Sharing</h2>
     <ul>

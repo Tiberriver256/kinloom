@@ -177,9 +177,9 @@ describe('Admin onboarding welcome & invite emails', () => {
 
     expect(container.textContent).toContain('Recipient email (optional)');
 
-    // Active row has Send Email, revoked row does not
+    // Active row has Email Link…, revoked row does not
     const sendButtons = [...container.querySelectorAll('button')].filter(
-      (b) => b.textContent?.trim() === 'Send Email'
+      (b) => b.textContent?.trim() === 'Email Link…'
     );
     expect(sendButtons.length).toBe(1);
 
@@ -227,9 +227,189 @@ describe('Admin onboarding welcome & invite emails', () => {
     );
     expect(unconfiguredContainer.textContent).not.toContain('Recipient email (optional)');
     const unconfiguredSendButtons = [...unconfiguredContainer.querySelectorAll('button')].filter(
-      (b) => b.textContent?.trim() === 'Send Email'
+      (b) => b.textContent?.trim() === 'Email Link…'
     );
     expect(unconfiguredSendButtons.length).toBe(0);
+  });
+
+  it('MembersSection requires inline confirmation before promoting a user to Administrator via button or role select', async () => {
+    const onSetPendingConfirm = vi.fn();
+    const onUpdateRole = vi.fn(async () => {});
+    const onToggleRole = vi.fn(async () => {});
+    const editorUser: UserRecord = {
+      email: 'editor@alder.example.com',
+      display_name: 'Elena Alder',
+      role: 'editor',
+      added_at: '2026-06-01T00:00:00Z',
+      added_by: 'admin@alder.example.com',
+      last_login_at: null,
+    };
+
+    const container = mount(
+      <MembersSection
+        users={[editorUser]}
+        adminCount={1}
+        currentAdminEmail="admin@alder.example.com"
+        busyKey={null}
+        pendingConfirm={null}
+        onSetPendingConfirm={onSetPendingConfirm}
+        onToggleRole={onToggleRole}
+        onUpdateRole={onUpdateRole}
+      />
+    );
+
+    const promoteBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Promote to Admin'
+    );
+    act(() => {
+      promoteBtn?.click();
+    });
+    expect(onSetPendingConfirm).toHaveBeenCalledWith({ kind: 'promote', email: 'editor@alder.example.com' });
+    expect(onUpdateRole).not.toHaveBeenCalled();
+    expect(onToggleRole).not.toHaveBeenCalled();
+
+    onSetPendingConfirm.mockClear();
+    const roleSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Role for Elena Alder"]'
+    );
+    expect(roleSelect).not.toBeNull();
+    act(() => {
+      if (roleSelect) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(roleSelect, 'admin');
+        roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(onSetPendingConfirm).toHaveBeenCalledWith({ kind: 'promote', email: 'editor@alder.example.com' });
+    expect(onUpdateRole).not.toHaveBeenCalled();
+
+    // Confirming promotion invokes onUpdateRole with 'admin'; canceling clears pendingConfirm
+    const confirmContainer = mount(
+      <MembersSection
+        users={[editorUser]}
+        adminCount={1}
+        currentAdminEmail="admin@alder.example.com"
+        busyKey={null}
+        pendingConfirm={{ kind: 'promote', email: 'editor@alder.example.com' }}
+        onSetPendingConfirm={onSetPendingConfirm}
+        onToggleRole={onToggleRole}
+        onUpdateRole={onUpdateRole}
+      />
+    );
+    expect(confirmContainer.textContent).toContain('Promote Elena Alder to Administrator?');
+    const cancelBtn = [...confirmContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Cancel'
+    );
+    act(() => {
+      cancelBtn?.click();
+    });
+    expect(onSetPendingConfirm).toHaveBeenLastCalledWith(null);
+
+    const confirmPromoteBtn = [...confirmContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Promote to Administrator'
+    );
+    await act(async () => {
+      confirmPromoteBtn?.click();
+    });
+    expect(onUpdateRole).toHaveBeenCalledWith(editorUser, 'admin');
+
+    // Without onUpdateRole, confirm falls back to onToggleRole
+    const fallbackContainer = mount(
+      <MembersSection
+        users={[editorUser]}
+        adminCount={1}
+        currentAdminEmail="admin@alder.example.com"
+        busyKey={null}
+        pendingConfirm={{ kind: 'promote', email: 'editor@alder.example.com' }}
+        onSetPendingConfirm={onSetPendingConfirm}
+        onToggleRole={onToggleRole}
+      />
+    );
+    const fallbackConfirmBtn = [...fallbackContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Promote to Administrator'
+    );
+    await act(async () => {
+      fallbackConfirmBtn?.click();
+    });
+    expect(onToggleRole).toHaveBeenCalledWith(editorUser);
+
+    // Selecting editor -> viewer updates immediately; admin -> viewer prompts demote confirmation; viewer button promotes immediately
+    onUpdateRole.mockClear();
+    onSetPendingConfirm.mockClear();
+    onToggleRole.mockClear();
+    const viewerUser: UserRecord = {
+      ...editorUser,
+      email: 'viewer@alder.example.com',
+      display_name: 'Victor Alder',
+      role: 'viewer',
+    };
+    const secondAdmin: UserRecord = {
+      ...editorUser,
+      email: 'co-admin@alder.example.com',
+      display_name: 'Clara Alder',
+      role: 'admin',
+    };
+    const multiContainer = mount(
+      <MembersSection
+        users={[viewerUser, editorUser, secondAdmin]}
+        adminCount={2}
+        currentAdminEmail="admin@alder.example.com"
+        busyKey={null}
+        pendingConfirm={{ kind: 'demote', email: 'co-admin@alder.example.com', targetRole: 'viewer' }}
+        onSetPendingConfirm={onSetPendingConfirm}
+        onToggleRole={onToggleRole}
+        onUpdateRole={onUpdateRole}
+      />
+    );
+    const editorSelect = multiContainer.querySelector<HTMLSelectElement>(
+      'select[aria-label="Role for Elena Alder"]'
+    );
+    act(() => {
+      if (editorSelect) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
+          editorSelect,
+          'viewer'
+        );
+        editorSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(onUpdateRole).toHaveBeenCalledWith(editorUser, 'viewer');
+
+    const adminSelect = multiContainer.querySelector<HTMLSelectElement>(
+      'select[aria-label="Role for Clara Alder"]'
+    );
+    act(() => {
+      if (adminSelect) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
+          adminSelect,
+          'viewer'
+        );
+        adminSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(onSetPendingConfirm).toHaveBeenCalledWith({
+      kind: 'demote',
+      email: 'co-admin@alder.example.com',
+      targetRole: 'viewer',
+    });
+
+    const promoteToEditorBtn = [...multiContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Promote to Editor'
+    );
+    act(() => {
+      promoteToEditorBtn?.click();
+    });
+    expect(onToggleRole).toHaveBeenCalledWith(viewerUser);
+
+    expect(multiContainer.textContent).toContain(
+      'Immediately removes admin, editing, and invite-creation access on their next request.'
+    );
+    const confirmDemoteViewerBtn = [...multiContainer.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Confirm Demote'
+    );
+    await act(async () => {
+      confirmDemoteViewerBtn?.click();
+    });
+    expect(onUpdateRole).toHaveBeenCalledWith(secondAdmin, 'viewer');
   });
 
   it('AdminPage keeps created member and invite intact and shows non-blocking warning banner when email delivery fails', async () => {
@@ -472,14 +652,14 @@ describe('Admin onboarding welcome & invite emails', () => {
 
     // Active row shows Active badge and all sharing/revoke actions
     expect(getStatusBadgeText(rows[0])).toBe('Active');
-    expect(getRowButtons(rows[0])).toEqual(['Share', 'Send Email', 'Copy Link', 'Revoke']);
+    expect(getRowButtons(rows[0])).toEqual(['Share', 'Email Link…', 'Copy Link', 'Revoke']);
 
-    // Expired non-revoked row shows Expired badge and omits Share, Send Email, and Copy Link while keeping Revoke
+    // Expired non-revoked row shows Expired badge and omits Share, Email Link…, and Copy Link while keeping Revoke
     expect(getStatusBadgeText(rows[1])).toBe('Expired');
     const expiredButtons = getRowButtons(rows[1]);
     expect(expiredButtons).not.toContain('Copy Link');
     expect(expiredButtons).not.toContain('Share');
-    expect(expiredButtons).not.toContain('Send Email');
+    expect(expiredButtons).not.toContain('Email Link…');
     expect(expiredButtons).toContain('Revoke');
 
     // Revoked takes precedence over expired and renders no actions

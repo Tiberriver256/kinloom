@@ -18,13 +18,18 @@ import {
 } from './share/useShareInviteState.js';
 import {
   buildMailtoUrl,
+  buildNarrativeAudioShareUrl,
+  buildNarrativeAudioTargetPath,
+  buildPodcastShowcaseUrl,
   buildShareCopy,
   buildSmsUrl,
+  canNativeSharePngFiles,
   copyToClipboard,
   formatKinshipShareSubject,
   isCoarsePointerMobile,
   middleTruncateUrl,
   type ShareContentKind,
+  shareOrCopyLink,
   triggerNativeShare,
 } from './shareHelpers.js';
 
@@ -120,7 +125,8 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_123?next=%2Fperson%2Fliving',
     });
     expect(livingCopy.modalTitle).toBe('Share this page');
-    expect(livingCopy.modalSubtitle).toContain('open it right away without an account or password');
+    expect(livingCopy.modalSubtitle).toContain('read-only guest');
+    expect(livingCopy.modalSubtitle).toContain('enroll as editors');
     expect(livingCopy.modalSubtitle).not.toContain('in one tap');
     expect(livingCopy.emailBody).toContain('Open as a guest right away — no account or password needed.');
     expect(livingCopy.emailBody).not.toContain('in one tap');
@@ -135,7 +141,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_1',
     });
     expect(archivePrivate.modalTitle).toContain('Invite family');
-    expect(archivePrivate.modalSubtitle).toContain('open the archive right away');
+    expect(archivePrivate.modalSubtitle).toContain('read-only guest');
     expect(archivePrivate.modalSubtitle).not.toContain('in one tap');
     expect(archivePrivate.messageText).toContain('Thought you’d enjoy');
     expect(archivePrivate.messageText).toContain('Open it as a guest right away');
@@ -318,9 +324,12 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
 
     expect(getOrCreatePersonalShareInvite).toHaveBeenCalledWith({ next: '/person/arthur-alder' });
-    expect(document.body.textContent).toContain('Includes private details for living family');
+    expect(document.body.textContent).toContain(
+      'Grants access to the full private archive, including living family records. Share only with trusted relatives.'
+    );
 
     const shareBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-native-cta"]');
+    expect(shareBtn?.textContent).toBe('Share Invite…');
     await act(async () => {
       shareBtn?.click();
       await Promise.resolve();
@@ -337,18 +346,19 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     );
     const radios = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
     const guestPassRadio = radios.find((r) => r.textContent?.includes('Family Guest Pass'));
-    const memberLinkRadio = radios.find((r) => r.textContent?.includes('Has an Account'));
+    const memberLinkRadio = radios.find((r) => r.textContent?.includes('Member-Only Link'));
     expect(guestPassRadio?.getAttribute('aria-checked')).toBe('true');
     expect(memberLinkRadio?.getAttribute('aria-checked')).toBe('false');
-    expect(document.body.textContent).toContain('open this page right away');
+    expect(document.body.textContent).toContain('Opens the whole private archive as a read-only guest');
     expect(document.body.textContent).not.toContain('in one tap');
 
     act(() => {
       memberLinkRadio?.click();
     });
     expect(memberLinkRadio?.getAttribute('aria-checked')).toBe('true');
+    expect(shareBtn?.textContent).toBe('Share Link…');
     expect(document.body.textContent).toContain(
-      'Sends a direct link to this page — they’ll sign in with their existing account.'
+      'Direct link to this page. Recipients must sign in with an enrolled family account.'
     );
 
     await act(async () => {
@@ -530,6 +540,15 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         throw new Error('Network offline');
       }
       if (attempt === 3) {
+        throw Object.assign(new Error('Active invite limit reached.'), { code: 'RATE_LIMITED', status: 429 });
+      }
+      if (attempt === 4) {
+        throw { status: 429 };
+      }
+      if (attempt === 5) {
+        throw { code: 'CSRF_ORIGIN_MISMATCH' };
+      }
+      if (attempt === 6) {
         throw new Error('Invalid personal share invite response');
       }
       return {
@@ -538,7 +557,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
           label: 'Shared by Micah',
           created_by: 'micah@example.com',
           created_at: '2026-11-29T00:00:00Z',
-          expires_at: '2099-01-01T00:00:00Z',
+          expires_at: new Date(Date.now() + 12 * 3_600_000).toISOString(),
           revoked_at: null,
           uses: 0,
           last_used_at: null,
@@ -612,6 +631,36 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
     expect(document.body.textContent).toContain(
+      'You reached the limit of 25 active invite links. Ask an archive administrator to revoke older links before creating a new one.'
+    );
+
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Try Again'))
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(
+      'You reached the limit of 25 active invite links. Ask an archive administrator to revoke older links before creating a new one.'
+    );
+
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Try Again'))
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(
+      'Your browser blocked this request for security. Reload this page and try again.'
+    );
+
+    await act(async () => {
+      [...document.body.querySelectorAll('button')]
+        .find((b) => b.textContent?.includes('Try Again'))
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(
       'We couldn’t prepare a private family link right now. Please try again.'
     );
     expect(document.body.textContent).not.toContain('Invalid personal share invite response');
@@ -622,6 +671,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
         ?.click();
       await Promise.resolve();
     });
+    expect(document.body.textContent).toContain('Active for 1 day (until');
 
     const copyBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="share-copy-link-btn"]');
     await act(async () => {
@@ -735,7 +785,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       await Promise.resolve();
     });
     expect(copyMsgBtn?.textContent).toContain('Message Copied');
-    expect(document.body.textContent).toContain('Message copied — paste into email or text.');
+    expect(document.body.textContent).toContain('Message copied.');
     expect(document.body.textContent).not.toContain('Invite message copied');
 
     const backdropDismiss = document.body.querySelector<HTMLButtonElement>('button[tabindex="-1"]');
@@ -1125,7 +1175,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     });
 
     const memberLinkRadio = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
-      (r) => r.textContent?.includes('Has an Account')
+      (r) => r.textContent?.includes('Member-Only Link')
     );
     act(() => {
       memberLinkRadio?.click();
@@ -1254,9 +1304,9 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
 
-    // Switch to "Has an Account" while OG prefetch is still pending -> preparing guard prevents copying bare URL
+    // Switch to "Member-Only Link" while OG prefetch is still pending -> preparing guard prevents copying bare URL
     const memberRadio = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((r) =>
-      r.textContent?.includes('Has an Account')
+      r.textContent?.includes('Member-Only Link')
     );
     act(() => {
       memberRadio?.click();
@@ -1338,7 +1388,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     expect(mintOgPreviewKey).not.toHaveBeenCalled();
 
     const livingMemberRadio = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
-      (r) => r.textContent?.includes('Has an Account')
+      (r) => r.textContent?.includes('Member-Only Link')
     );
     act(() => {
       livingMemberRadio?.click();
@@ -1698,7 +1748,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       copyMsgBtn?.click();
       await Promise.resolve();
     });
-    expect(document.body.textContent).toContain('Message copied — paste into email or text.');
+    expect(document.body.textContent).toContain('Message copied.');
     expect(document.body.textContent).not.toContain('Invite message copied');
   });
 
@@ -2256,7 +2306,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       });
       expect(privInvite.modalTitle).toBe(entry.expectedTitle);
       expect(privInvite.modalSubtitle).not.toContain(longSubject);
-      expect(privInvite.modalSubtitle).toContain('open it right away without an account or password');
+      expect(privInvite.modalSubtitle).toContain('read-only guest');
       expect(privInvite.modalSubject).toBe(longSubject);
 
       const privPlain = buildShareCopy({
@@ -2474,7 +2524,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       value: { writeText: clipboardSpy },
     });
 
-    // Pure helper checks with hasAccessDetails: true
+    // Pure helper checks with hasAccessDetails: true omit redundant subtitle
     const conciseArchiveViewer = buildShareCopy({
       archiveTitle: 'Alder Family Archive',
       mode: 'archive',
@@ -2483,8 +2533,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       hasAccessDetails: true,
       url: 'https://alder.example.com/',
     });
-    expect(conciseArchiveViewer.modalSubtitle).toBe('Send a direct link to this private archive.');
-    expect(conciseArchiveViewer.modalSubtitle).not.toContain('sign in');
+    expect(conciseArchiveViewer.modalSubtitle).toBe('');
     expect(conciseArchiveViewer.objectPhrase).toBe('this archive');
 
     const conciseEpisodeInvite = buildShareCopy({
@@ -2498,8 +2547,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_ep?next=%2Fperson%2Farthur-alder',
     });
     expect(conciseEpisodeInvite.modalTitle).toBe('Share episode');
-    expect(conciseEpisodeInvite.modalSubtitle).toBe('Send a private guest link to this episode.');
-    expect(conciseEpisodeInvite.modalSubtitle).not.toContain('without an account');
+    expect(conciseEpisodeInvite.modalSubtitle).toBe('');
     expect(conciseEpisodeInvite.objectPhrase).toBe('this episode');
 
     const conciseLivingEpisode = buildShareCopy({
@@ -2514,7 +2562,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       url: 'https://alder.example.com/invite/inv_ep_living',
     });
     expect(conciseLivingEpisode.modalTitle).toBe('Share this page');
-    expect(conciseLivingEpisode.modalSubtitle).toBe('Send a private guest link to this page.');
+    expect(conciseLivingEpisode.modalSubtitle).toBe('');
     expect(conciseLivingEpisode.objectPhrase).toBe('this page');
 
     // 1. Private-archive page mode with ShareAccessToggle for an episode
@@ -2580,14 +2628,14 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     const modal = document.body.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
     expect(modal?.querySelector('h2')?.textContent).toBe('Share episode');
     const modalTextGuestPass = modal?.textContent ?? '';
-    expect(modalTextGuestPass).toContain('Send a private guest link to this episode.');
     expect(modalTextGuestPass).toContain(
-      'Includes a temporary read-only guest pass so they can open this episode right away — no account or password needed.'
+      'Opens the whole private archive as a read-only guest without an account, and lets relatives sign in to enroll as editors.'
     );
-    expect(modalTextGuestPass.split('no account or password').length - 1).toBe(1);
-    expect(modalTextGuestPass).not.toContain('open this page right away');
+    expect(modalTextGuestPass).toContain(
+      'Grants access to the full private archive, including living family records.'
+    );
 
-    // Copy Message with guest pass announces "Invite message copied"
+    // Copy Message with guest pass announces "Invite message copied."
     const copyMsgBtn = [...document.body.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Copy Message')
     );
@@ -2595,22 +2643,19 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       copyMsgBtn?.click();
       await Promise.resolve();
     });
-    expect(document.body.querySelector('[role="status"]')?.textContent).toBe(
-      'Invite message copied — paste into email or text.'
-    );
+    expect(document.body.querySelector('[role="status"]')?.textContent).toBe('Invite message copied.');
 
-    // Switch to Has an Account: sign-in rule appears once and references "this episode"
+    // Switch to Member-Only Link: sign-in rule appears once and references "this episode"
     const memberRadio = [...document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((r) =>
-      r.textContent?.includes('Has an Account')
+      r.textContent?.includes('Member-Only Link')
     );
     await act(async () => {
       memberRadio?.click();
       await Promise.resolve();
     });
     const modalTextMember = modal?.textContent ?? '';
-    expect(modalTextMember).toContain('Send a direct link to this episode.');
     expect(modalTextMember).toContain(
-      'Sends a direct link to this episode — they’ll sign in with their existing account.'
+      'Direct link to this episode. Recipients must sign in with an enrolled family account.'
     );
     expect(modalTextMember.split('sign in').length - 1).toBe(1);
     expect(modalTextMember).not.toContain('regular page link');
@@ -2619,9 +2664,7 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
       copyMsgBtn?.click();
       await Promise.resolve();
     });
-    expect(document.body.querySelector('[role="status"]')?.textContent).toBe(
-      'Message copied — paste into email or text.'
-    );
+    expect(document.body.querySelector('[role="status"]')?.textContent).toBe('Message copied.');
 
     // 2. Private-archive viewer mode with share-account-notice: sign-in rule appears once
     await act(async () => {
@@ -2667,8 +2710,166 @@ describe('shareHelpers & ShareInviteModal (#129)', () => {
     const viewerModal = document.body.querySelector<HTMLElement>('[data-testid="share-invite-modal"]');
     expect(viewerModal?.querySelector('h2')?.textContent).toBe('Share podcast');
     const viewerText = viewerModal?.textContent ?? '';
-    expect(viewerText).toContain('Send a direct link to this podcast.');
     expect(viewerText).not.toContain('Recipients must sign in');
     expect(viewerText.split('sign in with an existing family account').length - 1).toBe(1);
+  });
+
+  it('covers buildNarrativeAudioShareUrl, buildPodcastShowcaseUrl, and shareOrCopyLink outcomes', async () => {
+    expect(
+      buildNarrativeAudioShareUrl({
+        track: { narrativeId: 'nar_1', narrativeSlug: 'winter-story', personSlug: 'arthur-alder' },
+        currentTimeSeconds: 42.9,
+        origin: 'https://alder.example.com',
+        pathname: '/',
+      })
+    ).toBe('https://alder.example.com/person/arthur-alder?audio=winter-story&t=42');
+    expect(
+      buildNarrativeAudioShareUrl({
+        track: { narrativeId: 'nar_2', narrativeSlug: null, personSlug: null },
+        currentTimeSeconds: -5,
+        origin: '   ',
+        pathname: '/stories/winter',
+        canonicalPath: '/podcast/winter',
+        baseUrl: '/kinloom/',
+      })
+    ).toBe('https://archive.example.org/kinloom/podcast/winter?audio=nar_2&t=0');
+    expect(
+      buildNarrativeAudioShareUrl({
+        track: { narrativeId: 'nar_3', narrativeSlug: null, personSlug: null },
+        currentTimeSeconds: 0,
+        origin: 'https://alder.example.com',
+        pathname: '',
+      })
+    ).toBe('https://alder.example.com/?audio=nar_3&t=0');
+
+    expect(buildPodcastShowcaseUrl({ origin: 'https://alder.example.com', baseUrl: '/kinloom/' })).toBe(
+      'https://alder.example.com/kinloom/podcast'
+    );
+    expect(buildPodcastShowcaseUrl({ origin: '  ' })).toBe('https://archive.example.org/podcast');
+    expect(
+      buildNarrativeAudioTargetPath({
+        track: { narrativeId: 'nar_1', narrativeSlug: 'winter-story', personSlug: 'arthur-alder' },
+        currentTimeSeconds: 18,
+      })
+    ).toBe('/person/arthur-alder?audio=winter-story&t=18');
+    expect(
+      buildNarrativeAudioTargetPath({
+        track: { narrativeId: 'nar_2', narrativeSlug: null, personSlug: null },
+        currentTimeSeconds: 0,
+        canonicalPath: '/podcast/winter?token=secret&og=v1.sig',
+      })
+    ).toBe('/podcast/winter?audio=nar_2&t=0');
+    expect(
+      buildNarrativeAudioTargetPath({
+        track: { narrativeId: 'nar_3', narrativeSlug: null, personSlug: null },
+        currentTimeSeconds: -1,
+        pathname: '',
+      })
+    ).toBe('/?audio=nar_3&t=0');
+
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: vi.fn().mockResolvedValue(undefined),
+    });
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: vi.fn().mockReturnValue(true),
+    });
+    expect(canNativeSharePngFiles()).toBe(true);
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: vi.fn(() => {
+        throw new Error('unsupported');
+      }),
+    });
+    expect(canNativeSharePngFiles()).toBe(false);
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
+    expect(canNativeSharePngFiles()).toBe(false);
+    expect(await shareOrCopyLink({ title: 'Audio', url: 'https://alder.example.com/podcast' })).toBe(
+      'shared'
+    );
+
+    const abortErr = new Error('cancelled');
+    abortErr.name = 'AbortError';
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: vi.fn().mockRejectedValue(abortErr),
+    });
+    expect(await shareOrCopyLink({ title: 'Audio', url: 'https://alder.example.com/podcast' })).toBe(
+      'cancelled'
+    );
+
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+    expect(await shareOrCopyLink({ title: 'Audio', url: 'https://alder.example.com/podcast' })).toBe(
+      'copied'
+    );
+
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    const origExec = document.execCommand;
+    document.execCommand = undefined as unknown as typeof document.execCommand;
+    try {
+      expect(await shareOrCopyLink({ title: 'Audio', url: 'https://alder.example.com/podcast' })).toBe(
+        'failed'
+      );
+    } finally {
+      document.execCommand = origExec;
+    }
+
+    // Non-expiring invite (expires_at: null) shows fallback window note
+    const noExpiryRoot = document.createElement('div');
+    document.body.append(noExpiryRoot);
+    const root2 = createRoot(noExpiryRoot);
+    cleanups.push(() => {
+      act(() => root2.unmount());
+      noExpiryRoot.remove();
+    });
+    await act(async () => {
+      root2.render(
+        <MemoryRouter initialEntries={['/']}>
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={privateBundle}
+            dataSource={{
+              loadArchive: async () => ({ bundle: privateBundle, etag: '"r1"', notModified: false }),
+              loadReadings: async () => null,
+              getOrCreatePersonalShareInvite: async () => ({
+                invite: {
+                  token: 'inv_no_exp_1',
+                  label: 'Shared by Micah',
+                  created_by: 'micah@example.com',
+                  created_at: '2026-11-29T00:00:00Z',
+                  expires_at: null,
+                  revoked_at: null,
+                  uses: 0,
+                  last_used_at: null,
+                },
+                invite_url: 'https://alder.example.com/invite/inv_no_exp_1',
+                share_url: 'https://alder.example.com/invite/inv_no_exp_1',
+                reused: true,
+              }),
+            }}
+            session={{ authenticated: true, principal_kind: 'user', role: 'editor' }}
+            capabilities={{
+              canEdit: true,
+              canUploadMedia: true,
+              hasRevisionHistory: true,
+              hasTalk: true,
+              canManageSite: false,
+              canCreateInvites: true,
+            }}
+          >
+            <ShareInviteModal open={true} onClose={() => {}} mode="archive" />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(
+      'Stays active for 7 to 30 days and can be reused until an archive administrator revokes it.'
+    );
   });
 });

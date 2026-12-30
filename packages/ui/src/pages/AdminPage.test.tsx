@@ -19,7 +19,12 @@ import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { KinloomPluginProvider } from '../plugins/PluginContext.js';
 import { AdminPage } from './AdminPage.js';
 import { AdminSettingsShell } from './admin/AdminSettingsShell.js';
-import { buildInviteUrl, formatTokenScopeLabel, middleTruncateIdentifier } from './admin/adminHelpers.js';
+import {
+  buildInviteUrl,
+  formatTabularIsoDate,
+  formatTokenScopeLabel,
+  middleTruncateIdentifier,
+} from './admin/adminHelpers.js';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -66,7 +71,10 @@ afterEach(() => {
 describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecycle', () => {
   it('operates via a plain ArchiveDataSource.admin without HttpWikiDataSource inheritance and covers pure adminHelpers', async () => {
     expect(formatTokenScopeLabel('read_backup')).toBe('Read-only backup');
-    expect(formatTokenScopeLabel('write_batch')).toBe('Research updates');
+    expect(formatTokenScopeLabel('write_batch')).toBe('Read & batch write');
+    expect(formatTabularIsoDate('2026-06-01')).toBe('2026-06-01');
+    expect(formatTabularIsoDate('not-a-date')).toBe('not-a-date');
+    expect(formatTabularIsoDate('2026-06-01T08:05:00Z', true)).toBe('2026-06-01 · 08:05\u00A0UTC');
     expect(middleTruncateIdentifier('short_tok')).toBe('short_tok');
     expect(middleTruncateIdentifier('very_long_opaque_identifier_123456')).toBe('very_long_op\u2026123456');
     expect(buildInviteUrl('tok_1')).toContain('/invite/tok_1');
@@ -177,8 +185,15 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     const promoteBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Promote to Admin')
     );
-    await act(async () => {
+    act(() => {
       promoteBtn?.click();
+    });
+    expect(container.textContent).toContain('Promote Archive Editor to Administrator?');
+    const confirmPromoteBtn = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Promote to Administrator'
+    );
+    await act(async () => {
+      confirmPromoteBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(roleUpdates).toEqual([{ email: 'editor@example.com', role: 'admin' }]);
@@ -345,7 +360,7 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     expect(container.textContent).toContain('1 enrolled member');
     expect(container.textContent).toContain('1 active invite');
     expect(container.textContent).toContain('1 active access token');
-    expect(container.textContent).toContain('Research updates');
+    expect(container.textContent).toContain('Read & batch write');
     expect(container.textContent).toContain('No expiry');
 
     const shareBtn = [...container.querySelectorAll<HTMLButtonElement>('#invites button')].find(
@@ -416,7 +431,9 @@ describe('AdminPage AdminDataSource capability seam & full Access/Updates lifecy
     act(() => {
       firstRevokeInvite.click();
     });
-    expect(container.textContent).toContain('Immediately blocks archive access');
+    expect(container.textContent).toContain(
+      'Immediately blocks new uses and active guest sessions for this link.'
+    );
     act(() => {
       [...container.querySelectorAll<HTMLButtonElement>('#invites button')]
         .find((b) => b.textContent === 'Cancel')!

@@ -1,3 +1,4 @@
+import type { KinloomSiteConfig } from '@kinloom/core';
 import type React from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalPageShell } from '../components/ArchivalLayout.js';
@@ -28,16 +29,67 @@ function formatFamilyAudience(rawFamilyName: string): string {
   return `the ${base} family`;
 }
 
-export interface PrivacyPageProps {
-  readonly gated?: boolean;
+const DEFAULT_ZERO_TRACKER_BULLET =
+  'This archive embeds zero tracking pixels or behavioral analytics trackers.';
+const CLOUDFLARE_WEB_ANALYTICS_PRIVACY_SUMMARY =
+  'This archive uses optional, cookie-free Cloudflare Web Analytics for aggregate page-load and Core Web Vitals performance telemetry with zero cookies, zero cross-site tracking, and zero advertising trackers.';
+
+export interface PrivacyPageDisclosure {
+  readonly id: string;
+  readonly summary: string;
+  readonly replacesZeroAnalyticsClaim?: boolean | undefined;
 }
 
-export const PrivacyPage: React.FC<PrivacyPageProps> = ({ gated = false }) => {
+export interface PrivacyPageProps {
+  readonly gated?: boolean;
+  readonly disclosures?: readonly PrivacyPageDisclosure[] | undefined;
+}
+
+function buildLivingRelativesPrivateParagraph(privacy: KinloomSiteConfig['privacy']): string {
+  const showsBirthDate = privacy.privateModeShowsBirthDate;
+  const stripPortraits = privacy.stripLivingPortraits;
+  if (stripPortraits && !showsBirthDate) {
+    return 'Authenticated private family archives show living relatives’ names, birth years, and kinship links, and hide their portraits, document scans, biographies, and addresses. Public views and permanent PDF/EPUB books redact all living people.';
+  }
+  const birthPhrase = showsBirthDate ? 'birth dates' : 'birth years';
+  const portraitClause = stripPortraits
+    ? ', and hide their portraits and living-linked media'
+    : ', and optional portraits enabled by this archive';
+  return `Authenticated private family archives show living relatives’ names, kinship links, and ${birthPhrase}${portraitClause}. Public views and permanent PDF/EPUB books redact all living people.`;
+}
+
+function resolveActivePrivacyDisclosures(
+  explicitDisclosures?: readonly PrivacyPageDisclosure[]
+): readonly PrivacyPageDisclosure[] {
+  if (explicitDisclosures && explicitDisclosures.length > 0) {
+    return explicitDisclosures;
+  }
+  if (
+    typeof document !== 'undefined' &&
+    document.querySelector('script[src*="cloudflareinsights.com/beacon.min.js"], script[data-cf-beacon]')
+  ) {
+    return [
+      {
+        id: 'cloudflare-web-analytics',
+        summary: CLOUDFLARE_WEB_ANALYTICS_PRIVACY_SUMMARY,
+        replacesZeroAnalyticsClaim: true,
+      },
+    ];
+  }
+  return [];
+}
+
+export const PrivacyPage: React.FC<PrivacyPageProps> = ({ gated = false, disclosures }) => {
   const { siteConfig, bundle, session } = useArchiveData();
   const siteTitle = siteConfig.site.title;
   const isGatedView = gated || (bundle === null && session?.principal_kind === 'anonymous');
   const isPublic = !isGatedView && bundle?.meta.build_mode === 'public';
   const familyAudience = formatFamilyAudience(siteConfig.site.familyName);
+  const livingPrivateParagraph = buildLivingRelativesPrivateParagraph(siteConfig.privacy);
+  const activeDisclosures = resolveActivePrivacyDisclosures(disclosures);
+  const replacesZeroAnalyticsClaim = activeDisclosures.some(
+    (item) => item.replacesZeroAnalyticsClaim === true
+  );
 
   useDocumentTitle('Privacy Policy', { siteTitle });
 
@@ -46,8 +98,8 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ gated = false }) => {
     : `${siteTitle} is a non-commercial, private family history archive maintained for members of ${familyAudience}.`;
 
   const accountRemovalParagraph = isPublic
-    ? 'If you would like to request account removal, revoke an active sign-in session, or correct your personal information, please contact the archive administrator directly.'
-    : 'To request account deletion, session revocation, or corrections to personal information, contact the archive administrator who provided your invitation.';
+    ? 'Use Sign Out in the account menu to end your session on this browser. To request account removal or correct your personal information, contact the archive administrator directly.'
+    : 'Use Sign Out in the account menu to end your session on this browser. To request account removal or correct your personal information, contact the archive administrator who provided your invitation.';
 
   return (
     <div className={cx(layoutStyles, 'page-shell')}>
@@ -108,11 +160,7 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ gated = false }) => {
                 Living relatives are automatically protected under a two-tier privacy rule. Public archives,
                 public link previews, and public books redact all living people.
               </p>
-              <p className={cx(privacyStyles, 'privacy-copy')}>
-                Authenticated private family archives and private-edition family books may include living
-                relatives’ first and last name, birth year, and kinship links only, with zero biographies,
-                portraits, document scans, or addresses.
-              </p>
+              <p className={cx(privacyStyles, 'privacy-copy')}>{livingPrivateParagraph}</p>
             </section>
 
             <section className={cx(privacyStyles, 'privacy-section')}>
@@ -121,7 +169,10 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ gated = false }) => {
               </h2>
               <ul className={cx(privacyStyles, 'privacy-list')}>
                 <li>This archive serves zero advertisements.</li>
-                <li>This archive embeds zero tracking pixels or behavioral analytics trackers.</li>
+                {!replacesZeroAnalyticsClaim && <li>{DEFAULT_ZERO_TRACKER_BULLET}</li>}
+                {activeDisclosures.map((disclosure) => (
+                  <li key={disclosure.id}>{disclosure.summary}</li>
+                ))}
                 <li>
                   Your email address, display name, and family records are never sold, rented, or shared with
                   third-party data brokers.

@@ -13,6 +13,7 @@ import { isGenericFamilyName, normalizeFamilyPrefix } from '../lib/vocabulary.js
 import { IndexDirectoryContent } from '../pages/index/IndexDirectoryContent.js';
 import { IndexFilterBar } from '../pages/index/IndexFilterBar.js';
 import { MapPage } from '../pages/MapPage.js';
+import { PrivacyPage } from '../pages/PrivacyPage.js';
 import { createStoriesUiPlugin } from '../plugins/storiesPlugin.js';
 import { KinloomFooter } from './KinloomFooter.js';
 import { PrivateArchiveGate } from './wiki/PrivateArchiveGate.js';
@@ -225,6 +226,104 @@ describe('Privacy Policy footer link, PrivateArchiveGate, and starter copy guard
     expect(container.querySelector('header nav')).toBeNull();
     expect(container.querySelector('footer nav')).toBeNull();
     expect(container.querySelector('header a[href="/"]')?.textContent).toContain('Alder Private Archive');
+  });
+
+  it('adapts PrivacyPage living-person disclosures to siteConfig.privacy and detects Cloudflare Web Analytics beacon and explicit disclosures', () => {
+    const customPrivacyConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Private Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: {
+        stripLivingPortraits: false,
+        privateModeShowsBirthDate: true,
+      },
+    });
+    const beaconScript = document.createElement('script');
+    beaconScript.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    beaconScript.setAttribute('data-cf-beacon', '{"token":"0123456789abcdef0123456789abcdef"}');
+    document.head.append(beaconScript);
+    try {
+      const container = renderElement(
+        <MemoryRouter initialEntries={['/privacy']}>
+          <ArchiveProvider siteConfig={customPrivacyConfig} initialBundle={EMPTY_BUNDLE}>
+            <PrivacyPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      expect(container.textContent).toContain(
+        'birth dates, and optional portraits enabled by this archive. Public views and permanent PDF/EPUB books redact all living people.'
+      );
+      expect(container.textContent).toContain('cookie-free Cloudflare Web Analytics');
+      expect(container.textContent).not.toContain(
+        'This archive embeds zero tracking pixels or behavioral analytics trackers.'
+      );
+      expect(container.textContent).toContain(
+        'Use Sign Out in the account menu to end your session on this browser.'
+      );
+      expect(container.textContent).not.toContain('session revocation');
+    } finally {
+      beaconScript.remove();
+    }
+
+    const birthDateOnlyConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Private Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: {
+        stripLivingPortraits: true,
+        privateModeShowsBirthDate: true,
+      },
+    });
+    const birthDateContainer = renderElement(
+      <MemoryRouter initialEntries={['/privacy']}>
+        <ArchiveProvider siteConfig={birthDateOnlyConfig} initialBundle={EMPTY_BUNDLE}>
+          <PrivacyPage
+            disclosures={[
+              {
+                id: 'visit-stats',
+                summary: 'Aggregate page visit counts are stored without cookies.',
+                replacesZeroAnalyticsClaim: false,
+              },
+            ]}
+          />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(birthDateContainer.textContent).toContain(
+      'birth dates, and hide their portraits and living-linked media.'
+    );
+    expect(birthDateContainer.textContent).toContain(
+      'This archive embeds zero tracking pixels or behavioral analytics trackers.'
+    );
+    expect(birthDateContainer.textContent).toContain(
+      'Aggregate page visit counts are stored without cookies.'
+    );
+
+    const portraitsOnlyConfig = parseKinloomConfig({
+      site: {
+        title: 'Alder Private Archive',
+        familyName: 'Alder',
+        gedcomSourceName: 'ALDER_ARCHIVE',
+      },
+      privacy: {
+        stripLivingPortraits: false,
+        privateModeShowsBirthDate: false,
+      },
+    });
+    const portraitsOnlyContainer = renderElement(
+      <MemoryRouter initialEntries={['/privacy']}>
+        <ArchiveProvider siteConfig={portraitsOnlyConfig} initialBundle={EMPTY_BUNDLE}>
+          <PrivacyPage />
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+    expect(portraitsOnlyContainer.textContent).toContain(
+      'birth years, and optional portraits enabled by this archive.'
+    );
   });
 
   it('links Family Stories to /stories when storiesUiPlugin is active and falls back to #person-family-stories only for shared family stories', () => {

@@ -148,7 +148,7 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
         'This private family archive does not have email or Google sign-in configured yet.'
       );
       expect(container.textContent).toContain(
-        'Use a family invite link if you have one, or ask the archive owner to configure email or Google sign-in.'
+        'Use a family invite link if you have one, or ask an archive administrator to configure email or Google sign-in.'
       );
       expect(container.textContent).toContain('Have a family invite link?');
     } finally {
@@ -169,7 +169,7 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
     );
 
     try {
-      expect(container.textContent).toContain('Open family archive');
+      expect(container.textContent).toContain('Browse as read-only guest');
       expect(container.textContent).not.toContain('Want lasting access?');
       expect(container.querySelector('input[type="email"]')).toBeNull();
     } finally {
@@ -191,9 +191,11 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
     );
 
     try {
-      expect(container.textContent).toContain('Open shared page');
+      expect(container.textContent).toContain('View shared page as guest');
       expect(container.textContent).toContain('Want lasting access?');
-      expect(container.textContent).toContain('Sign in with your Google account — no password to remember.');
+      expect(container.textContent).toContain(
+        'New Google accounts enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
+      );
       expect(container.textContent).not.toContain('any email address');
       expect(container.textContent).toContain('Sign in with Google');
       expect(container.querySelector('input[type="email"]')).toBeNull();
@@ -218,9 +220,11 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
     );
 
     try {
-      expect(container.textContent).toContain('Open shared page');
+      expect(container.textContent).toContain('View shared page as guest');
       expect(container.textContent).toContain('Want lasting access?');
-      expect(container.textContent).toContain('Use any email address — no password to remember.');
+      expect(container.textContent).toContain(
+        'New emails enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
+      );
       expect(container.textContent).not.toContain('Google');
       expect(container.querySelector('input[type="email"]')).not.toBeNull();
     } finally {
@@ -252,8 +256,10 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
       expect(container.textContent).not.toContain(SITE_CONFIG.site.description);
       expect(container.textContent).toContain('Harvest Summer at Miller Creek, 1924');
       expect(container.textContent).toContain('Fourteen relatives gathered at the stone farmhouse');
-      expect(container.textContent).toContain('Open shared page');
-      expect(container.textContent).toContain('Sign in with your Google account — no password to remember.');
+      expect(container.textContent).toContain('View shared page as guest');
+      expect(container.textContent).toContain(
+        'New Google accounts enroll as permanent editors (keep access even after this invite expires). Existing members keep their current role.'
+      );
     } finally {
       await unmount();
     }
@@ -287,9 +293,9 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
       expect(modalGoogle.container.querySelector('input[type="email"]')).toBeNull();
       expect(modalGoogle.container.textContent).toContain('Continue with Google');
       expect(modalGoogle.container.textContent).toContain(
-        'Sign in with Google to add stories, photos, and updates.'
+        'Sign in with Google to enroll as an editor (existing members keep their current role).'
       );
-      expect(modalGoogle.container.textContent).not.toContain('your email or Google');
+      expect(modalGoogle.container.textContent).not.toContain('email or Google');
     } finally {
       await modalGoogle.unmount();
     }
@@ -307,7 +313,7 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
     );
     try {
       expect(modalStatic.container.textContent).toContain('read-only archive preview');
-      expect(modalStatic.container.textContent).not.toContain('ask the archive owner to configure');
+      expect(modalStatic.container.textContent).not.toContain('ask an archive administrator to configure');
     } finally {
       await modalStatic.unmount();
     }
@@ -319,7 +325,7 @@ describe('PrivateArchiveGate and SignInModal provider capability gating', () => 
     );
     try {
       expect(modalInviteNoProviders.container.textContent).toContain(
-        'Ask the archive owner to configure email or Google sign-in if you need a family editor account.'
+        'Ask an archive administrator to configure email or Google sign-in if you need a family editor account.'
       );
     } finally {
       await modalInviteNoProviders.unmount();

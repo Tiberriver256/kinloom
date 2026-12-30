@@ -915,7 +915,8 @@ export async function resolveRouteHeadTagsBlock(params: {
       metadata: {
         ...genericSiteMeta,
         title: `You're invited to ${inviteSiteName}`,
-        description: 'Open our private family archive as a guest in one tap — no account or password needed.',
+        description:
+          'Open our private family archive as a read-only guest without an account, or sign in to enroll as an editor.',
       },
       siteName: spec.siteName,
       canonicalUrl: buildCanonicalRouteUrl(canonicalOrigin, '/'),
