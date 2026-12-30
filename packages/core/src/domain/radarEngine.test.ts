@@ -1081,4 +1081,40 @@ describe('radarEngine WeakMap indexing and computeCoPresenceForEvent', () => {
     const results = computeCoPresenceForEvent(poisonBundle, activeEvent, 'per_focus', peopleById, placesById);
     expect(results.map((c) => c.person.id)).toEqual(baseline.map((c) => c.person.id));
   });
+
+  it('resolves parent, child, spouse, and sibling kinship labels from one-way kinship edges', () => {
+    const { bundle, peopleById, placesById } = buildFixture();
+    const activeEvent = bundle.events.find((e) => e.id === 'evt_focus_1880');
+    if (!activeEvent) {
+      throw new Error('Expected evt_focus_1880 fixture');
+    }
+    // Convert every kinship edge to its single inverse one-way direction (parent-only & reversed spouse)
+    const oneWayKinship: KinshipEdge[] = bundle.kinship.map((edge) => {
+      if (edge.relation === 'child') {
+        return { from: edge.to, to: edge.from, relation: 'parent' };
+      }
+      if (edge.relation === 'parent') {
+        return { from: edge.to, to: edge.from, relation: 'child' };
+      }
+      return { from: edge.to, to: edge.from, relation: 'spouse' };
+    });
+    const oneWayBundle: ArchiveBundle = { ...bundle, kinship: oneWayKinship };
+    const baseline = computeCoPresenceForEvent(bundle, activeEvent, 'per_focus', peopleById, placesById);
+    const oneWayResults = computeCoPresenceForEvent(
+      oneWayBundle,
+      activeEvent,
+      'per_focus',
+      peopleById,
+      placesById
+    );
+    expect(
+      oneWayResults.map((c) => ({
+        id: c.person.id,
+        kinshipLabel: c.kinshipLabel,
+        kinshipRank: c.kinshipRank,
+      }))
+    ).toEqual(
+      baseline.map((c) => ({ id: c.person.id, kinshipLabel: c.kinshipLabel, kinshipRank: c.kinshipRank }))
+    );
+  });
 });

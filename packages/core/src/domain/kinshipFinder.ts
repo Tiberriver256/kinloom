@@ -53,6 +53,30 @@ interface CompiledKinshipGraph extends CompiledKinshipEdgeGraph {
 
 const kinshipGraphCache = new WeakMap<ArchiveBundle, CompiledKinshipGraph>();
 
+function invertKinshipRelation(relation: KinshipStep['relation']): KinshipStep['relation'] {
+  if (relation === 'parent') {
+    return 'child';
+  }
+  if (relation === 'child') {
+    return 'parent';
+  }
+  return 'spouse';
+}
+
+function pushUniqueNeighbor(
+  list: KinshipNeighborIdx[],
+  toIdx: number,
+  relation: KinshipStep['relation']
+): void {
+  for (let i = 0; i < list.length; i += 1) {
+    const existing = list[i];
+    if (existing && existing.toIdx === toIdx && existing.relation === relation) {
+      return;
+    }
+  }
+  list.push({ toIdx, relation });
+}
+
 export function compileKinshipEdgeGraph(edges: readonly KinshipEdge[]): CompiledKinshipEdgeGraph {
   const idxById = new Map<string, number>();
   const idByIdx: string[] = [];
@@ -72,7 +96,14 @@ export function compileKinshipEdgeGraph(edges: readonly KinshipEdge[]): Compiled
   for (const edge of edges) {
     const u = ensureNode(edge.from);
     const v = ensureNode(edge.to);
-    (adjByIdx[u] as KinshipNeighborIdx[]).push({ toIdx: v, relation: edge.relation });
+    pushUniqueNeighbor(adjByIdx[u] as KinshipNeighborIdx[], v, edge.relation);
+  }
+  for (const edge of edges) {
+    const u = idxById.get(edge.from);
+    const v = idxById.get(edge.to);
+    if (u !== undefined && v !== undefined) {
+      pushUniqueNeighbor(adjByIdx[v] as KinshipNeighborIdx[], u, invertKinshipRelation(edge.relation));
+    }
   }
 
   const nodeCount = idByIdx.length;
@@ -115,7 +146,14 @@ function buildKinshipGraph(bundle: ArchiveBundle): CompiledKinshipGraph {
   for (const edge of bundle.kinship) {
     const u = ensureNode(edge.from);
     const v = ensureNode(edge.to);
-    (adjByIdx[u] as KinshipNeighborIdx[]).push({ toIdx: v, relation: edge.relation });
+    pushUniqueNeighbor(adjByIdx[u] as KinshipNeighborIdx[], v, edge.relation);
+  }
+  for (const edge of bundle.kinship) {
+    const u = idxById.get(edge.from);
+    const v = idxById.get(edge.to);
+    if (u !== undefined && v !== undefined) {
+      pushUniqueNeighbor(adjByIdx[v] as KinshipNeighborIdx[], u, invertKinshipRelation(edge.relation));
+    }
   }
 
   const nodeCount = idByIdx.length;

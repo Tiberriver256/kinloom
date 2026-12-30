@@ -364,7 +364,12 @@ describe('Hegel invariants: Kinship & graph traversal', () => {
         to: `per_${e.v}`,
         relation: e.relation,
       }));
-      const edgeSet = new Set(kinship.map((e) => `${e.from}|${e.to}|${e.relation}`));
+      const edgeSet = new Set<string>();
+      for (const e of kinship) {
+        edgeSet.add(`${e.from}|${e.to}|${e.relation}`);
+        const inv = e.relation === 'parent' ? 'child' : e.relation === 'child' ? 'parent' : 'spouse';
+        edgeSet.add(`${e.to}|${e.from}|${inv}`);
+      }
 
       const { bundle } = compileArchive({
         people,

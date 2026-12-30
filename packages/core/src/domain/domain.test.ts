@@ -20,7 +20,12 @@ import {
   classifyMigrationStage,
   computeStopsBounds,
 } from './geoMap.js';
-import { describeBloodRelation, findKinshipPath } from './kinshipFinder.js';
+import {
+  compileKinshipEdgeGraph,
+  describeBloodRelation,
+  findKinshipPath,
+  findKinshipPathInEdgeGraph,
+} from './kinshipFinder.js';
 import {
   journeyNext,
   journeyPlayToggle,
@@ -283,6 +288,81 @@ describe('decoupled core domain algorithms', () => {
     });
     expect(parent.relationshipLabel).toBe('Parent of');
     expect(describeBloodRelation(2, 2)).toBe('1st Cousin of');
+  });
+
+  it('synthesizes inverse edges when kinship records are stored one-way (parent, child, or spouse)', () => {
+    const oneWayKinship: KinshipEdge[] = [
+      { from: 'per_ancestor', to: 'per_uncle', relation: 'parent' },
+      { from: 'per_ancestor', to: 'per_grandmother', relation: 'parent' },
+      { from: 'per_grandmother', to: 'per_mother', relation: 'parent' },
+      { from: 'per_mother', to: 'per_grandchild', relation: 'parent' },
+      { from: 'per_uncle', to: 'per_aunt_in_law', relation: 'spouse' },
+    ];
+    const ids = [
+      'per_ancestor',
+      'per_uncle',
+      'per_grandmother',
+      'per_mother',
+      'per_grandchild',
+      'per_aunt_in_law',
+    ];
+    const syntheticPeople = ids.map((id, idx) => ({
+      ...bundle.people[0]!,
+      id,
+      slug: id,
+      full_name: `Person ${idx}`,
+      birth_year: 1910 + idx * 15,
+      death_year: 1990 + idx * 5,
+      is_living: false,
+    }));
+    const oneWayBundle: ArchiveBundle = {
+      ...bundle,
+      people: syntheticPeople,
+      kinship: oneWayKinship,
+      events: [],
+    };
+
+    const forward = findKinshipPath({
+      fromId: 'per_uncle',
+      toId: 'per_grandchild',
+      bundle: oneWayBundle,
+      placesById,
+    });
+    expect(forward.connected).toBe(true);
+    expect(forward.relationshipLabel).toBe('Great-Aunt / Great-Uncle of');
+    expect(forward.steps).toEqual([
+      { fromId: 'per_uncle', toId: 'per_ancestor', relation: 'child' },
+      { fromId: 'per_ancestor', toId: 'per_grandmother', relation: 'parent' },
+      { fromId: 'per_grandmother', toId: 'per_mother', relation: 'parent' },
+      { fromId: 'per_mother', toId: 'per_grandchild', relation: 'parent' },
+    ]);
+
+    const reverse = findKinshipPath({
+      fromId: 'per_grandchild',
+      toId: 'per_uncle',
+      bundle: oneWayBundle,
+      placesById,
+    });
+    expect(reverse.connected).toBe(true);
+    expect(reverse.relationshipLabel).toBe('Great-Niece / Great-Nephew of');
+
+    const spouseReverse = findKinshipPath({
+      fromId: 'per_aunt_in_law',
+      toId: 'per_uncle',
+      bundle: oneWayBundle,
+      placesById,
+    });
+    expect(spouseReverse.connected).toBe(true);
+    expect(spouseReverse.relationshipLabel).toBe('Spouse of');
+
+    const edgeGraph = compileKinshipEdgeGraph(oneWayKinship);
+    const ogForward = findKinshipPathInEdgeGraph({
+      fromId: 'per_uncle',
+      toId: 'per_grandchild',
+      graph: edgeGraph,
+    });
+    expect(ogForward.connected).toBe(true);
+    expect(ogForward.relationshipLabel).toBe('Great-Aunt / Great-Uncle of');
   });
 
   it('searches people, places, and events cleanly', () => {

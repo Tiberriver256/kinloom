@@ -156,7 +156,17 @@ function resolveEventAncestorSet(
 
 function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
   const directByFrom = new Map<string, Map<string, KinshipRelation>>();
+  const explicitDirect = new Map<string, Set<string>>();
   const parentsByChild = new Map<string, Set<string>>();
+
+  const addParent = (childId: string, parentId: string): void => {
+    let parents = parentsByChild.get(childId);
+    if (!parents) {
+      parents = new Set<string>();
+      parentsByChild.set(childId, parents);
+    }
+    parents.add(parentId);
+  };
 
   for (const edge of bundle.kinship) {
     let toMap = directByFrom.get(edge.from);
@@ -164,16 +174,31 @@ function buildRadarIndex(bundle: ArchiveBundle): CompiledRadarIndex {
       toMap = new Map<string, KinshipRelation>();
       directByFrom.set(edge.from, toMap);
     }
-    if (!toMap.has(edge.to)) {
+    let expSet = explicitDirect.get(edge.from);
+    if (!expSet) {
+      expSet = new Set<string>();
+      explicitDirect.set(edge.from, expSet);
+    }
+    if (!expSet.has(edge.to)) {
+      expSet.add(edge.to);
       toMap.set(edge.to, edge.relation);
     }
+
+    const inverse: KinshipRelation =
+      edge.relation === 'parent' ? 'child' : edge.relation === 'child' ? 'parent' : 'spouse';
+    let invMap = directByFrom.get(edge.to);
+    if (!invMap) {
+      invMap = new Map<string, KinshipRelation>();
+      directByFrom.set(edge.to, invMap);
+    }
+    if (!invMap.has(edge.from)) {
+      invMap.set(edge.from, inverse);
+    }
+
     if (edge.relation === 'child') {
-      let parents = parentsByChild.get(edge.from);
-      if (!parents) {
-        parents = new Set<string>();
-        parentsByChild.set(edge.from, parents);
-      }
-      parents.add(edge.to);
+      addParent(edge.from, edge.to);
+    } else if (edge.relation === 'parent') {
+      addParent(edge.to, edge.from);
     }
   }
 

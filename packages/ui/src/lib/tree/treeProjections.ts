@@ -13,27 +13,6 @@ import {
   type TreeUnion,
 } from './types.js';
 
-const normalizedBundleCache = new WeakMap<ArchiveBundle, ArchiveBundle>();
-
-function getNormalizedKinshipBundle(bundle: ArchiveBundle): ArchiveBundle {
-  let cached = normalizedBundleCache.get(bundle);
-  if (!cached) {
-    const normalizedKinship: KinshipEdge[] = [...bundle.kinship];
-    for (const edge of bundle.kinship) {
-      if (edge.relation === 'parent') {
-        normalizedKinship.push({ from: edge.to, to: edge.from, relation: 'child' });
-      } else if (edge.relation === 'child') {
-        normalizedKinship.push({ from: edge.to, to: edge.from, relation: 'parent' });
-      } else if (edge.relation === 'spouse') {
-        normalizedKinship.push({ from: edge.to, to: edge.from, relation: 'spouse' });
-      }
-    }
-    cached = { ...bundle, kinship: normalizedKinship };
-    normalizedBundleCache.set(bundle, cached);
-  }
-  return cached;
-}
-
 export function computeLineageSpotlight(params: {
   readonly selectedPersonId: string;
   readonly model: ArchivalTreeModel;
@@ -160,7 +139,7 @@ export function computeLineageSpotlight(params: {
       const path = findKinshipPath({
         fromId: selectedPersonId,
         toId: model.pivotPersonId,
-        bundle: getNormalizedKinshipBundle(bundle),
+        bundle,
         placesById,
       });
       if (path.connected) {
