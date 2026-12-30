@@ -1,6 +1,6 @@
 ---
 title: Update Kinloom software and plan backups
-description: Software updates and backup checkpoints only (your hosting helper sets up automatic full-site off-site backup copies outside Kinloom).
+description: Software updates and version checkpoints only (your hosting helper sets up automatic full-site off-site backup copies outside Kinloom).
 part: 5
 audience: Administrators
 optionalFeature: false
@@ -10,32 +10,32 @@ screenshot: admin-updates-and-backups.png
 
 # Update Kinloom software and plan backups
 
-Check verified Kinloom software updates, undo updates with rollback checkpoints, and plan off-site backups with your hosting helper (the person who installed the site). By default, restoring a pre-update checkpoint rolls back software versions only.
+Check verified Kinloom software updates, undo updates with version checkpoints, and plan off-site backups with your hosting helper (the person who installed the site). Restoring a pre-update checkpoint rolls back the Kinloom app version only.
 
 **Full-site automatic backups cannot be turned on from this screen, because your hosting helper configures them outside Kinloom. Skip creating a backup Access Token unless your hosting helper asks for one.**
 
-- **Here:** Check updates, set update rules, and restore software rollback checkpoints.
+- **Here:** Check updates, set update rules, and restore software version checkpoints.
 - **Hosting helper:** Configure automatic full off-site backups, install missing optional features, and delete mistyped member emails.
 
 ## Backups at a glance
 
 | Backup type | What it covers | Who manages it |
 | --- | --- | --- |
-| **Pre-update checkpoints** | Software rollback info plus an optional local archive-data snapshot for undoing updates (never copies photos or files off-site). | Automatic here; local rollback only. |
+| **Pre-update version checkpoints** | Software version metadata for rolling back the Kinloom app version only (leaves archive database rows intact; never copies photos or files off-site). | Automatic here; app version rollback only. |
 | **Off-site archive backups** | Full backups cover the whole database (living records, recipes, comments) and all photos (including recipe cards); **Read-only archive backup** tokens copy deceased records, deceased media, and living names with birth years only (excluding recipes and comments). | Your hosting helper outside Kinloom (no status timer here). |
 
-![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy, and Safety Checkpoints & Rollback](/images/admin-updates-and-backups.png)
+![Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy, and Version Checkpoints & Rollback](/images/admin-updates-and-backups.png)
 
 ## Check for updates, set rules, and restore a checkpoint
 
 1. Open **Site Administration** from **Account menu** (your initials at top right) and select **Updates & Backups**.
 2. Select **Check for Updates** to look for verified releases and run safety checks (read-only; changes nothing).
 3. When **Update Available** appears, read the summary, highlights, and safety check results.
-4. Keep **Save a backup checkpoint before updating** checked (local rollback only), confirm any major upgrade note, and select **Update to** the listed version.
-5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** for bug and security fixes, or pick **Minor & patch updates** (adds new features) or **Manual updates only**. Keep **Always create a data backup checkpoint before updating** checked, then select **Save Update Policy**.
-6. Under **Safety Checkpoints & Rollback**, select **Restore v…** then **Confirm Restore v…** beside a checkpoint to undo an update. Leave **Also restore family archive data to snapshot r…** unchecked unless data was corrupted (overwrites newer edits).
+4. Keep **Record a version checkpoint before updating** checked (app version rollback only), confirm any major upgrade note, and select **Update to** the listed version.
+5. Under **Automatic Update Policy**, leave **Patch updates only (recommended)** for bug and security fixes, or pick **Minor & patch updates** (adds new features) or **Manual updates only**. Keep **Always record a version checkpoint before updating** checked, then select **Save Update Policy**.
+6. Under **Version Checkpoints & Rollback**, select **Restore v…** beside a checkpoint, review the version-only confirmation notice, and select **Restore v…** again to undo the update.
 
-**Always create a data backup checkpoint before updating** refers to a local rollback snapshot of core structured archive records only (not photos, stories, recipes, or comments, and not an off-site backup). By default, restoring a checkpoint leaves recent photos, stories, recipes, and comments intact.
+**Always record a version checkpoint before updating** saves app version metadata only (never archive database rows, photos, stories, recipes, or comments). Restoring a checkpoint rolls back the Kinloom software version while leaving archive data intact. Use **Export**, off-site backups, or Cloudflare D1 Time Travel to restore archive data.
 
 ## Copy-ready note for your hosting helper
 
@@ -45,7 +45,7 @@ Send this to your hosting helper (who installed the site):
 - **Missing features & typos:** Can you install or enable missing features (such as **Family Recipe Sharing**), or fix mistyped member names or emails?
 
 <Callout type="tip">
-Keep **Always create a data backup checkpoint before updating** and **Automatically roll back if the post-update health check fails** (reverts software if the site fails to load) checked. Neither copies archive data off-site.
+Keep **Always record a version checkpoint before updating** and **Automatically roll back if the post-update health check fails** (reverts software if the site fails to load) checked. Neither copies or restores archive data; use **Export** or Cloudflare D1 Time Travel for data recovery.
 </Callout>
 
 ## Related tasks

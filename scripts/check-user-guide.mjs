@@ -12,7 +12,13 @@ import { fileURLToPath } from 'node:url';
 import matter from 'gray-matter';
 import { remark } from 'remark';
 import remarkMdx from 'remark-mdx';
-import { ALLOWED_DOC_EMAIL_DOMAINS } from './check-docs.mjs';
+import {
+  ALLOWED_DOC_EMAIL_DOMAINS,
+  isFenceClose,
+  parseFenceOpen,
+  SITE_UPDATE_DATA_ROLLBACK_RULES,
+  SITE_UPDATE_STALE_UI_RULES,
+} from './check-docs.mjs';
 import { lintMarkdownProse, maskInlineCode, UI_ONLY_PROSE_RULES } from './check-prose.mjs';
 import { GENERIC_HEADINGS, splitSentences, USER_GUIDE_SHARED_PROSE_RULES } from './prose-rules.mjs';
 
@@ -1545,6 +1551,52 @@ export function lintUserGuidePage({
       1,
       "Podcast guide frontmatter `route` must be '/podcast' to match the shipped Family Podcast showcase page."
     );
+  }
+
+  // 10. Site-update stale UI label and removed data-snapshot rollback drift checks
+  if (typeof fm.description === 'string') {
+    const maskedDescription = maskInlineCode(fm.description);
+    for (const ruleDef of SITE_UPDATE_STALE_UI_RULES) {
+      if (ruleDef.pattern.test(maskedDescription)) {
+        add('error', 'user-guide/site-update-stale-ui-label', 1, ruleDef.message);
+      }
+    }
+    for (const ruleDef of SITE_UPDATE_DATA_ROLLBACK_RULES) {
+      if (ruleDef.pattern.test(maskedDescription)) {
+        add('error', 'user-guide/site-update-data-rollback-drift', 1, ruleDef.message);
+        break;
+      }
+    }
+  }
+
+  let activeDriftFence = null;
+  for (let idx = 0; idx < bodyLines.length; idx += 1) {
+    const line = bodyLines[idx];
+    if (activeDriftFence) {
+      if (isFenceClose(line, activeDriftFence)) {
+        activeDriftFence = null;
+      }
+      continue;
+    }
+    const open = parseFenceOpen(line);
+    if (open) {
+      activeDriftFence = open;
+      continue;
+    }
+
+    const lineNo = bodyLineOffset + idx + 1;
+    const maskedLine = maskInlineCode(line).replace(/\]\([^)]*\)/g, ']()');
+    for (const ruleDef of SITE_UPDATE_STALE_UI_RULES) {
+      if (ruleDef.pattern.test(maskedLine)) {
+        add('error', 'user-guide/site-update-stale-ui-label', lineNo, ruleDef.message);
+      }
+    }
+    for (const ruleDef of SITE_UPDATE_DATA_ROLLBACK_RULES) {
+      if (ruleDef.pattern.test(maskedLine)) {
+        add('error', 'user-guide/site-update-data-rollback-drift', lineNo, ruleDef.message);
+        break;
+      }
+    }
   }
 
   return issues;

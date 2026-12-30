@@ -75,7 +75,7 @@ export function collectCheckedDocFiles(rootDir = DEFAULT_ROOT) {
   return files;
 }
 
-function parseFenceOpen(line) {
+export function parseFenceOpen(line) {
   const match = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
   if (!match) {
     return null;
@@ -88,7 +88,7 @@ function parseFenceOpen(line) {
   return { char: marker[0], length: marker.length, info };
 }
 
-function isFenceClose(line, fence) {
+export function isFenceClose(line, fence) {
   const trimmed = line.trim();
   if (trimmed.length < fence.length) {
     return false;
@@ -2310,6 +2310,134 @@ export function checkCompanionGuideDrift(rootDir = DEFAULT_ROOT) {
             line: idx + 1,
             message:
               'Inverted blank-date privacy claim in companion guide. Blank birth and death dates default to deceased; direct maintainers to set Living status to Living person explicitly.',
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+const HISTORICAL_DOC_FILES = new Set(['docs/architecture-scorecard.md', 'docs/ts-cli-migration-plan.md']);
+
+function isArchivedOrHistoricalDoc(relFile) {
+  if (relFile.startsWith('docs/plans/')) {
+    return true;
+  }
+  if (HISTORICAL_DOC_FILES.has(relFile)) {
+    return true;
+  }
+  return /^docs\/ux-[a-z0-9-]+-wave-\d+\.md$/i.test(relFile);
+}
+
+export const SITE_UPDATE_STALE_UI_RULES = [
+  {
+    pattern: /\bSafety Checkpoints\s*&\s*Rollback\b/i,
+    message:
+      "Stale site-update UI label 'Safety Checkpoints & Rollback'. Use 'Version Checkpoints & Rollback' instead.",
+  },
+  {
+    pattern: /\bSave a backup checkpoint before updating\b/i,
+    message:
+      "Stale site-update UI label 'Save a backup checkpoint before updating'. Use 'Record a version checkpoint before updating' instead.",
+  },
+  {
+    pattern: /\bAlways create a data backup checkpoint before updating\b/i,
+    message:
+      "Stale site-update UI label 'Always create a data backup checkpoint before updating'. Use 'Always record a version checkpoint before updating' instead.",
+  },
+  {
+    pattern: /\bConfirm Restore\b/i,
+    message:
+      "Stale site-update UI label 'Confirm Restore'. Use the two-step 'Restore v…' confirmation label instead.",
+  },
+  {
+    pattern: /\bAlso restore family archive data\b/i,
+    message:
+      "Removed site-update UI label 'Also restore family archive data'. Rollback restores the Kinloom app version only; direct readers to Export or D1 Time Travel for data recovery.",
+  },
+  {
+    pattern: /\bpre-update backup checkpoints?\b/i,
+    message:
+      "Stale site-update phrase 'pre-update backup checkpoint'. Use 'pre-update version checkpoint' instead.",
+  },
+];
+
+export const SITE_UPDATE_DATA_ROLLBACK_RULES = [
+  {
+    pattern: /\boptional\s+(?:local\s+)?(?:archive[- ]?)?data[- ]?snapshot\b/i,
+    message:
+      'Removed site-update claim promising an optional archive-data snapshot on checkpoints or rollback. Checkpoints roll back the Kinloom app version only; direct readers to Export or D1 Time Travel for data recovery.',
+  },
+  {
+    pattern: /\boptional\s*\(\s*with\s+data\s+snapshot\s*\)/i,
+    message:
+      "Removed site-update claim 'Optional (with data snapshot)'. Checkpoints roll back the Kinloom app version only; direct readers to Export or D1 Time Travel for data recovery.",
+  },
+  {
+    pattern:
+      /\brestor(?:e|es|ing)\s+archive\s+data\s+to\s+(?:the\s+checkpoint(?:'s)?\s+)?(?:revision\s+)?snapshot\b/i,
+    message:
+      'Removed site-update claim that rollback restores archive data to a checkpoint snapshot. Checkpoints roll back the Kinloom app version only; direct readers to Export or D1 Time Travel for data recovery.',
+  },
+  {
+    pattern: /\bdata[- ]?snapshot\s+rollback\b/i,
+    message:
+      'Removed site-update claim referencing archive-data snapshot rollback. Checkpoints roll back the Kinloom app version only; direct readers to Export or D1 Time Travel for data recovery.',
+  },
+  {
+    pattern: /\blocal\s+rollback\s+snapshot\s+of\s+(?:core\s+)?(?:structured\s+)?archive\s+records\b/i,
+    message:
+      'Removed site-update claim describing checkpoints as a local rollback snapshot of archive records. Checkpoints store version metadata only; direct readers to Export or D1 Time Travel for data recovery.',
+  },
+];
+
+export function checkSiteUpdateDocsDrift(rootDir = DEFAULT_ROOT) {
+  const docFiles = walkMarkdownFiles(rootDir, 'docs')
+    .filter((relFile) => !isArchivedOrHistoricalDoc(relFile))
+    .toSorted();
+
+  const violations = [];
+  for (const relFile of docFiles) {
+    const content = fs.readFileSync(path.join(rootDir, relFile), 'utf8');
+    const lines = content.split(/\r?\n/);
+    let activeFence = null;
+
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      if (activeFence) {
+        if (isFenceClose(line, activeFence)) {
+          activeFence = null;
+        }
+        continue;
+      }
+      const open = parseFenceOpen(line);
+      if (open) {
+        activeFence = open;
+        continue;
+      }
+
+      const maskedLine = maskInlineCode(line);
+      for (const rule of SITE_UPDATE_STALE_UI_RULES) {
+        if (rule.pattern.test(maskedLine)) {
+          violations.push({
+            rule: 'site-update-stale-ui-label',
+            file: relFile,
+            line: idx + 1,
+            message: rule.message,
+          });
+        }
+      }
+
+      for (const rule of SITE_UPDATE_DATA_ROLLBACK_RULES) {
+        if (rule.pattern.test(maskedLine)) {
+          violations.push({
+            rule: 'site-update-data-rollback-drift',
+            file: relFile,
+            line: idx + 1,
+            message: rule.message,
           });
           break;
         }
@@ -4661,6 +4789,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
   const cliFlagViolations = checkCliFlagParity(rootDir);
   const hubCoverageViolations = checkDocsHubCoverage(rootDir);
   const companionGuideViolations = checkCompanionGuideDrift(rootDir);
+  const siteUpdateDocsViolations = checkSiteUpdateDocsDrift(rootDir);
   const securityAndAccessViolations = checkSecurityAndAccessDocsParity(rootDir);
   const adminRunbookViolations = checkAdminRunbookParity(rootDir);
   const adminConfigViolations = checkAdminConfigParity(rootDir);
@@ -4680,6 +4809,7 @@ export function runDocsCheck({ rootDir = DEFAULT_ROOT, typecheckSnippets = false
     ...cliFlagViolations,
     ...hubCoverageViolations,
     ...companionGuideViolations,
+    ...siteUpdateDocsViolations,
     ...securityAndAccessViolations,
     ...adminRunbookViolations,
     ...adminConfigViolations,

@@ -901,4 +901,105 @@ Inspect multidimensional genealogical configurations.
     });
     expect(issues.filter((i) => i.rule === 'user-guide/description-single-sentence')).toEqual([]);
   });
+
+  it('flags reintroduced site-update stale UI labels and data-snapshot rollback claims across MDX prose, alt text, and callouts', () => {
+    const dir = createTempRepoWithPng('family-tree.png');
+    const knownRoutes = new Set(['/getting-started/welcome', '/admin/members-and-roles']);
+
+    const driftedPage = VALID_PAGE.replace(
+      'description: Switch tree layouts, filter family branches, and inspect lineage details.',
+      'description: Manage pre-update backup checkpoints and optional archive-data snapshot rollback.'
+    )
+      .replace(
+        '![Family Tree chart view showing toolbar toggles and lineage branches](/images/family-tree.png)',
+        '![Admin Updates tab showing Safety Checkpoints & Rollback](/images/family-tree.png)'
+      )
+      .replace(
+        '1. In the top bar, select **Tree**.',
+        '1. Keep **Save a backup checkpoint before updating** checked.'
+      )
+      .replace(
+        '2. Choose **List**, **Chart**, or **Loom**.',
+        '2. Select **Confirm Restore v1.6.9** and leave **Also restore family archive data** unchecked.'
+      )
+      .replace(
+        '## Related tasks',
+        `<Callout type="tip">
+Keep **Always create a data backup checkpoint before updating** checked for an optional local archive-data snapshot.
+</Callout>
+
+## Related tasks`
+      );
+
+    const issues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/updates-and-backups.mdx',
+      rawSource: driftedPage,
+      rootDir: dir,
+      knownRoutes,
+    });
+
+    const driftErrors = issues.filter(
+      (i) =>
+        i.severity === 'error' &&
+        (i.rule === 'user-guide/site-update-stale-ui-label' ||
+          i.rule === 'user-guide/site-update-data-rollback-drift')
+    );
+
+    expect(driftErrors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'user-guide/site-update-stale-ui-label',
+          message: expect.stringContaining('pre-update version checkpoint'),
+        }),
+        expect.objectContaining({
+          rule: 'user-guide/site-update-data-rollback-drift',
+          message: expect.stringContaining('Export or D1 Time Travel'),
+        }),
+        expect.objectContaining({
+          rule: 'user-guide/site-update-stale-ui-label',
+          message: expect.stringContaining('Version Checkpoints & Rollback'),
+        }),
+        expect.objectContaining({
+          rule: 'user-guide/site-update-stale-ui-label',
+          message: expect.stringContaining('Record a version checkpoint before updating'),
+        }),
+        expect.objectContaining({
+          rule: 'user-guide/site-update-stale-ui-label',
+          message: expect.stringContaining('Restore v'),
+        }),
+        expect.objectContaining({
+          rule: 'user-guide/site-update-stale-ui-label',
+          message: expect.stringContaining('Also restore family archive data'),
+        }),
+        expect.objectContaining({
+          rule: 'user-guide/site-update-stale-ui-label',
+          message: expect.stringContaining('Always record a version checkpoint before updating'),
+        }),
+      ])
+    );
+
+    // Fenced code blocks and inline code spans do not trigger false positives
+    const withCodeMentions = VALID_PAGE.replace(
+      'Select any relative card to open the **Focus Drawer**.',
+      [
+        'Inline code like `Safety Checkpoints & Rollback` and `optional data snapshot` is ignored.',
+        '```md',
+        'Safety Checkpoints & Rollback and Optional (with data snapshot) inside a fence are ignored.',
+        '```',
+      ].join('\n')
+    );
+    const codeIssues = lintUserGuidePage({
+      relFile: 'apps/docs/content/docs/admin/updates-and-backups.mdx',
+      rawSource: withCodeMentions,
+      rootDir: dir,
+      knownRoutes,
+    });
+    expect(
+      codeIssues.filter(
+        (i) =>
+          i.rule === 'user-guide/site-update-stale-ui-label' ||
+          i.rule === 'user-guide/site-update-data-rollback-drift'
+      )
+    ).toEqual([]);
+  });
 });

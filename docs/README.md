@@ -25,7 +25,7 @@ Start with the 55-page [Kinloom End-User Guide](https://tiberriver256.github.io/
 | [Configuring Kinloom](admin/configuration.md) | Reference | `.env` vs. Wrangler configuration boundary, `binding` vs. `database_name` table, environment variables, and secret management. |
 | [Operating, migrating, and backing up Kinloom](admin/operations.md) | How-to guide | `--local` before `--remote` D1 migrations, 3-2-1 backups separating D1 SQL dumps from R2 media and YAML exports, D1 Time Travel limits, and guarded reset procedures. |
 | [Managing archive access and privacy](admin/access-and-privacy.md) | Reference and how-to | Privacy-by-default model, Custom Domains vs. Worker Routes decision matrix, emergency archive lockdown procedure, and password-manager boundaries. |
-| [Automatic updates, Admin Panel upgrades, and rollback](admin/automatic-updates.md) | Reference and how-to | Hobbyist-friendly Admin Panel updates with zero GitHub write-back, TUF-inspired verification, pre-update backup checkpoints, and rollback. |
+| [Automatic updates, Admin Panel upgrades, and rollback](admin/automatic-updates.md) | Reference and how-to | Hobbyist-friendly Admin Panel updates with zero GitHub write-back, TUF-inspired verification, pre-update version checkpoints, and rollback. |
 | [Troubleshooting self-hosted Kinloom](admin/troubleshooting.md) | Troubleshooting | Verbatim-error diagnostics, live log streaming with `npx wrangler tail`, D1 migration recovery, and R2 media troubleshooting. |
 
 ## Plugin and extension developers

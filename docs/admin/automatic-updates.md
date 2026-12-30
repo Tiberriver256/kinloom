@@ -1,7 +1,7 @@
 <!-- kinloom-admin-doc
 id: core-automatic-updates
 title: Automatic Updates and Rollback
-summary: Admin Panel updates with zero GitHub write-back, TUF-inspired release verification, pre-update backup checkpoints, additive migrations, rollback, and static GitHub Pages auto-PR updates.
+summary: Admin Panel updates with zero GitHub write-back, TUF-inspired release verification, pre-update version checkpoints, additive migrations, rollback, and static GitHub Pages auto-PR updates.
 external_url: https://github.com/Tiberriver256/kinloom/blob/main/docs/admin/automatic-updates.md
 -->
 
@@ -26,7 +26,7 @@ Every update applied from the Admin Panel or scheduled policy runs through a six
    - Enforces strictly monotonic SemVer upgrades on apply (blocks downgrade attacks).
    - Enforces release metadata freshness (blocks freeze attacks).
    - Validates SHA-256 digests and SLSA v1 provenance (`*.intoto.jsonl`) across Worker scripts, WASM modules, bundled D1 migrations (`kinloom-migrations-vX.Y.Z.json`), and SPA asset bundles (`kinloom-spa-assets-vX.Y.Z.json`).
-3. **Automatic pre-update safety checkpoint:** Saves a checkpoint record in `site_update_checkpoints` (created by D1 migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql`) and writes a JSON snapshot into R2 at `backups/updates/CHECKPOINT_ID.json` capturing the installed version, target version, head revision ID, entity count, schema migration level, and D1 Time Travel bookmark before any change runs.
+3. **Automatic pre-update version checkpoint:** Saves a checkpoint record in `site_update_checkpoints` (created by D1 migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql`) and writes version metadata JSON into R2 at `backups/updates/CHECKPOINT_ID.json` capturing the installed version, target version, head revision ID, entity count, schema migration level, and Worker version metadata before any change runs.
 4. **Additive expand-and-contract migrations:** Schema updates remain backward-compatible (`CREATE TABLE IF NOT EXISTS` and additive columns) so rolling back application code never breaks your database. Before parsing JSON or executing SQL from bundled D1 migrations (`kinloom-migrations-vX.Y.Z.json`), `CloudflareWorkersSelfUpdateAdapter` fails closed unless `provenance_url` is present and allowlisted, the downloaded bytes match `migrations_sha256` when provided, and SLSA v1 provenance attestation succeeds. If verification or a migration fails, the update halts before swapping the runtime.
 5. **Apply release:** Switches the runtime to the verified target version through the host's `SiteUpdatePort` adapter (or `siteUpdateDeployHook` on Cloudflare Workers). On Cloudflare Workers, `CloudflareWorkersSelfUpdateAdapter` selects between two signed release variants recorded in `kinloom-release-manifest-vX.Y.Z.json`:
    - **Standard (`kinloom-worker-vX.Y.Z.mjs`, ~0.26 MiB gzipped):** Selected when `brand.dynamicOg` is `false`, uploading a single ESM module with zero WASM bytes.
@@ -44,7 +44,7 @@ All update endpoints require an authenticated `admin` session (enforced by `requ
 | `/api/admin/updates/check` | `POST` | Polls the configured release feed for a newer compatible release. |
 | `/api/admin/updates/policy` | `PUT` | Saves the automatic update cadence, channel, and auto-rollback settings. |
 | `/api/admin/updates/apply` | `POST` | Runs the six-stage verification, checkpoint, migration, and apply pipeline. |
-| `/api/admin/updates/rollback` | `POST` | Restores a previous version (and optional data snapshot) from a saved checkpoint. |
+| `/api/admin/updates/rollback` | `POST` | Restores a previous Kinloom application version from a saved version checkpoint (leaves archive database rows intact). |
 
 ### Configure automatic update policies
 
@@ -71,12 +71,12 @@ npx wrangler secret put CLOUDFLARE_WORKER_SCRIPT_NAME
 npx wrangler secret put CLOUDFLARE_WORKERS_API_TOKEN
 ```
 
-### Roll back from a safety checkpoint
+### Roll back from a version checkpoint
 
-In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Safety Checkpoints & Rollback**. Each checkpoint card provides a **Restore vX.Y.Z** action with a two-step inline confirmation:
+In the Admin Panel (`/admin`), go to **Updates & Rollback** > **Version Checkpoints & Rollback**. Each checkpoint row provides a **Restore vX.Y.Z** action with a two-step inline confirmation (**Restore vX.Y.Z** → **Restore vX.Y.Z**):
 
-- **Default (code only):** Rolls back the Kinloom application version while keeping all recent family archive edits intact.
-- **Optional (with data snapshot):** Also restores archive data to the checkpoint's revision snapshot if a migration or edit corrupted data.
+- **Application version only:** Rollback restores the Kinloom application version to the recorded release while leaving archive database rows and recent family edits intact.
+- **Archive data recovery:** Checkpoints do not snapshot or overwrite D1 archive tables. To restore family archive data, use **Export**, off-site backups, or Cloudflare D1 Time Travel (see [Operate, back up, and upgrade a Kinloom archive](./operations.md)).
 
 ### Verify health after an update or rollback
 
@@ -130,6 +130,6 @@ For full error runbooks and live edge log streaming with `npx wrangler tail`, se
 
 ### Post-update health probe triggered automatic rollback
 
-- **Symptom:** **Safety Checkpoints & Rollback** shows a completed run that rolled back to the prior version after apply.
+- **Symptom:** **Version Checkpoints & Rollback** shows a completed run that rolled back to the prior version after apply.
 - **Cause:** The post-update probe detected an API, bundle, or auth failure on the new release.
 - **Resolution:** Stream live Worker logs with `npx wrangler tail`, inspect `recent_errors` in `/admin` **Core Application Settings & Diagnostics**, and confirm migrations `0009_site_updates.sql` and `0010_site_update_runtime.sql` are applied with `npx kinloom migrate --remote --dry-run`.

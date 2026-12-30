@@ -968,7 +968,7 @@ export const PHASE4_SCREENSHOT_SPECS = [
     mode: 'admin-plugins',
     route: '/admin?tab=updates',
     waitForSelector: '[data-testid="site-updates-section"]',
-    alt: 'Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy options, and Safety Checkpoints & Rollback table',
+    alt: 'Site Administration Updates & Backups tab showing Check for Updates, Automatic Update Policy options, and Version Checkpoints & Rollback table',
     prepare: async (page) => {
       await page.waitForSelector('[data-testid="site-updates-policy-card"]', {
         state: 'visible',
