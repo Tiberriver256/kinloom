@@ -247,5 +247,65 @@ describe('mediaAndStats behavioral branch coverage', () => {
     expect(evScanDec.photo_url).toBe('/media/m-ev-scan-dec.jpg');
     expect(evScanDec.photo_placeholder_caption).toBe('Farm');
     expect(evScanLiv.photo_url).toBeNull();
+
+    // Overlay path with undefined arrays, existing portrait/photo, and undefined resolveThumbUrl cleanup
+    const decExisting = {
+      ...makeRawPerson('p-exist', { portrait_url: '/media/existing-p.jpg' }),
+      thumb_url: '/media/stale-thumb.jpg',
+      birth_year: 1850,
+      death_year: 1920,
+      event_count: 0,
+      media_count: 0,
+      primary_place_id: null,
+    } as unknown as Person;
+    const decFromMedia = {
+      ...makeRawPerson('p-from-media'),
+      birth_year: 1855,
+      death_year: 1925,
+      event_count: 0,
+      media_count: 0,
+      primary_place_id: null,
+    } as unknown as Person;
+    const evExistingPhoto = {
+      ...makeEvent('ev-exist', [{ person_id: 'p-exist' }]),
+      photo_url: '/media/already.jpg',
+    };
+    const evNoCap = makeEvent('ev-nocap', [{ person_id: 'p-from-media' }]);
+    const overlayMinimal = compileAndAttachMedia({
+      compiledPeople: [decExisting, decFromMedia],
+      sortedEvents: [evExistingPhoto, evNoCap],
+      peopleById: new Map([
+        ['p-exist', decExisting],
+        ['p-from-media', decFromMedia],
+      ]),
+      eventsById: new Map([
+        ['ev-exist', evExistingPhoto],
+        ['ev-nocap', evNoCap],
+      ]),
+      livingIds: new Set(),
+      stripLivingPortraits: false,
+      compiledMediaOverlay: {},
+      media: [
+        makeMedia('m-media-portrait', {
+          kind: 'portrait',
+          person_id: 'p-from-media',
+          file: '/media/from-media.jpg',
+          caption: '',
+        }),
+        makeMedia('m-nocap', {
+          kind: 'family_photo',
+          event_id: 'ev-nocap',
+          file: '/media/nocap.jpg',
+          caption: '',
+        }),
+        makeMedia('m-invalid-kind', { kind: 'other' as MediaItem['kind'], file: '/media/skip.jpg' }),
+      ],
+      resolveThumbUrl: () => undefined,
+    });
+    expect(overlayMinimal.map((m) => m.id)).toEqual(['m-media-portrait', 'm-nocap']);
+    expect(decExisting.thumb_url).toBeUndefined();
+    expect(decFromMedia.portrait_url).toBe('/media/from-media.jpg');
+    expect(evNoCap.photo_url).toBe('/media/nocap.jpg');
+    expect(evNoCap.photo_placeholder_caption).toBeUndefined();
   });
 });

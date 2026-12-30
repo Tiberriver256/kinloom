@@ -124,21 +124,30 @@ function clonePronunciationFast(p: Pronunciation): Pronunciation {
   return { ...p };
 }
 
+export function clonePronunciationLexiconFast(
+  lexicon: Readonly<Record<string, Pronunciation>>
+): Record<string, Pronunciation> {
+  const out: Record<string, Pronunciation> = {};
+  for (const [key, entry] of Object.entries(lexicon)) {
+    out[key] = clonePronunciationFast(entry);
+  }
+  return out;
+}
+
 function cloneParticipantsFast(pts: readonly EventParticipant[]): EventParticipant[] {
   const len = pts.length;
   if (len === 0) {
     return [];
   }
   if (len === 1) {
-    const pt0 = pts[0];
-    return pt0 ? [{ person_id: pt0.person_id, role: pt0.role }] : [];
+    const pt0 = pts[0] as EventParticipant;
+    return [{ person_id: pt0.person_id, role: pt0.role }];
   }
   const out = new Array<EventParticipant>(len);
-  for (let i = 0; i < len; i += 1) {
-    const pt = pts[i];
-    if (pt) {
-      out[i] = { person_id: pt.person_id, role: pt.role };
-    }
+  let i = 0;
+  for (const pt of pts) {
+    out[i] = { person_id: pt.person_id, role: pt.role };
+    i += 1;
   }
   return out;
 }
@@ -182,15 +191,13 @@ function cloneSourcesFast(srcs: readonly EventSourceRef[]): EventSourceRef[] {
     return [];
   }
   if (len === 1) {
-    const s0 = srcs[0];
-    return s0 ? [cloneEventSourceRefFast(s0)] : [];
+    return [cloneEventSourceRefFast(srcs[0] as EventSourceRef)];
   }
   const out = new Array<EventSourceRef>(len);
-  for (let i = 0; i < len; i += 1) {
-    const s = srcs[i];
-    if (s) {
-      out[i] = cloneEventSourceRefFast(s);
-    }
+  let i = 0;
+  for (const s of srcs) {
+    out[i] = cloneEventSourceRefFast(s);
+    i += 1;
   }
   return out;
 }
@@ -201,31 +208,16 @@ function clonePlaceAncestorsFast(anc: readonly string[] | undefined): string[] {
   }
   const len = anc.length;
   if (len === 4) {
-    const a0 = anc[0];
-    const a1 = anc[1];
-    const a2 = anc[2];
-    const a3 = anc[3];
-    if (a0 !== undefined && a1 !== undefined && a2 !== undefined && a3 !== undefined) {
-      return [a0, a1, a2, a3];
-    }
-  } else if (len === 3) {
-    const a0 = anc[0];
-    const a1 = anc[1];
-    const a2 = anc[2];
-    if (a0 !== undefined && a1 !== undefined && a2 !== undefined) {
-      return [a0, a1, a2];
-    }
-  } else if (len === 2) {
-    const a0 = anc[0];
-    const a1 = anc[1];
-    if (a0 !== undefined && a1 !== undefined) {
-      return [a0, a1];
-    }
-  } else if (len === 1) {
-    const a0 = anc[0];
-    if (a0 !== undefined) {
-      return [a0];
-    }
+    return [anc[0] as string, anc[1] as string, anc[2] as string, anc[3] as string];
+  }
+  if (len === 3) {
+    return [anc[0] as string, anc[1] as string, anc[2] as string];
+  }
+  if (len === 2) {
+    return [anc[0] as string, anc[1] as string];
+  }
+  if (len === 1) {
+    return [anc[0] as string];
   }
   return anc.slice();
 }
