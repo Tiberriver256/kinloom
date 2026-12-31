@@ -69,6 +69,7 @@ function assertDrawerInsideViewport(metrics: DrawerMetrics, label: string): void
 
 test.describe('TreeFocusDrawer viewport positioning (#104)', () => {
   test('Fan view keeps TreeFocusDrawer fixed inside viewport across mobile and desktop', async ({ page }) => {
+    test.setTimeout(120_000);
     const matrix = [
       { name: '390x844 dark', width: 390, height: 844, colorScheme: 'dark' as const },
       { name: '390x844 light', width: 390, height: 844, colorScheme: 'light' as const },

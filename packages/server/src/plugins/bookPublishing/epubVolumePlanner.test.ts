@@ -1595,29 +1595,46 @@ describe('epubVolumePlanner: byte-budgeted multi-volume EPUB planning & emission
       return { ir, mediaBytesByFile };
     };
 
-    const measureMedianMs = (
+    const measureOnce = (
       ir: BookIntermediateRepresentation,
       mediaBytesByFile: Record<string, number>,
       maxBytes: number
-    ): { readonly medianMs: number; readonly plan: ReturnType<typeof planEpubVolumes> } => {
-      // Warmup
-      let plan = planEpubVolumes(ir, { mediaBytesByFile, maxBytes });
-      const samples: number[] = [];
-      for (let r = 0; r < 5; r += 1) {
-        const start = performance.now();
-        plan = planEpubVolumes(ir, { mediaBytesByFile, maxBytes });
-        samples.push(performance.now() - start);
-      }
-      samples.sort((a, b) => a - b);
-      return { medianMs: samples[Math.floor(samples.length / 2)]!, plan };
+    ): { readonly elapsedMs: number; readonly plan: ReturnType<typeof planEpubVolumes> } => {
+      const start = performance.now();
+      const plan = planEpubVolumes(ir, { mediaBytesByFile, maxBytes });
+      return { elapsedMs: performance.now() - start, plan };
     };
 
     const maxBytes = 12 * 1024 * 1024;
     const small = buildArchive(500);
     const large = buildArchive(2000);
 
-    const smallRun = measureMedianMs(small.ir, small.mediaBytesByFile, maxBytes);
-    const largeRun = measureMedianMs(large.ir, large.mediaBytesByFile, maxBytes);
+    // Warmup both sizes before interleaved paired trials to avoid parallel-worker CPU burst skew
+    let smallPlan = planEpubVolumes(small.ir, { mediaBytesByFile: small.mediaBytesByFile, maxBytes });
+    let largePlan = planEpubVolumes(large.ir, { mediaBytesByFile: large.mediaBytesByFile, maxBytes });
+    const smallSamples: number[] = [];
+    const largeSamples: number[] = [];
+    for (let r = 0; r < 5; r += 1) {
+      if (r % 2 === 0) {
+        const s = measureOnce(small.ir, small.mediaBytesByFile, maxBytes);
+        const l = measureOnce(large.ir, large.mediaBytesByFile, maxBytes);
+        smallSamples.push(s.elapsedMs);
+        largeSamples.push(l.elapsedMs);
+        smallPlan = s.plan;
+        largePlan = l.plan;
+      } else {
+        const l = measureOnce(large.ir, large.mediaBytesByFile, maxBytes);
+        const s = measureOnce(small.ir, small.mediaBytesByFile, maxBytes);
+        largeSamples.push(l.elapsedMs);
+        smallSamples.push(s.elapsedMs);
+        largePlan = l.plan;
+        smallPlan = s.plan;
+      }
+    }
+    smallSamples.sort((a, b) => a - b);
+    largeSamples.sort((a, b) => a - b);
+    const smallRun = { medianMs: smallSamples[Math.floor(smallSamples.length / 2)]!, plan: smallPlan };
+    const largeRun = { medianMs: largeSamples[Math.floor(largeSamples.length / 2)]!, plan: largePlan };
 
     expect(smallRun.plan.totalVolumes).toBeGreaterThanOrEqual(20);
     expect(largeRun.plan.totalVolumes).toBeGreaterThanOrEqual(80);

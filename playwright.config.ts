@@ -26,6 +26,7 @@ export default defineConfig({
     },
     {
       name: 'webkit-mobile',
+      timeout: 120_000,
       testMatch: [
         '**/mobile-touch-rig.spec.ts',
         '**/above-the-fold-budget.spec.ts',

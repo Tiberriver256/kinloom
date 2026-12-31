@@ -232,11 +232,9 @@ test('Mobile 360px/390px Dark Mode & Desktop 1280px: zero title truncation, Trun
 
     // 1. Desktop Guide and theme buttons are hidden at <= 420px; site title fits without truncation
     const desktopGuideBtn = page.locator('header button:has-text("Guide")');
-    await expect(desktopGuideBtn)
-      .toHaveCount(0)
-      .catch(async () => {
-        await expect(desktopGuideBtn.first()).toBeHidden();
-      });
+    for (const btn of await desktopGuideBtn.all()) {
+      await expect(btn).toBeHidden();
+    }
 
     const brandMetrics = await page
       .locator('header a')

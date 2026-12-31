@@ -1791,10 +1791,10 @@ describe('Live-lexicon partial-update merge regression (PersonPage + EntityEditD
         slug: 'bare-parish',
         name: 'Bare Parish',
         full_name: 'Bare Parish, County Cork',
-        place_type: '',
+        place_type: '' as unknown as Place['place_type'],
         parent_id: null,
-        lat: null,
-        lng: null,
+        lat: 0,
+        lng: 0,
       };
       const { container, unmount } = renderIntoDom(
         <InlineEntityMention kind="place" place={typelessPlace} displayText="Bare Parish" />
@@ -1895,7 +1895,7 @@ describe('Live-lexicon partial-update merge regression (PersonPage + EntityEditD
           kind="person"
           person={noSurnamePerson}
           displayText="Mary Jones"
-          pronunciations={{ mary: { term: 'mary', ipa: 'ˈmɛəri' } }}
+          pronunciations={{ mary: { ipa: 'ˈmɛəri' } }}
         />
       );
       const thirdLink = third.container.querySelector<HTMLAnchorElement>('a.inline-entity-link')!;

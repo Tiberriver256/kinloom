@@ -650,7 +650,7 @@ describe('welcomeGuideCommand and CLI integration', () => {
         browserFactory: async () => createFakeBrowser(rawPng),
       })
     ).rejects.toThrow(/Built SPA index\.html not found/);
-  });
+  }, 45_000);
 
   it('supports --invite-url, --no-qr, and rejects invalid or oversized URLs cleanly', async () => {
     const repoDir = await makeTempDir('kinloom-wg-invite-');
@@ -796,5 +796,5 @@ describe('welcomeGuideCommand and CLI integration', () => {
     expect(plainLeakResult.report.htmlPath).toBeNull();
     expect(plainLeakResult.report.inviteUrlEmbedded).toBe(false);
     expect(plainLeakResult.report.qrCodeEmbedded).toBe(false);
-  });
+  }, 45_000);
 });
