@@ -12,6 +12,10 @@ const OAUTH_CODE_TTL_SECONDS = 120;
 const OAUTH_CSRF_TTL_SECONDS = 600;
 const OAUTH_ACCESS_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const BARE_CLIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/;
+const MAX_CACHED_OAUTH_HMAC_KEYS = 32;
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const oauthHmacKeyCache = new Map<string, CryptoKey>();
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -39,19 +43,33 @@ function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> | null {
 }
 
 async function importHmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
+  const existing = oauthHmacKeyCache.get(secret);
+  if (existing !== undefined) {
+    oauthHmacKeyCache.delete(secret);
+    oauthHmacKeyCache.set(secret, existing);
+    return existing;
+  }
+  const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(secret),
+    TEXT_ENCODER.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign', 'verify']
   );
+  if (oauthHmacKeyCache.size >= MAX_CACHED_OAUTH_HMAC_KEYS && !oauthHmacKeyCache.has(secret)) {
+    const oldestKey = oauthHmacKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      oauthHmacKeyCache.delete(oldestKey);
+    }
+  }
+  oauthHmacKeyCache.set(secret, key);
+  return key;
 }
 
 async function signPayload(prefix: string, payload: unknown, secret: string): Promise<string> {
-  const encoded = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const encoded = bytesToBase64Url(TEXT_ENCODER.encode(JSON.stringify(payload)));
   const key = await importHmacKey(secret);
-  const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${prefix}${encoded}`));
+  const sigBuf = await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(`${prefix}${encoded}`));
   const sig = bytesToBase64Url(new Uint8Array(sigBuf));
   return `${prefix}${encoded}.${sig}`;
 }
@@ -72,12 +90,7 @@ async function verifySignedPayload<T>(token: string, prefix: string, secret: str
     return null;
   }
   const key = await importHmacKey(secret);
-  const valid = await crypto.subtle.verify(
-    'HMAC',
-    key,
-    sigBytes,
-    new TextEncoder().encode(`${prefix}${encoded}`)
-  );
+  const valid = await crypto.subtle.verify('HMAC', key, sigBytes, TEXT_ENCODER.encode(`${prefix}${encoded}`));
   if (!valid) {
     return null;
   }
@@ -86,14 +99,14 @@ async function verifySignedPayload<T>(token: string, prefix: string, secret: str
     return null;
   }
   try {
-    return JSON.parse(new TextDecoder().decode(rawBytes)) as T;
+    return JSON.parse(TEXT_DECODER.decode(rawBytes)) as T;
   } catch {
     return null;
   }
 }
 
 export async function computePkceS256Challenge(codeVerifier: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
+  const digest = await crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(codeVerifier));
   return bytesToBase64Url(new Uint8Array(digest));
 }
 

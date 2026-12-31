@@ -56,12 +56,19 @@ export function prepareD1Statement(db: D1Database, sql: string): D1PreparedState
     preparedStatementCaches.set(db, cache);
   }
   let stmt = cache.get(sql);
-  if (!stmt) {
-    stmt = db.prepare(sql);
-    if (cache.size < PREPARED_STATEMENT_CACHE_LIMIT) {
-      cache.set(sql, stmt);
+  if (stmt) {
+    cache.delete(sql);
+    cache.set(sql, stmt);
+    return stmt;
+  }
+  stmt = db.prepare(sql);
+  if (cache.size >= PREPARED_STATEMENT_CACHE_LIMIT) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
     }
   }
+  cache.set(sql, stmt);
   return stmt;
 }
 

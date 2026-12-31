@@ -78,6 +78,7 @@ export function normalizePublicPwaAssetResponse(
     headers.set('cache-control', spec.cacheControl);
   }
   if (response.status === 304) {
+    void response.body?.cancel().catch(() => {});
     return new Response(null, {
       status: 304,
       statusText: response.statusText,
@@ -88,6 +89,10 @@ export function normalizePublicPwaAssetResponse(
   headers.set('content-type', spec.contentType);
   if (!headers.has('cache-control')) {
     headers.set('cache-control', spec.cacheControl);
+  }
+
+  if (headOnly) {
+    void response.body?.cancel().catch(() => {});
   }
 
   return new Response(headOnly ? null : response.body, {
@@ -321,6 +326,7 @@ export function createPublicPwaRouteHandler(
       if (isValidPublicPwaAssetResponse(assetResponse)) {
         return normalizePublicPwaAssetResponse(assetResponse, spec, headOnly);
       }
+      void assetResponse.body?.cancel().catch(() => {});
     }
 
     const fallback = buildPublicPwaFallbackResponse(spec, siteConfig, headOnly);

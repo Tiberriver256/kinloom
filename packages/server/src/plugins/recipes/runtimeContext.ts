@@ -2,10 +2,16 @@ import type {
   KinloomServerPluginContext,
   KinloomServerPluginStatusContext,
   PluginRouteMinRole,
+  PluginSettingsStore,
 } from '@kinloom/core';
 import { KinloomHttpError } from '../../errors.js';
 import type { PluginOgResolveContext } from '../../http/pluginLifecycle.js';
 import { extensionForImageMime, PluginMediaService } from '../../services/pluginMediaService.js';
+import {
+  DEFAULT_PLUGIN_SETTINGS_READ_CACHE_TTL_MS,
+  getPluginSettingsCacheEpoch,
+  readPluginSettingsCacheClockMs,
+} from '../../services/pluginSettingsCache.js';
 import type { CookbookTypstPdfCompiler } from './cookbookExporter.js';
 import { InMemoryRecipesRepository } from './inMemoryRecipesRepository.js';
 import {
@@ -104,11 +110,24 @@ export function createRecipesRuntimeContext(options: RecipesServerPluginOptions 
     ...options.initialSettings,
   };
 
+  let cachedSettings: RecipesRuntimeSettings = { ...initialSettings };
+  let lastHydratedStore: PluginSettingsStore | null = null;
+  let lastHydratedEpoch = -1;
+  let lastHydratedAtMs: number | null = null;
+  let lastHydratedSettings: RecipesRuntimeSettings | null = null;
+
   const runtime: RecipesRuntimeContext = {
     pluginId,
     readMinRole,
     initialSettings,
-    cachedSettings: { ...initialSettings },
+    get cachedSettings(): RecipesRuntimeSettings {
+      return cachedSettings;
+    },
+    set cachedSettings(next: RecipesRuntimeSettings) {
+      cachedSettings = next;
+      lastHydratedSettings = null;
+      lastHydratedAtMs = null;
+    },
     fallbackRepo,
     ...(options.compileTypstPdf !== undefined ? { compileTypstPdf: options.compileTypstPdf } : {}),
     isMissingTableError: isMissingRecipesTableError,
@@ -142,17 +161,33 @@ export function createRecipesRuntimeContext(options: RecipesServerPluginOptions 
     async resolveRuntimeSettings(
       ports: KinloomServerPluginContext['ports']
     ): Promise<RecipesRuntimeSettings> {
-      if (!ports.pluginSettingsStore) {
-        return runtime.cachedSettings;
+      const store = ports.pluginSettingsStore;
+      if (!store) {
+        return cachedSettings;
+      }
+      const currentEpoch = getPluginSettingsCacheEpoch(store, pluginId);
+      const nowMs = readPluginSettingsCacheClockMs(ports.clock);
+      if (
+        lastHydratedStore === store &&
+        lastHydratedEpoch === currentEpoch &&
+        lastHydratedAtMs !== null &&
+        nowMs >= lastHydratedAtMs &&
+        nowMs - lastHydratedAtMs < DEFAULT_PLUGIN_SETTINGS_READ_CACHE_TTL_MS
+      ) {
+        return lastHydratedSettings ?? cachedSettings;
       }
       try {
-        const stored = await ports.pluginSettingsStore.getSettings(pluginId);
-        if (!stored) {
-          return runtime.cachedSettings;
+        const stored = await store.getSettings(pluginId);
+        const resolved = stored ? mergeRecipesSettings(initialSettings, stored.values) : null;
+        if (getPluginSettingsCacheEpoch(store, pluginId) === currentEpoch) {
+          lastHydratedStore = store;
+          lastHydratedEpoch = currentEpoch;
+          lastHydratedAtMs = readPluginSettingsCacheClockMs(ports.clock);
+          lastHydratedSettings = resolved;
         }
-        return mergeRecipesSettings(initialSettings, stored.values);
+        return resolved ?? cachedSettings;
       } catch {
-        return runtime.cachedSettings;
+        return cachedSettings;
       }
     },
     createMediaService: createRecipesMediaService,

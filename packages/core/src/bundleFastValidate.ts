@@ -20,6 +20,7 @@ const MEDIA_KINDS = new Set([
   'audio_oral_history',
 ]);
 const NARRATIVE_KINDS = new Set(['biography', 'family_story', 'research_note', 'memoir']);
+const RESEARCH_LEDGER_STATUSES = new Set(['unresearched', 'exhausted_online', 'offline_needed']);
 
 function isPlainObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -27,6 +28,14 @@ function isPlainObj(v: unknown): v is Record<string, unknown> {
 
 function isNonEmptyStr(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0;
+}
+
+function isOptNonEmptyStr(v: unknown): boolean {
+  return v === undefined || isNonEmptyStr(v);
+}
+
+function isOptFiniteNum(v: unknown): boolean {
+  return v === undefined || (typeof v === 'number' && Number.isFinite(v));
 }
 
 function isOptNullStr(v: unknown): boolean {
@@ -100,6 +109,30 @@ function isValidEventSourceRefs(v: unknown): boolean {
   return true;
 }
 
+function isValidPronunciationVariants(v: unknown): boolean {
+  if (!Array.isArray(v)) {
+    return false;
+  }
+  for (let i = 0; i < v.length; i += 1) {
+    const variant = v[i];
+    if (
+      !isPlainObj(variant) ||
+      !isNonEmptyStr(variant['label']) ||
+      !isOptNonEmptyStr(variant['phonetic']) ||
+      !isOptNonEmptyStr(variant['ipa']) ||
+      !isOptNonEmptyStr(variant['language']) ||
+      !isOptNonEmptyStr(variant['audio_url']) ||
+      !isOptNonEmptyStr(variant['note']) ||
+      !isOptNonEmptyStr(variant['source_url']) ||
+      !isOptNonEmptyStr(variant['source_label']) ||
+      !isOptNonEmptyStr(variant['region'])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isValidPronunciation(v: unknown): boolean {
   if (v === undefined || v === null) {
     return true;
@@ -108,19 +141,80 @@ function isValidPronunciation(v: unknown): boolean {
     return false;
   }
   if (
-    !isOptNullStr(v['phonetic']) ||
-    !isOptNullStr(v['ipa']) ||
-    !isOptNullStr(v['language']) ||
-    !isOptNullStr(v['audio_url']) ||
-    !isOptNullStr(v['note']) ||
-    !isOptNullStr(v['source_url']) ||
-    !isOptNullStr(v['source_label']) ||
-    !isOptNullStr(v['region'])
+    !isOptNonEmptyStr(v['phonetic']) ||
+    !isOptNonEmptyStr(v['ipa']) ||
+    !isOptNonEmptyStr(v['language']) ||
+    !isOptNonEmptyStr(v['audio_url']) ||
+    !isOptNonEmptyStr(v['note']) ||
+    !isOptNonEmptyStr(v['source_url']) ||
+    !isOptNonEmptyStr(v['source_label']) ||
+    !isOptNonEmptyStr(v['region'])
   ) {
     return false;
   }
-  if (v['variants'] !== undefined || v['match_full_name_contains'] !== undefined) {
+  const matchName = v['match_full_name_contains'];
+  if (matchName !== undefined && !isNonEmptyStr(matchName) && !isStringArray(matchName, true)) {
     return false;
+  }
+  if (v['variants'] !== undefined && !isValidPronunciationVariants(v['variants'])) {
+    return false;
+  }
+  return true;
+}
+
+function isValidPersonResearchLedger(v: unknown): boolean {
+  if (v === undefined) {
+    return true;
+  }
+  if (!isPlainObj(v)) {
+    return false;
+  }
+  if (
+    v['status'] !== undefined &&
+    (typeof v['status'] !== 'string' || !RESEARCH_LEDGER_STATUSES.has(v['status']))
+  ) {
+    return false;
+  }
+  if (v['exhausted_searches'] !== undefined) {
+    if (!Array.isArray(v['exhausted_searches'])) {
+      return false;
+    }
+    for (let i = 0; i < v['exhausted_searches'].length; i += 1) {
+      const entry = v['exhausted_searches'][i];
+      if (
+        !isPlainObj(entry) ||
+        !isNonEmptyStr(entry['repository']) ||
+        (entry['query'] !== undefined && typeof entry['query'] !== 'string') ||
+        (entry['date_checked'] !== undefined && typeof entry['date_checked'] !== 'string') ||
+        (entry['notes'] !== undefined && typeof entry['notes'] !== 'string')
+      ) {
+        return false;
+      }
+    }
+  }
+  if (v['negative_archives'] !== undefined && !isStringArray(v['negative_archives'], true)) {
+    return false;
+  }
+  if (v['ruled_out'] !== undefined && !isStringArray(v['ruled_out'], true)) {
+    return false;
+  }
+  if (v['spelling_variants'] !== undefined && !isStringArray(v['spelling_variants'], true)) {
+    return false;
+  }
+  return true;
+}
+
+function isValidWeatherMetrics(v: unknown): boolean {
+  if (v === undefined) {
+    return true;
+  }
+  if (!isPlainObj(v)) {
+    return false;
+  }
+  for (const val of Object.values(v)) {
+    if (typeof val !== 'string' && (typeof val !== 'number' || !Number.isFinite(val))) {
+      return false;
+    }
   }
   return true;
 }
@@ -147,7 +241,7 @@ function isValidCompiledPerson(v: unknown): boolean {
     (v['branch'] !== undefined && typeof v['branch'] !== 'string') ||
     (v['has_primary_source'] !== undefined && typeof v['has_primary_source'] !== 'boolean') ||
     (v['extensions'] !== undefined &&
-      (!isPlainObj(v['extensions']) || 'research_ledger' in v['extensions'])) ||
+      (!isPlainObj(v['extensions']) || !isValidPersonResearchLedger(v['extensions']['research_ledger']))) ||
     !isValidPronunciation(v['pronunciation'])
   ) {
     return false;
@@ -195,7 +289,10 @@ function isValidCompiledEvent(v: unknown): boolean {
   ) {
     return false;
   }
-  if (v['weather_metrics'] !== undefined || v['extensions'] !== undefined) {
+  if (
+    !isValidWeatherMetrics(v['weather_metrics']) ||
+    (v['extensions'] !== undefined && !isPlainObj(v['extensions']))
+  ) {
     return false;
   }
   if (v['alternate_dates'] !== undefined) {
@@ -283,6 +380,10 @@ function isValidPlace(v: unknown): boolean {
     !isOptNullStr(v['photo_url']) ||
     !isOptNullStr(v['photo_caption']) ||
     !isValidPronunciation(v['pronunciation']) ||
+    !isOptFiniteNum(v['min_lat']) ||
+    !isOptFiniteNum(v['max_lat']) ||
+    !isOptFiniteNum(v['min_lng']) ||
+    !isOptFiniteNum(v['max_lng']) ||
     (v['has_primary_source'] !== undefined && typeof v['has_primary_source'] !== 'boolean')
   ) {
     return false;
@@ -303,7 +404,11 @@ function isValidPlace(v: unknown): boolean {
       }
     }
   }
-  if (v['sources'] !== undefined || v['extensions'] !== undefined || v['ancestor_ids'] !== undefined) {
+  if (
+    (v['sources'] !== undefined && !isValidEventSourceRefs(v['sources'])) ||
+    (v['extensions'] !== undefined && !isPlainObj(v['extensions'])) ||
+    (v['ancestor_ids'] !== undefined && !isStringArray(v['ancestor_ids']))
+  ) {
     return false;
   }
   return true;
@@ -459,7 +564,7 @@ export function tryValidateArchiveBundle(raw: unknown): ArchiveBundle | null {
         !isOptNullStr(m['translation']) ||
         (m['callouts'] !== undefined && !isValidMediaCallouts(m['callouts'])) ||
         (m['has_primary_source'] !== undefined && typeof m['has_primary_source'] !== 'boolean') ||
-        m['extensions'] !== undefined
+        (m['extensions'] !== undefined && !isPlainObj(m['extensions']))
       ) {
         return null;
       }

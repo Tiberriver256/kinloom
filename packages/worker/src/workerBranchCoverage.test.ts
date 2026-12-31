@@ -506,8 +506,10 @@ describe('D1EntityReadStore, D1AccessAndTalkStore, and sqlHelpers branch coverag
     for (let i = 0; i < 66; i += 1) {
       prepareD1Statement(db, `SELECT ${i}`);
     }
-    // 65th and 66th statements exceed cache limit of 64 and are not cached
+    // 65th and 66th statements evict oldest entries (SELECT 0, SELECT 1) so SELECT 65 stays cached
     prepareD1Statement(db, 'SELECT 65');
+    expect(prepareSpy).toHaveBeenCalledTimes(66);
+    prepareD1Statement(db, 'SELECT 0');
     expect(prepareSpy).toHaveBeenCalledTimes(67);
 
     expect(isSqliteConstraintError('SQLITE_CONSTRAINT: unique violation')).toBe(true);

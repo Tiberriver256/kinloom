@@ -33,6 +33,8 @@ import { resolveFocalAnchorCouple } from './bookLineageContext.js';
 import { typographize } from './bookTypography.js';
 import type { BookEdition } from './types.js';
 
+const NUMERIC_COLLATOR = new Intl.Collator(undefined, { numeric: true });
+
 export type NgsqStrategy = 'progenitor' | 'hourglass';
 
 export type NgsqSectionKind =
@@ -988,9 +990,8 @@ function sequenceContinuationVolume(params: {
       const bSp = pb.statusAtPrint === 'living_spouse_listed' ? 1 : 0;
       if (aSp !== bSp) return aSp - bSp;
       return (
-        (pa.registerNumber ?? 'zzzz').localeCompare(pb.registerNumber ?? 'zzzz', undefined, {
-          numeric: true,
-        }) || a.id.localeCompare(b.id)
+        NUMERIC_COLLATOR.compare(pa.registerNumber ?? 'zzzz', pb.registerNumber ?? 'zzzz') ||
+        a.id.localeCompare(b.id)
       );
     });
 

@@ -167,4 +167,81 @@ describe('resvgOgRasterizer cross-request isolation', () => {
     // Request 1 observed wasmInitialized === true after its loader resolved and skipped redundant initWasm.
     expect(initWasm).toHaveBeenCalledTimes(1);
   });
+
+  it('skips fontBuffers for pure-graphic SVGs without <text> and passes fontBuffers when <text> is present', async () => {
+    const initWasm = vi.fn(async () => undefined);
+    const seenOptions: unknown[] = [];
+    class MockResvg {
+      constructor(_svg: string, opts: unknown) {
+        seenOptions.push(opts);
+      }
+      render() {
+        return {
+          asPng: () => PNG_BYTES,
+          free: () => undefined,
+        };
+      }
+      free() {
+        return undefined;
+      }
+    }
+
+    vi.resetModules();
+    vi.doMock('@resvg/resvg-wasm', () => ({
+      initWasm,
+      Resvg: MockResvg,
+    }));
+
+    const { createResvgOgImageRasterizer } = await import('./resvgOgRasterizer.js');
+    const customFonts = [new Uint8Array([9, 8, 7])];
+    const rasterizer = createResvgOgImageRasterizer({
+      wasmModule: new Uint8Array([0, 0x61, 0x73, 0x6d]),
+      fontBuffers: customFonts,
+    });
+
+    await rasterizer.rasterizeSvgToPng('<svg viewBox="0 0 192 192"><rect width="192" height="192"/></svg>', {
+      width: 192,
+    });
+    await rasterizer.rasterizeSvgToPng('<svg><text x="10" y="20">Hello</text></svg>', { width: 1200 });
+
+    expect(seenOptions).toHaveLength(2);
+    expect((seenOptions[0] as { font?: unknown }).font).toBeUndefined();
+    expect((seenOptions[1] as { font?: { fontBuffers?: Uint8Array[] } }).font?.fontBuffers).toEqual(
+      customFonts
+    );
+  });
+
+  it('throws a clear error outside Node.js when wasmModule is omitted and handles non-Error initWasm rejections', async () => {
+    const initWasm = vi.fn(async () => {
+      throw 'raw-string-init-failure';
+    });
+    class MockResvg {
+      render() {
+        return { asPng: () => PNG_BYTES, free: () => undefined };
+      }
+      free() {
+        return undefined;
+      }
+    }
+
+    vi.resetModules();
+    vi.doMock('@resvg/resvg-wasm', () => ({ initWasm, Resvg: MockResvg }));
+    const { createResvgOgImageRasterizer } = await import('./resvgOgRasterizer.js');
+
+    const rasterizerWithWasm = createResvgOgImageRasterizer({
+      wasmModule: new Uint8Array([0, 0x61, 0x73, 0x6d]),
+    });
+    await expect(rasterizerWithWasm.rasterizeSvgToPng('<svg></svg>')).rejects.toBe('raw-string-init-failure');
+
+    const origProcess = globalThis.process;
+    vi.stubGlobal('process', undefined);
+    try {
+      const noWasmRasterizer = createResvgOgImageRasterizer();
+      await expect(noWasmRasterizer.rasterizeSvgToPng('<svg></svg>')).rejects.toThrow(
+        /Resvg WASM module must be provided/
+      );
+    } finally {
+      vi.stubGlobal('process', origProcess);
+    }
+  });
 });

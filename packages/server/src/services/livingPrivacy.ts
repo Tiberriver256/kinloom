@@ -18,7 +18,22 @@ const MAX_LIVING_PATTERN_ENTRIES_PER_STORE = 16;
 const livingNamePatternCaches = new WeakMap<object, LivingNamePatternStoreCache>();
 
 export type LivingNamePatternStore = Pick<EntityReadStore, 'getEntity'> &
-  Partial<Pick<EntityReadStore, 'getEntitiesBatch' | 'getLivingPersonIds' | 'getHeadRevisionId'>>;
+  Partial<
+    Pick<
+      EntityReadStore,
+      'getEntitiesBatch' | 'getLivingPersonIds' | 'getHeadRevisionId' | 'getCacheIdentity'
+    >
+  >;
+
+function resolveLivingPatternCacheKey(repository: LivingNamePatternStore): object {
+  if (typeof repository.getCacheIdentity === 'function') {
+    const identity = repository.getCacheIdentity();
+    if (typeof identity === 'object' && identity !== null) {
+      return identity;
+    }
+  }
+  return repository;
+}
 
 /**
  * Compiles a living-person name pattern from the repository's effective living person IDs
@@ -49,12 +64,13 @@ export async function compileLivingNamePatternFromStore(
 
   const headRevisionId = Number(rawHeadRev);
   const canUseCache = Number.isFinite(headRevisionId) && headRevisionId > 0;
+  const cacheIdentity = canUseCache ? resolveLivingPatternCacheKey(repository) : repository;
   let cacheKey: string | null = null;
   if (canUseCache) {
     const privacyKey = JSON.stringify(siteConfig.privacy ?? null);
     const livingIdsKey = [...livingIds].sort().join('\0');
     cacheKey = `${headRevisionId}\0${referenceYear}\0${privacyKey}\0${livingIdsKey}`;
-    const storeCache = livingNamePatternCaches.get(repository);
+    const storeCache = livingNamePatternCaches.get(cacheIdentity);
     if (storeCache && storeCache.headRevisionId === headRevisionId && storeCache.entries.has(cacheKey)) {
       const cached = storeCache.entries.get(cacheKey) ?? null;
       if (cached) {
@@ -104,10 +120,10 @@ export async function compileLivingNamePatternFromStore(
   }
 
   if (canUseCache && cacheKey !== null) {
-    let storeCache = livingNamePatternCaches.get(repository);
+    let storeCache = livingNamePatternCaches.get(cacheIdentity);
     if (!storeCache || storeCache.headRevisionId !== headRevisionId) {
       storeCache = { headRevisionId, entries: new Map() };
-      livingNamePatternCaches.set(repository, storeCache);
+      livingNamePatternCaches.set(cacheIdentity, storeCache);
     }
     if (
       !storeCache.entries.has(cacheKey) &&

@@ -322,6 +322,18 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['places'][0].historical_names = [{ name: '' }];
       }),
       cloneWith((d) => {
+        d['places'][0].sources = 'bad';
+      }),
+      cloneWith((d) => {
+        d['places'][0].extensions = 'bad';
+      }),
+      cloneWith((d) => {
+        d['places'][0].ancestor_ids = [42];
+      }),
+      cloneWith((d) => {
+        d['places'][0].min_lat = 'bad';
+      }),
+      cloneWith((d) => {
         d['places'][0].historical_names = [{ name: 'Old Town', valid_from: 1850 }];
       }),
       cloneWith((d) => {
@@ -383,7 +395,42 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['people'][0].pronunciation = { phonetic: 123 };
       }),
       cloneWith((d) => {
-        d['people'][0].pronunciation = { phonetic: 'AL-der', variants: [] };
+        d['people'][0].pronunciation = { phonetic: 'AL-der', variants: [{ label: '' }] };
+      }),
+      cloneWith((d) => {
+        d['people'][0].pronunciation = { phonetic: 'AL-der', variants: 'bad' };
+      }),
+      cloneWith((d) => {
+        d['people'][0].pronunciation = { phonetic: 'AL-der', match_full_name_contains: '' };
+      }),
+      cloneWith((d) => {
+        d['people'][0].pronunciation = { phonetic: 'AL-der', match_full_name_contains: [''] };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = { research_ledger: 'bad' };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = { research_ledger: { status: 'bogus' } };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = { research_ledger: { exhausted_searches: 'bad' } };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = { research_ledger: { exhausted_searches: [{ repository: '' }] } };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = {
+          research_ledger: { exhausted_searches: [{ repository: 'County', query: 42 }] },
+        };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = { research_ledger: { negative_archives: [''] } };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = { research_ledger: { ruled_out: [123] } };
+      }),
+      cloneWith((d) => {
+        d['people'][0].extensions = { research_ledger: { spelling_variants: [''] } };
       }),
       cloneWith((d) => {
         d['events'][0] = 'bad';
@@ -392,7 +439,16 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['events'][0].scope = 'galactic';
       }),
       cloneWith((d) => {
-        d['events'][0].weather_metrics = { temp_f: 72 };
+        d['events'][0].weather_metrics = 'bad';
+      }),
+      cloneWith((d) => {
+        d['events'][0].weather_metrics = { temp_f: Number.POSITIVE_INFINITY };
+      }),
+      cloneWith((d) => {
+        d['events'][0].weather_metrics = { temp_f: true };
+      }),
+      cloneWith((d) => {
+        d['events'][0].extensions = 'bad';
       }),
       cloneWith((d) => {
         d['events'][0].alternate_dates = 'bad';
@@ -431,6 +487,18 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['places'][0].historical_names = [{ name: '' }];
       }),
       cloneWith((d) => {
+        d['places'][0].sources = 'bad';
+      }),
+      cloneWith((d) => {
+        d['places'][0].extensions = 'bad';
+      }),
+      cloneWith((d) => {
+        d['places'][0].ancestor_ids = [42];
+      }),
+      cloneWith((d) => {
+        d['places'][0].min_lat = 'bad';
+      }),
+      cloneWith((d) => {
         d['place_ancestors'].plc_hudsonville = [42];
       }),
       cloneWith((d) => {
@@ -449,7 +517,7 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
         d['media'][0].person_ids = [''];
       }),
       cloneWith((d) => {
-        d['media'][0].extensions = { raw: true };
+        d['media'][0].extensions = 'bad';
       }),
       cloneWith((d) => {
         d['narratives'] = 'bad';
@@ -471,6 +539,71 @@ describe('Bundle fast-validation behavioral equivalence with Zod schemas', () =>
     for (const candidate of invalidOrFallbackCases) {
       expect(tryValidateArchiveBundle(candidate)).toBeNull();
     }
+  });
+
+  it('validates pronunciation variants, research_ledger, event weather_metrics/extensions, place sources/extensions/ancestors, media extensions, and narrative_audio on the fast path', () => {
+    const raw = createRichCanonicalBundle() as Record<string, any>;
+    raw['people'][0].pronunciation = {
+      phonetic: 'AL-der',
+      ipa: '/ˈɔːldər/',
+      match_full_name_contains: ['Alder', 'Alders'],
+      variants: [
+        {
+          label: 'Regional',
+          phonetic: 'AWL-der',
+          ipa: '/ˈɑːldər/',
+          language: 'en',
+          audio_url: 'audio/alder-var.mp3',
+          note: 'Local variant',
+          source_url: 'https://example.org/var',
+          source_label: 'Oral tape',
+          region: 'Michigan',
+        },
+      ],
+    };
+    raw['people'][1].pronunciation = {
+      phonetic: 'MUR-ser',
+      match_full_name_contains: 'Mercer',
+      variants: [],
+    };
+    raw['people'][0].extensions = {
+      research_ledger: {
+        status: 'exhausted_online',
+        exhausted_searches: [
+          {
+            repository: 'Michigan Vital Index',
+            query: 'Clara Alder 1880',
+            date_checked: '2026-04-01',
+            notes: 'Confirmed entry',
+          },
+        ],
+        negative_archives: ['1890 Census'],
+        ruled_out: ['Clara Alder (1879, Ohio)'],
+        spelling_variants: ['Klara Alder'],
+      },
+      custom_flag: true,
+    };
+    raw['events'][0].weather_metrics = { temp_f: 72, precip: '0.2in' };
+    raw['events'][0].extensions = { census_sheet: '4B' };
+    raw['places'][1].min_lat = 42.8;
+    raw['places'][1].max_lat = 42.9;
+    raw['places'][1].min_lng = -85.9;
+    raw['places'][1].max_lng = -85.8;
+    raw['places'][1].ancestor_ids = ['plc_mi'];
+    raw['places'][1].sources = [{ source_id: 'src_1', confidence: 'high' }];
+    raw['places'][1].extensions = { county_fips: '26139' };
+    raw['media'][0].extensions = { raw_archive_box: 'B-12' };
+    raw['narratives'][0].extensions = {
+      narrative_audio: {
+        r2_key: 'narrative-audio/nar_1.mp3',
+        duration_seconds: 120,
+      },
+    };
+
+    const fast = tryValidateArchiveBundle(raw);
+    expect(fast).not.toBeNull();
+    expect(fast && isTrustedArchiveBundle(fast)).toBe(true);
+    expect(fast).toEqual(ArchiveBundleSchema.parse(raw));
   });
 
   it('validates ReadingsBundle and MediaChecklistItem arrays in lockstep with Zod', () => {

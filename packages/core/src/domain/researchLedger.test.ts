@@ -101,7 +101,7 @@ describe('GPS negative-evidence research ledger schema and fast-path parity', ()
     ]);
     expect(() => parsePeopleYaml(invalidLedgerYaml)).toThrow();
 
-    // Bundle fast validator also defers to Zod when research_ledger is present
+    // Bundle fast validator validates valid research_ledger inline and rejects invalid shapes
     const bundleWithLedger: ArchiveBundle = {
       meta: {
         build_mode: 'public',
@@ -129,7 +129,21 @@ describe('GPS negative-evidence research ledger schema and fast-path parity', ()
       kinship: [],
       sources: [],
     };
-    expect(tryValidateArchiveBundle(bundleWithLedger)).toBeNull();
+    expect(tryValidateArchiveBundle(bundleWithLedger)).toEqual(bundleWithLedger);
+
+    const invalidBundleWithLedger: ArchiveBundle = {
+      ...bundleWithLedger,
+      people: [
+        makeCompiledPerson({
+          extensions: {
+            research_ledger: {
+              status: 'invalid_status',
+            },
+          } as unknown as RawPerson['extensions'],
+        }),
+      ],
+    };
+    expect(tryValidateArchiveBundle(invalidBundleWithLedger)).toBeNull();
   });
 });
 

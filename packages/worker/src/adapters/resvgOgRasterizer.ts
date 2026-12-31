@@ -68,6 +68,8 @@ async function ensureResvgWasmInitialized(
   wasmInitialized = true;
 }
 
+const SVG_TEXT_TAG_RE = /<text/i;
+
 /**
  * Cloudflare Workers-compatible on-demand SVG-to-PNG rasterizer powered by `@resvg/resvg-wasm`
  * with bundled subsetted Newsreader and IBM Plex Mono TrueType fonts.
@@ -77,18 +79,23 @@ export function createResvgOgImageRasterizer(options?: ResvgOgImageRasterizerOpt
     async rasterizeSvgToPng(svg: string, renderOptions?: OgImageRasterizeOptions): Promise<Uint8Array> {
       await ensureResvgWasmInitialized(options?.wasmModule);
       const width = renderOptions?.width ?? KINLOOM_OG_DIMENSIONS.width;
-      const fonts = options?.fontBuffers ?? getBundledOgFontBuffers();
+      const hasText = SVG_TEXT_TAG_RE.test(svg);
+      const fonts = hasText ? (options?.fontBuffers ?? getBundledOgFontBuffers()) : undefined;
       const resvg = new Resvg(svg, {
         fitTo: {
           mode: 'width',
           value: width,
         },
-        font: {
-          fontBuffers: [...fonts],
-          defaultFontFamily: 'Newsreader',
-          serifFamily: 'Newsreader',
-          monospaceFamily: 'IBM Plex Mono SemiBold',
-        },
+        ...(fonts
+          ? {
+              font: {
+                fontBuffers: [...fonts],
+                defaultFontFamily: 'Newsreader',
+                serifFamily: 'Newsreader',
+                monospaceFamily: 'IBM Plex Mono SemiBold',
+              },
+            }
+          : {}),
       });
       try {
         const rendered = resvg.render();

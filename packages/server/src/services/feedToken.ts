@@ -12,6 +12,33 @@ export const FEED_TOKEN_MAX_FUTURE_SKEW_SECONDS = 5 * 60;
 
 const AES_GCM_IV_BYTES = 12;
 const AES_GCM_TAG_BYTES = 16;
+const MAX_CACHED_FEED_AES_KEYS = 32;
+
+const TEXT_ENCODER = new TextEncoder();
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const feedAesKeyCache = new Map<string, CryptoKey>();
+
+async function getCachedFeedAesKey(derivationMaterial: string): Promise<CryptoKey> {
+  const existing = feedAesKeyCache.get(derivationMaterial);
+  if (existing !== undefined) {
+    feedAesKeyCache.delete(derivationMaterial);
+    feedAesKeyCache.set(derivationMaterial, existing);
+    return existing;
+  }
+  const digest = await crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(derivationMaterial));
+  const key = await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, [
+    'encrypt',
+    'decrypt',
+  ]);
+  if (feedAesKeyCache.size >= MAX_CACHED_FEED_AES_KEYS && !feedAesKeyCache.has(derivationMaterial)) {
+    const oldestKey = feedAesKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      feedAesKeyCache.delete(oldestKey);
+    }
+  }
+  feedAesKeyCache.set(derivationMaterial, key);
+  return key;
+}
 
 export interface FeedTokenClaims<TPurpose extends string = string> {
   readonly purpose: TPurpose;
@@ -96,7 +123,7 @@ export function createFeedTokenCodec<const TPurpose extends string>(
     throw new Error('Feed token codec maxFutureSkewSeconds must be a finite non-negative number.');
   }
 
-  const aadBytes = new TextEncoder().encode(aad);
+  const aadBytes = TEXT_ENCODER.encode(aad);
 
   function buildCanonicalPayload(claims: FeedTokenClaims<TPurpose>): string {
     return [
@@ -109,13 +136,8 @@ export function createFeedTokenCodec<const TPurpose extends string>(
     ].join('\n');
   }
 
-  async function deriveAesKey(secret: string, usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
-    const enc = new TextEncoder();
-    const digest = await crypto.subtle.digest(
-      'SHA-256',
-      enc.encode(`${keyDerivationPrefix}${tokenVersion}:${secret}`)
-    );
-    return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, [usage]);
+  function deriveAesKey(secret: string): Promise<CryptoKey> {
+    return getCachedFeedAesKey(`${keyDerivationPrefix}${tokenVersion}:${secret}`);
   }
 
   async function tryDecryptPayload(
@@ -124,7 +146,7 @@ export function createFeedTokenCodec<const TPurpose extends string>(
     ciphertext: Uint8Array
   ): Promise<Uint8Array | null> {
     try {
-      const key = await deriveAesKey(secret, 'decrypt');
+      const key = await deriveAesKey(secret);
       const ivBuf = new Uint8Array(iv);
       const ctBuf = new Uint8Array(ciphertext);
       const decrypted = await crypto.subtle.decrypt(
@@ -169,9 +191,9 @@ export function createFeedTokenCodec<const TPurpose extends string>(
       nonce,
       issuedAtUnix,
     };
-    const payloadBytes = new TextEncoder().encode(buildCanonicalPayload(normalized));
+    const payloadBytes = TEXT_ENCODER.encode(buildCanonicalPayload(normalized));
     const iv = crypto.getRandomValues(new Uint8Array(AES_GCM_IV_BYTES));
-    const key = await deriveAesKey(secret, 'encrypt');
+    const key = await deriveAesKey(secret);
     const encrypted = new Uint8Array(
       await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aadBytes }, key, payloadBytes)
     );
@@ -219,7 +241,7 @@ export function createFeedTokenCodec<const TPurpose extends string>(
 
     let payloadText: string;
     try {
-      payloadText = new TextDecoder('utf-8', { fatal: true }).decode(decryptedBytes);
+      payloadText = FATAL_UTF8_DECODER.decode(decryptedBytes);
     } catch {
       return { ok: false, code: 'MALFORMED_TOKEN' };
     }

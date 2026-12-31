@@ -8,13 +8,22 @@ import {
   ensureAdditiveColumns,
   ensureCachedAdditiveColumns,
   extractErrorMessages,
+  isDuplicateRevisionBatchError,
+  isInvalidChangeKindCheckError,
+  isMissingChangesetSchemaError,
   isMissingColumnError,
+  isMissingMediaUrlReferencesSchemaError,
+  isMissingPersonNarrativeLinksSchemaError,
+  isMissingPortraitMediaLinksSchemaError,
+  isMissingReadingSourceLinksSchemaError,
   isMissingTableError,
   isSqliteConstraintError,
   isTransientD1Error,
   isTransientSqliteBusyError,
   parseJsonObject,
+  prepareD1Statement,
   resolveSlugForOp,
+  rowToEntityPayload,
   utf8ByteLength,
   withTransientD1Retry,
 } from './sqlHelpers.js';
@@ -562,5 +571,99 @@ describe('d1 sqlHelpers seam', () => {
 
     const unrelatedErr = new Error('SQLITE_BUSY: entity_cursor_id');
     expect(isMissingColumnError(unrelatedErr, 'entity_cursor_id')).toBe(false);
+  });
+
+  it('evicts least-recently-used prepared statements once cache reaches limit while retaining hot queries', () => {
+    const preparedCalls: string[] = [];
+    const fakeDb = {
+      prepare(sql: string) {
+        preparedCalls.push(sql);
+        return { sql } as unknown as D1PreparedStatement;
+      },
+    } as unknown as D1Database;
+
+    const firstStmt = prepareD1Statement(fakeDb, 'SELECT 0');
+    for (let i = 1; i < 64; i += 1) {
+      prepareD1Statement(fakeDb, `SELECT ${i}`);
+    }
+    expect(preparedCalls).toHaveLength(64);
+
+    // Refresh SELECT 0 recency so SELECT 1 becomes the LRU entry.
+    expect(prepareD1Statement(fakeDb, 'SELECT 0')).toBe(firstStmt);
+    expect(preparedCalls).toHaveLength(64);
+
+    // Adding a 65th distinct query evicts SELECT 1 (LRU), keeping SELECT 0 and caching SELECT 64.
+    const newestStmt = prepareD1Statement(fakeDb, 'SELECT 64');
+    expect(preparedCalls).toHaveLength(65);
+    expect(prepareD1Statement(fakeDb, 'SELECT 64')).toBe(newestStmt);
+    expect(prepareD1Statement(fakeDb, 'SELECT 0')).toBe(firstStmt);
+    expect(preparedCalls).toHaveLength(65);
+
+    // Re-requesting evicted SELECT 1 triggers a fresh prepare.
+    prepareD1Statement(fakeDb, 'SELECT 1');
+    expect(preparedCalls).toHaveLength(66);
+  });
+
+  it('classifies schema-migration, batch-duplicate, and change-kind constraint errors and extracts row payloads', () => {
+    expect(
+      isDuplicateRevisionBatchError(new Error('UNIQUE constraint failed: revision_batches.batch_id'))
+    ).toBe(true);
+    expect(isDuplicateRevisionBatchError(new Error('PRIMARY KEY constraint failed: revision_batches'))).toBe(
+      true
+    );
+    expect(isDuplicateRevisionBatchError(new Error('unrelated'))).toBe(false);
+
+    expect(isInvalidChangeKindCheckError(new Error('CHECK constraint failed: change_kind'))).toBe(true);
+    expect(isInvalidChangeKindCheckError(new Error('CHECK constraint failed: other'))).toBe(false);
+
+    expect(isMissingChangesetSchemaError(new Error('no such table: revision_batches'))).toBe(true);
+    expect(isMissingChangesetSchemaError(new Error('no such column: change_kind'))).toBe(true);
+    expect(isMissingChangesetSchemaError(new Error('has no column named include_in_digest'))).toBe(true);
+    expect(isMissingChangesetSchemaError(new Error('unrelated'))).toBe(false);
+
+    expect(isMissingMediaUrlReferencesSchemaError(new Error('no such table: media_url_references'))).toBe(
+      true
+    );
+    expect(
+      isMissingMediaUrlReferencesSchemaError(new Error('no such table: media_url_references_meta'))
+    ).toBe(true);
+    expect(isMissingMediaUrlReferencesSchemaError(new Error('unrelated'))).toBe(false);
+
+    expect(isMissingPortraitMediaLinksSchemaError(new Error('no such table: portrait_media_links'))).toBe(
+      true
+    );
+    expect(
+      isMissingPortraitMediaLinksSchemaError(new Error('no such table: portrait_media_links_meta'))
+    ).toBe(true);
+    expect(isMissingPortraitMediaLinksSchemaError(new Error('unrelated'))).toBe(false);
+
+    expect(isMissingReadingSourceLinksSchemaError(new Error('no such table: reading_source_links'))).toBe(
+      true
+    );
+    expect(
+      isMissingReadingSourceLinksSchemaError(new Error('no such table: reading_source_links_meta'))
+    ).toBe(true);
+    expect(isMissingReadingSourceLinksSchemaError(new Error('unrelated'))).toBe(false);
+
+    expect(isMissingPersonNarrativeLinksSchemaError(new Error('no such table: person_narrative_links'))).toBe(
+      true
+    );
+    expect(
+      isMissingPersonNarrativeLinksSchemaError(new Error('no such table: person_narrative_links_meta'))
+    ).toBe(true);
+    expect(isMissingPersonNarrativeLinksSchemaError(new Error('unrelated'))).toBe(false);
+
+    expect(
+      rowToEntityPayload({
+        entity_type: 'person',
+        entity_id: 'per_1',
+        slug: 'sidney-jones',
+        data: { id: 'per_1', full_name: 'Sidney Jones' },
+        current_revision_id: asRevisionId(1),
+        has_primary_source: false,
+        deleted_at: null,
+        updated_at: '2026-01-01T00:00:00.000Z',
+      })
+    ).toEqual({ id: 'per_1', full_name: 'Sidney Jones' });
   });
 });

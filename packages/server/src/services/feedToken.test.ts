@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CALENDAR_TOKEN_PURPOSE, signCalendarToken, verifyCalendarToken } from './calendarToken.js';
 import {
   createFeedTokenCodec,
@@ -595,5 +595,69 @@ describe('createFeedTokenCodec', () => {
         })
       ).ok
     ).toBe(true);
+  });
+
+  it('caches derived AES-GCM CryptoKeys across sign and verify, evicts over 32 keys, and evicts rejected imports', async () => {
+    const uniqueSecret = 'feed-key-cache-hit-secret-0123456789';
+    const importSpy = vi.spyOn(crypto.subtle, 'importKey');
+    try {
+      const signed = await codec.sign(
+        {
+          canonicalOrigin: ORIGIN,
+          email: 'alex@example.org',
+          nonce: 1,
+          issuedAtUnix: 1_780_000_000,
+        },
+        uniqueSecret
+      );
+      const verified = await codec.verify({
+        token: signed,
+        expectedOrigin: ORIGIN,
+        primarySecret: uniqueSecret,
+        nowUnixSeconds: 1_780_000_005,
+      });
+      expect(verified.ok).toBe(true);
+      expect(importSpy).toHaveBeenCalledTimes(1);
+
+      // Fill past 32-entry cap to trigger LRU eviction
+      for (let i = 0; i < 34; i += 1) {
+        await codec.sign(
+          {
+            canonicalOrigin: ORIGIN,
+            email: 'alex@example.org',
+            nonce: i + 1,
+            issuedAtUnix: 1_780_000_000,
+          },
+          `feed-evict-secret-${i}`
+        );
+      }
+
+      // Rejected importKey promise is evicted so the next sign succeeds
+      importSpy.mockRejectedValueOnce(new Error('transient feed crypto error'));
+      await expect(
+        codec.sign(
+          {
+            canonicalOrigin: ORIGIN,
+            email: 'alex@example.org',
+            nonce: 2,
+            issuedAtUnix: 1_780_000_000,
+          },
+          'feed-transient-fail-secret'
+        )
+      ).rejects.toThrow(/transient feed crypto error/);
+
+      const recovered = await codec.sign(
+        {
+          canonicalOrigin: ORIGIN,
+          email: 'alex@example.org',
+          nonce: 2,
+          issuedAtUnix: 1_780_000_000,
+        },
+        'feed-transient-fail-secret'
+      );
+      expect(recovered.startsWith('v3.')).toBe(true);
+    } finally {
+      importSpy.mockRestore();
+    }
   });
 });

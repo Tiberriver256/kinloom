@@ -56,6 +56,30 @@ export const MAX_BULLETS_PER_SECTION = 5;
 export const MAX_TOTAL_BULLETS = 15;
 export const MAX_LINKED_RECORDS_PER_BULLET = 3;
 
+const MAX_FORBIDDEN_LITERALS_PER_REGEX = 256;
+
+function compileForbiddenSurfacePatterns(...sets: readonly ReadonlySet<string>[]): readonly RegExp[] {
+  const escaped: string[] = [];
+  const seen = new Set<string>();
+  for (const set of sets) {
+    for (const value of set) {
+      if (value.length === 0 || seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
+      escaped.push(escapeLivingNameRegExp(value));
+    }
+  }
+  if (escaped.length === 0) {
+    return [];
+  }
+  const patterns: RegExp[] = [];
+  for (let i = 0; i < escaped.length; i += MAX_FORBIDDEN_LITERALS_PER_REGEX) {
+    patterns.push(new RegExp(escaped.slice(i, i + MAX_FORBIDDEN_LITERALS_PER_REGEX).join('|')));
+  }
+  return patterns;
+}
+
 export type DigestTriggerKind = 'scheduled' | 'manual' | 'manual_force';
 export type AgentBatchPolicy = 'require_review' | 'include_all';
 
@@ -954,6 +978,7 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
   }
 
   // Privacy evaluation helper for any candidate item (used for both regular items and held batches)
+  const forbiddenSurfacePatterns = compileForbiddenSurfacePatterns(rawKinshipEdgeIds, rawMediaStorageKeys);
   const evaluatePrivacyAndLinks = (
     item: CandidateDigestItem
   ):
@@ -1106,13 +1131,8 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
         return { ok: false };
       }
       // Never leak raw kinship_edge IDs or R2 media storage keys in rendered text
-      for (const kinId of rawKinshipEdgeIds) {
-        if (kinId.length > 0 && surface.includes(kinId)) {
-          return { ok: false };
-        }
-      }
-      for (const storageKey of rawMediaStorageKeys) {
-        if (storageKey.length > 0 && surface.includes(storageKey)) {
+      for (const pattern of forbiddenSurfacePatterns) {
+        if (pattern.test(surface)) {
           return { ok: false };
         }
       }

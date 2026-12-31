@@ -105,4 +105,29 @@ describe('ChangelogService & @kinloom/core changelog schemas (#56)', () => {
       } as never)
     ).rejects.toMatchObject({ status: 403 });
   });
+
+  it('caches validated builtin modules across calls, returns fresh shallow arrays, and bounds cache size across worker versions', () => {
+    let tick = 0;
+    const service = new ChangelogService({
+      plugins: [createPageVisitStatsPlugin()],
+      workerVersion: '0.99.0',
+      now: () => new Date(1_700_000_000_000 + (tick += 1000)),
+    });
+
+    const first = service.getChangelogs();
+    const second = service.getChangelogs();
+    expect(second.generated_at).not.toBe(first.generated_at);
+    expect(second.modules).toEqual(first.modules);
+    expect(second.modules).not.toBe(first.modules);
+    expect(second.plugins).toEqual(first.plugins);
+    expect(second.plugins).not.toBe(first.plugins);
+
+    // Exercise bounded FIFO eviction across > 16 distinct workerVersion cache keys.
+    for (let i = 0; i < 18; i += 1) {
+      const s = new ChangelogService({ plugins: [], workerVersion: `0.99.${i}` });
+      expect(s.getChangelogs().modules.find((m) => m.id === '@kinloom/worker')?.current_version).toBe(
+        `0.99.${i}`
+      );
+    }
+  });
 });

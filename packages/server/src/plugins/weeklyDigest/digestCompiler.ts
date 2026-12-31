@@ -78,11 +78,23 @@ export function createDigestRevisionCache(): DigestRevisionCache {
   return new WeakMap<object, DigestRevisionCacheSlot>();
 }
 
+function resolveDigestCacheKey(repository: object): object {
+  const candidate = repository as { readonly getCacheIdentity?: (() => object) | undefined };
+  if (typeof candidate.getCacheIdentity === 'function') {
+    const identity = candidate.getCacheIdentity();
+    if (typeof identity === 'object' && identity !== null) {
+      return identity;
+    }
+  }
+  return repository;
+}
+
 function getDigestCacheSlot(cache: DigestRevisionCache, repository: object): DigestRevisionCacheSlot {
-  let slot = cache.get(repository);
+  const cacheKey = resolveDigestCacheKey(repository);
+  let slot = cache.get(cacheKey);
   if (!slot) {
     slot = { digest: null, quiet: null };
-    cache.set(repository, slot);
+    cache.set(cacheKey, slot);
   }
   return slot;
 }

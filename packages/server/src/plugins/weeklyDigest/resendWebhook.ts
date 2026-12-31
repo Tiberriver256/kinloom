@@ -8,6 +8,34 @@ import { constantTimeEqualBytes, isValidBareEmailAddress } from './unsubscribeTo
 export const MAX_RESEND_WEBHOOK_BODY_BYTES = 64 * 1024;
 export const MAX_SVIX_TIMESTAMP_SKEW_SECONDS = 300;
 
+const MAX_CACHED_WEBHOOK_HMAC_KEYS = 32;
+const TEXT_ENCODER = new TextEncoder();
+const webhookHmacKeyCache = new Map<string, CryptoKey>();
+
+async function getCachedWebhookHmacKey(trimmedSecret: string, secretBytes: Uint8Array): Promise<CryptoKey> {
+  const existing = webhookHmacKeyCache.get(trimmedSecret);
+  if (existing !== undefined) {
+    webhookHmacKeyCache.delete(trimmedSecret);
+    webhookHmacKeyCache.set(trimmedSecret, existing);
+    return existing;
+  }
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new Uint8Array(secretBytes),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  if (webhookHmacKeyCache.size >= MAX_CACHED_WEBHOOK_HMAC_KEYS && !webhookHmacKeyCache.has(trimmedSecret)) {
+    const oldestKey = webhookHmacKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      webhookHmacKeyCache.delete(oldestKey);
+    }
+  }
+  webhookHmacKeyCache.set(trimmedSecret, key);
+  return key;
+}
+
 export interface ParsedResendSuppressionEvent {
   readonly eventType: 'email.bounced' | 'email.complained';
   readonly reason: 'hard_bounce' | 'complaint';
@@ -41,15 +69,11 @@ function decodeBase64(b64: string): Uint8Array | null {
   }
 }
 
-function decodeSvixSecretBytes(rawSecret: string): Uint8Array | null {
-  const trimmed = rawSecret.trim();
-  if (!trimmed) {
-    return null;
+function decodeSvixSecretBytes(trimmedSecret: string): Uint8Array | null {
+  if (trimmedSecret.startsWith('whsec_')) {
+    return decodeBase64(trimmedSecret.slice('whsec_'.length));
   }
-  if (trimmed.startsWith('whsec_')) {
-    return decodeBase64(trimmed.slice('whsec_'.length));
-  }
-  return new TextEncoder().encode(trimmed);
+  return TEXT_ENCODER.encode(trimmedSecret);
 }
 
 export async function verifyResendWebhook(params: {
@@ -60,11 +84,12 @@ export async function verifyResendWebhook(params: {
   readonly svixSignature: string | null;
   readonly nowUnixSeconds: number;
 }): Promise<VerifyResendWebhookResult> {
-  if (!params.secret || params.secret.trim().length === 0) {
+  const trimmedSecret = params.secret?.trim() ?? '';
+  if (trimmedSecret.length === 0) {
     return { ok: false, status: 404, code: 'WEBHOOK_NOT_CONFIGURED' };
   }
 
-  const bodyBytes = new TextEncoder().encode(params.rawBody);
+  const bodyBytes = TEXT_ENCODER.encode(params.rawBody);
   if (bodyBytes.byteLength > MAX_RESEND_WEBHOOK_BODY_BYTES) {
     return { ok: false, status: 413, code: 'PAYLOAD_TOO_LARGE' };
   }
@@ -78,21 +103,15 @@ export async function verifyResendWebhook(params: {
     return { ok: false, status: 401, code: 'EXPIRED_TIMESTAMP' };
   }
 
-  const secretBytes = decodeSvixSecretBytes(params.secret);
+  const secretBytes = decodeSvixSecretBytes(trimmedSecret);
   if (!secretBytes || secretBytes.length === 0) {
     return { ok: false, status: 401, code: 'INVALID_SIGNATURE' };
   }
 
   const signedContent = `${params.svixId}.${params.svixTimestamp}.${params.rawBody}`;
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new Uint8Array(secretBytes),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
+  const key = await getCachedWebhookHmacKey(trimmedSecret, secretBytes);
   const expectedMac = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signedContent))
+    await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(signedContent))
   );
 
   const candidates = params.svixSignature

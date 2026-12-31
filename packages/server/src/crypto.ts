@@ -101,12 +101,29 @@ export async function pkceChallengeFromVerifier(codeVerifier: string): Promise<s
   return base64UrlEncodeBytes(digest);
 }
 
+const MAX_CACHED_HMAC_KEYS = 32;
+const hmacKeyCache = new Map<string, CryptoKey>();
+
 async function importHmacKey(secret: string): Promise<CryptoKey> {
+  const existing = hmacKeyCache.get(secret);
+  if (existing !== undefined) {
+    hmacKeyCache.delete(secret);
+    hmacKeyCache.set(secret, existing);
+    return existing;
+  }
   const secretBytes = TEXT_ENCODER.encode(secret);
-  return crypto.subtle.importKey('raw', secretBytes, { name: 'HMAC', hash: 'SHA-256' }, false, [
+  const key = await crypto.subtle.importKey('raw', secretBytes, { name: 'HMAC', hash: 'SHA-256' }, false, [
     'sign',
     'verify',
   ]);
+  if (hmacKeyCache.size >= MAX_CACHED_HMAC_KEYS && !hmacKeyCache.has(secret)) {
+    const oldestKey = hmacKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      hmacKeyCache.delete(oldestKey);
+    }
+  }
+  hmacKeyCache.set(secret, key);
+  return key;
 }
 
 export async function hmacSignBase64Url(secret: string, payload: string): Promise<string> {

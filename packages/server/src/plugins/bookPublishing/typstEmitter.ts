@@ -36,6 +36,9 @@ import {
 } from './geometry.js';
 import type { BookBindingStyle, BookPaperStock, BookTrimPresetId } from './types.js';
 
+const EN_COLLATOR = new Intl.Collator('en');
+const EN_BASE_COLLATOR = new Intl.Collator('en', { sensitivity: 'base' });
+
 export interface TypstEmitOptions {
   readonly trimPreset: BookTrimPresetId;
   readonly binding?: BookBindingStyle | undefined;
@@ -6734,8 +6737,7 @@ function emitBackMatter(
           )
           .toSorted(
             (a, b) =>
-              a.letter.localeCompare(b.letter, 'en') ||
-              a.sortKey.localeCompare(b.sortKey, 'en', { sensitivity: 'base' })
+              EN_COLLATOR.compare(a.letter, b.letter) || EN_BASE_COLLATOR.compare(a.sortKey, b.sortKey)
           );
 
   if (indexTargets.length > 0) {

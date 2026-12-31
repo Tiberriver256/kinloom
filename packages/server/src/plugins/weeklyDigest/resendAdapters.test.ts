@@ -243,4 +243,140 @@ describe('Resend Batch API sender & Svix webhook verifier', () => {
     expect(outcomes[0]?.ok).toBe(false);
     expect(outcomes[0]?.errorCode).toBe('RESEND_HTTP_400');
   });
+
+  it('caches imported Svix HMAC keys per secret, bounds cache size, and evicts rejected imports', async () => {
+    const rawKey = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    const secretB64 = btoa(String.fromCharCode(...rawKey));
+    const secret = `whsec_${secretB64}`;
+    const body = JSON.stringify({ type: 'email.delivered', data: {} });
+    const sig = await signSvix(secretB64, 'msg_cache', '1700000000', body);
+
+    const importSpy = vi.spyOn(crypto.subtle, 'importKey');
+    try {
+      const r1 = await verifyResendWebhook({
+        secret,
+        rawBody: body,
+        svixId: 'msg_cache',
+        svixTimestamp: '1700000000',
+        svixSignature: sig,
+        nowUnixSeconds: 1_700_000_010,
+      });
+      const r2 = await verifyResendWebhook({
+        secret,
+        rawBody: body,
+        svixId: 'msg_cache',
+        svixTimestamp: '1700000000',
+        svixSignature: sig,
+        nowUnixSeconds: 1_700_000_010,
+      });
+      expect(r1).toEqual({ ok: true, suppression: null });
+      expect(r2).toEqual({ ok: true, suppression: null });
+      expect(importSpy).toHaveBeenCalledTimes(1);
+
+      // Eviction across > 32 unique secrets
+      for (let i = 0; i < 34; i += 1) {
+        await verifyResendWebhook({
+          secret: `plain-webhook-secret-${i}`,
+          rawBody: body,
+          svixId: 'msg_evict',
+          svixTimestamp: '1700000000',
+          svixSignature: 'v1,AAAA',
+          nowUnixSeconds: 1_700_000_010,
+        });
+      }
+
+      // Rejected importKey promise is evicted so a subsequent retry succeeds
+      importSpy.mockRejectedValueOnce(new Error('transient crypto failure'));
+      await expect(
+        verifyResendWebhook({
+          secret: 'transient-failure-secret',
+          rawBody: body,
+          svixId: 'msg_fail',
+          svixTimestamp: '1700000000',
+          svixSignature: 'v1,AAAA',
+          nowUnixSeconds: 1_700_000_010,
+        })
+      ).rejects.toThrow(/transient crypto failure/);
+
+      const retryRes = await verifyResendWebhook({
+        secret: 'transient-failure-secret',
+        rawBody: body,
+        svixId: 'msg_fail',
+        svixTimestamp: '1700000000',
+        svixSignature: 'v1,AAAA',
+        nowUnixSeconds: 1_700_000_010,
+      });
+      expect(retryRes).toEqual({ ok: false, status: 401, code: 'INVALID_SIGNATURE' });
+
+      // Missing headers, invalid base64 whsec_, empty decoded whsec_, invalid JSON body, and complaints
+      expect(
+        await verifyResendWebhook({
+          secret,
+          rawBody: body,
+          svixId: null,
+          svixTimestamp: '1700000000',
+          svixSignature: 'v1,AAAA',
+          nowUnixSeconds: 1_700_000_010,
+        })
+      ).toEqual({ ok: false, status: 401, code: 'MISSING_HEADERS' });
+      expect(
+        await verifyResendWebhook({
+          secret: 'whsec_!!!not-base64!!!',
+          rawBody: body,
+          svixId: 'msg_badb64',
+          svixTimestamp: '1700000000',
+          svixSignature: 'v1,AAAA',
+          nowUnixSeconds: 1_700_000_010,
+        })
+      ).toEqual({ ok: false, status: 401, code: 'INVALID_SIGNATURE' });
+      expect(
+        await verifyResendWebhook({
+          secret: 'whsec_',
+          rawBody: body,
+          svixId: 'msg_empty',
+          svixTimestamp: '1700000000',
+          svixSignature: 'v1,AAAA',
+          nowUnixSeconds: 1_700_000_010,
+        })
+      ).toEqual({ ok: false, status: 401, code: 'INVALID_SIGNATURE' });
+
+      const badJsonBody = '{not-json';
+      const badJsonSig = await signSvix(secretB64, 'msg_badjson', '1700000000', badJsonBody);
+      expect(
+        await verifyResendWebhook({
+          secret,
+          rawBody: badJsonBody,
+          svixId: 'msg_badjson',
+          svixTimestamp: '1700000000',
+          svixSignature: badJsonSig,
+          nowUnixSeconds: 1_700_000_010,
+        })
+      ).toEqual({ ok: false, status: 400, code: 'INVALID_JSON' });
+
+      const complaintBody = JSON.stringify({
+        type: 'email.complained',
+        data: { to: 'alex@example.com', email: 'steward@example.org' },
+      });
+      const complaintSig = await signSvix(secretB64, 'msg_cmp', '1700000000', complaintBody);
+      expect(
+        await verifyResendWebhook({
+          secret,
+          rawBody: complaintBody,
+          svixId: 'msg_cmp',
+          svixTimestamp: '1700000000',
+          svixSignature: complaintSig,
+          nowUnixSeconds: 1_700_000_010,
+        })
+      ).toEqual({
+        ok: true,
+        suppression: {
+          eventType: 'email.complained',
+          reason: 'complaint',
+          emails: ['alex@example.com', 'steward@example.org'],
+        },
+      });
+    } finally {
+      importSpy.mockRestore();
+    }
+  });
 });

@@ -1192,7 +1192,7 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
       },
     ],
 
-    async onResponse(event: ServerRequestResponseEvent): Promise<void> {
+    onResponse(event: ServerRequestResponseEvent): void | Promise<void> {
       const serverPorts = event.ports;
       const store = resolveStore(options.store, serverPorts, fallbackStore);
       const dayUtc = formatUtcDayBucket(readNowIso(serverPorts));
@@ -1275,7 +1275,7 @@ export function createPageVisitStatsPlugin(options: PageVisitStatsPluginOptions 
         return;
       }
 
-      await task;
+      return task;
     },
   };
 }

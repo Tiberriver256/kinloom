@@ -506,23 +506,27 @@ export function createWorkersObservabilityPlugin(
       : initialMinLogLevel;
   }
 
+  function isSettingsCacheFresh(store: PluginSettingsStore): boolean {
+    if (settingsCacheTtlMs <= 0 || lastHydratedStore !== store || lastHydratedAtMs === null) {
+      return false;
+    }
+    const currentEpoch = getPluginSettingsCacheEpoch(store, WORKERS_OBSERVABILITY_PLUGIN_ID);
+    const nowMs = readCacheClockMs();
+    return (
+      lastHydratedEpoch === currentEpoch &&
+      nowMs >= lastHydratedAtMs &&
+      nowMs - lastHydratedAtMs < settingsCacheTtlMs
+    );
+  }
+
   async function hydrateSettings(store: PluginSettingsStore | undefined, force = false): Promise<void> {
     if (!store) {
       return;
     }
-    const currentEpoch = getPluginSettingsCacheEpoch(store, WORKERS_OBSERVABILITY_PLUGIN_ID);
-    const nowMs = readCacheClockMs();
-    if (
-      !force &&
-      settingsCacheTtlMs > 0 &&
-      lastHydratedStore === store &&
-      lastHydratedEpoch === currentEpoch &&
-      lastHydratedAtMs !== null &&
-      nowMs >= lastHydratedAtMs &&
-      nowMs - lastHydratedAtMs < settingsCacheTtlMs
-    ) {
+    if (!force && isSettingsCacheFresh(store)) {
       return;
     }
+    const currentEpoch = getPluginSettingsCacheEpoch(store, WORKERS_OBSERVABILITY_PLUGIN_ID);
     // Hydrate independently in the current request context; never share Promises across Worker requests (Error 1101).
     try {
       const stored = await store.getSettings(WORKERS_OBSERVABILITY_PLUGIN_ID);
@@ -646,60 +650,82 @@ export function createWorkersObservabilityPlugin(
       state.errorCode = sanitizeObservabilityErrorCode(event.errorCode);
     },
 
-    async onResponse(event: ServerRequestResponseEvent): Promise<void> {
-      await hydrateSettings(event.ports?.pluginSettingsStore);
-      const { telemetry } = event;
-      const state = ensureState(telemetry.request, telemetry.metadata);
+    onResponse(event: ServerRequestResponseEvent): void | Promise<void> {
+      const finish = (): void | Promise<void> => {
+        const { telemetry } = event;
+        const state = ensureState(telemetry.request, telemetry.metadata);
 
-      const endCustomMs = readCustomNowMs(options);
-      const rawDurationMs =
-        state.startedAtMs !== null && endCustomMs !== null
-          ? Math.max(0, endCustomMs - state.startedAtMs)
-          : Math.max(0, event.durationMs);
-      const durationMs = roundDurationMs(rawDurationMs);
+        const endCustomMs = readCustomNowMs(options);
+        const rawDurationMs =
+          state.startedAtMs !== null && endCustomMs !== null
+            ? Math.max(0, endCustomMs - state.startedAtMs)
+            : Math.max(0, event.durationMs);
+        const durationMs = roundDurationMs(rawDurationMs);
 
-      const spansWithTotal: Partial<Record<ServerTimingSpanName, number>> = {};
-      for (const spanName of ['d1', 'r2', 'bundle'] as const) {
-        const value = telemetry.spans[spanName];
-        if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-          spansWithTotal[spanName] = roundDurationMs(value);
+        const spansWithTotal: Partial<Record<ServerTimingSpanName, number>> = {};
+        for (const spanName of ['d1', 'r2', 'bundle'] as const) {
+          const value = telemetry.spans[spanName];
+          if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+            spansWithTotal[spanName] = roundDurationMs(value);
+          }
         }
-      }
-      spansWithTotal.total = durationMs;
+        spansWithTotal.total = durationMs;
 
-      if (includeRequestIdHeader) {
-        telemetry.responseHeaders.set('x-request-id', state.requestId);
-      }
-
-      if (emitServerTiming && telemetry.isApiOrBundleRoute) {
-        const headerValue = formatServerTimingHeader(spansWithTotal);
-        if (headerValue) {
-          telemetry.responseHeaders.set('server-timing', headerValue);
+        if (includeRequestIdHeader) {
+          telemetry.responseHeaders.set('x-request-id', state.requestId);
         }
-      }
 
-      const level = resolveLogLevel(event.status);
-      if (LOG_LEVEL_SEVERITY[level] < LOG_LEVEL_SEVERITY[minLogLevel]) {
-        return;
-      }
+        if (emitServerTiming && telemetry.isApiOrBundleRoute) {
+          const headerValue = formatServerTimingHeader(spansWithTotal);
+          if (headerValue) {
+            telemetry.responseHeaders.set('server-timing', headerValue);
+          }
+        }
 
-      const errorCode = sanitizeObservabilityErrorCode(event.errorCode ?? state.errorCode);
-      const record: WorkersObservabilityLogRecord = {
-        event: 'http_request',
-        timestamp: readTimestampIso(options),
-        level,
-        request_id: state.requestId,
-        method: sanitizeMethod(telemetry.method),
-        route: sanitizeRouteForLog(telemetry.route),
-        status: event.status,
-        duration_ms: durationMs,
-        cache_status: telemetry.cacheStatus,
-        bundle_revision: telemetry.bundleRevision,
-        error_code: errorCode,
-        spans_ms: spansWithTotal,
+        const level = resolveLogLevel(event.status);
+        if (LOG_LEVEL_SEVERITY[level] < LOG_LEVEL_SEVERITY[minLogLevel]) {
+          return;
+        }
+
+        const errorCode = sanitizeObservabilityErrorCode(event.errorCode ?? state.errorCode);
+        const record: WorkersObservabilityLogRecord = {
+          event: 'http_request',
+          timestamp: readTimestampIso(options),
+          level,
+          request_id: state.requestId,
+          method: sanitizeMethod(telemetry.method),
+          route: sanitizeRouteForLog(telemetry.route),
+          status: event.status,
+          duration_ms: durationMs,
+          cache_status: telemetry.cacheStatus,
+          bundle_revision: telemetry.bundleRevision,
+          error_code: errorCode,
+          spans_ms: spansWithTotal,
+        };
+
+        const sinkResult = sink(record);
+        if (sinkResult && typeof (sinkResult as PromiseLike<void>).then === 'function') {
+          if (event.waitUntil) {
+            event.waitUntil(
+              Promise.resolve(sinkResult).catch((error: unknown) => {
+                try {
+                  event.reportPluginError?.(WORKERS_OBSERVABILITY_PLUGIN_ID, error);
+                } catch {
+                  // Isolate reporter failures so telemetry never affects HTTP responses.
+                }
+              })
+            );
+            return;
+          }
+          return Promise.resolve(sinkResult);
+        }
       };
 
-      await sink(record);
+      const store = event.ports?.pluginSettingsStore;
+      if (store && !isSettingsCacheFresh(store)) {
+        return hydrateSettings(store).then(finish);
+      }
+      return finish();
     },
 
     ...(securityEventHandler ? { onSecurityEvent: securityEventHandler } : {}),

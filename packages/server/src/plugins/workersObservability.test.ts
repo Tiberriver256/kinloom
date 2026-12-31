@@ -810,4 +810,87 @@ describe('Workers Observability plugin and lifecycle seam', () => {
     expect(callCount).toBe(2);
     getSettingsSpy.mockRestore();
   });
+
+  it('offloads async sink Promises to waitUntil without blocking responses and fault-isolates async sink errors', async () => {
+    const siteConfig = createSyntheticSiteConfig();
+    const ports = createInMemoryServerPorts(siteConfig, { initialIso: '2026-06-15T12:00:00.000Z' });
+    const reported: Array<{ pluginId: string; message: string }> = [];
+    let releaseSink!: () => void;
+    let shouldFail = false;
+
+    const plugin = createWorkersObservabilityPlugin({
+      sink: () =>
+        new Promise<void>((resolve, reject) => {
+          releaseSink = () => {
+            if (shouldFail) {
+              reject(new Error('background sink failure'));
+            } else {
+              resolve();
+            }
+          };
+        }),
+    });
+
+    const server = createKinloomServer({
+      siteConfig,
+      ports: { ...ports, plugins: [plugin] },
+      sessionSecret: SECRET,
+      onPluginError: (pluginId, err) => {
+        reported.push({ pluginId, message: err instanceof Error ? err.message : String(err) });
+      },
+    });
+
+    const tasks: Promise<unknown>[] = [];
+    const res1 = await server.fetch(new Request(`${ORIGIN}/api/auth/me`), {
+      waitUntil: (p) => {
+        tasks.push(p);
+      },
+    });
+    expect(res1.status).toBe(200);
+    expect(tasks).toHaveLength(1);
+    releaseSink();
+    await Promise.all(tasks);
+    expect(reported).toEqual([]);
+
+    shouldFail = true;
+    const res2 = await server.fetch(new Request(`${ORIGIN}/api/auth/me`), {
+      waitUntil: (p) => {
+        tasks.push(p);
+      },
+    });
+    expect(res2.status).toBe(200);
+    expect(tasks).toHaveLength(2);
+    releaseSink();
+    await Promise.all(tasks);
+    expect(reported).toEqual([
+      { pluginId: WORKERS_OBSERVABILITY_PLUGIN_ID, message: 'background sink failure' },
+    ]);
+
+    // Reporter throwing inside waitUntil catch is also isolated.
+    const throwingReporterServer = createKinloomServer({
+      siteConfig,
+      ports: {
+        ...ports,
+        plugins: [
+          createWorkersObservabilityPlugin({
+            sink: async () => {
+              throw new Error('async sink error');
+            },
+          }),
+        ],
+      },
+      sessionSecret: SECRET,
+      onPluginError: () => {
+        throw new Error('broken reporter');
+      },
+    });
+    const isolatedTasks: Promise<unknown>[] = [];
+    const res3 = await throwingReporterServer.fetch(new Request(`${ORIGIN}/api/auth/me`), {
+      waitUntil: (p) => {
+        isolatedTasks.push(p);
+      },
+    });
+    expect(res3.status).toBe(200);
+    await expect(Promise.all(isolatedTasks)).resolves.toBeDefined();
+  });
 });
