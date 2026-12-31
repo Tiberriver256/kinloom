@@ -302,24 +302,30 @@ export function inspectPersonPronunciationTokens(
     }
 
     // Group an entirely unmatched multi-word surname into one editable chip.
-    if (
-      surnameSpan &&
-      idx === surnameSpan.start &&
-      surnameSpan.end - surnameSpan.start > 1 &&
-      rawTokens
-        .slice(surnameSpan.start, surnameSpan.end)
-        .every((tok) => !lookupCompatiblePersonLexiconMatch(effectiveLexicon, tok, fullNameLower))
-    ) {
-      const phrase = rawTokens.slice(surnameSpan.start, surnameSpan.end).join(' ');
-      inspected.push({
-        kind: 'token',
-        role: 'surname',
-        text: phrase,
-        lexiconKey: null,
-        entry: null,
-      });
-      idx = surnameSpan.end;
-      continue;
+    if (surnameSpan && idx === surnameSpan.start && surnameSpan.end - surnameSpan.start > 1) {
+      let allSurnameTokensUnmatched = true;
+      for (let sIdx = surnameSpan.start; sIdx < surnameSpan.end; sIdx += 1) {
+        const surnameTok = rawTokens[sIdx];
+        if (
+          surnameTok !== undefined &&
+          lookupCompatiblePersonLexiconMatch(effectiveLexicon, surnameTok, fullNameLower)
+        ) {
+          allSurnameTokensUnmatched = false;
+          break;
+        }
+      }
+      if (allSurnameTokensUnmatched) {
+        const phrase = rawTokens.slice(surnameSpan.start, surnameSpan.end).join(' ');
+        inspected.push({
+          kind: 'token',
+          role: 'surname',
+          text: phrase,
+          lexiconKey: null,
+          entry: null,
+        });
+        idx = surnameSpan.end;
+        continue;
+      }
     }
 
     const token = rawTokens[idx];

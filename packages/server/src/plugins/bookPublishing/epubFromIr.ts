@@ -2632,8 +2632,8 @@ ${tierItems}
   if (hasEndnotes) {
     const items = ir.endnotes
       .map((n) => {
-        const fallback = [n.title, n.author, n.date].filter(Boolean).join('. ');
-        const formatted = sanitizeCitationXhtml(n.formattedHtml, n.formattedText ?? fallback);
+        const plainText = n.formattedText ?? [n.title, n.author, n.date].filter(Boolean).join('. ');
+        const formatted = sanitizeCitationXhtml(n.formattedHtml, plainText);
         const urlLink =
           n.url && /^https?:\/\//i.test(n.url)
             ? ` <a href="${escapeXml(n.url)}" class="ext-url">[Archival Record]</a>`

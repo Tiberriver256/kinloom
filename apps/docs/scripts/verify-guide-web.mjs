@@ -384,6 +384,7 @@ async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
     const slashlessPath = `${basePath}${sampleArticle.rel.replace(/\/+$/, '')}`;
     const expectedRedirectLocation = `${basePath}${sampleArticle.rel}`;
     const slashlessRes = await fetch(`${origin}${slashlessPath}`, { redirect: 'manual' });
+    void slashlessRes.body?.cancel().catch(() => {});
     if (slashlessRes.status !== 301) {
       seoErrors.push(
         `Slashless directory request ${slashlessPath} returned HTTP ${slashlessRes.status} (expected 301)`
@@ -398,6 +399,7 @@ async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
   const sitemapPath = `${basePath}sitemap.xml`;
   const sitemapRes = await fetch(`${origin}${sitemapPath}`, { redirect: 'manual' });
   if (sitemapRes.status !== 200) {
+    void sitemapRes.body?.cancel().catch(() => {});
     seoErrors.push(`sitemap.xml request ${sitemapPath} returned HTTP ${sitemapRes.status} (expected 200)`);
     return {
       check: 'static:seo-urls',
@@ -417,7 +419,10 @@ async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
   const fetchCachedStatus = (pathname) => {
     let pending = statusCache.get(pathname);
     if (!pending) {
-      pending = fetch(`${origin}${pathname}`, { redirect: 'manual' }).then((res) => res.status);
+      pending = fetch(`${origin}${pathname}`, { redirect: 'manual' }).then((res) => {
+        void res.body?.cancel().catch(() => {});
+        return res.status;
+      });
       statusCache.set(pathname, pending);
     }
     return pending;
@@ -445,6 +450,7 @@ async function auditCanonicalAndSitemapUrls(origin, basePath, articleRoutes) {
     const pageRes = await fetch(`${origin}${parsedLoc.pathname}`, { redirect: 'manual' });
     statusCache.set(parsedLoc.pathname, Promise.resolve(pageRes.status));
     if (pageRes.status !== 200) {
+      void pageRes.body?.cancel().catch(() => {});
       errs.push(
         `Sitemap URL "${loc}" (${parsedLoc.pathname}) returned HTTP ${pageRes.status} (expected 200 without redirect)`
       );
@@ -581,8 +587,13 @@ async function waitForPageReady(page, theme) {
               resolve();
               return;
             }
-            img.addEventListener('load', resolve, { once: true });
-            img.addEventListener('error', resolve, { once: true });
+            const controller = new AbortController();
+            const settle = () => {
+              controller.abort();
+              resolve();
+            };
+            img.addEventListener('load', settle, { once: true, signal: controller.signal });
+            img.addEventListener('error', settle, { once: true, signal: controller.signal });
           })
       )
     );

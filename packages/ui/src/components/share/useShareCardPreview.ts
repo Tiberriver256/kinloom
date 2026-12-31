@@ -49,6 +49,7 @@ export function useShareCardPreview(params: {
         });
         const contentType = (res.headers.get('content-type') ?? '').trim().toLowerCase();
         if (!res.ok || !contentType.startsWith('image/png')) {
+          void res.body?.cancel().catch(() => {});
           if (!cancelled) {
             setRecord({ path: ogImagePath, status: 'error', previewUrl: null, blob: null });
           }

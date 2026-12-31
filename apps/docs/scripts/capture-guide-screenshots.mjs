@@ -564,9 +564,15 @@ async function waitForImagesLoaded(page) {
           return Promise.resolve();
         }
         return new Promise((resolve) => {
-          img.addEventListener('load', resolve, { once: true });
-          img.addEventListener('error', resolve, { once: true });
-          setTimeout(resolve, 4000);
+          const controller = new AbortController();
+          const settle = () => {
+            clearTimeout(timer);
+            controller.abort();
+            resolve();
+          };
+          const timer = setTimeout(settle, 4000);
+          img.addEventListener('load', settle, { once: true, signal: controller.signal });
+          img.addEventListener('error', settle, { once: true, signal: controller.signal });
         });
       })
     );
@@ -1536,9 +1542,15 @@ export const SCREENSHOT_MANIFEST = [
         }
         if (!img.complete || img.naturalWidth === 0) {
           await new Promise((resolve) => {
-            img.addEventListener('load', resolve, { once: true });
-            img.addEventListener('error', resolve, { once: true });
-            setTimeout(resolve, 4000);
+            const controller = new AbortController();
+            const settle = () => {
+              clearTimeout(timer);
+              controller.abort();
+              resolve();
+            };
+            const timer = setTimeout(settle, 4000);
+            img.addEventListener('load', settle, { once: true, signal: controller.signal });
+            img.addEventListener('error', settle, { once: true, signal: controller.signal });
           });
         }
       });

@@ -178,13 +178,19 @@ function mountShareModal(options: {
 function ShareCardPreviewHookProbe({
   open,
   observed,
+  ogImagePath = '/og/site.png',
 }: {
   readonly open: boolean;
   readonly observed: Array<{ status: string; previewUrl: string | null }>;
+  readonly ogImagePath?: string | null | undefined;
 }) {
-  const state = useShareCardPreview({ open, ogImagePath: '/og/site.png' });
+  const state = useShareCardPreview({ open, ogImagePath });
   observed.push({ status: state.status, previewUrl: state.previewUrl });
-  return <div data-status={state.status} data-url={state.previewUrl ?? ''} />;
+  return (
+    <div data-status={state.status} data-url={state.previewUrl ?? ''}>
+      <button type="button" data-testid="hook-probe-mark-error" onClick={state.markError} />
+    </div>
+  );
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -1061,5 +1067,118 @@ describe('ShareInviteModal inline card preview and PNG export', () => {
     await flushMicrotasks();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(document.body.querySelector('[data-testid="share-card-preview"]')).toBeNull();
+  });
+
+  it('cancels discarded response bodies on non-PNG responses, handles empty blobs, and exposes markError safely', async () => {
+    const cancelSpy = vi.fn(async () => {
+      throw new Error('stream already closed');
+    });
+    const nonPngRes = {
+      ok: false,
+      status: 500,
+      headers: new Headers({ 'content-type': 'text/html' }),
+      body: { cancel: cancelSpy },
+    } as unknown as Response;
+    const emptyPngRes = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/png' }),
+      blob: async () => new Blob([], { type: 'image/png' }),
+    } as unknown as Response;
+    const fetchMock = vi.fn().mockResolvedValueOnce(nonPngRes).mockResolvedValueOnce(emptyPngRes);
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+
+    const observed: Array<{ status: string; previewUrl: string | null }> = [];
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    // markError when ogImagePath is null is a no-op
+    act(() => {
+      root.render(<ShareCardPreviewHookProbe open={true} ogImagePath={null} observed={observed} />);
+    });
+    expect(container.firstElementChild?.getAttribute('data-status')).toBe('idle');
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="hook-probe-mark-error"]')?.click();
+    });
+    expect(container.firstElementChild?.getAttribute('data-status')).toBe('idle');
+
+    // Non-PNG response cancels response body stream (and swallows cancel rejections)
+    act(() => {
+      root.render(<ShareCardPreviewHookProbe open={true} ogImagePath="/og/error.png" observed={observed} />);
+    });
+    await flushMicrotasks();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(container.firstElementChild?.getAttribute('data-status')).toBe('error');
+
+    // Empty 0-byte PNG blob transitions to error
+    act(() => {
+      root.render(<ShareCardPreviewHookProbe open={true} ogImagePath="/og/empty.png" observed={observed} />);
+    });
+    await flushMicrotasks();
+    expect(container.firstElementChild?.getAttribute('data-status')).toBe('error');
+
+    // Unmounting while res.blob() is in flight does not create an object URL or update state
+    let resolveBlob: ((blob: Blob) => void) | undefined;
+    const slowBlobRes = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/png' }),
+      blob: () =>
+        new Promise<Blob>((resolve) => {
+          resolveBlob = resolve;
+        }),
+    } as unknown as Response;
+    fetchMock.mockResolvedValueOnce(slowBlobRes);
+    const createUrlSpy = vi.fn(() => 'blob:https://archive.example.com/never-used');
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createUrlSpy });
+
+    act(() => {
+      root.render(
+        <ShareCardPreviewHookProbe open={true} ogImagePath="/og/slow-blob.png" observed={observed} />
+      );
+    });
+    await flushMicrotasks();
+    act(() => {
+      root.render(
+        <ShareCardPreviewHookProbe open={false} ogImagePath="/og/slow-blob.png" observed={observed} />
+      );
+    });
+    resolveBlob?.(new Blob(['png'], { type: 'image/png' }));
+    await flushMicrotasks();
+    expect(createUrlSpy).not.toHaveBeenCalled();
+
+    // Non-ok response when already unmounted skips setRecord and still cancels stream
+    let resolveLateErr: ((res: Response) => void) | undefined;
+    const lateCancelSpy = vi.fn(async () => {});
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveLateErr = resolve;
+        })
+    );
+    act(() => {
+      root.render(
+        <ShareCardPreviewHookProbe open={true} ogImagePath="/og/late-err.png" observed={observed} />
+      );
+    });
+    act(() => {
+      root.render(
+        <ShareCardPreviewHookProbe open={false} ogImagePath="/og/late-err.png" observed={observed} />
+      );
+    });
+    resolveLateErr?.({
+      ok: false,
+      status: 404,
+      headers: new Headers(),
+      body: { cancel: lateCancelSpy },
+    } as unknown as Response);
+    await flushMicrotasks();
+    expect(lateCancelSpy).toHaveBeenCalledTimes(1);
   });
 });

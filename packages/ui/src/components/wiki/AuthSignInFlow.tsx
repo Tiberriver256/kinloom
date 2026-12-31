@@ -1,6 +1,7 @@
 import { useActorRef, useSelector } from '@xstate/react';
 import type React from 'react';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
+import type { SnapshotFrom } from 'xstate';
 import { useArchiveData } from '../../context/ArchiveDataContext.js';
 import { AuthActorRefContext } from '../../context/archiveDataContextCore.js';
 import type { AuthSessionActorRef } from '../../context/authActorRuntime.js';
@@ -53,6 +54,49 @@ const AuthGoogleSignInSection: React.FC<AuthGoogleSignInSectionProps> = ({
   </>
 );
 
+type AuthSessionSnapshot = SnapshotFrom<AuthSessionActorRef>;
+
+interface AuthSignInSlice {
+  readonly sending: boolean;
+  readonly awaitingClick: boolean;
+  readonly resendCount: number;
+  readonly email: string | null;
+  readonly urlError: AuthUrlError | null;
+  readonly authErrorDetail: unknown;
+  readonly authError: string | null;
+}
+
+const AUTH_SIGN_IN_SLICE_KEYS: readonly (keyof AuthSignInSlice)[] = [
+  'sending',
+  'awaitingClick',
+  'resendCount',
+  'email',
+  'urlError',
+  'authErrorDetail',
+  'authError',
+];
+
+function selectAuthSignInSlice(state: AuthSessionSnapshot): AuthSignInSlice {
+  return {
+    sending: state.matches('requestingMagicLink'),
+    awaitingClick: state.matches('awaitingMagicLinkClick'),
+    resendCount: state.context.magicLinkResendCount,
+    email: state.context.email,
+    urlError: state.context.urlError,
+    authErrorDetail: state.context.authErrorDetail,
+    authError: state.context.authError,
+  };
+}
+
+function areAuthSignInSlicesEqual(a: AuthSignInSlice, b: AuthSignInSlice): boolean {
+  for (const key of AUTH_SIGN_IN_SLICE_KEYS) {
+    if (!Object.is(a[key], b[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 interface AuthSignInFlowInnerProps extends AuthSignInFlowProps {
   authActorRef: AuthSessionActorRef;
 }
@@ -70,7 +114,7 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
   feedbackRef: externalFeedbackRef,
 }) => {
   const { dataSource, authProviders } = useArchiveData();
-  const authSnapshot = useSelector(authActorRef, (state) => state);
+  const authSlice = useSelector(authActorRef, selectAuthSignInSlice, areAuthSignInSlicesEqual);
   const baseId = useId();
   const internalEmailInputRef = useRef<HTMLInputElement | null>(null);
   const internalFeedbackRef = useRef<HTMLDivElement | null>(null);
@@ -86,13 +130,13 @@ const AuthSignInFlowInner: React.FC<AuthSignInFlowInnerProps> = ({
   }, [authActorRef, initialUrlError]);
 
   const flow = deriveAuthFlowState({
-    sending: authSnapshot.matches('requestingMagicLink'),
-    awaitingClick: authSnapshot.matches('awaitingMagicLinkClick'),
-    resendCount: authSnapshot.context.magicLinkResendCount,
-    email: authSnapshot.context.email,
-    urlError: authSnapshot.context.urlError,
-    authErrorDetail: authSnapshot.context.authErrorDetail,
-    authError: authSnapshot.context.authError,
+    sending: authSlice.sending,
+    awaitingClick: authSlice.awaitingClick,
+    resendCount: authSlice.resendCount,
+    email: authSlice.email,
+    urlError: authSlice.urlError,
+    authErrorDetail: authSlice.authErrorDetail,
+    authError: authSlice.authError,
     hasGoogleProvider: authProviders.google,
     dataSource,
     explicitNextPath,

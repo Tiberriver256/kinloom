@@ -462,10 +462,18 @@ export function matchesComposedTokenSequence(args: {
     return false;
   }
 
+  let lastRequiredTokenIndex = -1;
+  for (let j = tokens.length - 1; j >= 0; j -= 1) {
+    if (tokens[j]?.kind === 'token') {
+      lastRequiredTokenIndex = j;
+      break;
+    }
+  }
+
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i];
     if (tok === undefined) continue;
-    const hasFollowingRequiredToken = tokens.slice(i + 1).some((t) => t.kind === 'token');
+    const hasFollowingRequiredToken = i < lastRequiredTokenIndex;
     const nextTok = tokens[i + 1];
 
     if (tok.kind === 'token') {

@@ -115,50 +115,69 @@ function findTemplates(wikitext: string): Array<{ name: string; params: string[]
 }
 
 function stripHtmlComments(input: string): string {
-  let current = input;
-  for (;;) {
-    const startIdx = current.indexOf('<!--');
-    if (startIdx === -1) {
-      return current;
-    }
-    const endIdx = current.indexOf('-->', startIdx + 4);
-    if (endIdx === -1) {
-      return current.slice(0, startIdx);
-    }
-    current = current.slice(0, startIdx) + current.slice(endIdx + 3);
+  let startIdx = input.indexOf('<!--');
+  if (startIdx === -1) {
+    return input;
   }
+  const parts: string[] = [];
+  let cursor = 0;
+  while (startIdx !== -1) {
+    if (startIdx > cursor) {
+      parts.push(input.slice(cursor, startIdx));
+    }
+    const endIdx = input.indexOf('-->', startIdx + 4);
+    if (endIdx === -1) {
+      return parts.join('');
+    }
+    cursor = endIdx + 3;
+    startIdx = input.indexOf('<!--', cursor);
+  }
+  if (cursor < input.length) {
+    parts.push(input.slice(cursor));
+  }
+  return parts.join('');
 }
 
 function stripMediaWikiRefTags(input: string): string {
-  let current = input;
-  for (;;) {
-    const lower = current.toLowerCase();
-    const openIdx = lower.indexOf('<ref');
-    if (openIdx === -1) {
-      return current;
-    }
+  const lower = input.toLowerCase();
+  let openIdx = lower.indexOf('<ref');
+  if (openIdx === -1) {
+    return input;
+  }
+  const parts: string[] = [];
+  let cursor = 0;
+  while (openIdx !== -1) {
     const nextChar = lower[openIdx + 4];
     if (nextChar !== undefined && nextChar !== '>' && nextChar !== '/' && !/\s/.test(nextChar)) {
-      return current;
+      break;
     }
-    const openEnd = current.indexOf('>', openIdx + 4);
+    if (openIdx > cursor) {
+      parts.push(input.slice(cursor, openIdx));
+    }
+    const openEnd = input.indexOf('>', openIdx + 4);
     if (openEnd === -1) {
-      return current.slice(0, openIdx);
+      return parts.join('');
     }
-    if (current[openEnd - 1] === '/') {
-      current = current.slice(0, openIdx) + current.slice(openEnd + 1);
+    if (input[openEnd - 1] === '/') {
+      cursor = openEnd + 1;
+      openIdx = lower.indexOf('<ref', cursor);
       continue;
     }
     const closeIdx = lower.indexOf('</ref', openEnd + 1);
     if (closeIdx === -1) {
-      return current.slice(0, openIdx);
+      return parts.join('');
     }
-    const closeEnd = current.indexOf('>', closeIdx + 5);
+    const closeEnd = input.indexOf('>', closeIdx + 5);
     if (closeEnd === -1) {
-      return current.slice(0, openIdx);
+      return parts.join('');
     }
-    current = current.slice(0, openIdx) + current.slice(closeEnd + 1);
+    cursor = closeEnd + 1;
+    openIdx = lower.indexOf('<ref', cursor);
   }
+  if (cursor < input.length) {
+    parts.push(input.slice(cursor));
+  }
+  return parts.join('');
 }
 
 function normalizeExtractedIpa(raw: string): string | null {

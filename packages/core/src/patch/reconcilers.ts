@@ -35,7 +35,7 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
         )
       : null;
 
-  for (let i = state.events.length - 1; i >= 0; i -= 1) {
+  for (let i = 0; i < state.events.length; i += 1) {
     const ev = state.events[i];
     if (!ev?.participants.some((pt) => state.newlyLivingPersonIds.has(pt.person_id))) {
       continue;
@@ -51,14 +51,18 @@ export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
       }
     }
     if (!redacted) {
-      state.ensureMutableEvents().splice(i, 1);
+      setTombstone(state.ensureMutableEvents(), i);
+      state.eventsHasDeletions = true;
       state.syncEventInPersonIndex(ev, null, false);
       updateUncitedKey(state, 'event', ev.id, undefined, true);
-      state.invalidateEventsIndex();
     } else {
       state.ensureMutableEvents()[i] = redacted;
       state.syncEventInPersonIndex(ev, redacted, compareArchiveEvents(ev, redacted) !== 0);
     }
+  }
+  if (state.eventsHasDeletions) {
+    state.invalidateEventsIndex();
+    state.finalizeCollections();
   }
 
   if (state.narratives && state.mode === 'public') {
@@ -143,7 +147,7 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
 
   const { idxById, living } = state.ensurePeopleIndex();
   const evIdxMap = state.ensureEventsIndex();
-  for (let i = state.media.length - 1; i >= 0; i -= 1) {
+  for (let i = 0; i < state.media.length; i += 1) {
     const item = state.media[i];
     if (!item) {
       continue;
@@ -164,8 +168,8 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
       }
     }
     if (drop) {
-      state.ensureMutableMedia().splice(i, 1);
-      state.invalidateMediaIndex();
+      setTombstone(state.ensureMutableMedia(), i);
+      state.mediaHasDeletions = true;
       state.mediaMutated = true;
       updateUncitedKey(state, 'media', item.id, undefined, true);
       for (const pid of linkedPids) {
@@ -194,6 +198,9 @@ export function reconcileAffectedMedia(state: PatchWorkingState): void {
         };
       }
     }
+  }
+  if (state.mediaHasDeletions) {
+    state.finalizeCollections();
   }
 }
 

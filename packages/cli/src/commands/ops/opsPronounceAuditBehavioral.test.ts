@@ -471,6 +471,104 @@ describe('pronunciation tokenAlignment behavioral edge cases', () => {
         mode: 'phonetic',
       })
     ).toBe(true);
+
+    // Leading initial followed by required token, plus hyphenated IPA extraction and trailing phonetic punctuation
+    const hInit = makeToken({ kind: 'initial', text: 'H.' });
+    const anneTok = makeToken({ text: 'Anne', entry: { phonetic: 'AN', ipa: '/ˈæn/' } });
+    const marieTok = makeToken({
+      text: 'Marie',
+      entry: { phonetic: 'mə-REE', ipa: '/məˈriː/' },
+      joinWithHyphen: true,
+    });
+    expect(
+      matchesComposedTokenSequence({
+        value: 'AYCH JAYN',
+        tokens: [hInit, janeTok],
+        mode: 'phonetic',
+      })
+    ).toBe(true);
+    expect(
+      matchesComposedTokenSequence({
+        value: '/eɪtʃ ˈdʒeɪn/',
+        tokens: [hInit, janeTok],
+        mode: 'ipa',
+      })
+    ).toBe(true);
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: '/ˈæn-məˈriː ˈvɑns/',
+        beforeTokens: [anneTok],
+        missingToken: makeToken({ text: 'Marie', joinWithHyphen: true }),
+        afterTokens: [vanceTok],
+        mode: 'ipa',
+      })
+    ).toBe('/məˈriː/');
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: '/ˈæn ˈvɑns-məˈriː/',
+        beforeTokens: [anneTok],
+        missingToken: makeToken({ text: 'Vance' }),
+        afterTokens: [marieTok],
+        mode: 'ipa',
+      })
+    ).toBe('/ˈvɑns/');
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: 'AN, JAYN VAHNS.',
+        beforeTokens: [anneTok],
+        missingToken: makeToken({ text: 'Jane' }),
+        afterTokens: [vanceTok],
+        mode: 'phonetic',
+      })
+    ).toBe('JAYN');
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: 'AN-JAYN VAHNS',
+        beforeTokens: [anneTok],
+        missingToken: makeToken({ text: 'Jane', joinWithHyphen: true }),
+        afterTokens: [vanceTok],
+        mode: 'phonetic',
+      })
+    ).toBe('JAYN');
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: 'JAYN AYCH VAHNS',
+        beforeTokens: [janeTok, hInit],
+        missingToken: makeToken({ text: 'Vance' }),
+        afterTokens: [],
+        mode: 'phonetic',
+      })
+    ).toBe('VAHNS');
+    // Optional trailing decoration stripped from end during extraction
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: 'JAYN VAHNS joon-yer',
+        beforeTokens: [janeTok],
+        missingToken: makeToken({ text: 'Vance' }),
+        afterTokens: [jrDeco],
+        mode: 'phonetic',
+      })
+    ).toBe('VAHNS');
+    // Unmatched trailing initial still allows single-word extraction, while extra words are rejected
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: 'JAYN EXTRA VAHNS',
+        beforeTokens: [janeTok],
+        missingToken: makeToken({ text: 'Vance' }),
+        afterTokens: [hInit],
+        mode: 'phonetic',
+      })
+    ).toBeNull();
+    // Missing piece on afterToken fails cleanly
+    expect(
+      extractAlignedTokenSegment({
+        fullValue: 'JAYN VAHNS',
+        beforeTokens: [janeTok],
+        missingToken: makeToken({ text: 'Middle' }),
+        afterTokens: [makeToken({ text: 'Vance', entry: { ipa: '/ˈvɑns/' } })],
+        mode: 'phonetic',
+      })
+    ).toBeNull();
   });
 });
 
@@ -790,6 +888,31 @@ describe('pronounce mediaWiki parsing and lookupCache retry/persistence', () => 
     expect(enTargets.map((t) => t.host)).toEqual(['en.wiktionary.org', 'en.wikipedia.org']);
     expect(formatWikiSourceLabel(nlTargets[0]!, 'nl')).toBe('Wiktionary (Dutch IPA)');
     expect(formatWikiSourceLabel(enTargets[1]!, 'zz')).toBe('Wikipedia (zz IPA)');
+  });
+
+  it('strips multiple, self-closing, and unclosed HTML comments and ref tags while preserving non-ref tags', () => {
+    const wikitext = [
+      '* {{IPA|en|/ˈoʊk<!-- c1 -->.<!-- c2 -->vɪl/}}',
+      '* {{IPA|en|/ˈɑːl.dər/<!-- unclosed comment}}',
+      '* {{IPA|en|/ˈhɑːr.bər/<ref name="n1" />}}',
+      '* {{IPA|en|/ˈmɛr<REF>1</REF>.sər/<ref>2</ref>}}',
+      '* {{IPA|en|/ˈbɛn.tən/<ref}}',
+      '* {{IPA|en|/ˈkɑːr.tər/<ref>unclosed body}}',
+      '* {{IPA|en|/ˈdɔː.sən/<ref>body</ref}}',
+      '* {{IPA|en|/ˈɡreɪ.sən/<references/>}}',
+    ].join('\n');
+
+    const res = extractMediaWikiPronunciations(wikitext, { targetLang: 'en', wikiLang: 'en' });
+    expect(res.ipa).toEqual([
+      '/ˈoʊk.vɪl/',
+      '/ˈɑːl.dər/',
+      '/ˈhɑːr.bər/',
+      '/ˈmɛr.sər/',
+      '/ˈbɛn.tən/',
+      '/ˈkɑːr.tər/',
+      '/ˈdɔː.sən/',
+      '/ˈɡreɪ.sən/<references/>/',
+    ]);
   });
 
   it('handles lookupCache persistence, corrupt cache recovery, env dir, sleep, and fetch retries', async () => {

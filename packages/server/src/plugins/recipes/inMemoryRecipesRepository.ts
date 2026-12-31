@@ -363,11 +363,16 @@ export class InMemoryRecipesRepository implements RecipesRepository {
       return null;
     }
 
-    const activePhotos = [...this.photos.values()].filter(
-      (p) => p.recipe_id === input.recipe_id && p.deleted_at === null
-    );
-    const maxSort = activePhotos.reduce((acc, p) => Math.max(acc, p.sort_order), -1);
-    const sortOrder = input.sort_order ?? maxSort + 1;
+    let sortOrder = input.sort_order;
+    if (sortOrder === undefined) {
+      let maxSort = -1;
+      for (const p of this.photos.values()) {
+        if (p.recipe_id === input.recipe_id && p.deleted_at === null && p.sort_order > maxSort) {
+          maxSort = p.sort_order;
+        }
+      }
+      sortOrder = maxSort + 1;
+    }
 
     const photo: RecipePhotoRecord = {
       id: input.id,

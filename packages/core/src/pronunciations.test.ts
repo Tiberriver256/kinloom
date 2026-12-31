@@ -804,6 +804,67 @@ describe('inspectPersonPronunciationTokens', () => {
     expect(multi.allTokensResolved).toBe(false);
   });
 
+  it('splits partially-matched multi-word surnames into individual tokens and hits person pronunciation cache', () => {
+    const lexicon: Record<string, Pronunciation> = {
+      Jan: { phonetic: 'YAHN', ipa: '/jɑn/', language: 'nl' },
+      Berg: { phonetic: 'BAIRG', ipa: '/bɛrx/', language: 'nl' },
+    };
+
+    const partialMulti = inspectPersonPronunciationTokens(
+      {
+        full_name: 'Jan van der Berg',
+        given_name: 'Jan',
+        surname: 'van der Berg',
+      },
+      lexicon
+    );
+    expect(partialMulti.tokens.map((t) => ({ role: t.role, text: t.text, key: t.lexiconKey }))).toEqual([
+      { role: 'given', text: 'Jan', key: 'Jan' },
+      { role: 'surname', text: 'van', key: null },
+      { role: 'surname', text: 'der', key: null },
+      { role: 'surname', text: 'Berg', key: 'Berg' },
+    ]);
+    expect(partialMulti.allTokensResolved).toBe(false);
+
+    // Cache hit path on repeated resolvePersonPronunciation calls (hit and null miss)
+    const firstHit = resolvePersonPronunciation(
+      { full_name: 'Jan Berg', given_name: 'Jan', surname: 'Berg' },
+      lexicon
+    );
+    const secondHit = resolvePersonPronunciation(
+      { full_name: 'Jan Berg', given_name: 'Jan', surname: 'Berg' },
+      lexicon
+    );
+    expect(secondHit).toEqual(firstHit);
+    expect(
+      resolvePersonPronunciation({ full_name: 'Unknown Person', surname: 'Person' }, lexicon)
+    ).toBeNull();
+    expect(
+      resolvePersonPronunciation({ full_name: 'Unknown Person', surname: 'Person' }, lexicon)
+    ).toBeNull();
+
+    // Exact full-name lexicon match via cache path and match_contains uncached path
+    const fullNameLex: Record<string, Pronunciation> = {
+      'Jan Berg': { phonetic: 'YAHN BAIRG', ipa: '/jɑn bɛrx/' },
+    };
+    expect(
+      resolvePersonPronunciation({ full_name: 'Jan Berg', surname: 'Berg' }, fullNameLex)?.resolvedFrom
+    ).toBe('lexicon_full_name');
+    const matchContainsLex: Record<string, Pronunciation> = {
+      Berg: { phonetic: 'BAIRG', match_full_name_contains: 'Jan' },
+    };
+    expect(
+      resolvePersonPronunciation({ full_name: 'Jan Unknown Berg', surname: 'Berg' }, matchContainsLex)
+        ?.resolvedFrom
+    ).toBe('lexicon_surname');
+    expect(resolvePersonPronunciation({ full_name: 'Jan', surname: 'Berg' }, lexicon)?.resolvedFrom).toBe(
+      'lexicon_full_name'
+    );
+    expect(
+      resolvePersonPronunciation({ full_name: 'Unmatched', surname: 'Berg' }, lexicon)?.resolvedFrom
+    ).toBe('lexicon_surname');
+  });
+
   it('returns empty tokens for living people', () => {
     const living = inspectPersonPronunciationTokens(
       {

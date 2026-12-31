@@ -113,6 +113,7 @@ async function loadImageAsDataUri(url: string): Promise<string | null> {
   try {
     const response = await fetch(url);
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       return null;
     }
     const rawType = response.headers.get('content-type');

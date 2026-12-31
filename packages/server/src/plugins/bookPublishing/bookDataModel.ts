@@ -3571,6 +3571,22 @@ export function groupScopedPeopleIntoChapters(
 
   const chapters: BookChapterGroup[] = [];
   const assigned = new Set<string>();
+  const branchesByGroup = new Map<string, Set<string>>();
+  for (const sec of lineageSections) {
+    const secBranch = sec.branchId?.toLowerCase();
+    if (!secBranch) {
+      continue;
+    }
+    for (const g of sec.lineageGroups ?? []) {
+      const lowerGroup = g.toLowerCase();
+      let branches = branchesByGroup.get(lowerGroup);
+      if (!branches) {
+        branches = new Set<string>();
+        branchesByGroup.set(lowerGroup, branches);
+      }
+      branches.add(secBranch);
+    }
+  }
 
   for (const section of lineageSections) {
     const sectionGroups = new Set((section.lineageGroups ?? []).map((g) => g.toLowerCase()));
@@ -3585,16 +3601,8 @@ export function groupScopedPeopleIntoChapters(
         if (!sectionGroups.has(pGroup)) {
           return false;
         }
-        const groupSharedAcrossBranches = Boolean(
-          sectionBranch &&
-            lineageSections.some(
-              (other) =>
-                other.id !== section.id &&
-                other.branchId?.toLowerCase() &&
-                other.branchId.toLowerCase() !== sectionBranch &&
-                (other.lineageGroups ?? []).some((g) => g.toLowerCase() === pGroup)
-            )
-        );
+        const groupBranches = sectionBranch ? branchesByGroup.get(pGroup) : undefined;
+        const groupSharedAcrossBranches = groupBranches !== undefined && groupBranches.size > 1;
         if (groupSharedAcrossBranches && pBranch && pBranch !== sectionBranch) {
           return false;
         }

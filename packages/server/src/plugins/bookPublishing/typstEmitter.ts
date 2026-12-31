@@ -6514,8 +6514,7 @@ function emitBackMatter(
     const noteHangPt = noteNumColPt + 4;
     const noteItems: FlowSectionItem[] = ir.endnotes.map((note) => {
       const noteLbl = safeLabelId('endnote', String(note.index));
-      const fallbackPlain = [note.title, note.author, note.date].filter(Boolean).join('. ');
-      const plainText = note.formattedText ?? fallbackPlain;
+      const plainText = note.formattedText ?? [note.title, note.author, note.date].filter(Boolean).join('. ');
       const richBody = renderCitationHtmlToTypst(note.formattedHtml, plainText);
       const markup = [
         `#block(above: 0pt, below: 5.5pt, width: 100%)[`,
