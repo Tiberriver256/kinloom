@@ -4,16 +4,39 @@ import {
   createStaticRecipesClient,
   type RecipesClient,
 } from '../adapters/recipesClient.js';
+import { lazyImport } from '../components/lazyImport.js';
 import { DEFAULT_RECIPES_ROUTE_BASE } from '../lib/recipes/catalogFilter.js';
 import type { UiRecipeComment } from '../lib/recipes/comments.js';
 import type { UiRecipeDetail, UiRecipePhoto } from '../lib/recipes/schemas.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
-import { RecipeCatalogPage, RecipeFavoritesPage } from './recipes/RecipeCatalogPage.js';
-import { RecipeDetailPage } from './recipes/RecipeDetailPage.js';
-import { RecipeCreatePage, RecipeEditPage } from './recipes/RecipeEditorPage.js';
 import { IndexRecipesWidget, PersonRecipesSlot } from './recipes/RecipeSlots.js';
 import { bindRecipesProvider } from './recipes/RecipesContext.js';
 import type { KinloomUiPlugin, KinloomUiPluginNavMinRole, KinloomUiPluginSlotContext } from './types.js';
+
+const LazyRecipeCatalogPage = lazyImport(async () => {
+  const mod = await import('./recipes/RecipeCatalogPage.js');
+  return { default: mod.RecipeCatalogPage };
+});
+
+const LazyRecipeFavoritesPage = lazyImport(async () => {
+  const mod = await import('./recipes/RecipeCatalogPage.js');
+  return { default: mod.RecipeFavoritesPage };
+});
+
+const LazyRecipeDetailPage = lazyImport(async () => {
+  const mod = await import('./recipes/RecipeDetailPage.js');
+  return { default: mod.RecipeDetailPage };
+});
+
+const LazyRecipeCreatePage = lazyImport(async () => {
+  const mod = await import('./recipes/RecipeEditorPage.js');
+  return { default: mod.RecipeCreatePage };
+});
+
+const LazyRecipeEditPage = lazyImport(async () => {
+  const mod = await import('./recipes/RecipeEditorPage.js');
+  return { default: mod.RecipeEditPage };
+});
 
 export const RECIPES_UI_PLUGIN_ID = 'kinloom-recipes-ui';
 
@@ -157,27 +180,27 @@ export function createRecipesUiPlugin(options: RecipesUiPluginOptions = {}): Kin
         navIcon: RecipeBookIcon,
         navOrder: options.navOrder,
         navMinRole: options.navMinRole ?? 'public',
-        component: RecipeCatalogPage,
+        component: LazyRecipeCatalogPage,
       },
       {
         path: `${basePath}/favorites`,
         pageTitle: 'Favorite Recipes',
-        component: RecipeFavoritesPage,
+        component: LazyRecipeFavoritesPage,
       },
       {
         path: `${basePath}/new`,
         pageTitle: 'Add Family Recipe',
-        component: RecipeCreatePage,
+        component: LazyRecipeCreatePage,
       },
       {
         path: `${basePath}/:slug/edit`,
         pageTitle: 'Edit Family Recipe',
-        component: RecipeEditPage,
+        component: LazyRecipeEditPage,
       },
       {
         path: `${basePath}/:slug`,
         pageTitle: 'Recipe',
-        component: RecipeDetailPage,
+        component: LazyRecipeDetailPage,
       },
     ],
     slots: {

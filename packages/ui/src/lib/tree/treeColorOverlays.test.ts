@@ -501,6 +501,52 @@ describe('treeColorOverlays', () => {
       defaultBranchId: 'default_line',
       personThumbMap: new Map(),
     });
-    expect(mediaNullBundle.legendItems.map((i) => i.key)).toEqual(['media:no_media']);
+    expect(mediaNullBundle.legendItems).toEqual([
+      expect.objectContaining({ key: 'media:no_media', count: 2 }),
+    ]);
+  });
+
+  it('memoizes archive bundle indexes per ArchiveBundle across repeated overlay computations', () => {
+    let eventReads = 0;
+    const trackedBundle: ArchiveBundle = {
+      ...bundle,
+      get events() {
+        eventReads += 1;
+        return bundle.events;
+      },
+    };
+
+    const comp = buildTreeColorOverlay({
+      mode: 'completeness',
+      people,
+      bundle: trackedBundle,
+      placesById,
+      branchLabelsById,
+      defaultBranchId: 'jones_line',
+      personThumbMap: new Map(),
+    });
+    const origin = buildTreeColorOverlay({
+      mode: 'origin',
+      people,
+      bundle: trackedBundle,
+      placesById,
+      branchLabelsById,
+      defaultBranchId: 'jones_line',
+      personThumbMap: new Map(),
+    });
+    const media = buildTreeColorOverlay({
+      mode: 'media',
+      people,
+      bundle: trackedBundle,
+      placesById,
+      branchLabelsById,
+      defaultBranchId: 'jones_line',
+      personThumbMap: new Map(),
+    });
+
+    expect(comp.byPersonId.get('p_well')?.key).toBe('completeness:well_documented');
+    expect(origin.byPersonId.get('p_well')?.label).toBe('United States');
+    expect(media.byPersonId.get('p_well')?.key).toBe('media:has_portrait');
+    expect(eventReads).toBe(1);
   });
 });

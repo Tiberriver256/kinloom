@@ -239,6 +239,7 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
       );
     });
     await flushUi();
+    await waitForLazySelector(container, '[data-testid="open-finance-monthly-total"]');
 
     expect(container.querySelector('[data-testid="open-finance-nav-link"]')?.textContent).toBe('Support');
     expect(container.querySelector('[data-testid="open-finance-footer-link"]')?.textContent).toBe('Support');
@@ -401,6 +402,7 @@ describe('createOpenFinancePlugin default-off and public/admin UI', () => {
       );
     });
     await flushUi();
+    await waitForLazySelector(container, '[data-testid="admin-open-finance-panel"]');
 
     expect(container.querySelector('[data-testid="admin-open-finance-panel"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="admin-of-monthly-preview"]')?.textContent).toBe('$5.00');

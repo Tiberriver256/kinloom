@@ -5,7 +5,7 @@ import {
   resolveMediaCalloutKey,
 } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useOptionalArchiveUiState } from '../context/ArchiveUiContext.js';
 import { cx } from '../lib/cx.js';
 import {
@@ -406,7 +406,40 @@ function useLightboxGestures(params: {
   const lastTapRef = useRef<TapState | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<PinchState | null>(null);
+  const pendingMoveRef = useRef<
+    | { readonly kind: 'zoom'; readonly nextZoom: number }
+    | { readonly kind: 'pan'; readonly x: number; readonly y: number }
+    | null
+  >(null);
+  const moveRafRef = useRef<number | null>(null);
   const [isPanning, setIsPanning] = useState(false);
+
+  const cancelPendingMove = useCallback((): void => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    pendingMoveRef.current = null;
+  }, []);
+
+  const flushPendingMove = useCallback((): void => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (!pending) {
+      return;
+    }
+    if (pending.kind === 'zoom') {
+      applyZoom(pending.nextZoom);
+    } else {
+      applyPan(() => ({ x: pending.x, y: pending.y }));
+    }
+  }, [applyZoom, applyPan]);
+
+  useEffect(() => cancelPendingMove, [cancelPendingMove]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
     if ((event.target as HTMLElement | null)?.closest('button, a, input, video, audio, iframe')) {
@@ -463,6 +496,15 @@ function useLightboxGestures(params: {
     }
   };
 
+  const scheduleMoveFlush = (): void => {
+    if (moveRafRef.current === null) {
+      moveRafRef.current = window.requestAnimationFrame(() => {
+        moveRafRef.current = null;
+        flushPendingMove();
+      });
+    }
+  };
+
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.pointerId !== undefined && activePointersRef.current.has(event.pointerId)) {
       activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -471,7 +513,11 @@ function useLightboxGestures(params: {
       const pts = Array.from(activePointersRef.current.values());
       const dist = Math.hypot((pts[0]?.x ?? 0) - (pts[1]?.x ?? 0), (pts[0]?.y ?? 0) - (pts[1]?.y ?? 0));
       if (dist > 10) {
-        applyZoom(pinchRef.current.startZoom * (dist / pinchRef.current.startDistance));
+        pendingMoveRef.current = {
+          kind: 'zoom',
+          nextZoom: pinchRef.current.startZoom * (dist / pinchRef.current.startDistance),
+        };
+        scheduleMoveFlush();
       }
       return;
     }
@@ -479,13 +525,20 @@ function useLightboxGestures(params: {
     if (drag === null || drag.pointerId !== event.pointerId) {
       return;
     }
-    applyPan(() => ({
+    pendingMoveRef.current = {
+      kind: 'pan',
       x: drag.originPan.x + (event.clientX - drag.startX),
       y: drag.originPan.y + (event.clientY - drag.startY),
-    }));
+    };
+    scheduleMoveFlush();
   };
 
   const onPointerEnd = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (event.type === 'pointercancel') {
+      cancelPendingMove();
+    } else {
+      flushPendingMove();
+    }
     if (event.pointerId !== undefined) {
       activePointersRef.current.delete(event.pointerId);
     }

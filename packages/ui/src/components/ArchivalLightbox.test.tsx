@@ -1296,4 +1296,73 @@ describe('ArchivalLightbox behavioral interactions', () => {
     );
     expect(container.querySelector('[aria-label="Choose reading language"]')).toBeNull();
   });
+
+  it('coalesces rapid pointermove pan updates into one animation frame and cancels pending pan on pointercancel', () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    try {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+
+      act(() => {
+        root?.render(
+          <ArchivalLightbox items={ITEMS} activeIndex={0} onClose={vi.fn()} onChangeIndex={vi.fn()} />
+        );
+      });
+
+      const dialog = container.querySelector('dialog') as HTMLDialogElement;
+      const stage = dialog.querySelector('[class*="stage"]') as HTMLDivElement;
+      vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 600,
+        bottom: 400,
+        width: 600,
+        height: 400,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      stage.setPointerCapture = vi.fn();
+
+      // Zoom in first so pointer drag pans the stage
+      act(() => {
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+      });
+      rafSpy.mockClear();
+
+      const makePtr = (type: string, x: number, y: number): Event => {
+        const evt = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true });
+        Object.defineProperty(evt, 'pointerId', { value: 7 });
+        return evt;
+      };
+
+      // Burst of pointermove events queues only one rAF and applies latest pan offset
+      act(() => {
+        stage.dispatchEvent(makePtr('pointerdown', 100, 100));
+        stage.dispatchEvent(makePtr('pointermove', 110, 105));
+        stage.dispatchEvent(makePtr('pointermove', 140, 130));
+      });
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        rafQueue.shift()?.(16);
+      });
+
+      // pointercancel discards any queued move frame cleanly
+      act(() => {
+        stage.dispatchEvent(makePtr('pointermove', 180, 160));
+        stage.dispatchEvent(makePtr('pointercancel', 180, 160));
+      });
+      expect(cancelSpy).toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
 });

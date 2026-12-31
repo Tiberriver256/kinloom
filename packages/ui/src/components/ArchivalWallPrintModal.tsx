@@ -71,15 +71,40 @@ function useWallPrintViewport(onResetAnnounce?: () => void, singleKeyShortcutsEn
     readonly originPanX: number;
     readonly originPanY: number;
   } | null>(null);
+  const pendingPanRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const panRafRef = useRef<number | null>(null);
   const [zoomIndex, setZoomIndex] = useState<number>(0);
   const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const zoom = WALL_PRINT_ZOOM_STEPS[zoomIndex] ?? 1;
 
+  const cancelPendingPan = useCallback((): void => {
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    pendingPanRef.current = null;
+  }, []);
+
+  const flushPendingPan = useCallback((): void => {
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    const next = pendingPanRef.current;
+    pendingPanRef.current = null;
+    if (next) {
+      setPan(next);
+    }
+  }, []);
+
+  useEffect(() => cancelPendingPan, [cancelPendingPan]);
+
   const resetViewport = useCallback((): void => {
+    cancelPendingPan();
     setZoomIndex(0);
     setPan({ x: 0, y: 0 });
-  }, []);
+  }, [cancelPendingPan]);
 
   const handleResetZoom = useCallback((): void => {
     resetViewport();
@@ -90,9 +115,10 @@ function useWallPrintViewport(onResetAnnounce?: () => void, singleKeyShortcutsEn
     const next = Math.max(0, zoomIndex - 1);
     setZoomIndex(next);
     if (next === 0) {
+      cancelPendingPan();
       setPan({ x: 0, y: 0 });
     }
-  }, [zoomIndex]);
+  }, [zoomIndex, cancelPendingPan]);
 
   const handleZoomIn = useCallback((): void => {
     setZoomIndex((prev) => Math.min(WALL_PRINT_ZOOM_STEPS.length - 1, prev + 1));
@@ -176,20 +202,34 @@ function useWallPrintViewport(onResetAnnounce?: () => void, singleKeyShortcutsEn
         return;
       }
       const maxOffset = 380 * (zoom - 1);
-      setPan({
+      pendingPanRef.current = {
         x: clampOffset(origin.originPanX + (e.clientX - origin.startX), maxOffset),
         y: clampOffset(origin.originPanY + (e.clientY - origin.startY), maxOffset),
-      });
+      };
+      if (panRafRef.current === null) {
+        panRafRef.current = window.requestAnimationFrame(() => {
+          panRafRef.current = null;
+          flushPendingPan();
+        });
+      }
     },
-    [zoom]
+    [zoom, flushPendingPan]
   );
 
-  const handlePointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>): void => {
-    if (dragOriginRef.current?.pointerId === e.pointerId) {
-      dragOriginRef.current = null;
-      setIsDragging(false);
-    }
-  }, []);
+  const handlePointerEnd = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>): void => {
+      if (dragOriginRef.current?.pointerId === e.pointerId) {
+        if (e.type === 'pointercancel') {
+          cancelPendingPan();
+        } else {
+          flushPendingPan();
+        }
+        dragOriginRef.current = null;
+        setIsDragging(false);
+      }
+    },
+    [cancelPendingPan, flushPendingPan]
+  );
 
   return {
     zoomIndex,

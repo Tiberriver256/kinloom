@@ -985,17 +985,40 @@ describe('Discussion Mode UI on PersonPage', () => {
       toJSON: () => ({}),
     });
 
-    act(() => {
-      overlay.dispatchEvent(
-        new PointerEvent('pointerdown', { clientX: 20, clientY: 10, pointerId: 1, bubbles: true })
-      );
-      overlay.dispatchEvent(
-        new PointerEvent('pointermove', { clientX: 120, clientY: 60, pointerId: 1, bubbles: true })
-      );
-      overlay.dispatchEvent(
-        new PointerEvent('pointerup', { clientX: 120, clientY: 60, pointerId: 1, bubbles: true })
-      );
+    const dragRafQueue: FrameRequestCallback[] = [];
+    const dragRafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      dragRafQueue.push(cb);
+      return dragRafQueue.length;
     });
+    try {
+      act(() => {
+        overlay.dispatchEvent(
+          new PointerEvent('pointerdown', { clientX: 20, clientY: 10, pointerId: 1, bubbles: true })
+        );
+        overlay.dispatchEvent(
+          new PointerEvent('pointermove', { clientX: 80, clientY: 40, pointerId: 1, bubbles: true })
+        );
+        overlay.dispatchEvent(
+          new PointerEvent('pointermove', { clientX: 120, clientY: 60, pointerId: 1, bubbles: true })
+        );
+      });
+      expect(dragRafSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        while (dragRafQueue.length > 0) {
+          dragRafQueue.shift()?.(16);
+        }
+      });
+      const liveDraftBox = container.querySelector<HTMLElement>('[data-testid="lightbox-region-draft-box"]')!;
+      expect(liveDraftBox.style.width).toBe('50%');
+      expect(liveDraftBox.style.height).toBe('50%');
+      act(() => {
+        overlay.dispatchEvent(
+          new PointerEvent('pointerup', { clientX: 120, clientY: 60, pointerId: 1, bubbles: true })
+        );
+      });
+    } finally {
+      dragRafSpy.mockRestore();
+    }
     const draggedDraftBox = container.querySelector<HTMLElement>(
       '[data-testid="lightbox-region-draft-box"]'
     )!;
@@ -2238,9 +2261,25 @@ describe('Discussion Mode UI on PersonPage', () => {
         y: 5,
         toJSON: () => ({}),
       }) as DOMRect;
-    act(() => {
-      window.dispatchEvent(new Event('scroll'));
+    const scrollRafQueue: FrameRequestCallback[] = [];
+    const scrollRafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      scrollRafQueue.push(cb);
+      return scrollRafQueue.length;
     });
+    try {
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(scrollRafSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        while (scrollRafQueue.length > 0) {
+          scrollRafQueue.shift()?.(16);
+        }
+      });
+    } finally {
+      scrollRafSpy.mockRestore();
+    }
     expect(popHost.querySelector('[role="toolbar"][aria-label="Annotate selected text"]')).toBeNull();
 
     // Zero-size range falls back to regionEl bounding rect; zero-height header falls back to margin 10; Escape dismisses
@@ -3431,5 +3470,550 @@ describe('Discussion Mode UI on PersonPage', () => {
     expect(rowWrap.textContent).toContain('The request will stay marked Answered.');
     expect(rowWrap.textContent).toContain('Delete Request');
     expect(rowWrap.textContent).toContain('Delete Thread');
+  });
+
+  it('covers TextSelectionPopover mobile docked toolbar, truncated excerpts, Escape rAF cancel, and LightboxRegionAnnotator edge guards', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const origWidth = window.innerWidth;
+    const origSelection = window.getSelection;
+    const longText =
+      'Clara Mercer documented the entire cedar mill inventory and shipping ledger across four winter seasons in 1898.';
+    const onFinishDrawing = vi.fn();
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const openDraftForAnchor = vi.fn();
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+      const hiddenHeader = document.createElement('header');
+      hiddenHeader.setAttribute('data-hidden', 'true');
+      host.appendChild(hiddenHeader);
+
+      const fake1 = createFakeDiscussionsClient([]);
+      act(() => {
+        root.render(
+          <MemoryRouter>
+            <ArchiveProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              capabilities={{ canEdit: true, hasTalk: true }}
+              discussionsClient={fake1.client}
+            >
+              <DiscussionModeProvider entityType="person" entityId="per_clara" fallbackRevisionId={5}>
+                <div data-discussion-field="narrative.nar_long">
+                  <p data-discussion-block="true">{longText}</p>
+                </div>
+                <div data-discussion-field="">
+                  <p>Empty field</p>
+                </div>
+                <TextSelectionPopover />
+                <LightboxRegionAnnotator
+                  mediaId="m_photo_1"
+                  isDrawing={false}
+                  draftRegion={null}
+                  onFinishDrawing={onFinishDrawing}
+                />
+              </DiscussionModeProvider>
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 25));
+      });
+
+      // Exercise extractSelectionOffsetsInRegion edges directly
+      const region = host.querySelector<HTMLElement>('[data-discussion-field="narrative.nar_long"]')!;
+      const emptyFieldRegion = host.querySelector<HTMLElement>('[data-discussion-field=""]')!;
+      const textNode = region.querySelector('p')!.firstChild!;
+      const outsideNode = document.createTextNode('outside');
+      host.appendChild(outsideNode);
+
+      // Range outside region returns null; Element-endpoint range falls back to range.toString()
+      const outsideRange = document.createRange();
+      outsideRange.setStart(outsideNode, 0);
+      outsideRange.setEnd(outsideNode, 4);
+      expect(extractSelectionOffsetsInRegion(region, outsideRange)).toBeNull();
+
+      const elRange = document.createRange();
+      elRange.selectNodeContents(region.querySelector('p')!);
+      const extractedEl = extractSelectionOffsetsInRegion(region, elRange);
+      expect(extractedEl?.startOffset).toBe(0);
+      expect(extractedEl?.endOffset).toBe(longText.length);
+
+      // Element-endpoint range with empty/missing text returns null
+      const emptyToStringRange = {
+        startContainer: region,
+        endContainer: region,
+        startOffset: 0,
+        endOffset: 0,
+        toString: () => '   ',
+      } as unknown as Range;
+      expect(extractSelectionOffsetsInRegion(region, emptyToStringRange)).toBeNull();
+
+      const unmatchedToStringRange = {
+        startContainer: region,
+        endContainer: region,
+        startOffset: 0,
+        endOffset: 0,
+        toString: () => 'not-present-anywhere',
+      } as unknown as Range;
+      expect(extractSelectionOffsetsInRegion(region, unmatchedToStringRange)).toBeNull();
+
+      // Multi-block region inserts newline between data-discussion-block elements
+      const multiBlockRegion = document.createElement('div');
+      multiBlockRegion.innerHTML =
+        '<p data-discussion-block="true">First line</p><p data-discussion-block="true">Second line</p>';
+      host.appendChild(multiBlockRegion);
+      const multiRange = document.createRange();
+      multiRange.setStart(multiBlockRegion.querySelectorAll('p')[0]!.firstChild!, 0);
+      multiRange.setEnd(multiBlockRegion.querySelectorAll('p')[1]!.firstChild!, 6);
+      expect(extractSelectionOffsetsInRegion(multiBlockRegion, multiRange)?.fullText).toBe(
+        'First line\nSecond line'
+      );
+
+      // Collapsed range inside text returns null
+      const collapsedRange = document.createRange();
+      collapsedRange.setStart(textNode, 5);
+      collapsedRange.setEnd(textNode, 5);
+      expect(extractSelectionOffsetsInRegion(region, collapsedRange)).toBeNull();
+
+      // Mount active Discussion Mode harness to exercise docked mobile popover + LightboxRegionAnnotator guards
+      const activeFake = createFakeDiscussionsClient([]);
+      const activeHost = document.createElement('div');
+      document.body.appendChild(activeHost);
+      const activeRoot = createRoot(activeHost);
+      try {
+        await act(async () => {
+          activeRoot.render(
+            <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+              <ArchiveProvider
+                siteConfig={SITE_CONFIG}
+                initialBundle={TEST_BUNDLE}
+                discussionsClient={activeFake.client}
+                dataSource={{
+                  loadArchive: async () => ({ bundle: TEST_BUNDLE, etag: null, notModified: false }),
+                  loadReadings: async () => null,
+                  getSession: async () => ({
+                    session: {
+                      authenticated: true,
+                      principal_kind: 'user',
+                      email: 'viewer@example.com',
+                      displayName: 'Alex Garcia',
+                      role: 'viewer',
+                    },
+                    capabilities: {
+                      canEdit: false,
+                      canManageSite: false,
+                      canUploadMedia: false,
+                      hasRevisionHistory: true,
+                      hasTalk: true,
+                    },
+                    authProviders: { google: false, magicLink: false },
+                  }),
+                }}
+              >
+                <DiscussionModeProvider entityType="person" entityId="per_clara" fallbackRevisionId={5}>
+                  <div data-discussion-field="narrative.nar_long">
+                    <p data-discussion-block="true">{longText}</p>
+                    <p data-discussion-block="true">Second block line.</p>
+                  </div>
+                  <div data-discussion-field="">
+                    <p>No field name</p>
+                  </div>
+                  <TextSelectionPopover />
+                  <LightboxRegionAnnotator
+                    mediaId="m_photo_1"
+                    isDrawing={true}
+                    draftRegion={null}
+                    onFinishDrawing={onFinishDrawing}
+                  />
+                </DiscussionModeProvider>
+              </ArchiveProvider>
+            </MemoryRouter>
+          );
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 25));
+        });
+
+        const activeRegion = activeHost.querySelector<HTMLElement>(
+          '[data-discussion-field="narrative.nar_long"]'
+        )!;
+        const p1 = activeRegion.querySelectorAll('p')[0]!;
+        const fakeRange = {
+          startContainer: p1.firstChild!,
+          endContainer: p1.firstChild!,
+          startOffset: 0,
+          endOffset: longText.length,
+          toString: () => longText,
+          getBoundingClientRect: () => ({
+            left: 20,
+            top: 120,
+            width: 300,
+            height: 40,
+            right: 320,
+            bottom: 160,
+            x: 20,
+            y: 120,
+            toJSON: () => ({}),
+          }),
+        } as unknown as Range;
+        const removeAllRanges = vi.fn();
+        window.getSelection = (() => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => fakeRange,
+          removeAllRanges,
+        })) as unknown as typeof window.getSelection;
+
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        const dockedBar = activeHost.querySelector<HTMLElement>('[data-selection-dock]');
+        expect(dockedBar).not.toBeNull();
+        expect(dockedBar?.textContent).toContain('…');
+
+        // Schedule scroll rAF then cancel via Escape
+        act(() => {
+          window.dispatchEvent(new Event('scroll'));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+        expect(cancelSpy).toHaveBeenCalled();
+        expect(activeHost.querySelector('[data-selection-dock]')).toBeNull();
+
+        // Re-open docked bar, exercise pointerdown/mousedown toolbar-interacting guard, and click Add Comment & Ask a Researcher
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        const reopenedDocked = activeHost.querySelector<HTMLElement>('[data-selection-dock]')!;
+        const mdDocked = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+        act(() => {
+          reopenedDocked.dispatchEvent(mdDocked);
+          reopenedDocked.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+          // mouseup while toolbarInteractingRef is true keeps bar mounted
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+          reopenedDocked.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        });
+        expect(mdDocked.defaultPrevented).toBe(true);
+        const dockedCommentBtn = [...reopenedDocked.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+          b.textContent?.includes('Add Comment')
+        );
+        act(() => {
+          dockedCommentBtn?.click();
+        });
+        expect(removeAllRanges).toHaveBeenCalled();
+
+        // Selection near bottom of compact viewport docks to top; Ask a Researcher works from docked bar
+        const bottomRange = {
+          startContainer: p1,
+          endContainer: p1,
+          startOffset: 0,
+          endOffset: 1,
+          toString: () => longText,
+          getBoundingClientRect: () => ({
+            left: 20,
+            top: 660,
+            width: 300,
+            height: 40,
+            right: 320,
+            bottom: 700,
+            x: 20,
+            y: 660,
+            toJSON: () => ({}),
+          }),
+        } as unknown as Range;
+        window.getSelection = (() => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => bottomRange,
+          removeAllRanges,
+        })) as unknown as typeof window.getSelection;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        const topDocked = activeHost.querySelector<HTMLElement>('[data-selection-dock="top"]');
+        expect(topDocked).not.toBeNull();
+        const dockedResearchBtn = [...(topDocked?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+          (b) => b.textContent?.includes('Ask a Researcher')
+        );
+        act(() => {
+          dockedResearchBtn?.click();
+        });
+
+        // Wide desktop viewport with coarse pointer still uses docked mode; cross-region selection clears
+        const origMm = window.matchMedia;
+        Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+        window.matchMedia = vi.fn((q: string) => ({
+          matches: q.includes('pointer: coarse'),
+          media: q,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        })) as unknown as typeof window.matchMedia;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        expect(activeHost.querySelector('[data-selection-dock]')).not.toBeNull();
+        // Wide desktop viewport with hover: none (coarse: false) still uses docked mode
+        window.matchMedia = vi.fn((q: string) => ({
+          matches: q.includes('hover: none'),
+          media: q,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        })) as unknown as typeof window.matchMedia;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        expect(activeHost.querySelector('[data-selection-dock]')).not.toBeNull();
+        window.matchMedia = origMm;
+
+        // Cross-region selection (start in narrative.nar_long, end in empty field) clears popover
+        const emptyP = activeHost.querySelector<HTMLElement>('[data-discussion-field=""] p')!;
+        const crossRegionRange = {
+          startContainer: p1.firstChild!,
+          endContainer: emptyP.firstChild!,
+          startOffset: 0,
+          endOffset: 3,
+          toString: () => 'cross',
+          getBoundingClientRect: () => ({
+            left: 10,
+            top: 100,
+            width: 50,
+            height: 20,
+            right: 60,
+            bottom: 120,
+            x: 10,
+            y: 100,
+            toJSON: () => ({}),
+          }),
+        } as unknown as Range;
+        window.getSelection = (() => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => crossRegionRange,
+          removeAllRanges,
+        })) as unknown as typeof window.getSelection;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        expect(activeHost.querySelector('[data-selection-dock]')).toBeNull();
+
+        // Empty data-discussion-field ignores selection
+        const emptyRange = {
+          startContainer: emptyP.firstChild!,
+          endContainer: emptyP.firstChild!,
+          startOffset: 0,
+          endOffset: 5,
+          toString: () => 'No fi',
+          getBoundingClientRect: () => ({
+            left: 10,
+            top: 100,
+            width: 50,
+            height: 20,
+            right: 60,
+            bottom: 120,
+            x: 10,
+            y: 100,
+            toJSON: () => ({}),
+          }),
+        } as unknown as Range;
+        window.getSelection = (() => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => emptyRange,
+          removeAllRanges,
+        })) as unknown as typeof window.getSelection;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        expect(activeHost.querySelector('[data-selection-dock]')).toBeNull();
+        expect(emptyFieldRegion).not.toBeNull();
+        expect(openDraftForAnchor).not.toHaveBeenCalled();
+
+        // Collapsed offsets inside field (extracted === null), whitespace-only selection (anchor === null), non-Escape keydown, and 0x0 viewport fallback
+        const zeroLenRange = {
+          startContainer: p1.firstChild!,
+          endContainer: p1.firstChild!,
+          startOffset: 3,
+          endOffset: 3,
+          toString: () => '',
+          getBoundingClientRect: () => ({
+            left: 10,
+            top: 100,
+            width: 10,
+            height: 20,
+            right: 20,
+            bottom: 120,
+            x: 10,
+            y: 100,
+            toJSON: () => ({}),
+          }),
+        } as unknown as Range;
+        window.getSelection = (() => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => zeroLenRange,
+          removeAllRanges,
+        })) as unknown as typeof window.getSelection;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+        });
+        expect(activeHost.querySelector('[data-selection-dock]')).toBeNull();
+
+        const spaceOnlyRange = {
+          startContainer: p1.firstChild!,
+          endContainer: p1.firstChild!,
+          startOffset: 5,
+          endOffset: 6,
+          toString: () => ' ',
+          getBoundingClientRect: () => ({
+            left: 10,
+            top: 100,
+            width: 10,
+            height: 20,
+            right: 20,
+            bottom: 120,
+            x: 10,
+            y: 100,
+            toJSON: () => ({}),
+          }),
+        } as unknown as Range;
+        window.getSelection = (() => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => spaceOnlyRange,
+          removeAllRanges,
+        })) as unknown as typeof window.getSelection;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        expect(activeHost.querySelector('[data-selection-dock]')).toBeNull();
+
+        // Zero-dimension window falls back to 1024x768 cleanly
+        const origH = window.innerHeight;
+        Object.defineProperty(window, 'innerWidth', { value: 0, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: 0, configurable: true });
+        window.getSelection = (() => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          getRangeAt: () => fakeRange,
+          removeAllRanges,
+        })) as unknown as typeof window.getSelection;
+        act(() => {
+          document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        });
+        Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true });
+
+        // LightboxRegionAnnotator edge guards: zero-size overlay, mismatched pointerId, pointercancel with pending rAF, and pointerup zero-rect fallback
+        const overlay = activeHost.querySelector<HTMLElement>('[data-testid="lightbox-region-overlay"]')!;
+        overlay.getBoundingClientRect = () => ({
+          left: 0,
+          top: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+        act(() => {
+          overlay.dispatchEvent(
+            new PointerEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 1, bubbles: true })
+          );
+          overlay.dispatchEvent(
+            new PointerEvent('pointermove', { clientX: 20, clientY: 20, pointerId: 1, bubbles: true })
+          );
+          overlay.dispatchEvent(
+            new PointerEvent('pointerup', { clientX: 20, clientY: 20, pointerId: 1, bubbles: true })
+          );
+        });
+        expect(onFinishDrawing).not.toHaveBeenCalled();
+
+        overlay.getBoundingClientRect = () => ({
+          left: 0,
+          top: 0,
+          width: 200,
+          height: 100,
+          right: 200,
+          bottom: 100,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+        overlay.hasPointerCapture = () => true;
+        overlay.releasePointerCapture = vi.fn();
+        act(() => {
+          overlay.dispatchEvent(
+            new PointerEvent('pointerdown', { clientX: 20, clientY: 10, pointerId: 5, bubbles: true })
+          );
+          overlay.dispatchEvent(
+            new PointerEvent('pointermove', { clientX: 90, clientY: 50, pointerId: 5, bubbles: true })
+          );
+          overlay.dispatchEvent(
+            new PointerEvent('pointercancel', { clientX: 90, clientY: 50, pointerId: 5, bubbles: true })
+          );
+        });
+        expect(activeHost.querySelector('[data-testid="lightbox-region-draft-box"]')).toBeNull();
+
+        // Pointerup when overlay collapses to 0x0 falls back cleanly to liveDragRect
+        act(() => {
+          overlay.dispatchEvent(
+            new PointerEvent('pointerdown', { clientX: 20, clientY: 10, pointerId: 6, bubbles: true })
+          );
+        });
+        overlay.getBoundingClientRect = () => ({
+          left: 0,
+          top: 0,
+          width: 0,
+          height: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        });
+        act(() => {
+          overlay.dispatchEvent(
+            new PointerEvent('pointerup', { clientX: 90, clientY: 50, pointerId: 6, bubbles: true })
+          );
+        });
+        expect(onFinishDrawing).toHaveBeenCalled();
+        expect(overlay.releasePointerCapture).toHaveBeenCalledWith(6);
+      } finally {
+        act(() => {
+          activeRoot.unmount();
+        });
+        activeHost.remove();
+      }
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+      window.getSelection = origSelection;
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
   });
 });

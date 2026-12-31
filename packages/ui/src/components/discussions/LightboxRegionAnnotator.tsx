@@ -117,7 +117,19 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
   const discussion = useOptionalDiscussionMode();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const dragOriginRef = useRef<PointerDragOrigin | null>(null);
+  const pendingDragPointRef = useRef<{ readonly clientX: number; readonly clientY: number } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   const [liveDragRect, setLiveDragRect] = useState<NormalizedRect | null>(null);
+
+  const cancelPendingDragFrame = (): void => {
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    pendingDragPointRef.current = null;
+  };
+
+  useEffect(() => cancelPendingDragFrame, []);
 
   const isOverlayVisible = Boolean(discussion && discussion.isAvailable && discussion.isDiscussionMode);
   const imageBounds = useContainedImageBounds(overlayRef, mediaId, isOverlayVisible);
@@ -163,18 +175,26 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
       return;
     }
     event.stopPropagation();
-    const pt = computeRelativePoint(event.clientX, event.clientY);
-    if (!pt) {
-      return;
+    pendingDragPointRef.current = { clientX: event.clientX, clientY: event.clientY };
+    if (dragRafRef.current === null) {
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        const currentOrigin = dragOriginRef.current;
+        const pending = pendingDragPointRef.current;
+        pendingDragPointRef.current = null;
+        const pt = currentOrigin && pending ? computeRelativePoint(pending.clientX, pending.clientY) : null;
+        if (currentOrigin && pt) {
+          setLiveDragRect(
+            clampMediaRegion({
+              x: currentOrigin.startX,
+              y: currentOrigin.startY,
+              w: pt.x - currentOrigin.startX,
+              h: pt.y - currentOrigin.startY,
+            })
+          );
+        }
+      });
     }
-    setLiveDragRect(
-      clampMediaRegion({
-        x: origin.startX,
-        y: origin.startY,
-        w: pt.x - origin.startX,
-        h: pt.y - origin.startY,
-      })
-    );
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>): void => {
@@ -183,6 +203,7 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
       return;
     }
     event.stopPropagation();
+    cancelPendingDragFrame();
     dragOriginRef.current = null;
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -230,6 +251,7 @@ export const LightboxRegionAnnotator: React.FC<LightboxRegionAnnotatorProps> = (
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={() => {
+        cancelPendingDragFrame();
         dragOriginRef.current = null;
         setLiveDragRect(null);
       }}

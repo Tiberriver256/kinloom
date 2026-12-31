@@ -19,6 +19,7 @@ import { ArchiveProvider } from '../context/ArchiveProvider.js';
 import { PersonPage } from '../pages/PersonPage.js';
 import { PlacePage } from '../pages/PlacePage.js';
 import { ArchivalMarkdown } from './ArchivalMarkdown.js';
+import { InlineEntityMention } from './InlineEntityMention.js';
 import { PronunciationBadge } from './PronunciationBadge.js';
 import { EntityEditDrawer } from './wiki/EntityEditDrawer.js';
 
@@ -1762,6 +1763,159 @@ describe('Live-lexicon partial-update merge regression (PersonPage + EntityEditD
       unmount();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('coalesces InlineEntityMention scroll/resize repositioning via rAF, cancels on unmount, and handles touch pointer events and typeless places', () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query.includes('hover: hover') || query.includes('pointer: fine'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+
+    try {
+      const typelessPlace: Place = {
+        id: 'plc_bare',
+        slug: 'bare-parish',
+        name: 'Bare Parish',
+        full_name: 'Bare Parish, County Cork',
+        place_type: '',
+        parent_id: null,
+        lat: null,
+        lng: null,
+      };
+      const { container, unmount } = renderIntoDom(
+        <InlineEntityMention kind="place" place={typelessPlace} displayText="Bare Parish" />
+      );
+      const link = container.querySelector<HTMLAnchorElement>('a.inline-entity-link')!;
+      expect(link).not.toBeNull();
+
+      // Hover opens popover on fine-pointer desktop and formats empty place_type as "Place"
+      act(() => {
+        link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      });
+      const popover = document.body.querySelector<HTMLElement>('.entity-popover');
+      expect(popover?.textContent).toContain('Place');
+
+      // Burst of scroll + resize schedules only one rAF and flushes cleanly
+      rafSpy.mockClear();
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+        window.dispatchEvent(new Event('resize'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        rafQueue.shift()?.(16);
+      });
+
+      // Pointerdown inside popover keeps it open; zero-dimension window falls back cleanly
+      act(() => {
+        popover?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      });
+      expect(document.body.querySelector('.entity-popover')).not.toBeNull();
+
+      const origW = window.innerWidth;
+      const origH = window.innerHeight;
+      Object.defineProperty(window, 'innerWidth', { value: 0, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 0, configurable: true });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+        rafQueue.shift()?.(32);
+      });
+      Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true });
+
+      // Touch pointerenter / pointerdown / pointercancel and mouse pointerdown suppress focus-triggered popover open
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      unmount();
+      expect(cancelSpy).toHaveBeenCalled();
+
+      const second = renderIntoDom(
+        <InlineEntityMention kind="place" place={typelessPlace} displayText="Bare Parish" />
+      );
+      const secondLink = second.container.querySelector<HTMLAnchorElement>('a.inline-entity-link')!;
+      act(() => {
+        const mouseEnter = new MouseEvent('pointerover', { bubbles: true });
+        Object.defineProperty(mouseEnter, 'pointerType', { value: 'mouse' });
+        secondLink.dispatchEvent(mouseEnter);
+        const mouseDown = new MouseEvent('pointerdown', { bubbles: true });
+        Object.defineProperty(mouseDown, 'pointerType', { value: 'mouse' });
+        secondLink.dispatchEvent(mouseDown);
+        secondLink.focus();
+        secondLink.dispatchEvent(new Event('pointercancel', { bubbles: true }));
+
+        const enterEvt = new MouseEvent('pointerover', { bubbles: true });
+        Object.defineProperty(enterEvt, 'pointerType', { value: 'touch' });
+        secondLink.dispatchEvent(enterEvt);
+        const downEvt = new MouseEvent('pointerdown', { bubbles: true });
+        Object.defineProperty(downEvt, 'pointerType', { value: 'touch' });
+        secondLink.dispatchEvent(downEvt);
+        secondLink.focus();
+        secondLink.dispatchEvent(new Event('pointercancel', { bubbles: true }));
+      });
+      expect(document.body.querySelector('.entity-popover')).toBeNull();
+      second.unmount();
+
+      // Person mention with partial token pronunciation and empty surname falls back cleanly; blur staying inside keeps popover open
+      const noSurnamePerson: Person = {
+        id: 'per_mononym',
+        slug: 'mononym',
+        full_name: 'Mary Jones',
+        given_name: 'Mary',
+        surname: '',
+        alt_names: [],
+        sex: 'F',
+        is_living: false,
+        lineage_group: 'ancestor',
+        birth_edtf: '',
+        death_edtf: '',
+        birth_year: null,
+        death_year: null,
+        portrait_url: null,
+        event_count: 0,
+        primary_place_id: null,
+      };
+      const third = renderIntoDom(
+        <InlineEntityMention
+          kind="person"
+          person={noSurnamePerson}
+          displayText="Mary Jones"
+          pronunciations={{ mary: { term: 'mary', ipa: 'ˈmɛəri' } }}
+        />
+      );
+      const thirdLink = third.container.querySelector<HTMLAnchorElement>('a.inline-entity-link')!;
+      act(() => {
+        thirdLink.focus();
+      });
+      const thirdPopover = document.body.querySelector<HTMLElement>('.entity-popover');
+      expect(thirdPopover?.textContent).toContain('? — ?');
+      const closeBtn = thirdPopover?.querySelector<HTMLButtonElement>('button');
+      act(() => {
+        thirdLink.dispatchEvent(
+          new FocusEvent('focusout', { bubbles: true, relatedTarget: closeBtn ?? null })
+        );
+      });
+      expect(document.body.querySelector('.entity-popover')).not.toBeNull();
+      third.unmount();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      window.matchMedia = origMatchMedia;
     }
   });
 });

@@ -180,13 +180,22 @@ function resolvePlaceCountryLabel(params: {
   return normalizeOriginLabel(lastSegment);
 }
 
-function buildBundleIndexes(bundle: ArchiveBundle): {
+interface BundleIndexes {
   readonly eventsByPersonId: Map<string, ArchiveEvent[]>;
   readonly birthPlaceIdByPersonId: Map<string, string>;
   readonly bioCountByPersonId: Map<string, number>;
   readonly mediaCountByPersonId: Map<string, number>;
   readonly sourcesById: Map<string, SourceRecord>;
-} {
+}
+
+const bundleIndexesCache = new WeakMap<ArchiveBundle, BundleIndexes>();
+
+function buildBundleIndexes(bundle: ArchiveBundle): BundleIndexes {
+  const cached = bundleIndexesCache.get(bundle);
+  if (cached) {
+    return cached;
+  }
+
   const eventsByPersonId = new Map<string, ArchiveEvent[]>();
   const birthPlaceIdByPersonId = new Map<string, string>();
   for (const event of bundle.events) {
@@ -228,13 +237,15 @@ function buildBundleIndexes(bundle: ArchiveBundle): {
 
   const sourcesById = new Map<string, SourceRecord>(bundle.sources.map((src) => [src.id, src]));
 
-  return {
+  const indexes: BundleIndexes = {
     eventsByPersonId,
     birthPlaceIdByPersonId,
     bioCountByPersonId,
     mediaCountByPersonId,
     sourcesById,
   };
+  bundleIndexesCache.set(bundle, indexes);
+  return indexes;
 }
 
 const TREE_COLOR_MODE_LABELS: Readonly<Record<TreeColorMode, string>> = {

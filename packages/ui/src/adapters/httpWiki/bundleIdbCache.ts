@@ -4,7 +4,7 @@ import { tryValidateArchiveBundle } from '@kinloom/core';
 export const ARCHIVE_CACHE_SCHEMA_VERSION = 1 as const;
 export const ARCHIVE_CACHE_DB_NAME = 'kinloom-archive-cache-v1';
 export const ARCHIVE_CACHE_STORE_NAME = 'bundles';
-export const DEFAULT_IDB_READ_TIMEOUT_MS = 150;
+export const DEFAULT_IDB_READ_TIMEOUT_MS = 750;
 export const DEFAULT_IDB_WRITE_TIMEOUT_MS = 1000;
 
 export interface PersistedArchiveBundleRecord {

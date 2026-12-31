@@ -313,6 +313,13 @@ describe('ObservabilityStats UI plugin (AdminSettingsShell dashboard & per-page 
       await new Promise((r) => setTimeout(r, 25));
     });
 
+    const deadline = Date.now() + 2000;
+    while (!container.querySelector('[data-testid="admin-observability-stats"]') && Date.now() < deadline) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
+
     expect(container.querySelector('[data-testid="admin-observability-stats"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="obs-views-7d"]')?.textContent).toBe('18');
     expect(container.querySelector('[data-testid="obs-views-30d"]')?.textContent).toBe('64');

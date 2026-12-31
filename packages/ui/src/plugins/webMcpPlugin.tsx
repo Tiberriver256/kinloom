@@ -3,7 +3,6 @@ import type { WebMcpHostAdapter } from '../browser/webMcpAdapter.js';
 import { lazyImport } from '../components/lazyImport.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 import type { KinloomUiPlugin, KinloomUiPluginSlotContext } from './types.js';
-import { WebMcpAdminPanel } from './webMcp/WebMcpAdminPanel.js';
 import { bindWebMcpProvider } from './webMcp/WebMcpContext.js';
 import { WebMcpStatusPill } from './webMcp/WebMcpStatusPill.js';
 
@@ -20,6 +19,11 @@ export interface WebMcpUiPluginOptions {
   /** Optional injected host adapter for hermetic tests. */
   readonly adapter?: WebMcpHostAdapter;
 }
+
+const LazyWebMcpAdminPanel = lazyImport(async () => {
+  const mod = await import('./webMcp/WebMcpAdminPanel.js');
+  return { default: mod.WebMcpAdminPanel };
+});
 
 const LazyWebMcpShellBridge = lazyImport(async () => {
   const mod = await import('./webMcp/WebMcpShellBridge.js');
@@ -71,7 +75,11 @@ export function createWebMcpPlugin(options: WebMcpUiPluginOptions = {}): Kinloom
       ),
       footer: () => <WebMcpStatusPill />,
       adminSettings: (ctx: KinloomUiPluginSlotContext) =>
-        ctx.capabilities.canManageSite ? <WebMcpAdminPanel /> : null,
+        ctx.capabilities.canManageSite ? (
+          <Suspense fallback={null}>
+            <LazyWebMcpAdminPanel />
+          </Suspense>
+        ) : null,
     },
   };
 }

@@ -277,8 +277,14 @@ function setNativeValue(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaE
 }
 
 async function flushUi(): Promise<void> {
+  const deadline = Date.now() + 2000;
+  do {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+  } while (document.body.textContent?.includes('Loading archival view…') && Date.now() < deadline);
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 10));
   });
 }
 
@@ -806,6 +812,7 @@ describe('KinloomUiPlugin seams, ArchivalPrimitives, and Family Recipes UI (#47)
       );
     });
     await flushUi();
+    await waitForCondition(() => container.querySelector('h1')?.textContent === 'Oatmeal Honey Biscuits');
 
     const detailMoreBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="More archive sections"]'
@@ -1693,7 +1700,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
     await act(async () => {
       addRecipeLink?.click();
     });
-    await flushUi();
+    await waitForCondition(() => container.textContent?.includes('Add Family Recipe') ?? false);
     expect(container.textContent).toContain('Add Family Recipe');
 
     // Ancestor picker shows Ada Lovelace and NEVER shows living relative
@@ -2119,6 +2126,7 @@ describe('ArchivalLightbox, ArchivalFileDropzone, and RecipeDetailPage photo man
       );
     });
     await flushUi();
+    await waitForCondition(() => c2.querySelector('select[name="course"]') !== null);
 
     const courseSelect = c2.querySelector<HTMLSelectElement>('select[name="course"]');
     const slugInput = c2.querySelector<HTMLInputElement>('input[name="slug"]');
@@ -2498,6 +2506,7 @@ describe('Recipe Starring, Optimistic Rollback, and My Favorites UI (#50)', () =
       );
     });
     await flushUi();
+    await waitForCondition(() => container.querySelector('button[aria-label*="Autumn Cider Pie"]') !== null);
 
     const detailStarBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label*="Autumn Cider Pie"]'

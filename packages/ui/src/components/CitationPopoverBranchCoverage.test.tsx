@@ -78,8 +78,25 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
     document.documentElement.dataset['topbarHidden'] = 'false';
     document.documentElement.style.setProperty('--topbar-height', '60px');
     expect(measureStickyHeaderBottom()).toBe(60);
+    // When inline --topbar-height is absent under data-topbar-hidden="false", reads computed style fallback then 0
+    document.documentElement.style.removeProperty('--topbar-height');
+    expect(measureStickyHeaderBottom()).toBe(0);
+    const computedSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      getPropertyValue: (prop: string) => (prop === '--topbar-height' ? '54px' : ''),
+    } as CSSStyleDeclaration);
+    expect(measureStickyHeaderBottom()).toBe(54);
+    computedSpy.mockRestore();
     expect(querySpy).not.toHaveBeenCalled();
     querySpy.mockRestore();
+
+    // When preferRightLane is true but anchor extends near right edge, falls back to below/above
+    const crowdedRight = computeCitationPopoverPosition({
+      anchorRect: { top: 200, bottom: 220, left: 1200, right: 1300, width: 100 },
+      popoverSize: { width: 300, height: 180 },
+      viewport: { width: 1400, height: 900 },
+      preferRightLane: true,
+    });
+    expect(crowdedRight.placement).toBe('below');
   });
 
   it('measures desktop marginalia lane from rail or prose container', () => {
@@ -268,5 +285,94 @@ describe('CitationPopover geometry and behavioral branch coverage', () => {
       figureImg?.dispatchEvent(new Event('error'));
     });
     expect(document.querySelector('a')).toBeNull();
+  });
+
+  it('coalesces rapid scroll and resize events via requestAnimationFrame, closes on scroll-out, and cancels pending frames on unmount', () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    try {
+      const anchor = document.createElement('button');
+      let anchorTop = 120;
+      anchor.getBoundingClientRect = () => ({
+        top: anchorTop,
+        bottom: anchorTop + 20,
+        left: 200,
+        right: 220,
+        width: 20,
+        height: 20,
+        x: 200,
+        y: anchorTop,
+        toJSON: () => ({}),
+      });
+      document.body.appendChild(anchor);
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+
+      const popoverRef = createRef<HTMLDivElement | null>();
+      const onClose = vi.fn();
+      Object.defineProperty(window, 'innerWidth', { value: 700, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 768, configurable: true });
+
+      act(() => {
+        root?.render(
+          <CitationPopover
+            id="pop-raf"
+            footnoteNumber={1}
+            source={makeSource()}
+            media={null}
+            mediaUrl={null}
+            anchorEl={anchor}
+            popoverRef={popoverRef}
+            onMouseEnter={vi.fn()}
+            onMouseLeave={vi.fn()}
+            onBlur={vi.fn()}
+            onClose={onClose}
+          />
+        );
+      });
+
+      // Burst of scroll + resize schedules only one animation frame
+      anchorTop = 260;
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+        window.dispatchEvent(new Event('scroll'));
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        rafQueue.shift()?.(16);
+      });
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Anchor scrolled out of viewport closes on the next animation frame
+      anchorTop = -50;
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => {
+        rafQueue.shift()?.(32);
+      });
+      expect(onClose).toHaveBeenCalledWith({ restoreFocus: false });
+
+      // Pending frame is canceled on unmount
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      act(() => {
+        root?.unmount();
+        root = null;
+      });
+      expect(cancelSpy).toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
   });
 });

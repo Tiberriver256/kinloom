@@ -14,8 +14,9 @@ import type { WebMcpHostAdapter, WebMcpRegisteredToolDefinition } from '../../br
 import { type ArchiveCapabilities, ArchiveDataProvider } from '../../context/ArchiveDataContext.js';
 import { ArchiveUiProvider } from '../../context/ArchiveUiContext.js';
 import { resolveWebMcpRouteScope } from '../../lib/webMcpModel.js';
-import { KinloomPluginProvider } from '../PluginContext.js';
+import { KinloomPluginProvider, PluginSlot } from '../PluginContext.js';
 import type { KinloomUiPlugin } from '../types.js';
+import { createWebMcpPlugin } from '../webMcpPlugin.js';
 import { WebMcpAdminPanel } from './WebMcpAdminPanel.js';
 import { bindWebMcpProvider } from './WebMcpContext.js';
 import { WebMcpShellBridge } from './WebMcpShellBridge.js';
@@ -680,5 +681,70 @@ describe('WebMCP all 11 tool handlers, privacy walls, route scoping, abort & rat
     expect(resolveWebMcpRouteScope('/person/%E0%A4%A')).toEqual({ scope: 'global' });
     expect(() => resolveWebMcpRouteScope('/place/%ZZ')).not.toThrow();
     expect(resolveWebMcpRouteScope('/place/%ZZ')).toEqual({ scope: 'global' });
+  });
+
+  it('lazy-loads WebMcpAdminPanel via adminSettings slot only when canManageSite is true', async () => {
+    const fake = createFakeAdapter(true);
+    const plugin = createWebMcpPlugin({ enabled: true, adapter: fake.adapter });
+
+    const viewerHost = document.createElement('div');
+    document.body.appendChild(viewerHost);
+    const viewerRoot = createRoot(viewerHost);
+    const adminHost = document.createElement('div');
+    document.body.appendChild(adminHost);
+    const adminRoot = createRoot(adminHost);
+
+    try {
+      await act(async () => {
+        viewerRoot.render(
+          <MemoryRouter initialEntries={['/admin']}>
+            <ArchiveDataProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              capabilities={{ canManageSite: false }}
+            >
+              <ArchiveUiProvider>
+                <KinloomPluginProvider plugins={[plugin]}>
+                  <PluginSlot name="adminSettings" />
+                </KinloomPluginProvider>
+              </ArchiveUiProvider>
+            </ArchiveDataProvider>
+          </MemoryRouter>
+        );
+      });
+      expect(viewerHost.textContent).toBe('');
+
+      await act(async () => {
+        adminRoot.render(
+          <MemoryRouter initialEntries={['/admin']}>
+            <ArchiveDataProvider
+              siteConfig={SITE_CONFIG}
+              initialBundle={TEST_BUNDLE}
+              capabilities={{ canManageSite: true }}
+            >
+              <ArchiveUiProvider>
+                <KinloomPluginProvider plugins={[plugin]}>
+                  <PluginSlot name="adminSettings" />
+                </KinloomPluginProvider>
+              </ArchiveUiProvider>
+            </ArchiveDataProvider>
+          </MemoryRouter>
+        );
+      });
+      const deadline = Date.now() + 2000;
+      while (!adminHost.textContent?.includes('In-Browser AI Tools') && Date.now() < deadline) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 15));
+        });
+      }
+      expect(adminHost.textContent).toContain('In-Browser AI Tools');
+    } finally {
+      await act(async () => {
+        viewerRoot.unmount();
+        adminRoot.unmount();
+      });
+      viewerHost.remove();
+      adminHost.remove();
+    }
   });
 });

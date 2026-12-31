@@ -45,6 +45,10 @@ const TimeSliderRow: React.FC<TimeSliderRowProps> = ({
   onRecordInteract,
 }) => {
   const activePointerIdRef = useRef<number | null>(null);
+  const pendingMoveRef = useRef<{ readonly inputEl: HTMLInputElement; readonly clientX: number } | null>(
+    null
+  );
+  const moveRafRef = useRef<number | null>(null);
 
   const scrubAt = useCallback(
     (inputEl: HTMLInputElement, clientX: number) => {
@@ -56,6 +60,33 @@ const TimeSliderRow: React.FC<TimeSliderRowProps> = ({
     },
     [activeYear, onSelectYear, onRecordInteract]
   );
+
+  const scrubAtRef = useRef(scrubAt);
+  useLayoutEffect(() => {
+    scrubAtRef.current = scrubAt;
+  }, [scrubAt]);
+
+  const cancelPendingMove = useCallback(() => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    pendingMoveRef.current = null;
+  }, []);
+
+  const flushPendingMove = useCallback(() => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (pending) {
+      scrubAtRef.current(pending.inputEl, pending.clientX);
+    }
+  }, []);
+
+  useEffect(() => cancelPendingMove, [cancelPendingMove]);
 
   const handlePointerDown = useCallback(
     (event: React.PointerEvent<HTMLInputElement>) => {
@@ -72,17 +103,29 @@ const TimeSliderRow: React.FC<TimeSliderRowProps> = ({
 
   const handlePointerMove = useCallback(
     (event: React.PointerEvent<HTMLInputElement>) => {
-      if (activePointerIdRef.current === event.pointerId) {
-        scrubAt(event.currentTarget, event.clientX);
+      if (activePointerIdRef.current !== event.pointerId) {
+        return;
+      }
+      pendingMoveRef.current = { inputEl: event.currentTarget, clientX: event.clientX };
+      if (moveRafRef.current === null) {
+        moveRafRef.current = window.requestAnimationFrame(() => {
+          moveRafRef.current = null;
+          flushPendingMove();
+        });
       }
     },
-    [scrubAt]
+    [flushPendingMove]
   );
 
   const releasePointer = useCallback(
     (event: React.PointerEvent<HTMLInputElement>) => {
       if (activePointerIdRef.current !== event.pointerId) {
         return;
+      }
+      if (event.type === 'pointerup') {
+        flushPendingMove();
+      } else {
+        cancelPendingMove();
       }
       activePointerIdRef.current = null;
       try {
@@ -94,7 +137,7 @@ const TimeSliderRow: React.FC<TimeSliderRowProps> = ({
       }
       onCommitScrub?.();
     },
-    [onCommitScrub]
+    [cancelPendingMove, flushPendingMove, onCommitScrub]
   );
 
   return (

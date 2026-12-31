@@ -1385,8 +1385,10 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       (id) => `/api/plugins/book-publishing/prebuilt/download/${id}`
     );
 
+    const getMemberStatusSpy = vi.fn(async () => makeMockMemberStatus());
     const client = makeMockClient({
       getPrebuiltManifest: vi.fn(async () => prebuilt),
+      getMemberStatus: getMemberStatusSpy,
     });
 
     const container = await mount(
@@ -1407,6 +1409,9 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
         </ArchiveDataProvider>
       </MemoryRouter>
     );
+
+    // Prebuilt manifest hit skips the fallback getMemberStatus API call completely
+    expect(getMemberStatusSpy).not.toHaveBeenCalled();
 
     // SharePageButton in banner has Family Book aria-label
     const shareBtn = container.querySelector('[data-testid="share-page-btn"]') as HTMLButtonElement | null;
@@ -2266,14 +2271,14 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     expect(vol2Link?.textContent).toBe('Download EPUB Vol. 2 of 2 (28.2 MB)');
   });
 
-  it('distinguishes 401/403 auth errors from unavailable, parallelizes manifest+member fetches, and formats EPUB KPI and branch privacy labels', async () => {
-    // 1. Parallel fetch + 401 auth-required message
+  it('distinguishes 401/403 auth errors from unavailable, falls back to member status only when prebuilt manifest is absent, and formats EPUB KPI and branch privacy labels', async () => {
+    // 1. Sequential fallback: getPrebuiltManifest runs first; getMemberStatus runs only after prebuilt resolves null
     const callOrder: string[] = [];
     let resolvePrebuilt!: (val: null) => void;
     const prebuiltPromise = new Promise<null>((resolve) => {
       resolvePrebuilt = resolve;
     });
-    const parallelClient = makeMockClient({
+    const sequentialClient = makeMockClient({
       getPrebuiltManifest: vi.fn(() => {
         callOrder.push('prebuilt-start');
         return prebuiltPromise;
@@ -2285,17 +2290,19 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
     });
     const parallelContainer = await mount(
       <MemoryRouter>
-        <BookPublishingProvider client={parallelClient}>
+        <BookPublishingProvider client={sequentialClient}>
           <BookDownloadPage />
         </BookPublishingProvider>
       </MemoryRouter>
     );
-    // Both requests started concurrently before prebuilt settled
-    expect(callOrder).toEqual(['prebuilt-start', 'member-start']);
+    // Member status must not fire before prebuilt manifest settles
+    expect(callOrder).toEqual(['prebuilt-start']);
     await act(async () => {
       resolvePrebuilt(null);
       await Promise.resolve();
+      await Promise.resolve();
     });
+    expect(callOrder).toEqual(['prebuilt-start', 'member-start']);
 
     // Switch to EPUB before compile -> Format Layout: Reflowable e-book; select branch -> (archive-wide)
     const epubRadio = parallelContainer.querySelector<HTMLButtonElement>(
@@ -3225,5 +3232,414 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       allErrEl.querySelector<HTMLButtonElement>('[data-testid="member-book-compile-all-btn"]')?.click();
     });
     expect(allErrEl.textContent).toContain('Could not complete the volume set.');
+  });
+
+  it('handles non-Error rejections, UNAUTHORIZED codes, and mid-flight aborts cleanly across sequential manifest and member fetches', async () => {
+    // 1. Non-Error member rejection + UNAUTHORIZED code auth prompt
+    const stringErrClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(async () => {
+        throw 'offline-string';
+      }),
+    });
+    const strErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={stringErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(strErrEl.querySelector('[role="alert"]')?.textContent).toContain(
+      'Unable to check book availability.'
+    );
+
+    const unauthClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(async () => {
+        throw { code: 'UNAUTHORIZED' };
+      }),
+    });
+    const unauthEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={unauthClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(unauthEl.querySelector('[data-testid="member-book-auth-required"]')).not.toBeNull();
+
+    // 2. Non-Error prebuilt rejection when getMemberStatus is undefined
+    const prebuiltNonErrClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => makeMockCompiledResponse()),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getPrebuiltManifest: vi.fn(async () => {
+        throw 'prebuilt-string-err';
+      }),
+    };
+    const prebuiltNonErrEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={prebuiltNonErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(prebuiltNonErrEl.querySelector('[role="alert"]')?.textContent).toContain(
+      'Unable to check book availability.'
+    );
+
+    // 3. Unmounting while getPrebuiltManifest or getMemberStatus is pending exits cleanly on abort
+    let resolvePendingPrebuilt!: (val: null) => void;
+    const pendingPrebuiltClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(
+        () =>
+          new Promise<null>((resolve) => {
+            resolvePendingPrebuilt = resolve;
+          })
+      ),
+    });
+    await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={pendingPrebuiltClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      activeRoot?.unmount();
+      activeRoot = null;
+      resolvePendingPrebuilt(null);
+      await Promise.resolve();
+    });
+
+    let rejectPendingPrebuilt!: (err: unknown) => void;
+    const rejectingPrebuiltClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(
+        () =>
+          new Promise<null>((_resolve, reject) => {
+            rejectPendingPrebuilt = reject;
+          })
+      ),
+    });
+    await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={rejectingPrebuiltClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      activeRoot?.unmount();
+      activeRoot = null;
+      rejectPendingPrebuilt(new Error('aborted'));
+      await Promise.resolve();
+    });
+
+    let resolvePendingMember!: (val: UiBookMemberStatusResponse | null) => void;
+    const pendingMemberClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(
+        () =>
+          new Promise<UiBookMemberStatusResponse | null>((resolve) => {
+            resolvePendingMember = resolve;
+          })
+      ),
+    });
+    await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={pendingMemberClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      activeRoot?.unmount();
+      activeRoot = null;
+      resolvePendingMember(makeMockMemberStatus());
+      await Promise.resolve();
+    });
+
+    let rejectPendingMember!: (err: unknown) => void;
+    const rejectingMemberClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(
+        () =>
+          new Promise<UiBookMemberStatusResponse | null>((_resolve, reject) => {
+            rejectPendingMember = reject;
+          })
+      ),
+    });
+    await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={rejectingMemberClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      activeRoot?.unmount();
+      activeRoot = null;
+      rejectPendingMember(new Error('aborted-member'));
+      await Promise.resolve();
+    });
+
+    // 4. Silent refresh error recovery + fallback error on non-Error compileMemberBook + multi-volume mismatch resync
+    let memberCalls = 0;
+    const silentResyncErrClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(async () => {
+        memberCalls += 1;
+        if (memberCalls === 1) {
+          return makeMockMemberStatus({ pdf_available: true });
+        }
+        throw new Error('silent resync offline');
+      }),
+      compileMemberBook: vi.fn(async () => makeMockCompiledResponse({ total_volumes: 2, volume_number: 1 })),
+    });
+    const resyncEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={silentResyncErrClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      resyncEl.querySelector<HTMLButtonElement>('[data-testid="member-book-compile-btn"]')?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(memberCalls).toBe(2);
+
+    // Non-Error compile failure triggers fallback message cleanly
+    const nonErrCompileClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(async () => makeMockMemberStatus({ pdf_available: true })),
+      compileMemberBook: vi.fn(async () => {
+        throw 'compile-string-failure';
+      }),
+    });
+    const nonErrCompileEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={nonErrCompileClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    await act(async () => {
+      nonErrCompileEl.querySelector<HTMLButtonElement>('[data-testid="member-book-compile-btn"]')?.click();
+      await Promise.resolve();
+    });
+    expect(nonErrCompileEl.textContent).toContain('Could not generate the family book.');
+
+    // Selecting format then switching ?format= query param resets manual override cleanly
+    const formatSwitchClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: vi.fn(async () => makeMockMemberStatus({ pdf_available: true, epub_available: true })),
+    });
+    const formatSwitchEl = await mount(
+      <MemoryRouter initialEntries={['/books?format=epub']}>
+        <BookPublishingProvider client={formatSwitchClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(formatSwitchEl.textContent).toContain('Reflowable e-book');
+
+    // 5. Multi-volume plan mismatch on single-volume compile, all-volumes compile, and non-Error volume compile failure
+    const twoVolPlan = {
+      is_multi_volume: true,
+      total_volumes: 2,
+      total_people_count: 53,
+      total_estimated_pages: 900,
+      max_volume_pages: 600,
+      volumes: [
+        {
+          volume_number: 1,
+          total_volumes: 2,
+          roman_numeral: 'I',
+          volume_key: 'vol-1',
+          title: 'Vol 1',
+          subtitle: '',
+          estimated_pages: 450,
+          people_count: 25,
+          cited_sources_count: 5,
+          media_count: 4,
+          segments: [],
+        },
+        {
+          volume_number: 2,
+          total_volumes: 2,
+          roman_numeral: 'II',
+          volume_key: 'vol-2',
+          title: 'Vol 2',
+          subtitle: '',
+          estimated_pages: 450,
+          people_count: 28,
+          cited_sources_count: 6,
+          media_count: 5,
+          segments: [],
+        },
+      ],
+    };
+    const mismatchStatusSpy = vi.fn(async () =>
+      makeMockMemberStatus({
+        pdf_available: true,
+        volume_plans_by_format: { 'portrait-pdf': { '': twoVolPlan } },
+      })
+    );
+    let volCompileCount = 0;
+    const mismatchClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: mismatchStatusSpy,
+      compileMemberBook: vi.fn(async (_req, opts) => {
+        volCompileCount += 1;
+        opts?.onProgress?.({ stage: 'rendering_pdf', percent: 50, message: 'Rendering…' });
+        if (volCompileCount === 2) {
+          throw 'vol-raw-error';
+        }
+        return makeMockCompiledResponse({ total_volumes: 3, volume_number: 1 });
+      }),
+    });
+    const mismatchEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={mismatchClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    const vol1Btn = mismatchEl.querySelector<HTMLButtonElement>(
+      '[data-testid="member-book-volume-1-compile-btn"]'
+    );
+    await act(async () => {
+      vol1Btn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Mismatch total_volumes (3 vs 2) triggered silent status refresh
+    expect(mismatchStatusSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    const vol2Btn = mismatchEl.querySelector<HTMLButtonElement>(
+      '[data-testid="member-book-volume-2-compile-btn"]'
+    );
+    await act(async () => {
+      vol2Btn?.click();
+      await Promise.resolve();
+    });
+    expect(mismatchEl.textContent).toContain('Could not generate Vol 2.');
+
+    // Compile-all hits plan mismatch on first volume and triggers silent refresh cleanly
+    const callsBeforeAll = mismatchStatusSpy.mock.calls.length;
+    await act(async () => {
+      mismatchEl.querySelector<HTMLButtonElement>('[data-testid="member-book-compile-all-btn"]')?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mismatchStatusSpy.mock.calls.length).toBeGreaterThan(callsBeforeAll);
+
+    // Volume compile INVALID_VOLUME_NUMBER triggers silent plan refresh, and compile-all when all volumes are already cached re-compiles cleanly
+    const planChangedStatusSpy = vi.fn(async () =>
+      makeMockMemberStatus({
+        pdf_available: true,
+        volume_plans_by_format: { 'portrait-pdf': { '': twoVolPlan } },
+        cached_renders_by_volume: {
+          'portrait-pdf::::vol-1': {
+            content_hash: 'h1',
+            compiled_at: '2026-12-06T00:00:00.000Z',
+            renderer: 'deterministic-pdf',
+            up_to_date: true,
+            spec: {
+              title: 'Family Archive',
+              subtitle: '',
+              dedication: '',
+              trimPreset: 'us-letter-portrait',
+              binding: 'hardcover-casewrap-glossy',
+              paperStock: '80lb-coated-white-color',
+              edition: 'public',
+              includeLiving: false,
+              allowLivingPortraits: false,
+              branchId: '',
+              rootPersonId: '',
+              proofMarks: false,
+            },
+            report: makeMockCompiledResponse().report,
+            artifacts: makeMockCompiledResponse().artifacts,
+          },
+          'portrait-pdf::::vol-2': {
+            content_hash: 'h2',
+            compiled_at: '2026-12-06T00:00:00.000Z',
+            renderer: 'deterministic-pdf',
+            up_to_date: true,
+            spec: {
+              title: 'Family Archive',
+              subtitle: '',
+              dedication: '',
+              trimPreset: 'us-letter-portrait',
+              binding: 'hardcover-casewrap-glossy',
+              paperStock: '80lb-coated-white-color',
+              edition: 'public',
+              includeLiving: false,
+              allowLivingPortraits: false,
+              branchId: '',
+              rootPersonId: '',
+              proofMarks: false,
+            },
+            report: makeMockCompiledResponse().report,
+            artifacts: makeMockCompiledResponse().artifacts,
+          },
+        },
+      })
+    );
+    const planChangedClient = makeMockClient({
+      getPrebuiltManifest: vi.fn(async () => null),
+      getMemberStatus: planChangedStatusSpy,
+      compileMemberBook: vi.fn(async () => {
+        throw Object.assign(new Error('Plan shifted'), { code: 'INVALID_VOLUME_NUMBER' });
+      }),
+    });
+    const planChangedEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={planChangedClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    // All volumes are already cached -> compile-all queues all volumes and refreshes on INVALID_VOLUME_NUMBER
+    await act(async () => {
+      planChangedEl.querySelector<HTMLButtonElement>('[data-testid="member-book-compile-all-btn"]')?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(planChangedStatusSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // Client with neither getPrebuiltManifest nor getMemberStatus degrades cleanly without errors
+    const minimalClient: BookPublishingClient = {
+      getStatus: vi.fn(async () => null),
+      compileBook: vi.fn(async () => makeMockCompiledResponse()),
+      estimateCost: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      submitPrintJob: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      getJobStatus: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+    };
+    const minimalEl = await mount(
+      <MemoryRouter>
+        <BookPublishingProvider client={minimalClient}>
+          <BookDownloadPage />
+        </BookPublishingProvider>
+      </MemoryRouter>
+    );
+    expect(minimalEl.querySelector('[role="alert"]')).toBeNull();
   });
 });

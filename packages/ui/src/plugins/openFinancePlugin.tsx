@@ -1,19 +1,29 @@
+import { Suspense } from 'react';
 import { createHttpOpenFinanceClient, type OpenFinanceClient } from '../adapters/openFinanceClient.js';
+import { lazyImport } from '../components/lazyImport.js';
 import {
   DEFAULT_OPEN_FINANCE_ROUTE,
   normalizeUiOpenFinanceConfig,
   type UiOpenFinanceConfigInput,
 } from '../lib/openFinanceModel.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
-import { OpenFinanceAdminPanel } from './openFinance/OpenFinanceAdminPanel.js';
 import {
   OpenFinanceFooterLink,
   OpenFinanceMobileMenuLink,
   OpenFinanceNavLink,
 } from './openFinance/OpenFinanceChromeSlots.js';
 import { bindOpenFinanceProvider } from './openFinance/OpenFinanceContext.js';
-import { OpenFinanceSupportPage } from './openFinance/OpenFinanceSupportPage.js';
 import type { KinloomUiPlugin, KinloomUiPluginSlotContext } from './types.js';
+
+const LazyOpenFinanceAdminPanel = lazyImport(async () => {
+  const mod = await import('./openFinance/OpenFinanceAdminPanel.js');
+  return { default: mod.OpenFinanceAdminPanel };
+});
+
+const LazyOpenFinanceSupportPage = lazyImport(async () => {
+  const mod = await import('./openFinance/OpenFinanceSupportPage.js');
+  return { default: mod.OpenFinanceSupportPage };
+});
 
 export const OPEN_FINANCE_UI_PLUGIN_ID = 'kinloom-open-finance-ui';
 
@@ -115,7 +125,7 @@ export function createOpenFinancePlugin(options: OpenFinanceUiPluginOptions = {}
       {
         path: routePath,
         pageTitle: initialConfig?.page_title?.trim() || 'Open Finance & Support',
-        component: OpenFinanceSupportPage,
+        component: LazyOpenFinanceSupportPage,
       },
     ],
     slots: {
@@ -123,7 +133,11 @@ export function createOpenFinancePlugin(options: OpenFinanceUiPluginOptions = {}
       topBarMobileMenu: () => <OpenFinanceMobileMenuLink />,
       footer: () => <OpenFinanceFooterLink />,
       adminSettings: (ctx: KinloomUiPluginSlotContext) =>
-        ctx.capabilities.canManageSite ? <OpenFinanceAdminPanel /> : null,
+        ctx.capabilities.canManageSite ? (
+          <Suspense fallback={null}>
+            <LazyOpenFinanceAdminPanel />
+          </Suspense>
+        ) : null,
     },
   };
 }

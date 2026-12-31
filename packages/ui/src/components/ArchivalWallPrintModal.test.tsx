@@ -427,23 +427,73 @@ describe('ArchivalWallPrintModal & TreePage integration', () => {
     expect(resetZoomBtn?.getAttribute('aria-label')).toBe('150% — Reset preview zoom');
     expect(previewFrame?.style.transform).toContain('scale(1.5)');
 
-    // Pointer drag-to-pan when zoomed
-    act(() => {
-      const downEvt = new MouseEvent('pointerdown', { bubbles: true, clientX: 120, clientY: 140 });
-      Object.defineProperty(downEvt, 'pointerId', { value: 1 });
-      previewWrap?.dispatchEvent(downEvt);
+    // Pointer drag-to-pan when zoomed (coalesced via requestAnimationFrame)
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
     });
-    act(() => {
-      const moveEvt = new MouseEvent('pointermove', { bubbles: true, clientX: 155, clientY: 115 });
-      Object.defineProperty(moveEvt, 'pointerId', { value: 1 });
-      previewWrap?.dispatchEvent(moveEvt);
-    });
-    expect(previewFrame?.style.transform).toContain('translate(35px, -25px)');
-    act(() => {
-      const upEvt = new MouseEvent('pointerup', { bubbles: true, clientX: 155, clientY: 115 });
-      Object.defineProperty(upEvt, 'pointerId', { value: 1 });
-      previewWrap?.dispatchEvent(upEvt);
-    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    try {
+      act(() => {
+        const downEvt = new MouseEvent('pointerdown', { bubbles: true, clientX: 120, clientY: 140 });
+        Object.defineProperty(downEvt, 'pointerId', { value: 1 });
+        previewWrap?.dispatchEvent(downEvt);
+      });
+      act(() => {
+        const intermediateMove = new MouseEvent('pointermove', { bubbles: true, clientX: 130, clientY: 130 });
+        Object.defineProperty(intermediateMove, 'pointerId', { value: 1 });
+        previewWrap?.dispatchEvent(intermediateMove);
+        const moveEvt = new MouseEvent('pointermove', { bubbles: true, clientX: 155, clientY: 115 });
+        Object.defineProperty(moveEvt, 'pointerId', { value: 1 });
+        previewWrap?.dispatchEvent(moveEvt);
+      });
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        while (rafQueue.length > 0) {
+          rafQueue.shift()?.(16);
+        }
+      });
+      expect(previewFrame?.style.transform).toContain('translate(35px, -25px)');
+      act(() => {
+        const upEvt = new MouseEvent('pointerup', { bubbles: true, clientX: 155, clientY: 115 });
+        Object.defineProperty(upEvt, 'pointerId', { value: 1 });
+        previewWrap?.dispatchEvent(upEvt);
+      });
+
+      // pointercancel discards pending pan frame cleanly; mismatched pointerIds are ignored
+      act(() => {
+        const downCancel = new MouseEvent('pointerdown', { bubbles: true, clientX: 120, clientY: 140 });
+        Object.defineProperty(downCancel, 'pointerId', { value: 2 });
+        previewWrap?.dispatchEvent(downCancel);
+        const strayMove = new MouseEvent('pointermove', { bubbles: true, clientX: 160, clientY: 160 });
+        Object.defineProperty(strayMove, 'pointerId', { value: 99 });
+        previewWrap?.dispatchEvent(strayMove);
+        const strayUp = new MouseEvent('pointerup', { bubbles: true, clientX: 160, clientY: 160 });
+        Object.defineProperty(strayUp, 'pointerId', { value: 99 });
+        previewWrap?.dispatchEvent(strayUp);
+        const moveCancel = new MouseEvent('pointermove', { bubbles: true, clientX: 180, clientY: 180 });
+        Object.defineProperty(moveCancel, 'pointerId', { value: 2 });
+        previewWrap?.dispatchEvent(moveCancel);
+        const cancelEvt = new MouseEvent('pointercancel', { bubbles: true, clientX: 180, clientY: 180 });
+        Object.defineProperty(cancelEvt, 'pointerId', { value: 2 });
+        previewWrap?.dispatchEvent(cancelEvt);
+      });
+      expect(cancelSpy).toHaveBeenCalled();
+
+      // Pointerup without intervening rAF flushes pending pan; zoomOut back to 100% resets pan cleanly
+      act(() => {
+        const downFast = new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100 });
+        Object.defineProperty(downFast, 'pointerId', { value: 3 });
+        previewWrap?.dispatchEvent(downFast);
+        const upNoMove = new MouseEvent('pointerup', { bubbles: true, clientX: 100, clientY: 100 });
+        Object.defineProperty(upNoMove, 'pointerId', { value: 3 });
+        previewWrap?.dispatchEvent(upNoMove);
+      });
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
 
     // Keyboard +/-/0 and Arrow-key panning on dialog
     act(() => {

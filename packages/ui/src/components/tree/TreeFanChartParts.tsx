@@ -7,6 +7,17 @@ import type { TreeColorLegendItem, TreeResearchClueBadge } from '../../lib/tree/
 import { formatCardLifespan } from '../../lib/tree/types.js';
 import fanStyles from './TreeFanChart.module.css';
 
+const ancestorPathSetCache = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+function getAncestorPathSet(ids: readonly string[]): ReadonlySet<string> {
+  let cached = ancestorPathSetCache.get(ids);
+  if (!cached) {
+    cached = new Set(ids);
+    ancestorPathSetCache.set(ids, cached);
+  }
+  return cached;
+}
+
 function splitHubNameLines(fullName: string): readonly [string, string | null] {
   const trimmed = fullName.trim();
   if (trimmed.length <= 16) {
@@ -225,7 +236,7 @@ export const FanWedgeItem: React.FC<FanWedgeItemProps> = ({
         }
       }}
       onMouseEnter={() => {
-        onHoverPathChange(new Set(wedge.ancestorPathIds));
+        onHoverPathChange(getAncestorPathSet(wedge.ancestorPathIds));
       }}
       onMouseLeave={() => {
         onHoverPathChange(null);

@@ -292,11 +292,29 @@ export const TextSelectionPopover: React.FC = () => {
       return undefined;
     }
 
+    let rafId: number | null = null;
+    const cancelScheduledInspect = (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
     const handleSelectionEvent = (): void => {
+      cancelScheduledInspect();
       inspectSelection();
+    };
+    const handleViewportChange = (): void => {
+      if (rafId !== null) {
+        return;
+      }
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        inspectSelection();
+      });
     };
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
+        cancelScheduledInspect();
         capturedAnchorRef.current = null;
         setSelectionState(null);
       }
@@ -306,15 +324,16 @@ export const TextSelectionPopover: React.FC = () => {
     document.addEventListener('keyup', handleSelectionEvent);
     document.addEventListener('selectionchange', handleSelectionEvent);
     document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('scroll', handleSelectionEvent, { passive: true });
-    window.addEventListener('resize', handleSelectionEvent, { passive: true });
+    window.addEventListener('scroll', handleViewportChange, { passive: true });
+    window.addEventListener('resize', handleViewportChange, { passive: true });
     return () => {
+      cancelScheduledInspect();
       document.removeEventListener('mouseup', handleSelectionEvent);
       document.removeEventListener('keyup', handleSelectionEvent);
       document.removeEventListener('selectionchange', handleSelectionEvent);
       document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('scroll', handleSelectionEvent);
-      window.removeEventListener('resize', handleSelectionEvent);
+      window.removeEventListener('scroll', handleViewportChange);
+      window.removeEventListener('resize', handleViewportChange);
     };
   }, [isEnabled]);
 

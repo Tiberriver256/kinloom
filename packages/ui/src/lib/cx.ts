@@ -32,9 +32,13 @@ function resolveSingleInput(styles: Readonly<Record<string, string>>, input: str
     resolved = out.join(' ');
   }
 
-  if (moduleCache.size < MAX_CX_CACHE_ENTRIES_PER_MODULE) {
-    moduleCache.set(input, resolved);
+  if (moduleCache.size >= MAX_CX_CACHE_ENTRIES_PER_MODULE) {
+    const oldestKey = moduleCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      moduleCache.delete(oldestKey);
+    }
   }
+  moduleCache.set(input, resolved);
   return resolved;
 }
 

@@ -292,18 +292,45 @@ function useCitationPopoverPosition(params: {
   }, [reposition, layoutKey]);
 
   useEffect(() => {
-    const handleScroll = (): void => {
-      if (isAnchorScrolledOut(anchorEl)) {
+    let rafId: number | null = null;
+    let checkScrollOut = false;
+
+    const flush = (): void => {
+      rafId = null;
+      const shouldCheckOut = checkScrollOut;
+      checkScrollOut = false;
+      if (shouldCheckOut && isAnchorScrolledOut(anchorEl)) {
         onClose({ restoreFocus: false });
         return;
       }
       reposition();
     };
+
+    const schedule = (fromScroll: boolean): void => {
+      if (fromScroll) {
+        checkScrollOut = true;
+      }
+      if (rafId !== null) {
+        return;
+      }
+      rafId = window.requestAnimationFrame(flush);
+    };
+
+    const handleScroll = (): void => {
+      schedule(true);
+    };
+    const handleResize = (): void => {
+      schedule(false);
+    };
+
     window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
-    window.addEventListener('resize', reposition, { passive: true });
+    window.addEventListener('resize', handleResize, { passive: true });
     return (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener('scroll', handleScroll, true);
-      window.removeEventListener('resize', reposition);
+      window.removeEventListener('resize', handleResize);
     };
   }, [anchorEl, onClose, reposition]);
 

@@ -4,13 +4,22 @@ import {
   createStaticStoriesClient,
   type StoriesClient,
 } from '../adapters/storiesClient.js';
+import { lazyImport } from '../components/lazyImport.js';
 import { DEFAULT_STORIES_ROUTE_BASE } from '../lib/storiesModel.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 import { bindStoriesProvider } from './stories/StoriesContext.js';
-import { StoriesIndexPage } from './stories/StoriesIndexPage.js';
 import { StoriesPersonSlot } from './stories/StoriesPersonSlot.js';
-import { StoryPlayerPage } from './stories/StoryPlayerPage.js';
 import type { KinloomUiPlugin, KinloomUiPluginNavMinRole, KinloomUiPluginSlotContext } from './types.js';
+
+const LazyStoriesIndexPage = lazyImport(async () => {
+  const mod = await import('./stories/StoriesIndexPage.js');
+  return { default: mod.StoriesIndexPage };
+});
+
+const LazyStoryPlayerPage = lazyImport(async () => {
+  const mod = await import('./stories/StoryPlayerPage.js');
+  return { default: mod.StoryPlayerPage };
+});
 
 export const STORIES_UI_PLUGIN_ID = 'kinloom-stories-ui';
 
@@ -126,12 +135,12 @@ export function createStoriesUiPlugin(options: StoriesUiPluginOptions = {}): Kin
           label: 'Family Stories',
           replacesFeaturedStoriesFallback: true,
         },
-        component: StoriesIndexPage,
+        component: LazyStoriesIndexPage,
       },
       {
         path: `${basePath}/:slug`,
         pageTitle: 'Story',
-        component: StoryPlayerPage,
+        component: LazyStoryPlayerPage,
       },
     ],
     slots: {

@@ -141,31 +141,45 @@ export function useBookDownloadController(locationSearch?: string) {
       setAuthRequired(false);
       try {
         const reqOpts = signal ? { signal } : {};
-        const prebuiltPromise = client.getPrebuiltManifest
-          ? client.getPrebuiltManifest(reqOpts)
-          : Promise.resolve(null);
-        const memberPromise = client.getMemberStatus
-          ? client.getMemberStatus(reqOpts)
-          : Promise.resolve(null);
-        const [prebuiltResult, memberResult] = await Promise.allSettled([prebuiltPromise, memberPromise]);
-        if (signal?.aborted) {
-          return;
-        }
-
-        if (prebuiltResult.status === 'fulfilled' && prebuiltResult.value) {
-          setPrebuilt(prebuiltResult.value);
-          setStatus(null);
-          return;
+        let prebuiltErr: unknown = null;
+        if (client.getPrebuiltManifest) {
+          try {
+            const prebuiltValue = await client.getPrebuiltManifest(reqOpts);
+            if (signal?.aborted) {
+              return;
+            }
+            if (prebuiltValue) {
+              setPrebuilt(prebuiltValue);
+              setStatus(null);
+              return;
+            }
+          } catch (err) {
+            if (signal?.aborted) {
+              return;
+            }
+            prebuiltErr = err;
+          }
         }
         setPrebuilt(null);
 
-        if (memberResult.status === 'fulfilled' && memberResult.value) {
-          setStatus(memberResult.value);
-          return;
+        let memberErr: unknown = null;
+        if (client.getMemberStatus) {
+          try {
+            const memberValue = await client.getMemberStatus(reqOpts);
+            if (signal?.aborted) {
+              return;
+            }
+            if (memberValue) {
+              setStatus(memberValue);
+              return;
+            }
+          } catch (err) {
+            if (signal?.aborted) {
+              return;
+            }
+            memberErr = err;
+          }
         }
-
-        const prebuiltErr = prebuiltResult.status === 'rejected' ? prebuiltResult.reason : null;
-        const memberErr = memberResult.status === 'rejected' ? memberResult.reason : null;
 
         if (isAuthError(prebuiltErr) || isAuthError(memberErr)) {
           setStatus(null);

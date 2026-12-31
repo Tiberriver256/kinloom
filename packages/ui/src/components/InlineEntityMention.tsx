@@ -211,17 +211,27 @@ function useEntityMentionPopover(
     if (!isOpen) {
       return undefined;
     }
+    let rafId: number | null = null;
     const onOutsidePointerDown = (event: Event): void => {
       handleOutsidePointerDown(event);
     };
     const onViewportChange = (): void => {
-      handleViewportChange();
+      if (rafId !== null) {
+        return;
+      }
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        handleViewportChange();
+      });
     };
     document.addEventListener('pointerdown', onOutsidePointerDown);
     document.addEventListener('mousedown', onOutsidePointerDown);
     window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
     window.addEventListener('resize', onViewportChange, { passive: true });
     return (): void => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
       document.removeEventListener('pointerdown', onOutsidePointerDown);
       document.removeEventListener('mousedown', onOutsidePointerDown);
       window.removeEventListener('scroll', onViewportChange, true);

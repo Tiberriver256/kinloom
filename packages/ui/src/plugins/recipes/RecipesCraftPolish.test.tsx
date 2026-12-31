@@ -331,6 +331,12 @@ describe('Recipes craft polish: batch scaling, culinary pluralization, era filte
       );
     });
     await flushUi();
+    const detailDeadline = Date.now() + 2000;
+    while (!container.textContent?.includes('1½ cups cornmeal, coarse') && Date.now() < detailDeadline) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
     expect(container.textContent).toContain('1½ cups cornmeal, coarse');
     expect(container.textContent).toContain('1 cup boiling water');
     expect(container.textContent).toContain('2\u00A0cakes');
@@ -376,6 +382,12 @@ describe('Recipes craft polish: batch scaling, culinary pluralization, era filte
       );
     });
     await flushUi();
+    const editDeadline = Date.now() + 2000;
+    while (!container.querySelector('input[name="title"]') && Date.now() < editDeadline) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+    }
 
     const titleInput = container.querySelector<HTMLInputElement>('input[name="title"]');
     const slugInput = container.querySelector<HTMLInputElement>('input[name="slug"]');

@@ -5,7 +5,9 @@ import {
   ARCHIVE_CACHE_STORE_NAME,
   buildArchiveCacheKey,
   clearCachedArchiveBundles,
+  DEFAULT_IDB_READ_TIMEOUT_MS,
   readCachedArchiveBundle,
+  resolveCurrentOrigin,
   writeCachedArchiveBundle,
 } from './bundleIdbCache.js';
 
@@ -331,6 +333,62 @@ describe('bundleIdbCache', () => {
 
     store?.set(key, 'not-an-object');
     expect(await readCachedArchiveBundle(key, { idb: idb.factory })).toBeNull();
+
+    store?.set(key, { schemaVersion: 1, key });
+    expect(await readCachedArchiveBundle(key, { idb: idb.factory })).toBeNull();
+
+    store?.set(key, { schemaVersion: 1, key, etag: 123, bundle: validBundle, savedAtMs: 1 });
+    expect(await readCachedArchiveBundle(key, { idb: idb.factory })).toBeNull();
+
+    store?.set(key, { schemaVersion: 1, key, etag: null, bundle: validBundle, savedAtMs: Number.NaN });
+    expect(await readCachedArchiveBundle(key, { idb: idb.factory })).toBeNull();
+
+    // Trailing slash in apiBase normalizes cleanly, and error/timeoutMs=0 paths degrade safely
+    expect(
+      buildArchiveCacheKey({
+        origin: 'https://archive.example.org',
+        apiBase: '/api/',
+        principalKey: 'public',
+      })
+    ).toBe(
+      buildArchiveCacheKey({ origin: 'https://archive.example.org', apiBase: '/api', principalKey: 'public' })
+    );
+    expect(resolveCurrentOrigin()).toBe('');
+
+    const errorIdb = createFakeIdbHarness({ openBehavior: 'error' });
+    expect(await readCachedArchiveBundle(key, { idb: errorIdb.factory, timeoutMs: 0 })).toBeNull();
+
+    // Missing object store on open degrades to null / no-op cleanly
+    const emptyStoreDb = {
+      objectStoreNames: { contains: () => false } as unknown as DOMStringList,
+      onversionchange: null,
+      createObjectStore: () => ({}) as IDBObjectStore,
+      close: () => {},
+      transaction: () => ({}) as IDBTransaction,
+    } as unknown as IDBDatabase;
+    const missingStoreFactory: IDBFactory = {
+      cmp: () => 0,
+      databases: async () => [],
+      deleteDatabase: () => ({}) as IDBOpenDBRequest,
+      open: () => {
+        const req = {
+          result: emptyStoreDb,
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        } as unknown as IDBOpenDBRequest;
+        queueMicrotask(() => {
+          req.onsuccess?.call(req, new Event('success'));
+        });
+        return req;
+      },
+    };
+    expect(await readCachedArchiveBundle(key, { idb: missingStoreFactory })).toBeNull();
+    await expect(
+      writeCachedArchiveBundle(key, { etag: null, bundle: validBundle }, { idb: missingStoreFactory })
+    ).resolves.toBeUndefined();
+    await expect(clearCachedArchiveBundles({ idb: missingStoreFactory })).resolves.toBeUndefined();
   });
 
   it('degrades to a silent no-op when indexedDB is missing, blocked, throws SecurityError, or hits QuotaExceededError', async () => {
@@ -386,6 +444,22 @@ describe('bundleIdbCache', () => {
 
       await vi.advanceTimersByTimeAsync(40);
       expect(late.closedCount()).toBe(1);
+
+      // Default read timeout (750ms) tolerates slower 200ms IndexedDB opens without dropping cache hits
+      expect(DEFAULT_IDB_READ_TIMEOUT_MS).toBe(750);
+      const slowBundle = makeTestBundle('per_slow', 'Slow Alder', 25);
+      const slowIdb = createFakeIdbHarness({ openBehavior: 'late-open', lateOpenDelayMs: 200 });
+      const writePromise = writeCachedArchiveBundle(
+        key,
+        { etag: '"r25"', bundle: slowBundle, savedAtMs: 1_700_000_000_025 },
+        { idb: slowIdb.factory }
+      );
+      await vi.advanceTimersByTimeAsync(220);
+      await writePromise;
+
+      const slowReadPromise = readCachedArchiveBundle(key, { idb: slowIdb.factory });
+      await vi.advanceTimersByTimeAsync(220);
+      expect((await slowReadPromise)?.bundle.people[0]?.id).toBe('per_slow');
     } finally {
       vi.useRealTimers();
     }

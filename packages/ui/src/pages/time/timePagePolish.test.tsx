@@ -635,20 +635,74 @@ describe('timeFormatting typography, coordinates, pointer range math, and snapsh
       });
       expect(captureSpy).toHaveBeenCalledWith(3);
 
-      // Drift off-axis vertically (clientY: -120) while scrubbing horizontally to left bound
-      act(() => {
-        slider.dispatchEvent(
-          new PointerEvent('pointermove', { bubbles: true, pointerId: 3, clientX: 105, clientY: -120 })
-        );
+      // Drift off-axis vertically (clientY: -120) while scrubbing horizontally to left bound (rAF-coalesced)
+      const rafQueue: FrameRequestCallback[] = [];
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
       });
-      expect(container.querySelector('h1')?.textContent).toContain('1600');
+      const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+      try {
+        act(() => {
+          slider.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 3, clientX: 150, clientY: -60 })
+          );
+          slider.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 3, clientX: 105, clientY: -120 })
+          );
+        });
+        expect(rafSpy).toHaveBeenCalledTimes(1);
+        act(() => {
+          while (rafQueue.length > 0) {
+            rafQueue.shift()?.(16);
+          }
+        });
+        expect(container.querySelector('h1')?.textContent).toContain('1600');
 
-      act(() => {
-        slider.dispatchEvent(
-          new PointerEvent('pointerup', { bubbles: true, pointerId: 3, clientX: 105, clientY: -120 })
-        );
-      });
-      expect(releaseSpy).toHaveBeenCalledWith(3);
+        act(() => {
+          slider.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerId: 3, clientX: 105, clientY: -120 })
+          );
+        });
+        expect(releaseSpy).toHaveBeenCalledWith(3);
+
+        // Mismatched pointerId is ignored; pointerup flushes pending rAF; pointercancel discards pending rAF
+        act(() => {
+          slider.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerId: 4, clientX: 105, clientY: 220 })
+          );
+          slider.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 99, clientX: 300, clientY: 220 })
+          );
+          slider.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerId: 99, clientX: 300, clientY: 220 })
+          );
+          slider.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 4, clientX: 480, clientY: 220 })
+          );
+          slider.dispatchEvent(
+            new PointerEvent('pointercancel', { bubbles: true, pointerId: 4, clientX: 480, clientY: 220 })
+          );
+        });
+        expect(cancelSpy).toHaveBeenCalled();
+
+        // Fast 1-frame drag flushes pending move synchronously on pointerup before rAF runs
+        act(() => {
+          slider.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerId: 5, clientX: 105, clientY: 220 })
+          );
+          slider.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 5, clientX: 300, clientY: 220 })
+          );
+          slider.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerId: 5, clientX: 300, clientY: 220 })
+          );
+        });
+        expect(container.querySelector('h1')?.textContent).not.toContain('1600');
+      } finally {
+        rafSpy.mockRestore();
+        cancelSpy.mockRestore();
+      }
     }
   });
 });

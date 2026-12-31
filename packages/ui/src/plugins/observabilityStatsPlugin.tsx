@@ -1,14 +1,20 @@
+import { Suspense } from 'react';
 import {
   createHttpObservabilityStatsClient,
   type ObservabilityStatsClient,
 } from '../adapters/observabilityStatsClient.js';
+import { lazyImport } from '../components/lazyImport.js';
 import { isDeceasedPersonForBadge, type UiObservabilityStatsWindow } from '../lib/observabilityStatsModel.js';
 import { KINLOOM_UI_VERSION } from '../version.js';
 import { bindObservabilityStatsProvider } from './observabilityStats/ObservabilityStatsContext.js';
-import { ObservabilityStatsPanel } from './observabilityStats/ObservabilityStatsPanel.js';
 import { PageVisitBadge } from './observabilityStats/PageVisitBadge.js';
 import { PageVisitBeaconTracker } from './observabilityStats/PageVisitBeaconTracker.js';
 import type { KinloomUiPlugin, KinloomUiPluginSlotContext } from './types.js';
+
+const LazyObservabilityStatsPanel = lazyImport(async () => {
+  const mod = await import('./observabilityStats/ObservabilityStatsPanel.js');
+  return { default: mod.ObservabilityStatsPanel };
+});
 
 export const OBSERVABILITY_STATS_UI_PLUGIN_ID = 'kinloom-observability-stats-ui';
 
@@ -104,7 +110,11 @@ export function createObservabilityStatsPlugin(
     slots: {
       appShell: () => <PageVisitBeaconTracker />,
       adminSettings: (ctx: KinloomUiPluginSlotContext) =>
-        ctx.capabilities.canManageSite ? <ObservabilityStatsPanel /> : null,
+        ctx.capabilities.canManageSite ? (
+          <Suspense fallback={null}>
+            <LazyObservabilityStatsPanel />
+          </Suspense>
+        ) : null,
       personDetail: (ctx: KinloomUiPluginSlotContext) => {
         if (!isDeceasedPersonForBadge(ctx.person) || !ctx.person) {
           return null;
