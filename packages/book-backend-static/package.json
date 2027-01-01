@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/book-backend-static",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
@@ -30,6 +30,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@kinloom/core": "^1.7.1"
+    "@kinloom/core": "^1.7.2"
   }
 }
