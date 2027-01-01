@@ -845,7 +845,11 @@ describe('citationFormatters and builtinModuleChangelogs branch coverage', () =>
   });
 });
 
-const ScrollFadeHarness: React.FC<{ depsKey: string; empty?: boolean }> = ({ depsKey, empty }) => {
+const ScrollFadeHarness: React.FC<{ depsKey: string; empty?: boolean; singleChild?: boolean }> = ({
+  depsKey,
+  empty,
+  singleChild,
+}) => {
   const ref = useRef<HTMLDivElement | null>(null);
   useHorizontalScrollFade(ref, depsKey);
   return (
@@ -853,7 +857,7 @@ const ScrollFadeHarness: React.FC<{ depsKey: string; empty?: boolean }> = ({ dep
       {!empty && (
         <>
           <span data-testid="first">A</span>
-          <span data-testid="last">B</span>
+          {!singleChild && <span data-testid="last">B</span>}
         </>
       )}
     </div>
@@ -880,6 +884,7 @@ describe('useHorizontalScrollFade and MapStatusShells branch coverage', () => {
 
     const { rerender, host } = mount(<ScrollFadeHarness depsKey="k1" />);
     const scrollerEl = host.firstElementChild as HTMLElement;
+    expect(scrollerEl.dataset['overflowing']).toBe('false');
     scrollerEl.scrollLeft = 40;
     roRef.current?.();
     expect(scrollerEl.scrollLeft).toBe(0);
@@ -900,6 +905,7 @@ describe('useHorizontalScrollFade and MapStatusShells branch coverage', () => {
     };
 
     await rerender(<ScrollFadeHarness depsKey="k2" />);
+    expect(scrollerEl.dataset['overflowing']).toBe('false');
     const first = document.querySelector('[data-testid="first"]') as Element;
     const last = document.querySelector('[data-testid="last"]') as Element;
     ioRef.current?.([
@@ -907,6 +913,8 @@ describe('useHorizontalScrollFade and MapStatusShells branch coverage', () => {
       { target: last, intersectionRatio: 1 },
     ]);
 
+    // Single-child fallback avoids duplicate observe call
+    await rerender(<ScrollFadeHarness depsKey="k2-single" singleChild={true} />);
     // Empty scroller returns early
     await rerender(<ScrollFadeHarness depsKey="k3" empty={true} />);
     // Empty depsKey returns early

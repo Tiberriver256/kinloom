@@ -537,4 +537,124 @@ describe('WCAG 2.2 AA mobile touch targets, WCAG 1.4.12 text-spacing, and horizo
     const topBarNavTsx = readFileSync(resolve(UI_SRC, 'components/topBar/TopBarPrimaryNav.tsx'), 'utf8');
     expect(topBarNavTsx).not.toContain('title={siteTitle}');
   });
+
+  it('sets data-overflowing synchronously on mount before ResizeObserver fires and defaults mobile .nav-links to space-between', () => {
+    const callbacks = new Map<Element, ResizeObserverCallback>();
+    class DeferredResizeObserver implements ResizeObserver {
+      private readonly cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element): void {
+        callbacks.set(target, this.cb);
+      }
+      unobserve(target: Element): void {
+        callbacks.delete(target);
+      }
+      disconnect(): void {
+        callbacks.clear();
+      }
+    }
+
+    const originalRO = globalThis.ResizeObserver;
+    const originalIO = globalThis.IntersectionObserver;
+    const originalCss = globalThis.CSS;
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      configurable: true,
+      writable: true,
+      value: DeferredResizeObserver,
+    });
+    Object.defineProperty(globalThis, 'IntersectionObserver', {
+      configurable: true,
+      writable: true,
+      value: class NoopIntersectionObserver {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    });
+
+    try {
+      for (const supportsScrollTimeline of [true, false]) {
+        callbacks.clear();
+        Object.defineProperty(globalThis, 'CSS', {
+          configurable: true,
+          writable: true,
+          value: { supports: () => supportsScrollTimeline },
+        });
+
+        const container = mountEl(
+          <MemoryRouter initialEntries={['/map']}>
+            <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+              <ExplorerTopBar />
+            </ArchiveProvider>
+          </MemoryRouter>
+        );
+
+        const primaryNav = container.querySelector<HTMLElement>('nav[aria-label="Primary"]');
+        expect(primaryNav).not.toBeNull();
+        expect(primaryNav?.getAttribute('data-overflowing')).toBe('false');
+
+        if (primaryNav) {
+          let mockScrollWidth = 460;
+          const mockClientWidth = 360;
+          Object.defineProperty(primaryNav, 'scrollWidth', {
+            configurable: true,
+            get: () => mockScrollWidth,
+          });
+          Object.defineProperty(primaryNav, 'clientWidth', {
+            configurable: true,
+            get: () => mockClientWidth,
+          });
+
+          act(() => {
+            callbacks.get(primaryNav)?.([], {} as ResizeObserver);
+          });
+          expect(primaryNav.getAttribute('data-overflowing')).toBe('true');
+
+          mockScrollWidth = 360;
+          act(() => {
+            callbacks.get(primaryNav)?.([], {} as ResizeObserver);
+          });
+          expect(primaryNav.getAttribute('data-overflowing')).toBe('false');
+        }
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        configurable: true,
+        writable: true,
+        value: originalRO,
+      });
+      Object.defineProperty(globalThis, 'IntersectionObserver', {
+        configurable: true,
+        writable: true,
+        value: originalIO,
+      });
+      Object.defineProperty(globalThis, 'CSS', {
+        configurable: true,
+        writable: true,
+        value: originalCss,
+      });
+    }
+
+    const topBarCss = readFileSync(resolve(UI_SRC, 'components/ExplorerTopBar.module.css'), 'utf8');
+    const mobileTopBar = topBarCss.slice(topBarCss.indexOf('@media (max-width: 1023px)'));
+    const mobileNavLinks = readCssBlock(mobileTopBar, '.nav-links {');
+    expect(mobileNavLinks).toContain('justify-content: space-between;');
+    const overflowingMobileNavLinks = readCssBlock(mobileTopBar, '.nav-links[data-overflowing="true"] {');
+    expect(overflowingMobileNavLinks).toContain('justify-content: flex-start;');
+    expect(mobileTopBar).not.toContain('.nav-links[data-overflowing="false"]');
+
+    const mapCss = readFileSync(resolve(UI_SRC, 'pages/MapPage.module.css'), 'utf8');
+    const mapMobile = mapCss.slice(mapCss.indexOf('@media (max-width: 1023px)'));
+    expect(readCssBlock(mapMobile, '.map-shell :global(.topbar) {')).toContain(
+      'top: var(--auth-banner-height, 0px);'
+    );
+
+    const treeCss = readFileSync(resolve(UI_SRC, 'pages/TreePage.module.css'), 'utf8');
+    const treeMobile = treeCss.slice(treeCss.indexOf('@media (max-width: 1023px)'));
+    expect(readCssBlock(treeMobile, '.tree-shell-diagram :global(.topbar) {')).toContain(
+      'top: var(--auth-banner-height, 0px);'
+    );
+  });
 });

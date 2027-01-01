@@ -1,5 +1,6 @@
 import type { Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+import { waitForLayoutSettled } from './helpers/deterministicWait.js';
 import { stubExternalMapTiles } from './helpers/stubExternalMapTiles.js';
 
 const MOBILE_ROUTES = [
@@ -529,5 +530,150 @@ test('mobile touch tap opens footnote popover on first tap without flicker, swit
     await expect(dialog).toHaveCount(0);
   } finally {
     await context.close();
+  }
+});
+
+test('mobile topbar primary nav renders without 1-frame layout shift across People -> Places -> Time -> Tree -> Map -> Tree', async ({
+  page,
+}) => {
+  await stubExternalMapTiles(page, 'abort');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/', { waitUntil: 'networkidle' });
+
+  const primaryNav = page.locator('nav[aria-label="Primary"]');
+  await expect(primaryNav).toHaveAttribute('data-overflowing', 'false');
+  await waitForLayoutSettled(page);
+
+  interface NavLinkMetric {
+    readonly label: string;
+    readonly left: number;
+  }
+  interface NavSnapshot {
+    readonly overflowing: string | null;
+    readonly justifyContent: string;
+    readonly headerTop: number;
+    readonly headerWidth: number;
+    readonly links: readonly NavLinkMetric[];
+  }
+
+  const readSnapshot = (): Promise<NavSnapshot> =>
+    page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav[aria-label="Primary"]');
+      const header = document.querySelector<HTMLElement>('header');
+      const headerRect = header?.getBoundingClientRect();
+      const links = nav
+        ? [...nav.querySelectorAll<HTMLAnchorElement>('a')]
+            .filter((a) => window.getComputedStyle(a).display !== 'none')
+            .map((a) => ({
+              label: (a.textContent ?? '').trim(),
+              left: a.getBoundingClientRect().left,
+            }))
+        : [];
+      return {
+        overflowing: nav?.getAttribute('data-overflowing') ?? null,
+        justifyContent: nav ? window.getComputedStyle(nav).justifyContent : '',
+        headerTop: headerRect?.top ?? -1,
+        headerWidth: headerRect?.width ?? -1,
+        links,
+      };
+    });
+
+  const baseline = await readSnapshot();
+  expect(baseline.justifyContent).toBe('space-between');
+  expect(baseline.links.map((link) => link.label)).toEqual(['People', 'Places', 'Time', 'Tree', 'Map']);
+
+  const transitions = [
+    { label: 'Places', path: '/places' },
+    { label: 'Time', path: '/time' },
+    { label: 'Tree', path: '/tree' },
+    { label: 'Map', path: '/map' },
+    { label: 'Tree', path: '/tree' },
+  ] as const;
+
+  for (const step of transitions) {
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __kinloomNavMountSamples?: NavSnapshot[];
+        __kinloomLastPrimaryNav?: Element | null;
+        __kinloomNavMountObserver?: MutationObserver;
+      };
+      win.__kinloomNavMountSamples = [];
+      win.__kinloomLastPrimaryNav = document.querySelector('nav[aria-label="Primary"]');
+      win.__kinloomNavMountObserver?.disconnect();
+      const observer = new MutationObserver(() => {
+        const nav = document.querySelector<HTMLElement>('nav[aria-label="Primary"]');
+        if (!nav || nav === win.__kinloomLastPrimaryNav) {
+          return;
+        }
+        win.__kinloomLastPrimaryNav = nav;
+        const header = document.querySelector<HTMLElement>('header');
+        const headerRect = header?.getBoundingClientRect();
+        const links = [...nav.querySelectorAll<HTMLAnchorElement>('a')]
+          .filter((a) => window.getComputedStyle(a).display !== 'none')
+          .map((a) => ({
+            label: (a.textContent ?? '').trim(),
+            left: a.getBoundingClientRect().left,
+          }));
+        win.__kinloomNavMountSamples?.push({
+          overflowing: nav.getAttribute('data-overflowing'),
+          justifyContent: window.getComputedStyle(nav).justifyContent,
+          headerTop: headerRect?.top ?? -1,
+          headerWidth: headerRect?.width ?? -1,
+          links,
+        });
+      });
+      win.__kinloomNavMountObserver = observer;
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+
+    await primaryNav.getByRole('link', { name: step.label, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${step.path}(?:\\?|$)`));
+    await expect(primaryNav.getByRole('link', { name: step.label, exact: true })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    await waitForLayoutSettled(page);
+
+    const mountSamples = await page.evaluate(() => {
+      const win = window as unknown as {
+        __kinloomNavMountSamples?: NavSnapshot[];
+        __kinloomNavMountObserver?: MutationObserver;
+      };
+      win.__kinloomNavMountObserver?.disconnect();
+      return win.__kinloomNavMountSamples ?? [];
+    });
+    const settled = await readSnapshot();
+
+    expect(mountSamples.length, `Mounted primary nav snapshot on -> ${step.label}`).toBeGreaterThanOrEqual(1);
+    const mountSample = mountSamples[0];
+    expect(mountSample?.overflowing, `Frame 1 data-overflowing on -> ${step.label}`).toBe('false');
+    expect(mountSample?.justifyContent, `Frame 1 justify-content on -> ${step.label}`).toBe('space-between');
+    expect(settled.overflowing, `Settled data-overflowing on -> ${step.label}`).toBe('false');
+    expect(settled.justifyContent, `Settled justify-content on -> ${step.label}`).toBe('space-between');
+
+    expect(
+      Math.abs((mountSample?.headerTop ?? -999) - baseline.headerTop),
+      `Header vertical shift on -> ${step.label}`
+    ).toBeLessThanOrEqual(0.5);
+    expect(
+      Math.abs((mountSample?.headerWidth ?? -999) - baseline.headerWidth),
+      `Header width shift on -> ${step.label}`
+    ).toBeLessThanOrEqual(0.5);
+
+    for (let i = 0; i < baseline.links.length; i += 1) {
+      const baseLink = baseline.links[i];
+      const mountLink = mountSample?.links[i];
+      const settledLink = settled.links[i];
+      expect(mountLink?.label).toBe(baseLink?.label);
+      expect(settledLink?.label).toBe(baseLink?.label);
+      expect(
+        Math.abs((mountLink?.left ?? -999) - (settledLink?.left ?? 999)),
+        `Frame 1 to settled shift for ${baseLink?.label} on -> ${step.label}`
+      ).toBeLessThanOrEqual(0.5);
+      expect(
+        Math.abs((mountLink?.left ?? -999) - (baseLink?.left ?? 999)),
+        `Cross-route shift for ${baseLink?.label} on -> ${step.label}`
+      ).toBeLessThanOrEqual(0.5);
+    }
   }
 });

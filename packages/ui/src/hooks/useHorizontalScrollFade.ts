@@ -1,58 +1,59 @@
 import type React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /**
  * Keeps CSS scroll-driven horizontal edge fades inactive whenever content stops overflowing
  * (preventing Blink from retaining a finished ScrollTimeline hold time across view switches or
- * viewport resizes, #103), and falls back to IntersectionObserver edge classes where
- * `animation-timeline: scroll()` is unsupported.
+ * viewport resizes, #103), synchronizes `data-overflowing` before first paint across all browsers,
+ * and falls back to IntersectionObserver edge classes where `animation-timeline: scroll()` is
+ * unsupported.
  */
 export function useHorizontalScrollFade(
   scrollerRef: React.RefObject<HTMLElement | null>,
   depsKey: string
 ): void {
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !depsKey) {
       return;
     }
+
+    let wasOverflowing: boolean | null = null;
+    const syncOverflow = (): void => {
+      const isOverflowing = scroller.scrollWidth > scroller.clientWidth + 1;
+      if (isOverflowing !== wasOverflowing) {
+        scroller.dataset['overflowing'] = isOverflowing ? 'true' : 'false';
+      }
+      if ((!isOverflowing || wasOverflowing === false) && scroller.scrollLeft !== 0) {
+        scroller.scrollLeft = 0;
+      }
+      wasOverflowing = isOverflowing;
+    };
+
+    syncOverflow();
+
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(syncOverflow) : null;
+    resizeObserver?.observe(scroller);
 
     const supportsScrollTimeline =
       typeof CSS !== 'undefined' &&
       typeof CSS.supports === 'function' &&
       CSS.supports('animation-timeline', 'scroll()');
 
-    if (supportsScrollTimeline) {
-      let wasOverflowing: boolean | null = null;
-      const syncOverflow = (): void => {
-        const isOverflowing = scroller.scrollWidth > scroller.clientWidth + 1;
-        if (isOverflowing !== wasOverflowing) {
-          scroller.dataset['overflowing'] = isOverflowing ? 'true' : 'false';
-        }
-        if ((!isOverflowing || wasOverflowing === false) && scroller.scrollLeft !== 0) {
-          scroller.scrollLeft = 0;
-        }
-        wasOverflowing = isOverflowing;
-      };
-      if (typeof ResizeObserver !== 'function') {
-        syncOverflow();
-        return;
-      }
-      const resizeObserver = new ResizeObserver(syncOverflow);
-      resizeObserver.observe(scroller);
+    if (supportsScrollTimeline || typeof IntersectionObserver !== 'function') {
       return () => {
-        resizeObserver.disconnect();
+        resizeObserver?.disconnect();
       };
-    }
-
-    if (typeof IntersectionObserver !== 'function') {
-      return;
     }
 
     const first = scroller.firstElementChild;
     const last = scroller.lastElementChild;
     if (!first || !last) {
-      return;
+      return () => {
+        resizeObserver?.disconnect();
+      };
     }
 
     const observer = new IntersectionObserver(
@@ -76,6 +77,7 @@ export function useHorizontalScrollFade(
     }
 
     return () => {
+      resizeObserver?.disconnect();
       observer.disconnect();
       scroller.classList.remove('is-scrollable-start', 'is-scrollable-end');
     };
