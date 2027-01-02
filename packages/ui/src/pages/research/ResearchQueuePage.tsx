@@ -444,6 +444,7 @@ export const ResearchQueuePage: React.FC = () => {
   useDocumentTitle('Research Queue', { siteTitle: siteConfig.site.title });
 
   const [activeTab, setActiveTab] = useState<QueueFilterTab>('open');
+  const activeTabRef = useRef<QueueFilterTab>(activeTab);
   const [items, setItems] = useState<readonly ResearchQueueItem[]>([]);
   const [counts, setCounts] = useState<ResearchQueueCounts>(EMPTY_COUNTS);
   const [loading, setLoading] = useState<boolean>(false);
@@ -492,6 +493,7 @@ export const ResearchQueuePage: React.FC = () => {
   );
 
   useEffect(() => {
+    activeTabRef.current = activeTab;
     void loadQueue(activeTab);
   }, [activeTab, loadQueue]);
 
@@ -522,7 +524,7 @@ export const ResearchQueuePage: React.FC = () => {
     try {
       await client.claimResearchRequest(threadId);
       setStatusMessage('Research request claimed and moved to In Progress.');
-      await loadQueue(activeTab);
+      await loadQueue(activeTabRef.current);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to claim research request.');
     } finally {
@@ -554,7 +556,7 @@ export const ResearchQueuePage: React.FC = () => {
       } else {
         setStatusMessage('Answered and recorded findings.');
       }
-      await loadQueue(activeTab);
+      await loadQueue(activeTabRef.current);
     } finally {
       setBusyThreadId(null);
     }

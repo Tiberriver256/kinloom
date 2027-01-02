@@ -118,6 +118,37 @@ function makeMockClient(overrides?: Partial<BookPublishingClient>): BookPublishi
 let activeContainer: HTMLDivElement | null = null;
 let activeRoot: Root | null = null;
 
+async function waitForSelector<T extends Element>(
+  container: HTMLElement,
+  selector: string,
+  timeoutMs = 3000
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = container.querySelector<T>(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  const finalFound = container.querySelector<T>(selector);
+  if (finalFound) {
+    return finalFound;
+  }
+  throw new Error(`Timed out waiting for selector "${selector}"`);
+}
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+}
+
 async function mount(node: React.ReactNode): Promise<HTMLDivElement> {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -1183,9 +1214,11 @@ describe('BookDownloadPage and IndexBookWidget (member PDF book download)', () =
       />
     );
 
+    const directoryGroup = await waitForSelector(appContainer, 'details[data-directory-group]');
+    const widgetSlot = await waitForSelector(appContainer, '[data-slot="indexWidgets"]');
+    await waitForCondition(() => getMemberStatus.mock.calls.length > 0);
+
     expect(getMemberStatus).toHaveBeenCalledWith(expect.objectContaining({ lite: true }));
-    const directoryGroup = appContainer.querySelector('details[data-directory-group]');
-    const widgetSlot = appContainer.querySelector('[data-slot="indexWidgets"]');
     expect(directoryGroup).toBeTruthy();
     expect(widgetSlot).toBeTruthy();
     act(() => {

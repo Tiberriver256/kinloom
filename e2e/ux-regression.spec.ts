@@ -650,9 +650,8 @@ test.describe('Wave 50B UX regression suite', () => {
       await page.goto(check.route);
       if (check.expandAbout) {
         const aboutToggle = page.getByRole('button', { name: 'About this archive' });
-        if (await aboutToggle.isVisible()) {
-          await aboutToggle.click();
-        }
+        await expect(aboutToggle).toBeVisible();
+        await aboutToggle.click();
       }
       await expect(page.locator(check.selector).first()).toBeVisible();
       const proseMetrics = await page.evaluate((sel) => {

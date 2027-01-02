@@ -593,19 +593,21 @@ test('mobile topbar primary nav renders without 1-frame layout shift across Peop
   for (const step of transitions) {
     await page.evaluate(() => {
       const win = window as unknown as {
-        __kinloomNavMountSamples?: NavSnapshot[];
+        __kinloomNavRemountCount?: number;
+        __kinloomFrameSamples?: NavSnapshot[];
         __kinloomLastPrimaryNav?: Element | null;
         __kinloomNavMountObserver?: MutationObserver;
+        __kinloomFrameLoopActive?: boolean;
       };
-      win.__kinloomNavMountSamples = [];
+      win.__kinloomNavRemountCount = 0;
+      win.__kinloomFrameSamples = [];
       win.__kinloomLastPrimaryNav = document.querySelector('nav[aria-label="Primary"]');
       win.__kinloomNavMountObserver?.disconnect();
-      const observer = new MutationObserver(() => {
+      const captureFrame = (): void => {
         const nav = document.querySelector<HTMLElement>('nav[aria-label="Primary"]');
-        if (!nav || nav === win.__kinloomLastPrimaryNav) {
+        if (!nav) {
           return;
         }
-        win.__kinloomLastPrimaryNav = nav;
         const header = document.querySelector<HTMLElement>('header');
         const headerRect = header?.getBoundingClientRect();
         const links = [...nav.querySelectorAll<HTMLAnchorElement>('a')]
@@ -614,16 +616,37 @@ test('mobile topbar primary nav renders without 1-frame layout shift across Peop
             label: (a.textContent ?? '').trim(),
             left: a.getBoundingClientRect().left,
           }));
-        win.__kinloomNavMountSamples?.push({
+        win.__kinloomFrameSamples?.push({
           overflowing: nav.getAttribute('data-overflowing'),
           justifyContent: window.getComputedStyle(nav).justifyContent,
           headerTop: headerRect?.top ?? -1,
           headerWidth: headerRect?.width ?? -1,
           links,
         });
+      };
+      const observer = new MutationObserver(() => {
+        const nav = document.querySelector<HTMLElement>('nav[aria-label="Primary"]');
+        if (nav && nav !== win.__kinloomLastPrimaryNav) {
+          win.__kinloomNavRemountCount = (win.__kinloomNavRemountCount ?? 0) + 1;
+          win.__kinloomLastPrimaryNav = nav;
+        }
+        captureFrame();
       });
       win.__kinloomNavMountObserver = observer;
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-current', 'data-overflowing'],
+      });
+      win.__kinloomFrameLoopActive = true;
+      const tick = (): void => {
+        captureFrame();
+        if (win.__kinloomFrameLoopActive) {
+          window.requestAnimationFrame(tick);
+        }
+      };
+      window.requestAnimationFrame(tick);
     });
 
     await primaryNav.getByRole('link', { name: step.label, exact: true }).click();
@@ -634,46 +657,55 @@ test('mobile topbar primary nav renders without 1-frame layout shift across Peop
     );
     await waitForLayoutSettled(page);
 
-    const mountSamples = await page.evaluate(() => {
+    const { remountCount, frameSamples } = await page.evaluate(() => {
       const win = window as unknown as {
-        __kinloomNavMountSamples?: NavSnapshot[];
+        __kinloomNavRemountCount?: number;
+        __kinloomFrameSamples?: NavSnapshot[];
         __kinloomNavMountObserver?: MutationObserver;
+        __kinloomFrameLoopActive?: boolean;
       };
+      win.__kinloomFrameLoopActive = false;
       win.__kinloomNavMountObserver?.disconnect();
-      return win.__kinloomNavMountSamples ?? [];
+      return {
+        remountCount: win.__kinloomNavRemountCount ?? 0,
+        frameSamples: win.__kinloomFrameSamples ?? [],
+      };
     });
     const settled = await readSnapshot();
 
-    expect(mountSamples.length, `Mounted primary nav snapshot on -> ${step.label}`).toBeGreaterThanOrEqual(1);
-    const mountSample = mountSamples[0];
-    expect(mountSample?.overflowing, `Frame 1 data-overflowing on -> ${step.label}`).toBe('false');
-    expect(mountSample?.justifyContent, `Frame 1 justify-content on -> ${step.label}`).toBe('space-between');
+    // Persistent shell topbar must never unmount/remount across primary route transitions.
+    expect(remountCount, `Unexpected primary nav remount on -> ${step.label}`).toBe(0);
+    expect(frameSamples.length, `Transition frame samples on -> ${step.label}`).toBeGreaterThanOrEqual(1);
     expect(settled.overflowing, `Settled data-overflowing on -> ${step.label}`).toBe('false');
     expect(settled.justifyContent, `Settled justify-content on -> ${step.label}`).toBe('space-between');
 
-    expect(
-      Math.abs((mountSample?.headerTop ?? -999) - baseline.headerTop),
-      `Header vertical shift on -> ${step.label}`
-    ).toBeLessThanOrEqual(0.5);
-    expect(
-      Math.abs((mountSample?.headerWidth ?? -999) - baseline.headerWidth),
-      `Header width shift on -> ${step.label}`
-    ).toBeLessThanOrEqual(0.5);
+    for (const sample of frameSamples) {
+      expect(sample.overflowing, `Transition data-overflowing on -> ${step.label}`).toBe('false');
+      expect(sample.justifyContent, `Transition justify-content on -> ${step.label}`).toBe('space-between');
+      expect(
+        Math.abs(sample.headerTop - baseline.headerTop),
+        `Header vertical shift on -> ${step.label}`
+      ).toBeLessThanOrEqual(0.5);
+      expect(
+        Math.abs(sample.headerWidth - baseline.headerWidth),
+        `Header width shift on -> ${step.label}`
+      ).toBeLessThanOrEqual(0.5);
 
-    for (let i = 0; i < baseline.links.length; i += 1) {
-      const baseLink = baseline.links[i];
-      const mountLink = mountSample?.links[i];
-      const settledLink = settled.links[i];
-      expect(mountLink?.label).toBe(baseLink?.label);
-      expect(settledLink?.label).toBe(baseLink?.label);
-      expect(
-        Math.abs((mountLink?.left ?? -999) - (settledLink?.left ?? 999)),
-        `Frame 1 to settled shift for ${baseLink?.label} on -> ${step.label}`
-      ).toBeLessThanOrEqual(0.5);
-      expect(
-        Math.abs((mountLink?.left ?? -999) - (baseLink?.left ?? 999)),
-        `Cross-route shift for ${baseLink?.label} on -> ${step.label}`
-      ).toBeLessThanOrEqual(0.5);
+      for (let i = 0; i < baseline.links.length; i += 1) {
+        const baseLink = baseline.links[i];
+        const sampleLink = sample.links[i];
+        const settledLink = settled.links[i];
+        expect(sampleLink?.label).toBe(baseLink?.label);
+        expect(settledLink?.label).toBe(baseLink?.label);
+        expect(
+          Math.abs((sampleLink?.left ?? -999) - (settledLink?.left ?? 999)),
+          `Transition to settled shift for ${baseLink?.label} on -> ${step.label}`
+        ).toBeLessThanOrEqual(0.5);
+        expect(
+          Math.abs((sampleLink?.left ?? -999) - (baseLink?.left ?? 999)),
+          `Cross-route shift for ${baseLink?.label} on -> ${step.label}`
+        ).toBeLessThanOrEqual(0.5);
+      }
     }
   }
 });

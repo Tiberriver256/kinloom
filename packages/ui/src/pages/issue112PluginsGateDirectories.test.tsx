@@ -50,9 +50,15 @@ function mountEl(element: React.ReactElement): HTMLDivElement {
   return container;
 }
 
-async function flushUi(): Promise<void> {
+async function flushUi(timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+  } while (document.body.textContent?.includes('Loading archival view…') && Date.now() < deadline);
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 10));
   });
 }
 

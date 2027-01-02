@@ -1116,4 +1116,100 @@ describe('ResearchQueuePage, navigation quiet gating, preferences switch, and Ad
     expect(unavailSwitch.disabled).toBe(true);
     expect(unavailSwitch.textContent).toContain('Unavailable');
   });
+
+  it('reloads the newly selected tab when switching to In Progress while a claim is still in flight', async () => {
+    const claimDeferred = createDeferred<{ readonly thread: DiscussionThread }>();
+    const openItem = makeQueueItems()[0]!;
+    const claimedItem: ResearchQueueItem = {
+      ...openItem,
+      status: 'in_progress',
+      claimed_by_name: 'Zhang Wei',
+    };
+    let claimed = false;
+    const requestedFilters: Array<string | undefined> = [];
+    const { client: baseClient } = createMockDiscussionsClient([openItem]);
+
+    const client: DiscussionsClient = {
+      ...baseClient,
+      listResearchRequests: vi.fn(async (status?: 'open' | 'in_progress' | 'answered') => {
+        requestedFilters.push(status);
+        const items =
+          status === 'in_progress'
+            ? claimed
+              ? [claimedItem]
+              : []
+            : status === 'open'
+              ? claimed
+                ? []
+                : [openItem]
+              : claimed
+                ? [claimedItem]
+                : [openItem];
+        return {
+          items,
+          counts: claimed
+            ? { all: 1, open: 0, in_progress: 1, answered: 0 }
+            : { all: 1, open: 1, in_progress: 0, answered: 0 },
+        };
+      }),
+      claimResearchRequest: vi.fn(async () => {
+        const res = await claimDeferred.promise;
+        claimed = true;
+        return res;
+      }),
+    };
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/research']}>
+          <ArchiveProvider
+            siteConfig={SITE_CONFIG}
+            initialBundle={TEST_BUNDLE}
+            discussionsClient={client}
+            session={{
+              authenticated: true,
+              principal_kind: 'user',
+              role: 'editor',
+              displayName: 'Zhang Wei',
+              email: 'researcher@example.com',
+            }}
+            capabilities={{ canEdit: true, hasTalk: true }}
+          >
+            <ResearchQueuePage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+    });
+    await flushMicrotasks();
+
+    const claimBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Claim Request'
+    )!;
+    const inProgressTab = container.querySelector<HTMLButtonElement>('#research-tab-in_progress')!;
+
+    await act(async () => {
+      claimBtn.click();
+    });
+    await act(async () => {
+      inProgressTab.click();
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      claimDeferred.resolve({ thread: claimedItem as DiscussionThread });
+    });
+    await flushMicrotasks();
+
+    expect(requestedFilters.at(-1)).toBe('in_progress');
+    expect(container.textContent).toContain('Claimed by Zhang Wei');
+    expect(container.textContent).not.toContain('Claim Request');
+  });
 });

@@ -76,6 +76,28 @@ const { bundle: testBundle }: { bundle: ArchiveBundle } = compileArchive({
   kinship: [],
 });
 
+async function waitForSelector<T extends Element>(
+  container: HTMLElement,
+  selector: string,
+  timeoutMs = 3000
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = container.querySelector<T>(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+  }
+  const finalFound = container.querySelector<T>(selector);
+  if (finalFound) {
+    return finalFound;
+  }
+  throw new Error(`Timed out waiting for selector "${selector}"`);
+}
+
 describe('KinloomUiPlugin seam and MediaPlayer', () => {
   it('mounts custom plugin routes, nav links, and indexHero slot cleanly', async () => {
     // biome-ignore lint/correctness/noComponentHookFactories: isolated test page component
@@ -112,12 +134,10 @@ describe('KinloomUiPlugin seam and MediaPlayer', () => {
           initialEntries={['/']}
         />
       );
-      await new Promise((r) => setTimeout(r, 20));
     });
 
-    expect(container.querySelector('[data-testid="hero-slot"]')?.textContent).toBe(
-      'Featured Story for Test Family'
-    );
+    const heroSlot = await waitForSelector(container, '[data-testid="hero-slot"]');
+    expect(heroSlot.textContent).toBe('Featured Story for Test Family');
     const topLevelItems = container.querySelectorAll(
       '.nav-links > a, .nav-links > .topbar-more-wrap > button'
     );
@@ -142,12 +162,10 @@ describe('KinloomUiPlugin seam and MediaPlayer', () => {
           initialEntries={['/stories/essay']}
         />
       );
-      await new Promise((r) => setTimeout(r, 20));
     });
 
-    expect(container.querySelector('[data-testid="custom-story"]')?.textContent).toBe(
-      'Interactive Video Essay'
-    );
+    const customStory = await waitForSelector(container, '[data-testid="custom-story"]');
+    expect(customStory.textContent).toBe('Interactive Video Essay');
 
     act(() => {
       root.unmount();
