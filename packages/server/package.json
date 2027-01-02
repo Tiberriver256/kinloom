@@ -1,6 +1,6 @@
 {
   "name": "@kinloom/server",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "type": "module",
   "sideEffects": false,
   "license": "MIT",
@@ -42,7 +42,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@kinloom/core": "^1.7.3",
+    "@kinloom/core": "^1.7.4",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
