@@ -5,6 +5,8 @@ import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import {
   type ActiveNarrativeAudioTrack,
+  NARRATIVE_AUDIO_BRIDGE_KEY,
+  NARRATIVE_AUDIO_TIME_BRIDGE_KEY,
   NarrativeAudioContext,
   type NarrativeAudioContextValue,
   type NarrativeAudioKind,
@@ -14,6 +16,7 @@ import {
   useNarrativeAudio,
   useNarrativeAudioTime,
 } from '../../context/NarrativeAudioContext.js';
+import { registerSiblingPluginHost, usePublishPluginBridge } from '../../context/pluginBridge.js';
 import { buildSafeMediaSessionArtwork, useMediaSession } from '../../hooks/useMediaSession.js';
 import { cx } from '../../lib/cx.js';
 import { parseNarrativeAudioDeepLink, resolveNarrativeAudioTrackFromBundle } from './narrativeAudioShare.js';
@@ -403,6 +406,22 @@ export const NarrativeAudioProvider: React.FC<{ children: React.ReactNode }> = (
     </NarrativeAudioContext.Provider>
   );
 };
+
+const NarrativeAudioBridgePublisher: React.FC = () => {
+  const audio = useContext(NarrativeAudioContext);
+  const currentTime = useContext(NarrativeAudioTimeContext);
+  usePublishPluginBridge(NARRATIVE_AUDIO_BRIDGE_KEY, audio);
+  usePublishPluginBridge(NARRATIVE_AUDIO_TIME_BRIDGE_KEY, currentTime);
+  return null;
+};
+
+const NarrativeAudioSiblingHost: React.FC = () => (
+  <NarrativeAudioProvider>
+    <NarrativeAudioBridgePublisher />
+  </NarrativeAudioProvider>
+);
+
+registerSiblingPluginHost(NarrativeAudioProvider, () => <NarrativeAudioSiblingHost />);
 
 interface NarrativeAudioUrlHydratorProps {
   readonly defaultStoryVoice?: string | undefined;

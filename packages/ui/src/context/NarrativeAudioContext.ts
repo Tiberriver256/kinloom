@@ -1,4 +1,5 @@
-import { createContext, useContext } from 'react';
+import { createContext, use, useContext } from 'react';
+import { createPluginBridgeKey, usePluginBridgeValue } from './pluginBridge.js';
 
 export type NarrativeAudioKind = 'biography' | 'family_story' | 'research_note' | 'memoir';
 
@@ -58,8 +59,15 @@ export interface NarrativeAudioContextValue {
  */
 export const NarrativeAudioContext = createContext<NarrativeAudioContextValue | null>(null);
 
+export const NARRATIVE_AUDIO_BRIDGE_KEY = createPluginBridgeKey<NarrativeAudioContextValue | null>(
+  'NarrativeAudioContext',
+  null
+);
+
 export function useNarrativeAudio(): NarrativeAudioContextValue | null {
-  return useContext(NarrativeAudioContext);
+  const direct = useContext(NarrativeAudioContext);
+  const bridged = usePluginBridgeValue(NARRATIVE_AUDIO_BRIDGE_KEY);
+  return direct ?? bridged;
 }
 
 /**
@@ -68,6 +76,18 @@ export function useNarrativeAudio(): NarrativeAudioContextValue | null {
  */
 export const NarrativeAudioTimeContext = createContext<number>(0);
 
-export function useNarrativeAudioTime(): number {
-  return useContext(NarrativeAudioTimeContext);
+export const NARRATIVE_AUDIO_TIME_BRIDGE_KEY = createPluginBridgeKey<number>('NarrativeAudioTimeContext', 0);
+
+export function useNarrativeAudioTime(enabled = true): number {
+  const directAudio = useContext(NarrativeAudioContext);
+  const directTime = enabled ? use(NarrativeAudioTimeContext) : 0;
+  const bridgedAudio = usePluginBridgeValue(NARRATIVE_AUDIO_BRIDGE_KEY, enabled);
+  const bridgedTime = usePluginBridgeValue(NARRATIVE_AUDIO_TIME_BRIDGE_KEY, enabled);
+  if (!enabled) {
+    return 0;
+  }
+  if (directAudio !== null) {
+    return directTime;
+  }
+  return bridgedAudio !== null ? bridgedTime : directTime;
 }

@@ -144,6 +144,8 @@ const PersonDiscussionWorkspace: React.FC<{
       <div className={cx(discussionStyles, 'discussion-main-column')}>{children}</div>
       <Suspense fallback={null}>
         <LazyDiscussionMarginRail />
+      </Suspense>
+      <Suspense fallback={null}>
         <LazyTextSelectionPopover />
       </Suspense>
     </div>

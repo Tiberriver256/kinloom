@@ -604,9 +604,10 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
   }, []);
 
   useEffect(() => {
-    if (!isGated) {
-      schedulePrimaryRoutePrefetch();
+    if (isGated) {
+      return undefined;
     }
+    return schedulePrimaryRoutePrefetch();
   }, [isGated]);
 
   useRouteOnboardingSignals(location.pathname);

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { use, useContext, useState } from 'react';
+import { useContext, useState } from 'react';
 import mediaTransportStyles from '../../components/mediaDownload.module.css';
 import { ArchiveDataContext } from '../../context/archiveDataContextCore.js';
 import { useOptionalOnboarding } from '../../context/OnboardingContext.js';
@@ -8,8 +8,8 @@ import audioPluginStyles from '../narrativeAudioPlugin.module.css';
 import {
   type ActiveNarrativeAudioTrack,
   DEFAULT_LISTEN_STEP_ID,
-  NarrativeAudioTimeContext,
   useNarrativeAudio,
+  useNarrativeAudioTime,
 } from './audioContext.js';
 import localStyles from './NarrativeAudio.module.css';
 import { NarrativeAudioModals, usePodcastFeedSupport } from './NarrativeAudioModals.js';
@@ -33,12 +33,13 @@ export const NarrativeAudioMarginBar: React.FC<{
     useAudioShareModal(archiveData);
   const supportsPodcastFeeds = usePodcastFeedSupport(archiveData);
 
+  const isThisTrack = Boolean(audio && audio.activeTrack?.narrativeId === track.narrativeId);
+  const currentTime = useNarrativeAudioTime(isThisTrack);
+
   if (!audio) {
     return null;
   }
 
-  const isThisTrack = audio.activeTrack?.narrativeId === track.narrativeId;
-  const currentTime = isThisTrack ? use(NarrativeAudioTimeContext) : 0;
   const metrics = computeMarginTrackMetrics(audio, track, currentTime);
   const modeClass = metrics.inNotes ? 'is-notes' : 'is-story';
 

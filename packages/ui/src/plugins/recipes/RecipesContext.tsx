@@ -1,6 +1,11 @@
 import type React from 'react';
 import { createContext, createElement, useContext, useMemo } from 'react';
 import type { RecipesClient } from '../../adapters/recipesClient.js';
+import {
+  bindBridgedPluginProvider,
+  createPluginBridgeKey,
+  usePluginBridgeValue,
+} from '../../context/pluginBridge.js';
 import { DEFAULT_RECIPES_ROUTE_BASE } from '../../lib/recipes/catalogFilter.js';
 
 export interface RecipesPluginRuntimeValue {
@@ -12,6 +17,10 @@ export interface RecipesPluginRuntimeValue {
 }
 
 const RecipesPluginContext = createContext<RecipesPluginRuntimeValue | null>(null);
+const RECIPES_BRIDGE_KEY = createPluginBridgeKey<RecipesPluginRuntimeValue | null>(
+  'RecipesPluginContext',
+  null
+);
 
 export interface RecipesPluginProviderProps {
   readonly client: RecipesClient;
@@ -73,12 +82,17 @@ export function bindRecipesProvider(
       'Heirloom recipe cards, kitchen notes, and family culinary traditions preserved alongside the archive.',
   };
 
-  return (props: { children: React.ReactNode }) =>
-    createElement(RecipesPluginProvider, config, props.children);
+  return bindBridgedPluginProvider({
+    renderProvider: (children) => createElement(RecipesPluginProvider, config, children),
+    context: RecipesPluginContext,
+    bridgeKey: RECIPES_BRIDGE_KEY,
+  });
 }
 
 export function useRecipesPlugin(): RecipesPluginRuntimeValue {
-  const ctx = useContext(RecipesPluginContext);
+  const direct = useContext(RecipesPluginContext);
+  const bridged = usePluginBridgeValue(RECIPES_BRIDGE_KEY);
+  const ctx = direct ?? bridged;
   if (!ctx) {
     throw new Error('useRecipesPlugin must be used inside a KinloomApp with createRecipesUiPlugin enabled.');
   }

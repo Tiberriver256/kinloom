@@ -3,6 +3,11 @@ import { createContext, createElement, useContext, useEffect, useMemo, useState 
 import type { ObservabilityStatsClient } from '../../adapters/observabilityStatsClient.js';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import {
+  bindBridgedPluginProvider,
+  createPluginBridgeKey,
+  usePluginBridgeValue,
+} from '../../context/pluginBridge.js';
+import {
   OBSERVABILITY_STATS_SERVER_PLUGIN_ID,
   type UiObservabilityStatsWindow,
 } from '../../lib/observabilityStatsModel.js';
@@ -19,6 +24,10 @@ export interface ObservabilityStatsContextValue {
 }
 
 const ObservabilityStatsContext = createContext<ObservabilityStatsContextValue | null>(null);
+const OBSERVABILITY_STATS_BRIDGE_KEY = createPluginBridgeKey<ObservabilityStatsContextValue | null>(
+  'ObservabilityStatsContext',
+  null
+);
 
 export interface ObservabilityStatsProviderProps {
   readonly client: ObservabilityStatsClient;
@@ -134,12 +143,17 @@ export const ObservabilityStatsProvider: React.FC<ObservabilityStatsProviderProp
 export function bindObservabilityStatsProvider(
   config: Omit<ObservabilityStatsProviderProps, 'children'>
 ): React.ComponentType<{ children: React.ReactNode }> {
-  return (props: { children: React.ReactNode }) =>
-    createElement(ObservabilityStatsProvider, config, props.children);
+  return bindBridgedPluginProvider({
+    renderProvider: (children) => createElement(ObservabilityStatsProvider, config, children),
+    context: ObservabilityStatsContext,
+    bridgeKey: OBSERVABILITY_STATS_BRIDGE_KEY,
+  });
 }
 
 export function useObservabilityStatsContext(): ObservabilityStatsContextValue {
-  const ctx = useContext(ObservabilityStatsContext);
+  const direct = useContext(ObservabilityStatsContext);
+  const bridged = usePluginBridgeValue(OBSERVABILITY_STATS_BRIDGE_KEY);
+  const ctx = direct ?? bridged;
   if (!ctx) {
     throw new Error('useObservabilityStatsContext must be used inside ObservabilityStatsProvider.');
   }

@@ -1,3 +1,5 @@
+import { trackedImport } from '../lib/trackedImport.js';
+
 type RouteLoader = () => Promise<unknown>;
 
 const routeLoaders = new Map<string, RouteLoader>();
@@ -86,7 +88,7 @@ export function preloadRouteChunk(to: string): void {
     return;
   }
   preloadedRoutes.add(key);
-  void loader().catch(() => {
+  void trackedImport(loader).catch(() => {
     preloadedRoutes.delete(key);
   });
 }
@@ -97,13 +99,16 @@ const PRIMARY_IDLE_ROUTES: readonly string[] = ['/', '/places', '/time', '/tree'
  * Warms primary navigation route chunks during browser idle time after initial
  * paint, respecting `Save-Data` and slow (`2g` / `slow-2g`) connections.
  * Excludes `/map` (which loads MapLibre on intent) so background prefetch stays lightweight.
+ * Returns a cleanup callback that cancels pending idle/timeout scheduling on unmount.
  */
-export function schedulePrimaryRoutePrefetch(): void {
+export function schedulePrimaryRoutePrefetch(): () => void {
   if (idleWarmScheduled || typeof window === 'undefined' || shouldSkipSpeculativePrefetch()) {
-    return;
+    return () => {};
   }
   idleWarmScheduled = true;
+  let fired = false;
   const runWarm = (): void => {
+    fired = true;
     if (shouldSkipSpeculativePrefetch()) {
       return;
     }
@@ -113,10 +118,22 @@ export function schedulePrimaryRoutePrefetch(): void {
   };
   const win = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
   };
   if (typeof win.requestIdleCallback === 'function') {
-    win.requestIdleCallback(runWarm, { timeout: 2000 });
-  } else {
-    window.setTimeout(runWarm, 600);
+    const idleId = win.requestIdleCallback(runWarm, { timeout: 2000 });
+    return () => {
+      if (!fired) {
+        idleWarmScheduled = false;
+        win.cancelIdleCallback?.(idleId);
+      }
+    };
   }
+  const timerId = window.setTimeout(runWarm, 600);
+  return () => {
+    if (!fired) {
+      idleWarmScheduled = false;
+      window.clearTimeout(timerId);
+    }
+  };
 }

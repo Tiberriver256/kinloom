@@ -28,6 +28,12 @@ import type {
   EntityEditFormEntry,
 } from '../components/wiki/entityForms/fieldTypes.js';
 import { useArchiveData } from '../context/ArchiveDataContext.js';
+import {
+  createPluginBridgeStore,
+  getSiblingPluginHostRenderer,
+  PluginBridgeContext,
+  SiblingPluginHostSlot,
+} from '../context/pluginBridge.js';
 import { cx } from '../lib/cx.js';
 import type {
   KinloomMediaRenderer,
@@ -220,6 +226,7 @@ export const KinloomPluginProvider: React.FC<KinloomPluginProviderProps> = ({
   apiClient = DEFAULT_PLUGIN_API_CLIENT,
   children,
 }) => {
+  const [bridgeStore] = useState(createPluginBridgeStore);
   const subscriptionsRef = useRef<Set<PluginSettingsSubscription>>(new Set());
 
   const subscribePluginSettings = useCallback(
@@ -304,7 +311,21 @@ export const KinloomPluginProvider: React.FC<KinloomPluginProviderProps> = ({
     [compiledPlugins, apiClient, subscribePluginSettings, notifyPluginSettingsUpdated]
   );
 
-  const wrappedChildren = plugins.reduceRight<React.ReactNode>((acc, plugin) => {
+  const siblingHosts: React.ReactNode[] = [];
+  const wrappingPlugins: KinloomUiPlugin[] = [];
+  for (const plugin of plugins) {
+    if (!plugin.provider) {
+      continue;
+    }
+    const renderHost = getSiblingPluginHostRenderer(plugin.provider);
+    if (renderHost) {
+      siblingHosts.push(<SiblingPluginHostSlot key={plugin.id} renderHost={renderHost} />);
+    } else {
+      wrappingPlugins.push(plugin);
+    }
+  }
+
+  const wrappedChildren = wrappingPlugins.reduceRight<React.ReactNode>((acc, plugin) => {
     if (!plugin.provider) {
       return acc;
     }
@@ -312,7 +333,14 @@ export const KinloomPluginProvider: React.FC<KinloomPluginProviderProps> = ({
     return <Provider key={plugin.id}>{acc}</Provider>;
   }, children);
 
-  return <KinloomPluginContext.Provider value={value}>{wrappedChildren}</KinloomPluginContext.Provider>;
+  return (
+    <KinloomPluginContext.Provider value={value}>
+      <PluginBridgeContext.Provider value={bridgeStore}>
+        {siblingHosts}
+        {wrappedChildren}
+      </PluginBridgeContext.Provider>
+    </KinloomPluginContext.Provider>
+  );
 };
 
 export function useKinloomPlugins(): KinloomPluginContextValue {

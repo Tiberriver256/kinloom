@@ -4016,4 +4016,111 @@ describe('Discussion Mode UI on PersonPage', () => {
       cancelSpy.mockRestore();
     }
   });
+
+  it('detects a pre-existing DOM selection immediately when TextSelectionPopover mounts after a lazy load', async () => {
+    const origSelection = window.getSelection;
+    const origWidth = window.innerWidth;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    const fake = createFakeDiscussionsClient([]);
+    const renderTree = (mountPopover: boolean) => (
+      <MemoryRouter initialEntries={['/person/clara-alder?discussion=1']}>
+        <ArchiveProvider
+          siteConfig={SITE_CONFIG}
+          initialBundle={TEST_BUNDLE}
+          discussionsClient={fake.client}
+          dataSource={{
+            loadArchive: async () => ({ bundle: TEST_BUNDLE, etag: null, notModified: false }),
+            loadReadings: async () => null,
+            getSession: async () => ({
+              session: {
+                authenticated: true,
+                principal_kind: 'user',
+                email: 'alex@example.com',
+                displayName: 'Alex Garcia',
+                role: 'editor',
+              },
+              capabilities: {
+                canEdit: true,
+                canManageSite: false,
+                canUploadMedia: true,
+                hasRevisionHistory: true,
+                hasTalk: true,
+              },
+              authProviders: { google: false, magicLink: false },
+            }),
+          }}
+        >
+          <DiscussionModeProvider entityType="person" entityId="per_clara" fallbackRevisionId={5}>
+            <div data-discussion-field="narrative.nar_preexisting">
+              <p data-discussion-block="true">Hardin County, Kentucky records from 1842.</p>
+            </div>
+            {mountPopover ? <TextSelectionPopover /> : null}
+          </DiscussionModeProvider>
+        </ArchiveProvider>
+      </MemoryRouter>
+    );
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { value: 412, configurable: true });
+      await act(async () => {
+        root.render(renderTree(false));
+        await Promise.resolve();
+      });
+
+      const para = host.querySelector<HTMLElement>('[data-discussion-field="narrative.nar_preexisting"] p')!;
+      const textNode = para.firstChild!;
+      const fakeRange = {
+        startContainer: textNode,
+        endContainer: textNode,
+        startOffset: 0,
+        endOffset: 23,
+        toString: () => 'Hardin County, Kentucky',
+        getBoundingClientRect: () => ({
+          left: 24,
+          top: 220,
+          width: 210,
+          height: 22,
+          right: 234,
+          bottom: 242,
+          x: 24,
+          y: 220,
+          toJSON: () => ({}),
+        }),
+      } as unknown as Range;
+      window.getSelection = (() => ({
+        isCollapsed: false,
+        rangeCount: 1,
+        getRangeAt: () => fakeRange,
+        removeAllRanges: vi.fn(),
+      })) as unknown as typeof window.getSelection;
+
+      // Fire selectionchange BEFORE lazy TextSelectionPopover finishes mounting
+      act(() => {
+        document.dispatchEvent(new Event('selectionchange'));
+      });
+      expect(host.querySelector('[role="toolbar"][aria-label="Annotate selected text"]')).toBeNull();
+
+      // Now mount TextSelectionPopover without firing another selectionchange event
+      await act(async () => {
+        root.render(renderTree(true));
+        await Promise.resolve();
+      });
+
+      const toolbar = host.querySelector<HTMLElement>(
+        '[role="toolbar"][aria-label="Annotate selected text"]'
+      );
+      expect(toolbar).not.toBeNull();
+      expect(toolbar?.textContent).toContain('Hardin County, Kentucky');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+      window.getSelection = origSelection;
+    }
+  });
 });

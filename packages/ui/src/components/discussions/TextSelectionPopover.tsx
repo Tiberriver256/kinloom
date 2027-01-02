@@ -167,6 +167,80 @@ function truncateExcerpt(exact: string, maxChars = 72): string {
   return `${compact.slice(0, maxChars - 1).trimEnd()}…`;
 }
 
+interface DockedSelectionBarProps {
+  readonly exact: string;
+  readonly placement: MobileDockedPlacement;
+  readonly onDismiss: () => void;
+  readonly onChooseKind: (kind: DiscussionThreadKind) => void;
+  readonly onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
+  readonly onPointerRelease: () => void;
+}
+
+const DockedSelectionBar: React.FC<DockedSelectionBarProps> = ({
+  exact,
+  placement,
+  onDismiss,
+  onChooseKind,
+  onPointerDown,
+  onPointerRelease,
+}) => {
+  const dockStyle: React.CSSProperties =
+    placement.dock === 'top'
+      ? { top: `${placement.topPx ?? 8}px`, bottom: 'auto' }
+      : { bottom: `${placement.bottomPx ?? 84}px`, top: 'auto' };
+  return (
+    <div
+      role="toolbar"
+      aria-label="Annotate selected text"
+      className={cx(styles, 'selection-docked-bar')}
+      style={dockStyle}
+      data-discussion-ignore="true"
+      data-selection-dock={placement.dock}
+      onMouseDown={(event) => {
+        event.preventDefault();
+      }}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerRelease}
+      onPointerCancel={onPointerRelease}
+    >
+      <div className={cx(styles, 'selection-docked-head')}>
+        <span className={cx(styles, 'selection-docked-excerpt')}>“{truncateExcerpt(exact)}”</span>
+        <button
+          type="button"
+          className={cx(styles, 'selection-docked-close-btn')}
+          aria-label="Dismiss selection actions"
+          onClick={onDismiss}
+        >
+          ×
+        </button>
+      </div>
+      <div className={cx(styles, 'selection-docked-actions')}>
+        <button
+          type="button"
+          className={cx(styles, 'discussion-popover-btn selection-docked-action-btn')}
+          onClick={() => {
+            onChooseKind('comment');
+          }}
+        >
+          Add Comment
+        </button>
+        <button
+          type="button"
+          className={cx(
+            styles,
+            'discussion-popover-btn discussion-popover-btn-research selection-docked-action-btn'
+          )}
+          onClick={() => {
+            onChooseKind('research_request');
+          }}
+        >
+          Ask a Researcher
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const TextSelectionPopover: React.FC = () => {
   const discussion = useOptionalDiscussionMode();
   const [selectionState, setSelectionState] = useState<ActiveSelectionState | null>(null);
@@ -326,6 +400,7 @@ export const TextSelectionPopover: React.FC = () => {
     document.addEventListener('keydown', handleKeyDown);
     window.addEventListener('scroll', handleViewportChange, { passive: true });
     window.addEventListener('resize', handleViewportChange, { passive: true });
+    inspectSelection();
     return () => {
       cancelScheduledInspect();
       document.removeEventListener('mouseup', handleSelectionEvent);
@@ -372,63 +447,15 @@ export const TextSelectionPopover: React.FC = () => {
   };
 
   if (selectionState.mode === 'docked') {
-    const { placement } = selectionState;
-    const dockStyle: React.CSSProperties =
-      placement.dock === 'top'
-        ? { top: `${placement.topPx ?? 8}px`, bottom: 'auto' }
-        : { bottom: `${placement.bottomPx ?? 84}px`, top: 'auto' };
     return (
-      <div
-        role="toolbar"
-        aria-label="Annotate selected text"
-        className={cx(styles, 'selection-docked-bar')}
-        style={dockStyle}
-        data-discussion-ignore="true"
-        data-selection-dock={placement.dock}
-        onMouseDown={(event) => {
-          event.preventDefault();
-        }}
+      <DockedSelectionBar
+        exact={selectionState.anchor.exact}
+        placement={selectionState.placement}
+        onDismiss={dismissSelection}
+        onChooseKind={handleChooseKind}
         onPointerDown={handleToolbarPointerDown}
-        onPointerUp={handleToolbarPointerRelease}
-        onPointerCancel={handleToolbarPointerRelease}
-      >
-        <div className={cx(styles, 'selection-docked-head')}>
-          <span className={cx(styles, 'selection-docked-excerpt')}>
-            “{truncateExcerpt(selectionState.anchor.exact)}”
-          </span>
-          <button
-            type="button"
-            className={cx(styles, 'selection-docked-close-btn')}
-            aria-label="Dismiss selection actions"
-            onClick={dismissSelection}
-          >
-            ×
-          </button>
-        </div>
-        <div className={cx(styles, 'selection-docked-actions')}>
-          <button
-            type="button"
-            className={cx(styles, 'discussion-popover-btn selection-docked-action-btn')}
-            onClick={() => {
-              handleChooseKind('comment');
-            }}
-          >
-            Add Comment
-          </button>
-          <button
-            type="button"
-            className={cx(
-              styles,
-              'discussion-popover-btn discussion-popover-btn-research selection-docked-action-btn'
-            )}
-            onClick={() => {
-              handleChooseKind('research_request');
-            }}
-          >
-            Ask a Researcher
-          </button>
-        </div>
-      </div>
+        onPointerRelease={handleToolbarPointerRelease}
+      />
     );
   }
 

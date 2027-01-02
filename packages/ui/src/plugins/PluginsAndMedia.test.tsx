@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import type { ArchiveBundle, KinloomSiteConfig, MediaItem } from '@kinloom/core';
 import { compileArchive, parseKinloomConfig } from '@kinloom/core';
-import { act } from 'react';
+import { act, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { MediaPlayer } from '../components/MediaPlayer.js';
@@ -12,9 +12,24 @@ import type {
   EntityEditFieldProps,
 } from '../components/wiki/entityForms/fieldTypes.js';
 import { ArchiveProvider } from '../context/ArchiveProvider.js';
+import { useNarrativeAudio } from '../context/NarrativeAudioContext.js';
+import {
+  createPluginBridgeKey,
+  createPluginBridgeStore,
+  usePluginBridgeValue,
+  usePublishPluginBridge,
+} from '../context/pluginBridge.js';
 import { KinloomApp } from '../KinloomApp.js';
+import { createBookPublishingPlugin } from './bookPublishingPlugin.js';
+import { createNarrativeAudioPlugin } from './narrativeAudioPlugin.js';
+import { createObservabilityStatsPlugin } from './observabilityStatsPlugin.js';
+import { createOpenFinancePlugin } from './openFinancePlugin.js';
+import { createRecipesUiPlugin } from './recipesPlugin.js';
+import { createStoriesUiPlugin } from './storiesPlugin.js';
 import type { KinloomUiPlugin } from './types.js';
 import { validateAndCompileUiPlugins } from './validatePlugins.js';
+import { createWebMcpPlugin } from './webMcpPlugin.js';
+import { createWeeklyDigestPlugin } from './weeklyDigestPlugin.js';
 
 const PluginSourceEditFields: React.FC<EntityEditFieldProps> = ({ draft, updateField }) => (
   <label>
@@ -412,5 +427,207 @@ describe('KinloomUiPlugin seam and MediaPlayer', () => {
         { id: 'create-b', name: 'B', entityCreateForms: { place: basePlaceCreateForm } },
       ])
     ).toThrow(RangeError);
+  });
+
+  it('does not unmount or remount children when built-in plugins load asynchronously or refresh', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    let mountCount = 0;
+    let unmountCount = 0;
+
+    // biome-ignore lint/correctness/noComponentHookFactories: isolated test probe inside regression test
+    const ChildStateProbe: React.FC = () => {
+      const [count, setCount] = useState(0);
+      const audio = useNarrativeAudio();
+      useEffect(() => {
+        mountCount += 1;
+        return () => {
+          unmountCount += 1;
+        };
+      }, []);
+      return (
+        <div>
+          <span data-testid="probe-count">{count}</span>
+          <span data-testid="probe-audio">{audio ? 'ready' : 'none'}</span>
+          <button
+            type="button"
+            data-testid="probe-inc"
+            onClick={() => {
+              setCount((c) => c + 1);
+            }}
+          >
+            Increment
+          </button>
+        </div>
+      );
+    };
+
+    const buildPluginSet = (): readonly KinloomUiPlugin[] => [
+      createNarrativeAudioPlugin(),
+      createStoriesUiPlugin({ staticStories: [] }),
+      createObservabilityStatsPlugin({ enabled: true }),
+      createOpenFinancePlugin({ enabled: true }),
+      createRecipesUiPlugin({ enabled: true }),
+      createBookPublishingPlugin({ enabled: true }),
+      createWeeklyDigestPlugin({ enabled: true }),
+      createWebMcpPlugin({ enabled: true }),
+    ];
+
+    try {
+      await act(async () => {
+        root.render(
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={testBundle} plugins={[]}>
+            <ChildStateProbe />
+          </ArchiveProvider>
+        );
+      });
+
+      expect(mountCount).toBe(1);
+      expect(unmountCount).toBe(0);
+      expect(container.querySelector('[data-testid="probe-audio"]')?.textContent).toBe('none');
+
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[data-testid="probe-inc"]')?.click();
+      });
+      expect(container.querySelector('[data-testid="probe-count"]')?.textContent).toBe('1');
+
+      await act(async () => {
+        root.render(
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={testBundle} plugins={buildPluginSet()}>
+            <ChildStateProbe />
+          </ArchiveProvider>
+        );
+      });
+
+      expect(mountCount).toBe(1);
+      expect(unmountCount).toBe(0);
+      expect(container.querySelector('[data-testid="probe-count"]')?.textContent).toBe('1');
+      expect(container.querySelector('[data-testid="probe-audio"]')?.textContent).toBe('ready');
+
+      await act(async () => {
+        root.render(
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={testBundle} plugins={buildPluginSet()}>
+            <ChildStateProbe />
+          </ArchiveProvider>
+        );
+      });
+
+      expect(mountCount).toBe(1);
+      expect(unmountCount).toBe(0);
+      expect(container.querySelector('[data-testid="probe-count"]')?.textContent).toBe('1');
+      expect(container.querySelector('[data-testid="probe-audio"]')?.textContent).toBe('ready');
+
+      // Removing all plugins clears bridged state without unmounting children
+      await act(async () => {
+        root.render(
+          <ArchiveProvider siteConfig={siteConfig} initialBundle={testBundle} plugins={[]}>
+            <ChildStateProbe />
+          </ArchiveProvider>
+        );
+      });
+
+      expect(mountCount).toBe(1);
+      expect(unmountCount).toBe(0);
+      expect(container.querySelector('[data-testid="probe-count"]')?.textContent).toBe('1');
+      expect(container.querySelector('[data-testid="probe-audio"]')?.textContent).toBe('none');
+
+      // Custom third-party plugin.provider still wraps children for full API compatibility
+      // biome-ignore lint/correctness/noComponentHookFactories: isolated custom provider fixture
+      const CustomWrapperProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+        <div data-testid="custom-plugin-wrapper">{children}</div>
+      );
+      await act(async () => {
+        root.render(
+          <ArchiveProvider
+            siteConfig={siteConfig}
+            initialBundle={testBundle}
+            plugins={[{ id: 'custom-provider-plugin', name: 'Custom', provider: CustomWrapperProvider }]}
+          >
+            <span data-testid="wrapped-child">Wrapped</span>
+          </ArchiveProvider>
+        );
+      });
+      expect(
+        container.querySelector('[data-testid="custom-plugin-wrapper"] [data-testid="wrapped-child"]')
+          ?.textContent
+      ).toBe('Wrapped');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('exercises pluginBridge store owner guards, listener cleanup, and fallback outside provider', () => {
+    const store = createPluginBridgeStore();
+    const key = createPluginBridgeKey<string>('test-bridge', 'fallback');
+    const ownerA = Symbol('owner-a');
+    const ownerB = Symbol('owner-b');
+    let notifications = 0;
+
+    expect(store.get(key)).toBe('fallback');
+    expect(store.has(key)).toBe(false);
+
+    // Clear on missing key is a no-op
+    store.clear(key, ownerA);
+    const unsub1 = store.subscribe(key, () => {
+      notifications += 1;
+    });
+    const unsub2 = store.subscribe(key, () => {
+      notifications += 1;
+    });
+
+    store.seed(key, ownerA, 'seeded');
+    // Second seed while present is ignored
+    store.seed(key, ownerB, 'ignored');
+    expect(store.get(key)).toBe('seeded');
+
+    // Publishing identical owner+value does not notify
+    store.publish(key, ownerA, 'seeded');
+    expect(notifications).toBe(0);
+
+    // Publishing new value notifies both listeners
+    store.publish(key, ownerA, 'updated');
+    expect(notifications).toBe(2);
+
+    // Mismatched owner clear is ignored
+    store.clear(key, ownerB);
+    expect(store.get(key)).toBe('updated');
+
+    // Matching owner clear deletes entry and notifies
+    store.clear(key, ownerA);
+    expect(store.get(key)).toBe('fallback');
+    expect(notifications).toBe(4);
+
+    // Unsubscribing cleans up listener set and tolerates duplicate unsubscribe
+    unsub1();
+    unsub2();
+    unsub2();
+
+    // Hooks tolerate rendering outside PluginBridgeContext
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    // biome-ignore lint/correctness/noComponentHookFactories: isolated test probe
+    const StandaloneBridgeProbe: React.FC = () => {
+      usePublishPluginBridge(key, 'outside');
+      const val = usePluginBridgeValue(key);
+      const disabledVal = usePluginBridgeValue(key, false);
+      return <span data-testid="standalone-bridge">{`${val}|${disabledVal}`}</span>;
+    };
+    try {
+      act(() => {
+        root.render(<StandaloneBridgeProbe />);
+      });
+      expect(host.querySelector('[data-testid="standalone-bridge"]')?.textContent).toBe('fallback|fallback');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+    }
   });
 });

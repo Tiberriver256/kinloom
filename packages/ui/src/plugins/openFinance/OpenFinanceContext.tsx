@@ -4,6 +4,11 @@ import { ApiClientError } from '../../adapters/httpWiki/httpClient.js';
 import type { OpenFinanceClient } from '../../adapters/openFinanceClient.js';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
 import {
+  bindBridgedPluginProvider,
+  createPluginBridgeKey,
+  usePluginBridgeValue,
+} from '../../context/pluginBridge.js';
+import {
   buildUiOpenFinanceSummaryFromConfig,
   OPEN_FINANCE_SERVER_PLUGIN_ID,
   type UiOpenFinanceAdminConfigPayload,
@@ -25,6 +30,10 @@ export interface OpenFinanceContextValue {
 }
 
 const OpenFinanceContext = createContext<OpenFinanceContextValue | null>(null);
+const OPEN_FINANCE_BRIDGE_KEY = createPluginBridgeKey<OpenFinanceContextValue | null>(
+  'OpenFinanceContext',
+  null
+);
 
 export interface OpenFinanceProviderProps {
   readonly routePath: string;
@@ -163,11 +172,17 @@ export const OpenFinanceProvider: React.FC<OpenFinanceProviderProps> = ({
 export function bindOpenFinanceProvider(
   config: Omit<OpenFinanceProviderProps, 'children'>
 ): React.ComponentType<{ children: React.ReactNode }> {
-  return (props: { children: React.ReactNode }) => createElement(OpenFinanceProvider, config, props.children);
+  return bindBridgedPluginProvider({
+    renderProvider: (children) => createElement(OpenFinanceProvider, config, children),
+    context: OpenFinanceContext,
+    bridgeKey: OPEN_FINANCE_BRIDGE_KEY,
+  });
 }
 
 export function useOpenFinanceContext(): OpenFinanceContextValue {
-  const ctx = useContext(OpenFinanceContext);
+  const direct = useContext(OpenFinanceContext);
+  const bridged = usePluginBridgeValue(OPEN_FINANCE_BRIDGE_KEY);
+  const ctx = direct ?? bridged;
   if (!ctx) {
     throw new Error('useOpenFinanceContext must be used inside OpenFinanceProvider.');
   }

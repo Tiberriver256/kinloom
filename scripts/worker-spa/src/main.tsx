@@ -149,43 +149,90 @@ export async function fetchRuntimeBootstrap(fetchImpl?: typeof fetch): Promise<B
   }
 }
 
-async function loadUiPlugins(
+type WorkerUiPluginKey =
+  | 'narrative-audio'
+  | 'stories'
+  | 'observability-stats'
+  | 'open-finance'
+  | 'recipes'
+  | 'book-publishing'
+  | 'weekly-digest';
+
+export function resolveDesiredWorkerUiPluginKeys(
   enabledServerPlugins: readonly string[] | null
-): Promise<readonly KinloomUiPlugin[]> {
+): readonly WorkerUiPluginKey[] {
   const hasServerPlugin = (id: string): boolean =>
     enabledServerPlugins === null || enabledServerPlugins.includes(id);
 
-  const pendingLoads: Array<Promise<KinloomUiPlugin>> = [
-    import('@kinloom/ui/plugins/narrativeAudioPlugin').then((mod) => mod.createNarrativeAudioPlugin()),
-    import('@kinloom/ui/plugins/storiesPlugin').then((mod) => mod.createStoriesUiPlugin()),
-  ];
+  const keys: WorkerUiPluginKey[] = ['narrative-audio', 'stories'];
   if (hasServerPlugin('kinloom-observability-stats') || hasServerPlugin('kinloom-page-visit-stats')) {
-    pendingLoads.push(
-      import('@kinloom/ui/plugins/observabilityStatsPlugin').then((mod) =>
-        mod.createObservabilityStatsPlugin()
-      )
-    );
+    keys.push('observability-stats');
   }
   if (hasServerPlugin('kinloom-open-finance')) {
-    pendingLoads.push(
-      import('@kinloom/ui/plugins/openFinancePlugin').then((mod) => mod.createOpenFinancePlugin())
-    );
+    keys.push('open-finance');
   }
   if (hasServerPlugin('kinloom-recipes')) {
-    pendingLoads.push(import('@kinloom/ui/plugins/recipesPlugin').then((mod) => mod.createRecipesUiPlugin()));
+    keys.push('recipes');
   }
   if (hasServerPlugin('kinloom-book-publishing')) {
-    pendingLoads.push(
-      import('@kinloom/ui/plugins/bookPublishingPlugin').then((mod) => mod.createBookPublishingPlugin())
-    );
+    keys.push('book-publishing');
   }
   if (hasServerPlugin('kinloom-weekly-digest')) {
-    pendingLoads.push(
-      import('@kinloom/ui/plugins/weeklyDigestPlugin').then((mod) => mod.createWeeklyDigestPlugin())
-    );
+    keys.push('weekly-digest');
   }
+  return keys;
+}
 
-  return Promise.all(pendingLoads);
+function importWorkerUiPluginByKey(key: WorkerUiPluginKey): Promise<KinloomUiPlugin> {
+  switch (key) {
+    case 'narrative-audio':
+      return import('@kinloom/ui/plugins/narrativeAudioPlugin').then((mod) =>
+        mod.createNarrativeAudioPlugin()
+      );
+    case 'stories':
+      return import('@kinloom/ui/plugins/storiesPlugin').then((mod) => mod.createStoriesUiPlugin());
+    case 'observability-stats':
+      return import('@kinloom/ui/plugins/observabilityStatsPlugin').then((mod) =>
+        mod.createObservabilityStatsPlugin()
+      );
+    case 'open-finance':
+      return import('@kinloom/ui/plugins/openFinancePlugin').then((mod) => mod.createOpenFinancePlugin());
+    case 'recipes':
+      return import('@kinloom/ui/plugins/recipesPlugin').then((mod) => mod.createRecipesUiPlugin());
+    case 'book-publishing':
+      return import('@kinloom/ui/plugins/bookPublishingPlugin').then((mod) =>
+        mod.createBookPublishingPlugin()
+      );
+    case 'weekly-digest':
+      return import('@kinloom/ui/plugins/weeklyDigestPlugin').then((mod) => mod.createWeeklyDigestPlugin());
+    default: {
+      const _exhaustive: never = key;
+      return _exhaustive;
+    }
+  }
+}
+
+export async function loadUiPlugins(
+  enabledServerPlugins: readonly string[] | null,
+  cache?: Map<WorkerUiPluginKey, KinloomUiPlugin>,
+  loader: (key: WorkerUiPluginKey) => Promise<KinloomUiPlugin> = importWorkerUiPluginByKey
+): Promise<readonly KinloomUiPlugin[]> {
+  const keys = resolveDesiredWorkerUiPluginKeys(enabledServerPlugins);
+  return Promise.all(
+    keys.map(async (key) => {
+      const existing = cache?.get(key);
+      if (existing) {
+        return existing;
+      }
+      const created = await loader(key);
+      cache?.set(key, created);
+      return created;
+    })
+  );
+}
+
+function samePluginList(prev: readonly KinloomUiPlugin[], next: readonly KinloomUiPlugin[]): boolean {
+  return prev.length === next.length && prev.every((plugin, index) => plugin === next[index]);
 }
 
 export const WorkerSpaRoot: React.FC<{
@@ -198,6 +245,7 @@ export const WorkerSpaRoot: React.FC<{
   const [envelope, setEnvelope] = useState<BootstrapEnvelope>(initialEnvelope);
   const [bootstrapSettled, setBootstrapSettled] = useState<boolean>(bootstrapPromise === undefined);
   const [uiPlugins, setUiPlugins] = useState<readonly KinloomUiPlugin[]>(initialPlugins);
+  const pluginCacheRef = useRef<Map<WorkerUiPluginKey, KinloomUiPlugin>>(new Map());
   const authenticatedRef = useRef<boolean>(initialEnvelope.authenticated);
   authenticatedRef.current = envelope.authenticated;
   const initialCapabilitiesRef = useRef(initialEnvelope.authState?.capabilities);
@@ -239,10 +287,10 @@ export const WorkerSpaRoot: React.FC<{
       return undefined;
     }
     let cancelled = false;
-    void loadUiPlugins(envelope.enabledServerPlugins)
+    void loadUiPlugins(envelope.enabledServerPlugins, pluginCacheRef.current)
       .then((loaded) => {
         if (!cancelled) {
-          setUiPlugins(loaded);
+          setUiPlugins((prev) => (samePluginList(prev, loaded) ? prev : loaded));
         }
       })
       .catch(() => undefined);
@@ -278,9 +326,12 @@ export const WorkerSpaRoot: React.FC<{
         const sessionInfo = await originalGetSession(options);
         if (!authenticatedRef.current && sessionInfo.session.principal_kind !== 'anonymous') {
           const refreshed = await fetchRuntimeBootstrap(resolvedFetch);
-          const refreshedPlugins = await loadUiPlugins(refreshed.enabledServerPlugins);
+          const refreshedPlugins = await loadUiPlugins(
+            refreshed.enabledServerPlugins,
+            pluginCacheRef.current
+          );
           authenticatedRef.current = refreshed.authenticated;
-          setUiPlugins(refreshedPlugins);
+          setUiPlugins((prev) => (samePluginList(prev, refreshedPlugins) ? prev : refreshedPlugins));
           setEnvelope(refreshed);
         } else if (authenticatedRef.current && sessionInfo.session.principal_kind === 'anonymous') {
           authenticatedRef.current = false;

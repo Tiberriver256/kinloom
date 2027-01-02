@@ -1,6 +1,11 @@
 import type React from 'react';
 import { createContext, createElement, useContext, useMemo } from 'react';
 import type { StoriesClient } from '../../adapters/storiesClient.js';
+import {
+  bindBridgedPluginProvider,
+  createPluginBridgeKey,
+  usePluginBridgeValue,
+} from '../../context/pluginBridge.js';
 import { DEFAULT_STORIES_ROUTE_BASE } from '../../lib/storiesModel.js';
 
 export interface StoriesPluginRuntimeValue {
@@ -11,6 +16,10 @@ export interface StoriesPluginRuntimeValue {
 }
 
 const StoriesPluginContext = createContext<StoriesPluginRuntimeValue | null>(null);
+const STORIES_BRIDGE_KEY = createPluginBridgeKey<StoriesPluginRuntimeValue | null>(
+  'StoriesPluginContext',
+  null
+);
 
 export interface StoriesPluginProviderProps {
   readonly client: StoriesClient;
@@ -67,12 +76,17 @@ export function bindStoriesProvider(
       'Interactive documentaries, scroll chapters, and chronological journey maps with linked archive citations.',
   };
 
-  return (props: { children: React.ReactNode }) =>
-    createElement(StoriesPluginProvider, config, props.children);
+  return bindBridgedPluginProvider({
+    renderProvider: (children) => createElement(StoriesPluginProvider, config, children),
+    context: StoriesPluginContext,
+    bridgeKey: STORIES_BRIDGE_KEY,
+  });
 }
 
 export function useStoriesPlugin(): StoriesPluginRuntimeValue {
-  const ctx = useContext(StoriesPluginContext);
+  const direct = useContext(StoriesPluginContext);
+  const bridged = usePluginBridgeValue(STORIES_BRIDGE_KEY);
+  const ctx = direct ?? bridged;
   if (!ctx) {
     throw new Error('useStoriesPlugin must be used inside a KinloomApp with createStoriesUiPlugin enabled.');
   }

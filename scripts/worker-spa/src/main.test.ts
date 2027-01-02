@@ -1,5 +1,6 @@
+import type { KinloomUiPlugin } from '@kinloom/ui/app';
 import { describe, expect, it } from 'vitest';
-import { fetchRuntimeBootstrap } from './main.js';
+import { fetchRuntimeBootstrap, loadUiPlugins, resolveDesiredWorkerUiPluginKeys } from './main.js';
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -85,5 +86,31 @@ describe('fetchRuntimeBootstrap', () => {
     expect(envelope.siteConfig.site.title).toBe('Family Archive');
     expect(envelope.authenticated).toBe(false);
     expect(envelope.enabledServerPlugins).toBeNull();
+  });
+
+  it('reuses cached UI plugin instances across login refreshes while loading newly enabled plugins', async () => {
+    const cache = new Map();
+    const loads: string[] = [];
+    const loader = async (key: string): Promise<KinloomUiPlugin> => {
+      loads.push(key);
+      return { id: `plugin:${key}`, name: key };
+    };
+
+    expect(resolveDesiredWorkerUiPluginKeys([])).toEqual(['narrative-audio', 'stories']);
+    const initial = await loadUiPlugins(['kinloom-recipes'], cache, loader);
+    expect(initial.map((p) => p.id)).toEqual(['plugin:narrative-audio', 'plugin:stories', 'plugin:recipes']);
+    expect(loads).toEqual(['narrative-audio', 'stories', 'recipes']);
+
+    const refreshed = await loadUiPlugins(['kinloom-recipes', 'kinloom-weekly-digest'], cache, loader);
+    expect(refreshed.map((p) => p.id)).toEqual([
+      'plugin:narrative-audio',
+      'plugin:stories',
+      'plugin:recipes',
+      'plugin:weekly-digest',
+    ]);
+    expect(refreshed[0]).toBe(initial[0]);
+    expect(refreshed[1]).toBe(initial[1]);
+    expect(refreshed[2]).toBe(initial[2]);
+    expect(loads).toEqual(['narrative-audio', 'stories', 'recipes', 'weekly-digest']);
   });
 });

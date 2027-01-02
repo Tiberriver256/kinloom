@@ -2,8 +2,10 @@ import type React from 'react';
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WeeklyDigestClient, WeeklyDigestSubscriptionState } from '../../adapters/weeklyDigestClient.js';
 import { useOptionalArchiveData } from '../../context/ArchiveDataContext.js';
+import { bindBridgedPluginProvider } from '../../context/pluginBridge.js';
 import { useKinloomPlugins } from '../PluginContext.js';
 import {
+  WEEKLY_DIGEST_BRIDGE_KEY,
   WEEKLY_DIGEST_SERVER_PLUGIN_ID,
   WeeklyDigestContext,
   type WeeklyDigestContextValue,
@@ -190,6 +192,9 @@ export const WeeklyDigestProvider: React.FC<WeeklyDigestProviderProps> = ({ clie
 export function bindWeeklyDigestProvider(
   config: Omit<WeeklyDigestProviderProps, 'children'>
 ): React.ComponentType<{ children: React.ReactNode }> {
-  return (props: { children: React.ReactNode }) =>
-    createElement(WeeklyDigestProvider, config, props.children);
+  return bindBridgedPluginProvider({
+    renderProvider: (children) => createElement(WeeklyDigestProvider, config, children),
+    context: WeeklyDigestContext,
+    bridgeKey: WEEKLY_DIGEST_BRIDGE_KEY,
+  });
 }

@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { WeeklyDigestClient, WeeklyDigestSubscriptionState } from '../../adapters/weeklyDigestClient.js';
+import { createPluginBridgeKey, usePluginBridgeValue } from '../../context/pluginBridge.js';
 
 export const WEEKLY_DIGEST_SERVER_PLUGIN_ID = 'kinloom-weekly-digest';
 
@@ -18,13 +19,19 @@ export interface WeeklyDigestContextValue {
 }
 
 export const WeeklyDigestContext = createContext<WeeklyDigestContextValue | null>(null);
+export const WEEKLY_DIGEST_BRIDGE_KEY = createPluginBridgeKey<WeeklyDigestContextValue | null>(
+  'WeeklyDigestContext',
+  null
+);
 
 export function useOptionalWeeklyDigestContext(): WeeklyDigestContextValue | null {
-  return useContext(WeeklyDigestContext);
+  const direct = useContext(WeeklyDigestContext);
+  const bridged = usePluginBridgeValue(WEEKLY_DIGEST_BRIDGE_KEY);
+  return direct ?? bridged;
 }
 
 export function useWeeklyDigestContext(): WeeklyDigestContextValue {
-  const ctx = useContext(WeeklyDigestContext);
+  const ctx = useOptionalWeeklyDigestContext();
   if (!ctx) {
     throw new Error('useWeeklyDigestContext must be used inside WeeklyDigestProvider.');
   }

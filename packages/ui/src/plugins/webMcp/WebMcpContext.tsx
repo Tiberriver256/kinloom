@@ -1,6 +1,11 @@
 import type React from 'react';
 import { createContext, createElement, useCallback, useContext, useMemo, useState } from 'react';
 import { createBrowserWebMcpAdapter, type WebMcpHostAdapter } from '../../browser/webMcpAdapter.js';
+import {
+  bindBridgedPluginProvider,
+  createPluginBridgeKey,
+  usePluginBridgeValue,
+} from '../../context/pluginBridge.js';
 
 export interface WebMcpContextValue {
   readonly adapter: WebMcpHostAdapter;
@@ -14,6 +19,7 @@ export interface WebMcpContextValue {
 }
 
 const WebMcpContext = createContext<WebMcpContextValue | null>(null);
+const WEBMCP_BRIDGE_KEY = createPluginBridgeKey<WebMcpContextValue | null>('WebMcpContext', null);
 
 export interface WebMcpProviderOptions {
   readonly adapter?: WebMcpHostAdapter | undefined;
@@ -65,10 +71,15 @@ export function bindWebMcpProvider(
   options: WebMcpProviderOptions = {}
 ): React.ComponentType<{ children: React.ReactNode }> {
   const resolvedAdapter = options.adapter ?? createBrowserWebMcpAdapter();
-  return (props: { children: React.ReactNode }) =>
-    createElement(WebMcpProviderInner, { adapter: resolvedAdapter }, props.children);
+  return bindBridgedPluginProvider({
+    renderProvider: (children) => createElement(WebMcpProviderInner, { adapter: resolvedAdapter }, children),
+    context: WebMcpContext,
+    bridgeKey: WEBMCP_BRIDGE_KEY,
+  });
 }
 
 export function useWebMcpState(): WebMcpContextValue | null {
-  return useContext(WebMcpContext);
+  const direct = useContext(WebMcpContext);
+  const bridged = usePluginBridgeValue(WEBMCP_BRIDGE_KEY);
+  return direct ?? bridged;
 }

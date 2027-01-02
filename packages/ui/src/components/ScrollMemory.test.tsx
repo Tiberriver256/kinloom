@@ -577,6 +577,12 @@ describe('ScrollMemory, KinloomFooter aria-current, ExplorerTopBar menu actions,
     act(() => {
       returnLink?.click();
     });
+    const titleDeadline = Date.now() + 3000;
+    while (document.title !== 'Alder Shell Archive' && Date.now() < titleDeadline) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
     expect(document.title).toBe('Alder Shell Archive');
 
     const blankConfig: KinloomSiteConfig = {
