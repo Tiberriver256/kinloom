@@ -1,9 +1,9 @@
 import type { ArchiveBundle, Person, Place } from '@kinloom/core';
 import { buildPersonThumbMap, resolveDefaultBranchId } from '@kinloom/core';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NavigationType, SetURLSearchParams } from 'react-router-dom';
 import type { ArchiveDataContextValue } from '../../context/ArchiveDataContext.js';
-import type { TreeLineageMode, TreeViewSurface } from '../../lib/archivalTreeModel.js';
+import type { ArchivalDiagramLayout, TreeLineageMode, TreeViewSurface } from '../../lib/archivalTreeModel.js';
 import {
   buildArchivalTreeModel,
   computeArchivalDiagramLayout,
@@ -28,6 +28,7 @@ import {
 } from '../../lib/tree/treeColorOverlays.js';
 import { resolveTreeKinshipPath } from '../../lib/tree/treeKinshipPath.js';
 import type { TreeColorMode } from '../../lib/tree/types.js';
+import type { TreeLayoutWorkerResponse } from './treeLayout.worker.js';
 import {
   buildNextTreeSearchParams,
   computeTreeBranchCounts,
@@ -235,10 +236,75 @@ export function useTreeDerivedModel({
     ]
   );
 
-  const diagramLayout = useMemo(
-    () => (surface === 'diagram' ? computeArchivalDiagramLayout(model) : EMPTY_DIAGRAM_LAYOUT),
-    [surface, model]
+  const useWorkerLayout =
+    surface === 'diagram' &&
+    model.peopleById.size >= 200 &&
+    typeof Worker !== 'undefined' &&
+    typeof window !== 'undefined';
+
+  const syncDiagramLayout = useMemo(
+    () =>
+      surface === 'diagram' && !useWorkerLayout ? computeArchivalDiagramLayout(model) : EMPTY_DIAGRAM_LAYOUT,
+    [surface, useWorkerLayout, model]
   );
+
+  const [workerDiagramLayout, setWorkerDiagramLayout] = useState<{
+    readonly model: typeof model | null;
+    readonly layout: ArchivalDiagramLayout;
+  }>({ model: null, layout: EMPTY_DIAGRAM_LAYOUT });
+
+  const layoutWorkerRef = useRef<Worker | null>(null);
+  const layoutRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return (): void => {
+      layoutWorkerRef.current?.terminate();
+      layoutWorkerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!useWorkerLayout) {
+      return undefined;
+    }
+    let worker = layoutWorkerRef.current;
+    if (!worker) {
+      try {
+        worker = new Worker(new URL('./treeLayout.worker.js', import.meta.url), { type: 'module' });
+        layoutWorkerRef.current = worker;
+      } catch {
+        // Worker construction unavailable in restricted environments; fall back synchronously.
+        setWorkerDiagramLayout({ model, layout: computeArchivalDiagramLayout(model) });
+        return undefined;
+      }
+    }
+    layoutRequestIdRef.current += 1;
+    const requestId = layoutRequestIdRef.current;
+    const handleMessage = (event: MessageEvent<TreeLayoutWorkerResponse>): void => {
+      if (event.data.requestId === requestId) {
+        setWorkerDiagramLayout({ model, layout: event.data.layout });
+      }
+    };
+    const handleError = (): void => {
+      if (layoutRequestIdRef.current === requestId) {
+        setWorkerDiagramLayout({ model, layout: computeArchivalDiagramLayout(model) });
+      }
+    };
+    worker.addEventListener('message', handleMessage);
+    worker.addEventListener('error', handleError);
+    worker.postMessage({ requestId, model });
+    return (): void => {
+      worker.removeEventListener('message', handleMessage);
+      worker.removeEventListener('error', handleError);
+    };
+  }, [useWorkerLayout, model]);
+
+  const diagramLayout =
+    surface !== 'diagram'
+      ? EMPTY_DIAGRAM_LAYOUT
+      : useWorkerLayout
+        ? workerDiagramLayout.layout
+        : syncDiagramLayout;
   const selectedPerson = useMemo(
     () =>
       selectedPersonId

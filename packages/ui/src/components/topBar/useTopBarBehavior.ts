@@ -381,8 +381,7 @@ export function useTopBarScrollAutoHide(params: {
     }
     const hadOpenDialogRef = { current: false };
     const domCache: TopBarScrollDomCache = {
-      hasMutationObserver:
-        typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && Boolean(document.body),
+      hasMutationObserver: false,
       dialogDirty: true,
       hasOpenDialog: false,
       layoutDirty: true,
@@ -437,26 +436,6 @@ export function useTopBarScrollAutoHide(params: {
       resizeObserver.observe(document.documentElement);
     }
 
-    let mutationObserver: MutationObserver | null = null;
-    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body) {
-      mutationObserver = new MutationObserver((records) => {
-        for (const record of records) {
-          if (record.type === 'childList') {
-            domCache.dialogDirty = true;
-            domCache.layoutDirty = true;
-            break;
-          }
-          domCache.dialogDirty = true;
-        }
-      });
-      mutationObserver.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['open', 'aria-modal', 'role'],
-      });
-    }
-
     document.addEventListener('pointerdown', markPointer, { capture: true, passive: true });
     document.addEventListener('touchstart', markPointer, { capture: true, passive: true });
     window.addEventListener('keydown', markKeyboard, { capture: true });
@@ -467,7 +446,6 @@ export function useTopBarScrollAutoHide(params: {
         window.cancelAnimationFrame(rafId);
       }
       resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
       document.removeEventListener('pointerdown', markPointer, { capture: true });
       document.removeEventListener('touchstart', markPointer, { capture: true });
       window.removeEventListener('keydown', markKeyboard, { capture: true });

@@ -158,19 +158,62 @@ const SHA256_K = new Uint32Array([
   0xc67178f2,
 ]);
 
+interface NodeCryptoSyncLike {
+  createHash(algorithm: string): {
+    update(data: Uint8Array): { digest(encoding: 'hex'): string };
+  };
+}
+
+let resolvedNodeCryptoSync: NodeCryptoSyncLike | null | undefined;
+function getNodeCryptoSync(): NodeCryptoSyncLike | null {
+  if (resolvedNodeCryptoSync !== undefined) {
+    return resolvedNodeCryptoSync;
+  }
+  try {
+    const proc = Reflect.get(globalThis, 'process') as
+      | { getBuiltinModule?: (id: string) => unknown }
+      | undefined;
+    const mod = proc?.getBuiltinModule?.('node:crypto') as NodeCryptoSyncLike | undefined;
+    resolvedNodeCryptoSync = mod && typeof mod.createHash === 'function' ? mod : null;
+  } catch {
+    resolvedNodeCryptoSync = null;
+  }
+  return resolvedNodeCryptoSync;
+}
+
+const SHA256_W_SCRATCH = new Uint32Array(64);
+const SHA256_TAIL_SCRATCH = new Uint8Array(128);
+
 /**
  * Pure zero-dependency FIPS 180-4 SHA-256 hex digest (works identically in Node, Workers, and browsers).
+ * Uses Node native OpenSSL SHA-NI when available and a zero-copy 64/128-byte tail-block fallback otherwise.
  */
 export function sha256HexSync(data: Uint8Array): string {
-  const bitLenHi = Math.floor(data.byteLength / 0x20000000);
-  const bitLenLo = (data.byteLength << 3) >>> 0;
-  const paddedLen = Math.ceil((data.byteLength + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLen);
-  padded.set(data, 0);
-  padded[data.byteLength] = 0x80;
-  const pv = new DataView(padded.buffer);
-  pv.setUint32(paddedLen - 8, bitLenHi, false);
-  pv.setUint32(paddedLen - 4, bitLenLo, false);
+  const nodeCrypto = getNodeCryptoSync();
+  if (nodeCrypto) {
+    return nodeCrypto.createHash('sha256').update(data).digest('hex');
+  }
+
+  const len = data.byteLength;
+  const fullBlocksEnd = len & ~63;
+  const rem = len - fullBlocksEnd;
+  const tailLen = rem + 9 <= 64 ? 64 : 128;
+
+  SHA256_TAIL_SCRATCH.fill(0, 0, tailLen);
+  if (rem > 0) {
+    SHA256_TAIL_SCRATCH.set(data.subarray(fullBlocksEnd), 0);
+  }
+  SHA256_TAIL_SCRATCH[rem] = 0x80;
+  const bitLenHi = Math.floor(len / 0x20000000);
+  const bitLenLo = (len << 3) >>> 0;
+  SHA256_TAIL_SCRATCH[tailLen - 8] = (bitLenHi >>> 24) & 0xff;
+  SHA256_TAIL_SCRATCH[tailLen - 7] = (bitLenHi >>> 16) & 0xff;
+  SHA256_TAIL_SCRATCH[tailLen - 6] = (bitLenHi >>> 8) & 0xff;
+  SHA256_TAIL_SCRATCH[tailLen - 5] = bitLenHi & 0xff;
+  SHA256_TAIL_SCRATCH[tailLen - 4] = (bitLenLo >>> 24) & 0xff;
+  SHA256_TAIL_SCRATCH[tailLen - 3] = (bitLenLo >>> 16) & 0xff;
+  SHA256_TAIL_SCRATCH[tailLen - 2] = (bitLenLo >>> 8) & 0xff;
+  SHA256_TAIL_SCRATCH[tailLen - 1] = bitLenLo & 0xff;
 
   let h0 = 0x6a09e667;
   let h1 = 0xbb67ae85;
@@ -181,57 +224,81 @@ export function sha256HexSync(data: Uint8Array): string {
   let h6 = 0x1f83d9ab;
   let h7 = 0x5be0cd19;
 
-  const w = new Uint32Array(64);
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i += 1) {
-      w[i] = pv.getUint32(offset + i * 4, false);
+  const w = SHA256_W_SCRATCH;
+  const k = SHA256_K;
+
+  const compressBlocks = (buf: Uint8Array, endOffset: number): void => {
+    for (let offset = 0; offset < endOffset; offset += 64) {
+      for (let i = 0; i < 16; i += 1) {
+        const j = offset + (i << 2);
+        w[i] =
+          (((buf[j] ?? 0) << 24) |
+            ((buf[j + 1] ?? 0) << 16) |
+            ((buf[j + 2] ?? 0) << 8) |
+            (buf[j + 3] ?? 0)) >>>
+          0;
+      }
+      for (let i = 16; i < 64; i += 1) {
+        const w15 = w[i - 15] ?? 0;
+        const w2 = w[i - 2] ?? 0;
+        const s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
+        const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
+        w[i] = ((w[i - 16] ?? 0) + s0 + (w[i - 7] ?? 0) + s1) >>> 0;
+      }
+
+      let a = h0;
+      let b = h1;
+      let c = h2;
+      let d = h3;
+      let e = h4;
+      let f = h5;
+      let g = h6;
+      let h = h7;
+
+      for (let i = 0; i < 64; i += 1) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + (k[i] ?? 0) + (w[i] ?? 0)) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+
+        h = g;
+        g = f;
+        f = e;
+        e = (d + temp1) >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + temp2) >>> 0;
+      }
+
+      h0 = (h0 + a) >>> 0;
+      h1 = (h1 + b) >>> 0;
+      h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0;
+      h5 = (h5 + f) >>> 0;
+      h6 = (h6 + g) >>> 0;
+      h7 = (h7 + h) >>> 0;
     }
-    for (let i = 16; i < 64; i += 1) {
-      const w15 = w[i - 15] ?? 0;
-      const w2 = w[i - 2] ?? 0;
-      const s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
-      const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
-      w[i] = ((w[i - 16] ?? 0) + s0 + (w[i - 7] ?? 0) + s1) >>> 0;
-    }
+  };
 
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i += 1) {
-      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + (SHA256_K[i] ?? 0) + (w[i] ?? 0)) >>> 0;
-      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
+  if (fullBlocksEnd > 0) {
+    compressBlocks(data, fullBlocksEnd);
   }
+  compressBlocks(SHA256_TAIL_SCRATCH, tailLen);
 
-  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
+  return (
+    h0.toString(16).padStart(8, '0') +
+    h1.toString(16).padStart(8, '0') +
+    h2.toString(16).padStart(8, '0') +
+    h3.toString(16).padStart(8, '0') +
+    h4.toString(16).padStart(8, '0') +
+    h5.toString(16).padStart(8, '0') +
+    h6.toString(16).padStart(8, '0') +
+    h7.toString(16).padStart(8, '0')
+  );
 }
 
 /**

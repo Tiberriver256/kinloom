@@ -138,7 +138,7 @@ const OPEN_BRACKET_BYTES = new Uint8Array([0x5b]);
 const CLOSE_BRACKET_BYTES = new Uint8Array([0x5d]);
 const COMMA_BYTES = new Uint8Array([0x2c]);
 const EMPTY_ARRAY_BYTES = new Uint8Array([0x5b, 0x5d]);
-const COLLECTION_BLOCK_SIZE = 32;
+const COLLECTION_BLOCK_SIZE = 64;
 const MIN_REUSABLE_BLOCK_SIZE = 8;
 const EMPTY_COLLECTION_BLOCKS: SerializedCollectionBlocks = {
   blocks: [],
@@ -223,12 +223,38 @@ function concatEncodedChunks(encoded: EncodedBundlePayload): Uint8Array {
   return out;
 }
 
+function createR2UploadBody(encoded: EncodedBundlePayload): ReadableStream<Uint8Array> | Uint8Array {
+  const flsCtor = Reflect.get(globalThis, 'FixedLengthStream') as
+    | (new (
+        expectedLength: number
+      ) => TransformStream<Uint8Array, Uint8Array>)
+    | undefined;
+  if (typeof flsCtor === 'function') {
+    const fls = new flsCtor(encoded.byteLength);
+    const writer = fls.writable.getWriter();
+    void (async () => {
+      try {
+        for (const chunk of encoded.chunks) {
+          if (chunk.byteLength > 0) {
+            await writer.write(chunk);
+          }
+        }
+        await writer.close();
+      } catch (err) {
+        await writer.abort(err).catch(() => undefined);
+      }
+    })();
+    return fls.readable;
+  }
+  return concatEncodedChunks(encoded);
+}
+
 function encodeBlockSlice(arr: readonly unknown[], start: number, end: number): CollectionBlock {
   const items = arr.slice(start, end);
-  const encodedArrayJson = JSON.stringify(items);
+  const fullBytes = UTF8_ENCODER.encode(JSON.stringify(items));
   return {
     items,
-    bytes: UTF8_ENCODER.encode(encodedArrayJson.slice(1, -1)),
+    bytes: fullBytes.subarray(1, fullBytes.byteLength - 1),
   };
 }
 
@@ -1002,8 +1028,9 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           },
         };
       }
-      const baseText = await baseObj.text();
+      let baseText: string | null = await baseObj.text();
       const baseBundle = parseArchiveBundleText(baseText);
+      baseText = null;
       if (!baseBundle || baseBundle.meta.build_mode !== this.mode) {
         return { status: 'miss' };
       }
@@ -1031,12 +1058,10 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
 
       if (edgeCache) {
         const edgeReq = buildBundleEdgeCacheRequest(this.mode, this.configHash, revId, generatedAt);
-        const flat = concatEncodedChunks(encoded);
-        const edgeBytes = new Uint8Array(flat).buffer;
         void edgeCache
           .put(
             edgeReq,
-            new Response(edgeBytes, {
+            new Response(createBytesStream(encoded.chunks), {
               status: 200,
               headers: {
                 'content-type': 'application/json; charset=utf-8',
@@ -1395,7 +1420,7 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           }
         }
       }
-      const basePut = await this.bucket.put(this.baseKey, getFlatBytes(), {
+      const basePut = await this.bucket.put(this.baseKey, createR2UploadBody(encoded), {
         onlyIf: existingBase ? { etagMatches: existingBase.etag } : { etagDoesNotMatch: '*' },
         httpMetadata: {
           contentType: 'application/json; charset=utf-8',

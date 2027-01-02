@@ -13,7 +13,7 @@ import { MapEmptyCanvasOverlay, MapErrorShell, MapLoadingShell } from './map/Map
 import { MapStopDrawerAndDock, MapZoomControls } from './map/MapStopDrawerAndDock.js';
 import { MapToolbar } from './map/MapToolbar.js';
 import {
-  buildFamilyOverlay,
+  buildStaticFamilyOverlay,
   computeDefaultMapBounds,
   type HistoricalMapStatus,
   type MapBasemapStyle,
@@ -149,28 +149,15 @@ export const MapPage: React.FC = () => {
   const state = useMapJourneyState();
   const { siteConfig, bundle, placesBySlug, capabilities, loading, error, onboarding } = state;
 
-  const overlay = useMemo(
+  const staticOverlay = useMemo(
     () =>
-      buildFamilyOverlay({
+      buildStaticFamilyOverlay({
         stops: state.stops,
-        visibleStops: state.visibleStops,
-        segments: state.segments,
         allSegments: state.allSegments,
-        stepIndex: state.stepIndex,
-        selectedStopId: state.selectedStop?.id ?? null,
         personFilter: state.selectedPersonId,
         stageColors: state.stageColorMap,
       }),
-    [
-      state.stops,
-      state.visibleStops,
-      state.segments,
-      state.allSegments,
-      state.stepIndex,
-      state.selectedStop?.id,
-      state.selectedPersonId,
-      state.stageColorMap,
-    ]
+    [state.stops, state.allSegments, state.selectedPersonId, state.stageColorMap]
   );
 
   const defaultBounds = useMemo(
@@ -194,7 +181,8 @@ export const MapPage: React.FC = () => {
     stepIndex: state.stepIndex,
     playing: state.playing,
     drawerExpanded: state.drawerExpanded,
-    overlay,
+    overlay: staticOverlay.collection,
+    segmentToStopIndex: staticOverlay.segmentToStopIndex,
     defaultBounds,
     setSelectedPersonId: state.setSelectedPersonId,
     setSelectedStopId: state.setSelectedStopId,

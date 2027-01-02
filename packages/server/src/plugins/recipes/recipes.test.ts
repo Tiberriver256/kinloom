@@ -143,11 +143,13 @@ describe('Recipes plugin migrations, schemas, privacy guard, and default-off inv
       databaseNamespace: RECIPES_DATABASE_NAMESPACE,
       migrations: RECIPES_PLUGIN_MIGRATIONS,
     });
-    expect(validated).toHaveLength(2);
+    expect(validated).toHaveLength(3);
     expect(validated[0]!.migration.id).toBe('0001_recipes_initial');
     expect(validated[0]!.statements.length).toBeGreaterThanOrEqual(13);
     expect(validated[1]!.migration.id).toBe('0002_recipes_search_indexes');
     expect(validated[1]!.statements).toHaveLength(5);
+    expect(validated[2]!.migration.id).toBe('0003_recipes_search_tokens');
+    expect(validated[2]!.statements).toHaveLength(3);
   });
 
   it('backfills active recipe tags during v2 migration, keeps tags synchronized on writes, and uses secondary indexes in EXPLAIN QUERY PLAN', async () => {

@@ -71,10 +71,29 @@ import {
   serializePodcastFeedXml,
   tryValidateArchiveBundle,
 } from '@kinloom/core';
-import { compileHtmlHeadOgRewriter, type RssFeedDiscoveryLink, renderRouteOgHeadTags } from '@kinloom/server';
-import sharp from 'sharp';
+import {
+  compileHtmlHeadOgRewriter,
+  type RssFeedDiscoveryLink,
+  renderRouteOgHeadTags,
+} from '@kinloom/server/og-head';
+import type sharpType from 'sharp';
 import { CliValidationError } from '../errors.js';
 import { loadArchiveDataDir } from './dataFiles.js';
+
+type SharpFn = typeof sharpType;
+let sharpModulePromise: Promise<SharpFn> | null = null;
+async function getSharp(): Promise<SharpFn> {
+  if (sharpModulePromise === null) {
+    sharpModulePromise = import('sharp').then((mod) => {
+      const candidate: unknown = mod.default;
+      if (typeof candidate !== 'function') {
+        throw new Error('Failed to load sharp module');
+      }
+      return candidate as SharpFn;
+    });
+  }
+  return sharpModulePromise;
+}
 
 export type StaticOgSvgRasterizer = (svgMarkup: string, width: number, height: number) => Promise<Buffer>;
 
@@ -112,9 +131,9 @@ export interface PrerenderStaticCommandResult {
   readonly podcastFeedWritten: boolean;
 }
 
-const DEFAULT_CONCURRENCY = 4;
-const DEFAULT_FS_CONCURRENCY = 8;
 const MAX_CONCURRENCY = 16;
+const DEFAULT_CONCURRENCY = Math.min(MAX_CONCURRENCY, Math.max(4, os.availableParallelism()));
+const DEFAULT_FS_CONCURRENCY = Math.min(MAX_CONCURRENCY, Math.max(8, os.availableParallelism()));
 const MAX_VIGNETTE_CACHE_ENTRIES = 512;
 const VIGNETTE_WIDTH = 330;
 const VIGNETTE_HEIGHT = 454;
@@ -489,47 +508,70 @@ function svgHasExactNativeDimensions(svgMarkup: string, width: number, height: n
 let activeSharpScopedRuns = 0;
 let savedSharpConcurrency: number | null = null;
 
-async function withSharpSingleThreadPerJob<T>(enabled: boolean, fn: () => Promise<T>): Promise<T> {
+async function withSharpSingleThreadPerJob<T>(
+  enabled: boolean,
+  fn: (prepareSharp: () => Promise<void>) => Promise<T>
+): Promise<T> {
   if (!enabled) {
-    return fn();
+    return fn(async () => undefined);
   }
-  if (activeSharpScopedRuns === 0) {
-    const current = sharp.concurrency();
-    if (current !== 1) {
-      savedSharpConcurrency = current;
-      sharp.concurrency(1);
-    } else {
-      savedSharpConcurrency = null;
+  let acquired = false;
+  let acquiring: Promise<void> | null = null;
+  const prepareSharp = (): Promise<void> => {
+    if (acquired) {
+      return Promise.resolve();
     }
-  }
-  activeSharpScopedRuns += 1;
+    if (acquiring !== null) {
+      return acquiring;
+    }
+    acquiring = (async () => {
+      const sharp = await getSharp();
+      if (activeSharpScopedRuns === 0) {
+        const current = sharp.concurrency();
+        if (current !== 1) {
+          savedSharpConcurrency = current;
+          sharp.concurrency(1);
+        } else {
+          savedSharpConcurrency = null;
+        }
+      }
+      activeSharpScopedRuns += 1;
+      acquired = true;
+    })();
+    return acquiring;
+  };
   try {
-    return await fn();
+    return await fn(prepareSharp);
   } finally {
-    activeSharpScopedRuns -= 1;
-    if (activeSharpScopedRuns === 0 && savedSharpConcurrency !== null) {
-      const restore = savedSharpConcurrency;
-      savedSharpConcurrency = null;
-      sharp.concurrency(restore);
+    if (acquired) {
+      activeSharpScopedRuns -= 1;
+      if (activeSharpScopedRuns === 0 && savedSharpConcurrency !== null) {
+        const restore = savedSharpConcurrency;
+        savedSharpConcurrency = null;
+        const sharp = await getSharp();
+        sharp.concurrency(restore);
+      }
     }
   }
 }
 
 /**
- * Rasterizes an OG SVG card into a PNG buffer at native 72 DPI with PNG compression level 6.
- * Skips redundant resizing when the `<svg>` root already declares exact `width` and `height`
- * matching the requested pixel dimensions.
+ * Rasterizes an OG SVG card into a PNG buffer at native 72 DPI with fast PNG compression
+ * (level 3, adaptive filtering disabled) so libpng does not trial all 5 scanline filters
+ * per row. Skips redundant resizing when the `<svg>` root already declares exact `width`
+ * and `height` matching the requested pixel dimensions.
  */
 export async function defaultRasterizeSvgToPng(
   svgMarkup: string,
   width: number,
   height: number
 ): Promise<Buffer> {
+  const sharp = await getSharp();
   let pipeline = sharp(Buffer.from(svgMarkup, 'utf8'), { density: 72 });
   if (!svgHasExactNativeDimensions(svgMarkup, width, height)) {
     pipeline = pipeline.resize(width, height, { fit: 'fill' });
   }
-  return pipeline.png({ compressionLevel: 6 }).toBuffer();
+  return pipeline.png({ compressionLevel: 3, adaptiveFiltering: false }).toBuffer();
 }
 
 type VignettePromiseCache = Map<string, Promise<string | null>>;
@@ -662,10 +704,11 @@ async function loadLocalVignetteDataUri(
         if (validation?.allowedRasterOnly && !isJpegOrPngMagicBytes(raw)) {
           return null;
         }
+        const sharp = await getSharp();
         const compressed = await sharp(raw)
           .rotate()
           .resize(VIGNETTE_WIDTH, VIGNETTE_HEIGHT, { fit: 'cover', position })
-          .jpeg({ quality: VIGNETTE_JPEG_QUALITY, mozjpeg: true })
+          .jpeg({ quality: VIGNETTE_JPEG_QUALITY })
           .toBuffer();
         return `data:image/jpeg;base64,${compressed.toString('base64')}`;
       } catch {
@@ -993,31 +1036,76 @@ async function runWithConcurrency<T>(
   }
 }
 
-async function cleanSharedPrerenderHtmlDir(
+async function pruneStaleManagedSubdirFiles(
+  rootDir: string,
+  expectedPaths: ReadonlySet<string>
+): Promise<void> {
+  const walk = async (dirPath: string): Promise<boolean> => {
+    let dirents: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+    try {
+      dirents = await readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    let keptAny = false;
+    for (const entry of dirents) {
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        const childHasFiles = await walk(fullPath);
+        if (childHasFiles) {
+          keptAny = true;
+        } else {
+          await rmdir(fullPath).catch(() => undefined);
+        }
+      } else {
+        const resolved = path.resolve(fullPath);
+        if (expectedPaths.has(resolved)) {
+          keptAny = true;
+        } else {
+          await rm(fullPath, { force: true }).catch(() => undefined);
+        }
+      }
+    }
+    return keptAny;
+  };
+  const keptRoot = await walk(rootDir);
+  if (!keptRoot) {
+    await rmdir(rootDir).catch(() => undefined);
+  }
+}
+
+async function pruneStaleSharedPrerenderHtmlDir(
   distContainment: DirContainment,
   subdirName: 'books' | 'stories' | 'recipes',
-  cleanChildSubdirs: boolean
+  cleanChildSubdirs: boolean,
+  expectedPaths: ReadonlySet<string>
 ): Promise<void> {
   const dirPath = distContainment.joinWithin(subdirName);
-  if (!(await fileExists(dirPath))) {
+  let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+  try {
+    entries = await readdir(dirPath, { withFileTypes: true });
+  } catch {
     return;
   }
   const dirContainment = createDirContainment(dirPath);
   const indexPath = dirContainment.joinWithin('index.html');
-  await rm(indexPath, { force: true });
+  if (!expectedPaths.has(path.resolve(indexPath))) {
+    await rm(indexPath, { force: true });
+  }
   if (!cleanChildSubdirs) {
     return;
   }
-  const entries = await readdir(dirPath, { withFileTypes: true });
   const childDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   await runWithConcurrency(childDirs, DEFAULT_FS_CONCURRENCY, async (childName) => {
     const childDir = dirContainment.joinWithin(childName);
     const childIndex = createDirContainment(childDir).joinWithin('index.html');
-    await rm(childIndex, { force: true });
-    try {
-      await rmdir(childDir);
-    } catch {
-      // Preserve non-empty subdirectories that contain compiled data or media assets.
+    if (!expectedPaths.has(path.resolve(childIndex))) {
+      await rm(childIndex, { force: true });
+      try {
+        await rmdir(childDir);
+      } catch {
+        // Preserve non-empty subdirectories that contain compiled data or media assets.
+      }
     }
   });
 }
@@ -1452,32 +1540,10 @@ export async function runPrerenderStaticCommand(
     path.resolve(cwd, 'public'),
   ].map(createDirContainment);
 
-  // Wipe stale prerendered route/OG directories inside dist/ before writing fresh files
-  // so deleted, renamed, or newly living entities never leave stale HTML or OG PNGs behind.
-  // Shared asset directories (`books/`, `stories/`, `recipes/`) only clean prerendered HTML files so
-  // compiled data assets (`books/manifest.json`, `stories/*.story.json`, `recipes/*.recipe.json`) are never deleted.
-  // Overlap the async directory wipe with read-only metadata discovery and pure-JS route planning,
-  // then await wipe completion before creating directories or writing any fresh output files.
-  const wipePromise = Promise.all([
-    ...MANAGED_PRERENDER_SUBDIRS.map((subdir) => {
-      const safeSubdir = distContainment.joinWithin(subdir);
-      return rm(safeSubdir, { recursive: true, force: true });
-    }),
-    // Clean stale podcast HTML/chapters/transcripts while keeping `podcast/artwork.png` eligible for
-    // content-hash reuse; if no public podcast episodes exist, `dist/podcast/` is removed fail-closed below.
-    rm(distContainment.joinWithin('podcast', 'index.html'), { force: true }),
-    rm(distContainment.joinWithin('podcast', 'chapters'), { recursive: true, force: true }),
-    rm(distContainment.joinWithin('podcast', 'transcripts'), { recursive: true, force: true }),
-    cleanSharedPrerenderHtmlDir(distContainment, 'books', false),
-    cleanSharedPrerenderHtmlDir(distContainment, 'stories', true),
-    cleanSharedPrerenderHtmlDir(distContainment, 'recipes', true),
-    rm(distContainment.joinWithin('sitemap.xml'), { force: true }),
-    rm(distContainment.joinWithin('robots.txt'), { force: true }),
-    rm(distContainment.joinWithin('calendar.ics'), { force: true }),
-    rm(distContainment.joinWithin('podcast.xml'), { force: true }),
-  ]);
-  // Prevent unhandled rejection if route planning throws before we await wipePromise.
-  wipePromise.catch(() => undefined);
+  // Active HTML files are overwritten in place and any stale files or directories
+  // (from deleted, renamed, or newly living entities) are pruned fail-closed against
+  // `expectedHtmlPaths` and `expectedOgPaths` after route planning.
+  const wipePromise = Promise.resolve();
   let wipeSettled = false;
 
   try {
@@ -2871,17 +2937,9 @@ export async function runPrerenderStaticCommand(
     await wipePromise;
     wipeSettled = true;
 
-    // Fail-closed cleanup of `dist/podcast/` when no public podcast episodes exist, or of
-    // `dist/podcast/artwork.png` when no canonical origin will emit the podcast feed.
-    if (podcastEpisodes.length === 0) {
-      await rm(distContainment.joinWithin('podcast'), { recursive: true, force: true });
-    } else if (!(canonicalOrigin && staticSiteOrigin)) {
-      await rm(distContainment.joinWithin('podcast', 'artwork.png'), { force: true });
-    }
-
     // 6. Write all HTML shells and rasterize 1200x630 OG PNG cards concurrently with bounded pools.
-    // Unchanged OG PNGs matching the cached input or SVG content hash are reused across runs, while any
-    // deleted, renamed, or newly living entities' stale OG PNGs are pruned fail-closed.
+    // Active HTML files are overwritten in place and stale HTML/OG outputs from deleted, renamed,
+    // or newly living entities are pruned fail-closed against expected path sets.
     const htmlJobs = Array.from(htmlJobsByPath.values());
     const ogJobs = Array.from(ogJobsByPath.values());
     const ogConcurrency = normalizeConcurrency(options.concurrency);
@@ -2892,57 +2950,99 @@ export async function runPrerenderStaticCommand(
     const ogCachePath = resolveOgCachePath(distDir);
     const rasterizerKey = resolveRasterizerCacheKey(options.rasterizeSvg);
     const expectedOgPaths = new Set(ogJobs.map((job) => path.resolve(job.outputPath)));
+    const expectedHtmlPaths = new Set(htmlJobs.map((job) => path.resolve(job.targetPath)));
     const [prevOgCache] = await Promise.all([
       loadOgRasterCache(ogCachePath),
       pruneStaleOgFiles(distContainment.joinWithin('og'), expectedOgPaths),
+      // Fail-closed cleanup of `dist/podcast/` when no public podcast episodes exist, or of
+      // stale podcast sidecars when canonical feeds will not emit them.
+      podcastEpisodes.length === 0
+        ? rm(distContainment.joinWithin('podcast'), { recursive: true, force: true })
+        : Promise.all([
+            !(canonicalOrigin && staticSiteOrigin)
+              ? rm(distContainment.joinWithin('podcast', 'artwork.png'), { force: true })
+              : Promise.resolve(),
+            rm(distContainment.joinWithin('podcast', 'chapters'), { recursive: true, force: true }),
+            rm(distContainment.joinWithin('podcast', 'transcripts'), { recursive: true, force: true }),
+            !expectedHtmlPaths.has(path.resolve(distContainment.joinWithin('podcast', 'index.html')))
+              ? rm(distContainment.joinWithin('podcast', 'index.html'), { force: true })
+              : Promise.resolve(),
+          ]),
+      !(canonicalOrigin && staticSiteOrigin)
+        ? Promise.all([
+            rm(distContainment.joinWithin('sitemap.xml'), { force: true }),
+            rm(distContainment.joinWithin('robots.txt'), { force: true }),
+            rm(distContainment.joinWithin('calendar.ics'), { force: true }),
+            rm(distContainment.joinWithin('podcast.xml'), { force: true }),
+          ])
+        : Promise.all([
+            calendarMilestones.length === 0
+              ? rm(distContainment.joinWithin('calendar.ics'), { force: true })
+              : Promise.resolve(),
+            podcastEpisodes.length === 0
+              ? rm(distContainment.joinWithin('podcast.xml'), { force: true })
+              : Promise.resolve(),
+          ]),
     ]);
     const nextOgCache = new Map<string, OgRasterCacheEntry>();
 
-    await withSharpSingleThreadPerJob(useScopedSharp, async () => {
+    await withSharpSingleThreadPerJob(useScopedSharp, async (prepareSharp) => {
       await Promise.all([
-        runWithConcurrency(
-          htmlJobs,
-          htmlConcurrency,
-          async (job) => {
-            const dirPromise = ensureDir(job.dirPath);
-            if (dirPromise) {
-              await dirPromise;
-            }
-            const canonicalUrl = buildCanonicalUrl(job.routePath);
-            const absoluteImageUrl = buildCanonicalUrl(job.metadata.imagePath);
-            const jsonLd = buildRouteJsonLd({
-              siteConfig: effectiveSiteConfig,
-              route: job.route,
-              canonicalUrl,
-              person: job.person,
-              place: job.place,
-              recipe: job.recipe,
-              story: job.story,
-              book: job.book,
-              readingDocument: job.readingDocument,
-              ...(job.route.kind === 'podcast' && podcastEpisodes.length > 0
-                ? {
-                    podcastEpisodes,
-                    ...(podcastFeedUrl ? { podcastWebFeedUrl: podcastFeedUrl } : {}),
-                  }
-                : {}),
-              referenceYear,
-              imageUrl: absoluteImageUrl,
-            });
-            const headTags = renderRouteOgHeadTags({
-              metadata: job.metadata,
-              siteName: spec.siteName,
-              canonicalUrl,
-              absoluteImageUrl,
-              rssFeed: job.metadata.redacted ? null : staticRssFeedLink,
-              jsonLd,
-              prerenderedStaticOg: true,
-            });
-            const rewritten = rewriteTemplateHead(headTags);
-            await writeFile(job.targetPath, rewritten, 'utf8');
-          },
-          sharedAbort
-        ),
+        (async () => {
+          await runWithConcurrency(
+            htmlJobs,
+            htmlConcurrency,
+            async (job) => {
+              const dirPromise = ensureDir(job.dirPath);
+              if (dirPromise) {
+                await dirPromise;
+              }
+              const canonicalUrl = buildCanonicalUrl(job.routePath);
+              const absoluteImageUrl = buildCanonicalUrl(job.metadata.imagePath);
+              const jsonLd = buildRouteJsonLd({
+                siteConfig: effectiveSiteConfig,
+                route: job.route,
+                canonicalUrl,
+                person: job.person,
+                place: job.place,
+                recipe: job.recipe,
+                story: job.story,
+                book: job.book,
+                readingDocument: job.readingDocument,
+                ...(job.route.kind === 'podcast' && podcastEpisodes.length > 0
+                  ? {
+                      podcastEpisodes,
+                      ...(podcastFeedUrl ? { podcastWebFeedUrl: podcastFeedUrl } : {}),
+                    }
+                  : {}),
+                referenceYear,
+                imageUrl: absoluteImageUrl,
+              });
+              const headTags = renderRouteOgHeadTags({
+                metadata: job.metadata,
+                siteName: spec.siteName,
+                canonicalUrl,
+                absoluteImageUrl,
+                rssFeed: job.metadata.redacted ? null : staticRssFeedLink,
+                jsonLd,
+                prerenderedStaticOg: true,
+              });
+              const rewritten = rewriteTemplateHead(headTags);
+              await writeFile(job.targetPath, rewritten, 'utf8');
+            },
+            sharedAbort
+          );
+          if (!sharedAbort.aborted) {
+            await Promise.all([
+              ...MANAGED_PRERENDER_SUBDIRS.map((subdir) =>
+                pruneStaleManagedSubdirFiles(distContainment.joinWithin(subdir), expectedHtmlPaths)
+              ),
+              pruneStaleSharedPrerenderHtmlDir(distContainment, 'books', false, expectedHtmlPaths),
+              pruneStaleSharedPrerenderHtmlDir(distContainment, 'stories', true, expectedHtmlPaths),
+              pruneStaleSharedPrerenderHtmlDir(distContainment, 'recipes', true, expectedHtmlPaths),
+            ]);
+          }
+        })(),
         runWithConcurrency(
           ogJobs,
           ogConcurrency,
@@ -2984,6 +3084,7 @@ export async function runPrerenderStaticCommand(
             if (dirPromise) {
               await dirPromise;
             }
+            await prepareSharp();
             let png = await rasterizeSvg(svg, KINLOOM_OG_DIMENSIONS.width, KINLOOM_OG_DIMENSIONS.height);
             let usedFallback = false;
             if (png.byteLength > KINLOOM_OG_DIMENSIONS.recommendedMaxBytes && fallbackSvg) {

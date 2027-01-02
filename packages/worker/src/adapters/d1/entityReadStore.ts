@@ -67,6 +67,11 @@ import {
   trimNarrativePersonId,
 } from './personNarrativeLinks.js';
 import {
+  PERSON_PRIVACY_INDEX_META_SQL,
+  PERSON_PRIVACY_LIVING_QUERY_SQL,
+  parsePersonPrivacyIndexMetaRow,
+} from './personPrivacyIndex.js';
+import {
   PORTRAIT_MEDIA_LINKS_LOOKUP_SQL,
   PORTRAIT_MEDIA_LINKS_META_SQL,
   parsePortraitMediaLinksMetaRow,
@@ -104,6 +109,7 @@ import {
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
   isMissingPersonNarrativeLinksSchemaError,
+  isMissingPersonPrivacyIndexSchemaError,
   isMissingPortraitMediaLinksSchemaError,
   isMissingReadingSourceLinksSchemaError,
   prepareD1Statement,
@@ -898,6 +904,64 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     // Execute cold loads independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+    const privacyIndexCap = getD1SchemaCapability(this.db, 'personPrivacyIndex');
+    if (privacyIndexCap !== false) {
+      const cutoffYear = referenceYear - (this.privacyConfig?.livingCutoffYears ?? 100);
+      const checkMeta = privacyIndexCap !== true;
+      const stmts: D1PreparedStatement[] = [
+        prepareD1Statement(this.db, PERSON_PRIVACY_LIVING_QUERY_SQL).bind(cutoffYear),
+        prepareD1Statement(this.db, HEAD_REV_SQL),
+      ];
+      if (checkMeta) {
+        stmts.push(prepareD1Statement(this.db, PERSON_PRIVACY_INDEX_META_SQL));
+      }
+      try {
+        const batchRes = await this.db.batch(stmts);
+        let indexReady = !checkMeta;
+        if (checkMeta) {
+          const meta = parsePersonPrivacyIndexMetaRow(batchRes[2]?.results?.[0] ?? null);
+          if (meta?.backfillComplete) {
+            setD1SchemaCapability(this.db, 'personPrivacyIndex', true);
+            setD1SchemaCapability(this.db, 'personPrivacyIndexTable', true);
+            indexReady = true;
+          } else {
+            setD1SchemaCapability(this.db, 'personPrivacyIndex', false);
+            if (meta !== null) {
+              setD1SchemaCapability(this.db, 'personPrivacyIndexTable', true);
+            }
+          }
+        }
+        if (indexReady) {
+          const living = new Set<string>();
+          const rows = batchRes[0]?.results ?? [];
+          for (let i = 0; i < rows.length; i += 1) {
+            const row = rows[i] as { entity_id?: unknown } | undefined;
+            if (typeof row?.entity_id === 'string' && row.entity_id.length > 0) {
+              living.add(row.entity_id);
+            }
+          }
+          const headRaw = batchRes[1]?.results?.[0];
+          const headRev = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
+          if (headRev > 0) {
+            livingPeopleCaches.set(this.db, {
+              headRevisionId: headRev,
+              referenceYear,
+              privacyKey: this.privacyKey,
+              livingIds: new Set(living),
+            });
+          }
+          return living;
+        }
+      } catch (error) {
+        if (isMissingPersonPrivacyIndexSchemaError(error)) {
+          setD1SchemaCapability(this.db, 'personPrivacyIndex', false);
+          setD1SchemaCapability(this.db, 'personPrivacyIndexTable', false);
+        } else {
+          throw error;
+        }
+      }
+    }
+
     const [peopleRes, headRes] = await this.db.batch([
       prepareD1Statement(this.db, LIVING_FULL_SQL),
       prepareD1Statement(this.db, HEAD_REV_SQL),

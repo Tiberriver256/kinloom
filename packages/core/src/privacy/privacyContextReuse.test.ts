@@ -304,11 +304,17 @@ describe('shared privacy context reuse and coalesced prefiltering', () => {
     expect(resolveEffectiveLivingSpy).toHaveBeenCalledTimes(fixture.people.length);
     // Distinct patterns: livingPattern, unlinkedEventTextPattern (excludes deceased namesake), reviewPattern (excludes <5 char 'Art').
     expect(compileLivingNamePatternSpy).toHaveBeenCalledTimes(3);
-    expect(compileLivingNameRegexSpy).toHaveBeenCalledTimes(1);
+    // Pure-ASCII sources are scrubbed via the zero-regex prefilter, so sourceLivingPattern is lazy until accessed.
+    expect(compileLivingNameRegexSpy).toHaveBeenCalledTimes(0);
     // LivingNameMatcher is lazy and not compiled unless requested.
     expect(compileLivingNameMatcherSpy).toHaveBeenCalledTimes(0);
 
     expect(res.privacyContext).toBeDefined();
+    const srcPat1 = res.privacyContext?.sourceLivingPattern;
+    const srcPat2 = res.privacyContext?.sourceLivingPattern;
+    expect(srcPat1).toBe(srcPat2);
+    expect(compileLivingNameRegexSpy).toHaveBeenCalledTimes(1);
+
     const matcher1 = res.privacyContext?.getLivingNameMatcher();
     const matcher2 = res.privacyContext?.getLivingNameMatcher();
     expect(matcher1).toBe(matcher2);
@@ -320,7 +326,7 @@ describe('shared privacy context reuse and coalesced prefiltering', () => {
     compileLivingNameRegexSpy.mockClear();
 
     const simplePeople = fixture.people.filter((p) => p.id !== 'per_liv_namesake');
-    compileArchive({
+    const simpleRes = compileArchive({
       ...fixture,
       people: simplePeople,
       kinship: [],
@@ -330,6 +336,8 @@ describe('shared privacy context reuse and coalesced prefiltering', () => {
     });
     expect(resolveEffectiveLivingSpy).toHaveBeenCalledTimes(simplePeople.length);
     expect(compileLivingNamePatternSpy).toHaveBeenCalledTimes(1);
+    expect(compileLivingNameRegexSpy).toHaveBeenCalledTimes(0);
+    expect(simpleRes.privacyContext?.sourceLivingPattern).not.toBeNull();
     expect(compileLivingNameRegexSpy).toHaveBeenCalledTimes(1);
   });
 

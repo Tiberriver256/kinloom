@@ -305,6 +305,16 @@ export function isMissingPersonNarrativeLinksSchemaError(error: unknown): boolea
   });
 }
 
+export function isMissingPersonPrivacyIndexSchemaError(error: unknown): boolean {
+  return extractErrorMessages(error).some((text) => {
+    const lower = text.toLowerCase();
+    return (
+      lower.includes('no such table') &&
+      (lower.includes('person_privacy_index') || lower.includes('person_privacy_index_meta'))
+    );
+  });
+}
+
 const TRANSIENT_SQLITE_LOCK_TOKENS: readonly string[] = [
   'SQLITE_BUSY',
   'SQLITE_LOCKED',

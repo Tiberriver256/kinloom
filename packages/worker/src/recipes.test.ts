@@ -197,14 +197,15 @@ describe('Cloudflare Worker 0006_plugin_migrations, D1PluginDatabaseFactory, and
     };
 
     const firstMigration = await runD1PluginMigrations(db, [recipesStubPlugin], clock);
-    expect(firstMigration.applied).toHaveLength(2);
+    expect(firstMigration.applied).toHaveLength(3);
     expect(firstMigration.applied[0]!.migration_id).toBe('0001_recipes_initial');
     expect(firstMigration.applied[1]!.migration_id).toBe('0002_recipes_search_indexes');
+    expect(firstMigration.applied[2]!.migration_id).toBe('0003_recipes_search_tokens');
     expect(firstMigration.skipped).toEqual([]);
 
     const secondMigration = await runD1PluginMigrations(db, [recipesStubPlugin], clock);
     expect(secondMigration.applied).toEqual([]);
-    expect(secondMigration.skipped).toHaveLength(2);
+    expect(secondMigration.skipped).toHaveLength(3);
 
     const tablesAfter = await listUserTables(db);
     expect(tablesAfter).toContain('plugin_recipes_items');
@@ -212,6 +213,7 @@ describe('Cloudflare Worker 0006_plugin_migrations, D1PluginDatabaseFactory, and
     expect(tablesAfter).toContain('plugin_recipes_stars');
     expect(tablesAfter).toContain('plugin_recipes_comments');
     expect(tablesAfter).toContain('plugin_recipes_tags');
+    expect(tablesAfter).toContain('plugin_recipes_search_tokens');
 
     // Runtime SQL scope guard blocks core tables, sqlite_master, and cross-namespace queries on D1PluginDatabasePort.
     const factory = new D1PluginDatabaseFactory(db);

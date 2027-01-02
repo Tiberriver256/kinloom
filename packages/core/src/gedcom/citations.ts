@@ -23,7 +23,6 @@ function trimCitationSeparators(value: string): string {
 }
 
 const MAX_CITATION_CACHE_SIZE = 16384;
-const summaryCleanCache = new Map<string, string>();
 const citationDetailCache = new Map<string, string>();
 const sourceTitleCache = new Map<string, string>();
 
@@ -47,42 +46,11 @@ function hasIrregularWhitespace(s: string): boolean {
   return false;
 }
 
-// Fast char-code filter for `\d\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{4}`.
-function mayHaveDayMonthYear(s: string): boolean {
-  const end = s.length - 8;
-  for (let i = 0; i <= end; i += 1) {
-    const c = s.charCodeAt(i);
-    if (c < 48 || c > 57) {
-      continue;
-    }
-    if (s.charCodeAt(i + 1) !== 32) {
-      continue;
-    }
-    let mIdx = i + 2;
-    while (mIdx <= end && s.charCodeAt(mIdx) === 32) {
-      mIdx += 1;
-    }
-    if (mIdx + 4 >= s.length) {
-      return false;
-    }
-    const m0 = s.charCodeAt(mIdx) | 32;
-    // j=106, f=102, m=109, a=97, s=115, o=111, n=110, d=100
-    if (
-      (m0 === 106 ||
-        m0 === 102 ||
-        m0 === 109 ||
-        m0 === 97 ||
-        m0 === 115 ||
-        m0 === 111 ||
-        m0 === 110 ||
-        m0 === 100) &&
-      s.charCodeAt(mIdx + 3) === 32
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+const RE_CLEAN_SLOW_NO_DATE =
+  /[\t\r\n@\u00a0\ufeff]| \.|\.\.|gedcom|recorded (?:marriage|divorce)|(?:born|died) on /i;
+const RE_CLEAN_BAD_DATE =
+  /\b\d{1,2} (?:[a-z]{3}|[A-Z]{2}[A-Za-z]|[A-Za-z][A-Z][A-Za-z]|[A-Za-z]{2}[A-Z]) \d{4}\b/;
+const RE_MULTI_SPACE_LITERAL = /  +/g;
 
 export function redactSensitiveCitationDetail(raw: string): string {
   if (!raw) {
@@ -195,7 +163,6 @@ const RE_DIED_YEAR = /\bdied on (\d{4})(?=\b(?! ?[-–/] ?\d))/g;
 const RE_CONFLICT_ONE = /Note: ?1 conflicting GEDCOM entr(?:y|ies) recorded\.?/gi;
 const RE_CONFLICT_MANY = /Note: ?(\d+) conflicting GEDCOM entr(?:y|ies) recorded\.?/gi;
 const RE_DAY_MONTH_YEAR = /\b(\d{1,2}) (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) (\d{4})\b/gi;
-const RE_DAY_MONTH_YEAR_PROBE = /\d (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) \d{4}/i;
 const RE_DOUBLE_DOT = /\.\.+/g;
 const RE_MULTI_SPACE = /\s{2,}/g;
 
@@ -207,11 +174,24 @@ export function cleanEventSummaryProse(summary: string): string {
   if (!summary) {
     return summary;
   }
-  const cached = summaryCleanCache.get(summary);
-  if (cached !== undefined) {
-    return cached;
+  let out = summary;
+  const ds = out.indexOf('  ');
+  if (ds !== -1) {
+    const ds2 = out.indexOf('  ', ds + 1);
+    out = ds2 === -1 ? out.slice(0, ds + 1) + out.slice(ds + 2) : out.replaceAll(RE_MULTI_SPACE_LITERAL, ' ');
   }
-  let out = hasIrregularWhitespace(summary) ? summary.replaceAll(/\s+/g, ' ') : summary;
+  const hasSlow = RE_CLEAN_SLOW_NO_DATE.test(out);
+  const hasBadDate = !hasSlow && RE_CLEAN_BAD_DATE.test(out);
+  if (!hasSlow && !hasBadDate) {
+    const len = out.length;
+    if (len > 0 && (out.charCodeAt(0) <= 32 || out.charCodeAt(len - 1) <= 32)) {
+      return out.trim();
+    }
+    return out;
+  }
+  if (hasIrregularWhitespace(out)) {
+    out = out.replaceAll(/\s+/g, ' ');
+  }
   if (out.includes('@')) {
     out = out
       .replaceAll(RE_AT_ANCESTRY_GEDCOM, '')
@@ -220,7 +200,7 @@ export function cleanEventSummaryProse(summary: string): string {
       .replaceAll(RE_AT_GEDCOM, '')
       .replaceAll(RE_AT_BARE, '');
   }
-  if (out.includes('recorded ') || out.includes('Recorded ')) {
+  if (out.includes('ecorded') || out.includes('ECORDED') || /recorded /i.test(out)) {
     out = out
       .replaceAll(RE_RECORDED_MARRIAGE_YEAR, 'married in ')
       .replaceAll(RE_RECORDED_MARRIAGE_MONTH, 'married in ')
@@ -228,7 +208,7 @@ export function cleanEventSummaryProse(summary: string): string {
       .replaceAll(RE_RECORDED_DIVORCE_YEAR_MONTH, 'divorced in ')
       .replaceAll(RE_RECORDED_DIVORCE, 'divorced on ');
   }
-  if (out.includes(' on ') || out.includes(' On ')) {
+  if (/(?:born|died) on /i.test(out)) {
     out = out
       .replaceAll(RE_WAS_DIED_ON, 'died on')
       .replaceAll(RE_WAS_BORN_ABT, 'was born about ')
@@ -236,12 +216,12 @@ export function cleanEventSummaryProse(summary: string): string {
       .replaceAll(RE_WAS_BORN_YEAR, 'was born in $1')
       .replaceAll(RE_DIED_YEAR, 'died in $1');
   }
-  if (out.includes('GEDCOM') || out.includes('gedcom')) {
+  if (out.includes('GEDCOM') || out.includes('gedcom') || /gedcom/i.test(out)) {
     out = out
       .replaceAll(RE_CONFLICT_ONE, 'Note: 1 alternate record entry preserved.')
       .replaceAll(RE_CONFLICT_MANY, 'Note: $1 alternate record entries preserved.');
   }
-  if (mayHaveDayMonthYear(out) && RE_DAY_MONTH_YEAR_PROBE.test(out)) {
+  if (hasBadDate || RE_CLEAN_BAD_DATE.test(out)) {
     out = out.replaceAll(
       RE_DAY_MONTH_YEAR,
       (_, d: string, m: string, y: string) =>
@@ -257,9 +237,7 @@ export function cleanEventSummaryProse(summary: string): string {
   if (hasIrregularWhitespace(out)) {
     out = out.replaceAll(RE_MULTI_SPACE, ' ');
   }
-  out = out.trim();
-  setBoundedCitationCache(summaryCleanCache, summary, out);
-  return out;
+  return out.trim();
 }
 
 export function cleanAlternateNote(note: string): string {

@@ -47,6 +47,10 @@ const MEDIA_URL_REFERENCES_SQL = fs.readFileSync(
   path.join(MIGRATIONS_DIR, '0015_media_url_references.sql'),
   'utf8'
 );
+const PERSON_PRIVACY_INDEX_SQL = fs.readFileSync(
+  path.join(MIGRATIONS_DIR, '0024_person_privacy_and_revision_index.sql'),
+  'utf8'
+);
 
 async function execMigrationSql(db: D1Database, sql: string): Promise<void> {
   const withoutComments = sql
@@ -890,8 +894,9 @@ describe('D1 schema capability caching and batched duplicate checks', () => {
       expect(second.kind).toBe('committed');
       expect(counts.batch).toBe(1);
 
-      // Apply migration 0015 in-place and advance past TTL
+      // Apply migration 0015 + 0024 in-place and advance past TTL
       await execMigrationSql(rawDb, MEDIA_URL_REFERENCES_SQL);
+      await execMigrationSql(rawDb, PERSON_PRIVACY_INDEX_SQL);
       currentNowMs = baseTimeMs + D1_SCHEMA_CAPABILITY_NEGATIVE_TTL_MS;
       expect(getD1SchemaCapability(db, 'mediaUrlReferencesTable')).toBeUndefined();
 

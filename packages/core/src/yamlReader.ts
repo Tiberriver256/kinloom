@@ -136,6 +136,7 @@ const KNOWN_YAML_KEYS = [
   'subject_person_id',
   'has_primary_source',
   'photo_placeholder_caption',
+  'detail',
 ] as const;
 
 const KNOWN_KEYS_BY_LEN: readonly (readonly string[])[] = (() => {
@@ -175,14 +176,15 @@ const HEX_RE = /^0x[0-9a-fA-F]+$/;
 const OCT_RE = /^0o[0-7]+$/;
 const FLOAT_RE = /^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?\d+[eE][+-]?\d+$/;
 
-// Flat reusable line span buffer: triples of (indent, start, end)
-let sharedSpanBuf: Int32Array = new Int32Array(32768 * 3);
+// Flat reusable line span buffer: 4-tuples of (indent, start, end, rawLineEnd)
+const SPAN_STRIDE = 4;
+let sharedSpanBuf: Int32Array = new Int32Array(32768 * SPAN_STRIDE);
 let splitKeyOut = '';
 let splitRestStartOut = 0;
 let splitRestEndOut = 0;
 
 function ensureSpanCapacity(lineIdx: number): Int32Array {
-  const needed = (lineIdx + 1) * 3;
+  const needed = (lineIdx + 1) * SPAN_STRIDE;
   if (needed <= sharedSpanBuf.length) {
     return sharedSpanBuf;
   }
@@ -219,6 +221,32 @@ function matchKeywordSpan(text: string, start: number, len: number): 0 | 1 | 2 |
   return 0;
 }
 
+function parseSingleQuotedSpan(text: string, start: number, end: number): BailOr<string> {
+  const len = end - start;
+  if (len < 2 || text.charCodeAt(end - 1) !== 39) {
+    return BAIL;
+  }
+  let hasDoubledQuote = false;
+  let i = start + 1;
+  while (i < end - 1) {
+    const c = text.charCodeAt(i);
+    if (c < 32) {
+      return BAIL;
+    }
+    if (c === 39) {
+      if (i + 1 < end - 1 && text.charCodeAt(i + 1) === 39) {
+        hasDoubledQuote = true;
+        i += 2;
+        continue;
+      }
+      return BAIL;
+    }
+    i += 1;
+  }
+  const inner = text.slice(start + 1, end - 1);
+  return hasDoubledQuote ? inner.replaceAll("''", "'") : inner;
+}
+
 function parseBlockScalarSpan(text: string, start: number, end: number): BailOr<unknown> {
   const len = end - start;
   if (len === 0) {
@@ -251,8 +279,11 @@ function parseBlockScalarSpan(text: string, start: number, end: number): BailOr<
     }
   }
 
+  if (first === 39) {
+    return parseSingleQuotedSpan(text, start, end);
+  }
+
   if (
-    first === 39 || // '
     first === 124 || // |
     first === 62 || // >
     first === 38 || // &
@@ -348,6 +379,195 @@ function parseBlockScalarSpan(text: string, start: number, end: number): BailOr<
   }
 
   return text.slice(start, end);
+}
+
+/**
+ * Native YAML 1.2 block scalar reader (`|`, `|-`, `|+`, `>`, `>-`, `>+`, with optional
+ * explicit indentation indicator `1-9` and trailing `#` comment on the header line).
+ * Reads raw lines directly from `text` starting after `headerRawLineEnd`, preserving
+ * blank lines, `#` content lines, and trailing spaces verbatim, then advances `cursor.idx`
+ * past all tokenized lines belonging to the block scalar. Bails cleanly on any non-standard
+ * construct so `js-yaml` handles it with 100% spec fidelity.
+ */
+function parseMultilineBlockScalar(
+  text: string,
+  buf: Int32Array,
+  lineCount: number,
+  cursor: { idx: number },
+  parentIndent: number,
+  headerStart: number,
+  headerEnd: number,
+  headerRawLineEnd: number
+): BailOr<string> {
+  const styleChar = text.charCodeAt(headerStart);
+  const isFolded = styleChar === 62; // '>' vs '|'
+  let chomp: 0 | 1 | 2 = 0; // 0 = clip, 1 = strip ('-'), 2 = keep ('+')
+  let explicitIndent = 0;
+  let hp = headerStart + 1;
+
+  while (hp < headerEnd) {
+    const c = text.charCodeAt(hp);
+    if (c === 45 && chomp === 0) {
+      chomp = 1;
+      hp += 1;
+    } else if (c === 43 && chomp === 0) {
+      chomp = 2;
+      hp += 1;
+    } else if (c >= 49 && c <= 57 && explicitIndent === 0) {
+      explicitIndent = c - 48;
+      hp += 1;
+    } else if (c === 32) {
+      while (hp < headerEnd && text.charCodeAt(hp) === 32) {
+        hp += 1;
+      }
+      if (hp < headerEnd && text.charCodeAt(hp) === 35) {
+        hp = headerEnd;
+      } else if (hp < headerEnd) {
+        return BAIL;
+      }
+    } else {
+      return BAIL;
+    }
+  }
+
+  const textLen = text.length;
+  let rawPos = headerRawLineEnd + 1;
+  let blockIndent = explicitIndent > 0 ? parentIndent + explicitIndent : -1;
+  let maxLeadingEmptySpaces = 0;
+  const contentLines: string[] = [];
+  let pendingBlankLines = 0;
+
+  while (rawPos < textLen) {
+    let lf = text.indexOf('\n', rawPos);
+    const hasLf = lf !== -1;
+    if (!hasLf) {
+      lf = textLen;
+    }
+    let lineEnd = lf;
+    if (lineEnd > rawPos && text.charCodeAt(lineEnd - 1) === 13) {
+      lineEnd -= 1;
+    }
+
+    let spaces = 0;
+    let p = rawPos;
+    while (p < lineEnd && text.charCodeAt(p) === 32) {
+      spaces += 1;
+      p += 1;
+    }
+
+    const isBlank = p === lineEnd;
+    if (isBlank) {
+      if (blockIndent === -1) {
+        if (spaces > maxLeadingEmptySpaces) {
+          maxLeadingEmptySpaces = spaces;
+        }
+        pendingBlankLines += 1;
+      } else if (spaces <= blockIndent) {
+        pendingBlankLines += 1;
+      } else {
+        // Spaces beyond blockIndent on an all-space line belong to content (rare edge case)
+        for (let b = 0; b < pendingBlankLines; b += 1) {
+          contentLines.push('');
+        }
+        pendingBlankLines = 0;
+        contentLines.push(text.slice(rawPos + blockIndent, lineEnd));
+      }
+      rawPos = hasLf ? lf + 1 : textLen;
+      continue;
+    }
+
+    // Non-blank line
+    if (blockIndent === -1) {
+      if (spaces <= parentIndent) {
+        // Empty block scalar; next non-blank line is not indented past parent
+        break;
+      }
+      if (maxLeadingEmptySpaces > spaces) {
+        return BAIL;
+      }
+      blockIndent = spaces;
+    } else if (spaces < blockIndent) {
+      // End of block scalar
+      break;
+    }
+
+    // Flush any blank lines before this content line
+    for (let b = 0; b < pendingBlankLines; b += 1) {
+      contentLines.push('');
+    }
+    pendingBlankLines = 0;
+    contentLines.push(text.slice(rawPos + blockIndent, lineEnd));
+    rawPos = hasLf ? lf + 1 : textLen;
+  }
+
+  // Advance tokenized cursor past all lines consumed by this block scalar
+  while (cursor.idx < lineCount && atI32(buf, cursor.idx * SPAN_STRIDE + 1) < rawPos) {
+    cursor.idx += 1;
+  }
+
+  if (contentLines.length === 0) {
+    if (chomp === 2 && pendingBlankLines > 0) {
+      return '\n'.repeat(pendingBlankLines);
+    }
+    return '';
+  }
+
+  let body: string;
+  if (!isFolded) {
+    body = contentLines.join('\n');
+  } else {
+    // YAML 1.2 folded scalar joining:
+    // - Blank lines represent literal newlines (N blank lines between two normal lines => N newlines)
+    // - Single newline between two non-more-indented non-empty lines folds to a single space
+    // - More-indented lines (starting with space or tab) preserve surrounding newlines
+    let out = contentLines[0] ?? '';
+    let prevLine = out;
+    let prevMoreIndented =
+      prevLine.length > 0 && (prevLine.charCodeAt(0) === 32 || prevLine.charCodeAt(0) === 9);
+    let i = 1;
+    while (i < contentLines.length) {
+      const line = contentLines[i] ?? '';
+      if (line.length === 0) {
+        let blanks = 0;
+        while (i < contentLines.length && (contentLines[i] ?? '').length === 0) {
+          blanks += 1;
+          i += 1;
+        }
+        if (i < contentLines.length) {
+          const nextLine = contentLines[i] ?? '';
+          const nextMoreIndented =
+            nextLine.length > 0 && (nextLine.charCodeAt(0) === 32 || nextLine.charCodeAt(0) === 9);
+          if (prevMoreIndented || nextMoreIndented) {
+            out += '\n'.repeat(blanks + 1) + nextLine;
+          } else {
+            out += '\n'.repeat(blanks) + nextLine;
+          }
+          prevLine = nextLine;
+          prevMoreIndented = nextMoreIndented;
+          i += 1;
+        }
+        continue;
+      }
+      const currMoreIndented = line.charCodeAt(0) === 32 || line.charCodeAt(0) === 9;
+      if (prevMoreIndented || currMoreIndented || prevLine.length === 0) {
+        out += `\n${line}`;
+      } else {
+        out += ` ${line}`;
+      }
+      prevLine = line;
+      prevMoreIndented = currMoreIndented;
+      i += 1;
+    }
+    body = out;
+  }
+
+  if (chomp === 1) {
+    return body;
+  }
+  if (chomp === 2) {
+    return `${body}${'\n'.repeat(1 + pendingBlankLines)}`;
+  }
+  return `${body}\n`;
 }
 
 function trySplitKeySpan(text: string, start: number, end: number): boolean {
@@ -511,10 +731,11 @@ function tokenizeLineSpans(rawText: string): number {
         }
       }
       buf = ensureSpanCapacity(count);
-      const base = count * 3;
+      const base = count * SPAN_STRIDE;
       buf[base] = indent;
       buf[base + 1] = cur;
       buf[base + 2] = trimEnd;
+      buf[base + 3] = lineEnd;
       count += 1;
     }
 
@@ -534,14 +755,14 @@ function parseNodeSpanAt(
   if (cursor.idx >= lineCount) {
     return null;
   }
-  const base = cursor.idx * 3;
+  const base = cursor.idx * SPAN_STRIDE;
   if (atI32(buf, base) !== expectedIndent) {
     return BAIL;
   }
   if (isSequenceLine(text, atI32(buf, base + 1), atI32(buf, base + 2))) {
     return parseSequenceSpanAt(text, buf, lineCount, cursor, expectedIndent);
   }
-  return parseMappingSpanAt(text, buf, lineCount, cursor, expectedIndent, null, 0, 0);
+  return parseMappingSpanAt(text, buf, lineCount, cursor, expectedIndent, null, 0, 0, 0);
 }
 
 function parseMappingEntryValueSpan(
@@ -551,15 +772,29 @@ function parseMappingEntryValueSpan(
   cursor: { idx: number },
   parentIndent: number,
   restStart: number,
-  restEnd: number
+  restEnd: number,
+  headerRawLineEnd: number
 ): BailOr<unknown> {
   if (restStart < restEnd) {
+    const c0 = text.charCodeAt(restStart);
+    if (c0 === 124 || c0 === 62) {
+      return parseMultilineBlockScalar(
+        text,
+        buf,
+        lineCount,
+        cursor,
+        parentIndent,
+        restStart,
+        restEnd,
+        headerRawLineEnd
+      );
+    }
     return parseBlockScalarSpan(text, restStart, restEnd);
   }
   if (cursor.idx >= lineCount) {
     return null;
   }
-  const childIndent = atI32(buf, cursor.idx * 3);
+  const childIndent = atI32(buf, cursor.idx * SPAN_STRIDE);
   if (childIndent <= parentIndent) {
     return null;
   }
@@ -574,7 +809,8 @@ function parseMappingSpanAt(
   mapIndent: number,
   initKey: string | null,
   initRestStart: number,
-  initRestEnd: number
+  initRestEnd: number,
+  initRawLineEnd: number
 ): BailOr<Record<string, unknown>> {
   const obj: Record<string, unknown> = {};
 
@@ -589,7 +825,8 @@ function parseMappingSpanAt(
       cursor,
       mapIndent,
       initRestStart,
-      initRestEnd
+      initRestEnd,
+      initRawLineEnd
     );
     if (val === BAIL) {
       return BAIL;
@@ -598,7 +835,7 @@ function parseMappingSpanAt(
   }
 
   while (cursor.idx < lineCount) {
-    const base = cursor.idx * 3;
+    const base = cursor.idx * SPAN_STRIDE;
     const indent = atI32(buf, base);
     if (indent < mapIndent) {
       break;
@@ -608,6 +845,7 @@ function parseMappingSpanAt(
     }
     const start = atI32(buf, base + 1);
     const end = atI32(buf, base + 2);
+    const rawLineEnd = atI32(buf, base + 3);
     if (isSequenceLine(text, start, end)) {
       break;
     }
@@ -621,7 +859,16 @@ function parseMappingSpanAt(
       return BAIL;
     }
     cursor.idx += 1;
-    const val = parseMappingEntryValueSpan(text, buf, lineCount, cursor, mapIndent, restStart, restEnd);
+    const val = parseMappingEntryValueSpan(
+      text,
+      buf,
+      lineCount,
+      cursor,
+      mapIndent,
+      restStart,
+      restEnd,
+      rawLineEnd
+    );
     if (val === BAIL) {
       return BAIL;
     }
@@ -641,7 +888,7 @@ function parseSequenceSpanAt(
   const arr: unknown[] = [];
 
   while (cursor.idx < lineCount) {
-    const base = cursor.idx * 3;
+    const base = cursor.idx * SPAN_STRIDE;
     const indent = atI32(buf, base);
     if (indent < seqIndent) {
       break;
@@ -651,13 +898,14 @@ function parseSequenceSpanAt(
     }
     const start = atI32(buf, base + 1);
     const end = atI32(buf, base + 2);
+    const rawLineEnd = atI32(buf, base + 3);
     if (!isSequenceLine(text, start, end)) {
       break;
     }
 
     cursor.idx += 1;
     if (end === start + 1) {
-      const nextIndent = atI32(buf, cursor.idx * 3);
+      const nextIndent = atI32(buf, cursor.idx * SPAN_STRIDE);
       if (cursor.idx >= lineCount || nextIndent <= seqIndent) {
         arr.push(null);
       } else {
@@ -676,7 +924,17 @@ function parseSequenceSpanAt(
         const key = splitKeyOut;
         const restStart = splitRestStartOut;
         const restEnd = splitRestEndOut;
-        const mapped = parseMappingSpanAt(text, buf, lineCount, cursor, indent + 2, key, restStart, restEnd);
+        const mapped = parseMappingSpanAt(
+          text,
+          buf,
+          lineCount,
+          cursor,
+          indent + 2,
+          key,
+          restStart,
+          restEnd,
+          rawLineEnd
+        );
         if (mapped === BAIL) {
           return BAIL;
         }
@@ -688,11 +946,29 @@ function parseSequenceSpanAt(
     while (afterDashStart < end && text.charCodeAt(afterDashStart) === 32) {
       afterDashStart += 1;
     }
+    const firstChar = afterDashStart < end ? text.charCodeAt(afterDashStart) : 0;
+    if (firstChar === 124 || firstChar === 62) {
+      const blockStr = parseMultilineBlockScalar(
+        text,
+        buf,
+        lineCount,
+        cursor,
+        seqIndent,
+        afterDashStart,
+        end,
+        rawLineEnd
+      );
+      if (blockStr === BAIL) {
+        return BAIL;
+      }
+      arr.push(blockStr);
+      continue;
+    }
     const scalar = parseBlockScalarSpan(text, afterDashStart, end);
     if (scalar === BAIL) {
       return BAIL;
     }
-    if (cursor.idx < lineCount && atI32(buf, cursor.idx * 3) > seqIndent) {
+    if (cursor.idx < lineCount && atI32(buf, cursor.idx * SPAN_STRIDE) > seqIndent) {
       return BAIL;
     }
     arr.push(scalar);

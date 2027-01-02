@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import {
   computeQuickTogglePreference,
   parseStoredThemePreference,
@@ -166,18 +166,69 @@ export interface ThemePreferenceState {
   readonly toggleQuickTheme: () => void;
 }
 
-export function useThemePreference(): ThemePreferenceState {
-  const [preference, setPreferenceState] = useState<ThemePreference>(() => readStoredThemePreference());
-  const [systemIsDark, setSystemIsDark] = useState<boolean>(() => readSystemPrefersDark());
+interface ThemeStoreSnapshot {
+  readonly preference: ThemePreference;
+  readonly systemIsDark: boolean;
+}
 
-  useEffect(() => {
-    applyThemeToDocument(preference, systemIsDark);
-  }, [preference, systemIsDark]);
+const themeStoreListeners = new Set<() => void>();
+let themeStoreSnapshot: ThemeStoreSnapshot | null = null;
+let teardownThemeStoreListeners: (() => void) | null = null;
+let lastAppliedKey: string | null = null;
 
-  useEffect(() => {
+function applyThemeIfChanged(preference: ThemePreference, systemIsDark: boolean): void {
+  const key = `${preference}:${systemIsDark ? '1' : '0'}`;
+  if (lastAppliedKey === key) {
+    return;
+  }
+  lastAppliedKey = key;
+  applyThemeToDocument(preference, systemIsDark);
+}
+
+function readThemeStoreSnapshot(): ThemeStoreSnapshot {
+  if (themeStoreSnapshot !== null) {
+    return themeStoreSnapshot;
+  }
+  themeStoreSnapshot = {
+    preference: readStoredThemePreference(),
+    systemIsDark: readSystemPrefersDark(),
+  };
+  return themeStoreSnapshot;
+}
+
+function updateThemeStoreSnapshot(nextPreference: ThemePreference, nextSystemIsDark: boolean): void {
+  if (
+    themeStoreSnapshot &&
+    themeStoreSnapshot.preference === nextPreference &&
+    themeStoreSnapshot.systemIsDark === nextSystemIsDark
+  ) {
+    return;
+  }
+  themeStoreSnapshot = {
+    preference: nextPreference,
+    systemIsDark: nextSystemIsDark,
+  };
+  for (const listener of themeStoreListeners) {
+    listener();
+  }
+}
+
+function subscribeThemeStore(listener: () => void): () => void {
+  const isFirstSubscriber = themeStoreListeners.size === 0;
+  themeStoreListeners.add(listener);
+  if (isFirstSubscriber && typeof window !== 'undefined') {
+    const initial: ThemeStoreSnapshot = {
+      preference: readStoredThemePreference(),
+      systemIsDark: readSystemPrefersDark(),
+    };
+    themeStoreSnapshot = initial;
+    lastAppliedKey = null;
+    applyThemeIfChanged(initial.preference, initial.systemIsDark);
+
     const onMediaChange = (event: MediaQueryListEvent): void => {
-      // Never delete a stored light/dark pin when OS preference shifts to match it.
-      setSystemIsDark(event.matches);
+      const current = readThemeStoreSnapshot();
+      applyThemeIfChanged(current.preference, event.matches);
+      updateThemeStoreSnapshot(current.preference, event.matches);
     };
     const unsubscribeMedia = subscribeMediaQueryChange(getDarkMediaQueryList(), onMediaChange);
 
@@ -186,39 +237,70 @@ export function useThemePreference(): ThemePreferenceState {
         return;
       }
       const next = parseStoredThemePreference(event.newValue);
-      setPreferenceState(next);
-      applyThemeToDocument(next);
+      const sysDark = readSystemPrefersDark();
+      applyThemeIfChanged(next, sysDark);
+      updateThemeStoreSnapshot(next, sysDark);
     };
 
     const onSameTabChange = (event: Event): void => {
       const detail = event instanceof CustomEvent ? event.detail : null;
       const next = parseStoredThemePreference(typeof detail === 'string' ? detail : null);
-      setPreferenceState(next);
+      const current = readThemeStoreSnapshot();
+      updateThemeStoreSnapshot(next, current.systemIsDark);
     };
 
     window.addEventListener('storage', onStorage);
     window.addEventListener(THEME_CHANGE_EVENT, onSameTabChange);
-
-    return (): void => {
+    teardownThemeStoreListeners = (): void => {
       unsubscribeMedia();
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(THEME_CHANGE_EVENT, onSameTabChange);
     };
-  }, []);
+  }
 
-  const setPreference = useCallback((next: ThemePreference) => {
-    setPreferenceState(next);
-    applyThemeToDocument(next);
-    persistThemePreference(next);
+  return (): void => {
+    themeStoreListeners.delete(listener);
+    if (themeStoreListeners.size === 0) {
+      teardownThemeStoreListeners?.();
+      teardownThemeStoreListeners = null;
+      themeStoreSnapshot = null;
+      lastAppliedKey = null;
+    }
+  };
+}
+
+const SERVER_THEME_SNAPSHOT: ThemeStoreSnapshot = {
+  preference: 'system',
+  systemIsDark: false,
+};
+
+function getServerThemeSnapshot(): ThemeStoreSnapshot {
+  return SERVER_THEME_SNAPSHOT;
+}
+
+function setThemePreferenceAction(next: ThemePreference): void {
+  const sysDark = readSystemPrefersDark();
+  lastAppliedKey = `${next}:${sysDark ? '1' : '0'}`;
+  applyThemeToDocument(next, sysDark);
+  persistThemePreference(next);
+  updateThemeStoreSnapshot(next, sysDark);
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: next }));
-  }, []);
+  }
+}
+
+export function useThemePreference(): ThemePreferenceState {
+  const { preference, systemIsDark } = useSyncExternalStore(
+    subscribeThemeStore,
+    readThemeStoreSnapshot,
+    getServerThemeSnapshot
+  );
 
   const toggleQuickTheme = useCallback(() => {
     const currentSystemIsDark = readSystemPrefersDark();
-    setSystemIsDark(currentSystemIsDark);
     const next = computeQuickTogglePreference(preference, currentSystemIsDark);
-    setPreference(next);
-  }, [preference, setPreference]);
+    setThemePreferenceAction(next);
+  }, [preference]);
 
   const resolvedTheme = resolveTheme(preference, systemIsDark);
   const systemTheme: ResolvedTheme = systemIsDark ? 'dark' : 'light';
@@ -228,7 +310,7 @@ export function useThemePreference(): ThemePreferenceState {
     resolvedTheme,
     systemTheme,
     isDark: resolvedTheme === 'dark',
-    setPreference,
+    setPreference: setThemePreferenceAction,
     toggleQuickTheme,
   };
 }

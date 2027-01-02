@@ -664,7 +664,11 @@ export async function hydrateBookMediaForEpub(params: {
             continue;
           }
           totalHydratedBytes += bytes.byteLength;
-          const asset: EpubResolvedMediaAsset = { bytes, mediaType: mime };
+          const asset: EpubResolvedMediaAsset = {
+            bytes,
+            mediaType: mime,
+            ...(obj.sha256 ? { sha256: obj.sha256 } : {}),
+          };
           assetsByPath.set(rawPath, asset);
           assetsByPath.set(key, asset);
           const dims = parseImageBytesDimensions(bytes);

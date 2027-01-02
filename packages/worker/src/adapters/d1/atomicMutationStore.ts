@@ -33,6 +33,10 @@ import {
   PERSON_NARRATIVE_LINKS_INIT_META_SQL,
 } from './personNarrativeLinks.js';
 import {
+  buildSyncPersonPrivacyIndexStatements,
+  PERSON_PRIVACY_INDEX_INIT_META_SQL,
+} from './personPrivacyIndex.js';
+import {
   buildSyncPortraitMediaLinksStatements,
   PORTRAIT_MEDIA_LINKS_INIT_META_SQL,
 } from './portraitMediaLinks.js';
@@ -55,6 +59,7 @@ import {
   isMissingChangesetSchemaError,
   isMissingMediaUrlReferencesSchemaError,
   isMissingPersonNarrativeLinksSchemaError,
+  isMissingPersonPrivacyIndexSchemaError,
   isMissingPortraitMediaLinksSchemaError,
   isMissingReadingSourceLinksSchemaError,
   isSqliteConstraintError,
@@ -108,13 +113,15 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const includePortraitMediaLinks = getD1SchemaCapability(this.db, 'portraitMediaLinksTable') !== false;
     const includeReadingSourceLinks = getD1SchemaCapability(this.db, 'readingSourceLinksTable') !== false;
     const includePersonNarrativeLinks = getD1SchemaCapability(this.db, 'personNarrativeLinksTable') !== false;
+    const includePersonPrivacyIndex = getD1SchemaCapability(this.db, 'personPrivacyIndexTable') !== false;
     return this.executeCommitBatch(
       params,
       includeChangesetColumns,
       includeMediaUrlReferences,
       includePortraitMediaLinks,
       includeReadingSourceLinks,
-      includePersonNarrativeLinks
+      includePersonNarrativeLinks,
+      includePersonPrivacyIndex
     );
   }
 
@@ -124,7 +131,8 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     includeMediaUrlReferences: boolean,
     includePortraitMediaLinks: boolean,
     includeReadingSourceLinks: boolean,
-    includePersonNarrativeLinks: boolean
+    includePersonNarrativeLinks: boolean,
+    includePersonPrivacyIndex: boolean
   ): Promise<CommitMutationsResult> {
     const statements: D1PreparedStatement[] = [];
     const revisionResultEntries: RevisionResultEntry[] = [];
@@ -133,9 +141,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const defaultChangeKind = params.batchMetadata?.change_kind ?? null;
     const defaultIncludeInDigest = params.batchMetadata?.include_in_digest ?? null;
 
-    const hasTrackedMediaEntityOp = ops.some(
-      (op) => op.entity_type === 'person' || op.entity_type === 'media' || op.entity_type === 'event'
-    );
+    const hasPersonEntityOp = ops.some((op) => op.entity_type === 'person');
+    const hasTrackedMediaEntityOp =
+      hasPersonEntityOp || ops.some((op) => op.entity_type === 'media' || op.entity_type === 'event');
     const hasMediaEntityOp = ops.some((op) => op.entity_type === 'media');
     const hasReadingSourceLinkEntityOp = ops.some((op) => isReadingSourceLinkEntityType(op.entity_type));
     const hasNarrativeEntityOp = ops.some((op) => op.entity_type === 'narrative');
@@ -173,6 +181,14 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       getD1SchemaCapability(this.db, 'personNarrativeLinks') !== true
     ) {
       statements.push(prepareD1Statement(this.db, PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(params.nowIso));
+    }
+    if (
+      includePersonPrivacyIndex &&
+      hasPersonEntityOp &&
+      getD1SchemaCapability(this.db, 'personPrivacyIndexMetaSeeded') !== true &&
+      getD1SchemaCapability(this.db, 'personPrivacyIndex') !== true
+    ) {
+      statements.push(prepareD1Statement(this.db, PERSON_PRIVACY_INDEX_INIT_META_SQL).bind(params.nowIso));
     }
 
     if (includeChangesetColumns && params.batch_id !== null && params.batchMetadata !== undefined) {
@@ -273,6 +289,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         return this.buildConflictForOp(op, params.nowIso);
       }
 
+      const singleAfterJsonStr = op.after_json !== null ? JSON.stringify(op.after_json) : null;
       const revStmt = this.buildRevisionInsertStatement({
         op,
         batchId: params.batch_id,
@@ -282,6 +299,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         defaultChangeKind,
         defaultIncludeInDigest,
         includeChangesetColumns,
+        preSerializedAfterJson: singleAfterJsonStr,
       });
       revisionResultEntries.push({
         stmtIndex: statements.length,
@@ -290,7 +308,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       });
       statements.push(revStmt);
 
-      statements.push(this.buildEntityMutationStatement(op, params.nowIso));
+      statements.push(this.buildEntityMutationStatement(op, params.nowIso, singleAfterJsonStr));
       mutatedInBatch.add(key);
     }
 
@@ -308,6 +326,9 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     }
     if (includePersonNarrativeLinks && hasNarrativeEntityOp) {
       statements.push(...buildSyncPersonNarrativeLinksStatements(this.db, ops));
+    }
+    if (includePersonPrivacyIndex && hasPersonEntityOp) {
+      statements.push(...buildSyncPersonPrivacyIndexStatements(this.db, ops, params.nowIso));
     }
 
     try {
@@ -420,6 +441,10 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
         setD1SchemaCapability(this.db, 'personNarrativeLinksTable', true);
         setD1SchemaCapability(this.db, 'personNarrativeLinksMetaSeeded', true);
       }
+      if (includePersonPrivacyIndex && hasPersonEntityOp) {
+        setD1SchemaCapability(this.db, 'personPrivacyIndexTable', true);
+        setD1SchemaCapability(this.db, 'personPrivacyIndexMetaSeeded', true);
+      }
       const headRevisionId = asRevisionId(lastRevision.revision_id);
       this.readStore.notifyCommittedMutations?.(ops, headRevisionId);
       return {
@@ -436,25 +461,26 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           includeMediaUrlReferences,
           includePortraitMediaLinks,
           includeReadingSourceLinks,
-          includePersonNarrativeLinks
+          includePersonNarrativeLinks,
+          includePersonPrivacyIndex
         );
       }
       if (includeMediaUrlReferences && isMissingMediaUrlReferencesSchemaError(error)) {
-        // Cache negative observation with the bounded 30s TTL so pre-0015 databases avoid repeated
-        // batch retries while still detecting in-place migration 0015 without an isolate restart.
         setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', false);
+        if (includePersonPrivacyIndex) {
+          setD1SchemaCapability(this.db, 'personPrivacyIndexTable', false);
+        }
         return this.executeCommitBatch(
           params,
           includeChangesetColumns,
           false,
           includePortraitMediaLinks,
           includeReadingSourceLinks,
-          includePersonNarrativeLinks
+          includePersonNarrativeLinks,
+          false
         );
       }
       if (includePortraitMediaLinks && isMissingPortraitMediaLinksSchemaError(error)) {
-        // Cache negative observation with the bounded 30s TTL so pre-0018 databases avoid repeated
-        // batch retries while still detecting in-place migration 0018 without an isolate restart.
         setD1SchemaCapability(this.db, 'portraitMediaLinksTable', false);
         return this.executeCommitBatch(
           params,
@@ -462,12 +488,11 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           includeMediaUrlReferences,
           false,
           includeReadingSourceLinks,
-          includePersonNarrativeLinks
+          includePersonNarrativeLinks,
+          includePersonPrivacyIndex
         );
       }
       if (includeReadingSourceLinks && isMissingReadingSourceLinksSchemaError(error)) {
-        // Cache negative observation with the bounded 30s TTL so pre-0022 databases avoid repeated
-        // batch retries while still detecting in-place migration 0022 without an isolate restart.
         setD1SchemaCapability(this.db, 'readingSourceLinksTable', false);
         return this.executeCommitBatch(
           params,
@@ -475,12 +500,11 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           includeMediaUrlReferences,
           includePortraitMediaLinks,
           false,
-          includePersonNarrativeLinks
+          includePersonNarrativeLinks,
+          includePersonPrivacyIndex
         );
       }
       if (includePersonNarrativeLinks && isMissingPersonNarrativeLinksSchemaError(error)) {
-        // Cache negative observation with the bounded 30s TTL so unbootstrapped legacy databases
-        // avoid repeated batch retries while still detecting in-place table creation without restart.
         setD1SchemaCapability(this.db, 'personNarrativeLinksTable', false);
         return this.executeCommitBatch(
           params,
@@ -488,6 +512,19 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
           includeMediaUrlReferences,
           includePortraitMediaLinks,
           includeReadingSourceLinks,
+          false,
+          includePersonPrivacyIndex
+        );
+      }
+      if (includePersonPrivacyIndex && isMissingPersonPrivacyIndexSchemaError(error)) {
+        setD1SchemaCapability(this.db, 'personPrivacyIndexTable', false);
+        return this.executeCommitBatch(
+          params,
+          includeChangesetColumns,
+          includeMediaUrlReferences,
+          includePortraitMediaLinks,
+          includeReadingSourceLinks,
+          includePersonNarrativeLinks,
           false
         );
       }
@@ -521,6 +558,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     defaultChangeKind: ChangeKind | null;
     defaultIncludeInDigest: boolean | null;
     includeChangesetColumns: boolean;
+    preSerializedAfterJson?: string | null;
   }): D1PreparedStatement {
     const {
       op,
@@ -531,9 +569,15 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
       defaultChangeKind,
       defaultIncludeInDigest,
       includeChangesetColumns,
+      preSerializedAfterJson,
     } = params;
     const beforeJson = op.before_json !== null ? JSON.stringify(op.before_json) : null;
-    const afterJson = op.after_json !== null ? JSON.stringify(op.after_json) : null;
+    const afterJson =
+      preSerializedAfterJson !== undefined
+        ? preSerializedAfterJson
+        : op.after_json !== null
+          ? JSON.stringify(op.after_json)
+          : null;
     const hasPrimary = op.has_primary_source ? 1 : 0;
     const revertedRevId = op.reverted_revision_id ?? null;
     const changeKind = op.change_kind ?? defaultChangeKind ?? null;
@@ -715,7 +759,11 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     };
   }
 
-  private buildEntityMutationStatement(op: AtomicMutationOp, nowIso: string): D1PreparedStatement {
+  private buildEntityMutationStatement(
+    op: AtomicMutationOp,
+    nowIso: string,
+    preSerializedAfterJson?: string | null
+  ): D1PreparedStatement {
     const isSoftDelete = op.soft_delete === true || op.action === 'delete' || op.after_json === null;
     const deletedAt = isSoftDelete ? nowIso : null;
 
@@ -742,6 +790,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
     const hasPrimary = op.has_primary_source ? 1 : 0;
 
     if (op.after_json !== null) {
+      const afterJsonStr = preSerializedAfterJson ?? JSON.stringify(op.after_json);
       const slugInfo = resolveSlugForOp(op);
       if (slugInfo.updateSlug) {
         return prepareD1Statement(
@@ -750,15 +799,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
              SET slug = ?, data_json = ?, current_revision_id = last_insert_rowid(),
                  has_primary_source = ?, deleted_at = ?, updated_at = ?
              WHERE entity_type = ? AND entity_id = ?`
-        ).bind(
-          slugInfo.value,
-          JSON.stringify(op.after_json),
-          hasPrimary,
-          deletedAt,
-          nowIso,
-          op.entity_type,
-          op.entity_id
-        );
+        ).bind(slugInfo.value, afterJsonStr, hasPrimary, deletedAt, nowIso, op.entity_type, op.entity_id);
       }
 
       return prepareD1Statement(
@@ -767,7 +808,7 @@ export class D1AtomicMutationStore implements AtomicMutationStore {
            SET data_json = ?, current_revision_id = last_insert_rowid(),
                has_primary_source = ?, deleted_at = ?, updated_at = ?
            WHERE entity_type = ? AND entity_id = ?`
-      ).bind(JSON.stringify(op.after_json), hasPrimary, deletedAt, nowIso, op.entity_type, op.entity_id);
+      ).bind(afterJsonStr, hasPrimary, deletedAt, nowIso, op.entity_type, op.entity_id);
     }
 
     return prepareD1Statement(

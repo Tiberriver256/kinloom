@@ -52,46 +52,89 @@ export function pushTag(lines: string[], level: number, tag: string, value?: str
   }
 }
 
+function isDigit(c: number): boolean {
+  return c >= 48 && c <= 57;
+}
+
 function formatSingleEdtfDate(cleaned: string): string {
-  const decMatch = /^(\d{3})X$/.exec(cleaned);
-  if (decMatch) {
-    const y0 = Number(decMatch[1]) * 10;
-    return `BET ${y0} AND ${y0 + 9}`;
-  }
-
-  const fullMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cleaned);
-  if (fullMatch) {
-    const [, year, month, dayStr] = fullMatch;
-    const monthIdx = Number(month) - 1;
-    const day = Number(dayStr);
-    const mon = GEDCOM_MONTHS[monthIdx];
-    if (mon && day >= 1 && day <= 31) {
-      return `${day} ${mon} ${year}`;
+  const len = cleaned.length;
+  if (len === 4) {
+    const c0 = cleaned.charCodeAt(0);
+    const c1 = cleaned.charCodeAt(1);
+    const c2 = cleaned.charCodeAt(2);
+    const c3 = cleaned.charCodeAt(3);
+    if (isDigit(c0) && isDigit(c1) && isDigit(c2)) {
+      if (isDigit(c3)) {
+        return cleaned;
+      }
+      if (c3 === 88) {
+        // YYYX decade
+        const y0 = ((c0 - 48) * 100 + (c1 - 48) * 10 + (c2 - 48)) * 10;
+        return `BET ${y0} AND ${y0 + 9}`;
+      }
     }
+    return '';
   }
 
-  const ymMatch = /^(\d{4})-(\d{2})$/.exec(cleaned);
-  if (ymMatch) {
-    const [, year, month] = ymMatch;
-    const monthIdx = Number(month) - 1;
-    const mon = GEDCOM_MONTHS[monthIdx];
-    if (mon) {
-      return `${mon} ${year}`;
+  if (len === 10 && cleaned.charCodeAt(4) === 45 && cleaned.charCodeAt(7) === 45) {
+    const y0 = cleaned.charCodeAt(0);
+    const y1 = cleaned.charCodeAt(1);
+    const y2 = cleaned.charCodeAt(2);
+    const y3 = cleaned.charCodeAt(3);
+    const m0 = cleaned.charCodeAt(5);
+    const m1 = cleaned.charCodeAt(6);
+    const d0 = cleaned.charCodeAt(8);
+    const d1 = cleaned.charCodeAt(9);
+    if (
+      isDigit(y0) &&
+      isDigit(y1) &&
+      isDigit(y2) &&
+      isDigit(y3) &&
+      isDigit(m0) &&
+      isDigit(m1) &&
+      isDigit(d0) &&
+      isDigit(d1)
+    ) {
+      const monthIdx = (m0 - 48) * 10 + (m1 - 48) - 1;
+      const day = (d0 - 48) * 10 + (d1 - 48);
+      const mon = GEDCOM_MONTHS[monthIdx];
+      if (mon && day >= 1 && day <= 31) {
+        return `${day} ${mon} ${cleaned.slice(0, 4)}`;
+      }
     }
+    return '';
   }
 
-  const yMatch = /^(\d{4})$/.exec(cleaned);
-  if (yMatch?.[1]) {
-    return yMatch[1];
+  if (len === 7 && cleaned.charCodeAt(4) === 45) {
+    const y0 = cleaned.charCodeAt(0);
+    const y1 = cleaned.charCodeAt(1);
+    const y2 = cleaned.charCodeAt(2);
+    const y3 = cleaned.charCodeAt(3);
+    const m0 = cleaned.charCodeAt(5);
+    const m1 = cleaned.charCodeAt(6);
+    if (isDigit(y0) && isDigit(y1) && isDigit(y2) && isDigit(y3) && isDigit(m0) && isDigit(m1)) {
+      const monthIdx = (m0 - 48) * 10 + (m1 - 48) - 1;
+      const mon = GEDCOM_MONTHS[monthIdx];
+      if (mon) {
+        return `${mon} ${cleaned.slice(0, 4)}`;
+      }
+    }
+    return '';
   }
 
   return '';
 }
 
 function formatIntervalSideDate(side: string, isLeft: boolean): string {
-  const decMatch = /^(\d{3})X$/.exec(side);
-  if (decMatch) {
-    const y0 = Number(decMatch[1]) * 10;
+  if (
+    side.length === 4 &&
+    side.charCodeAt(3) === 88 &&
+    isDigit(side.charCodeAt(0)) &&
+    isDigit(side.charCodeAt(1)) &&
+    isDigit(side.charCodeAt(2))
+  ) {
+    const y0 =
+      ((side.charCodeAt(0) - 48) * 100 + (side.charCodeAt(1) - 48) * 10 + (side.charCodeAt(2) - 48)) * 10;
     return String(isLeft ? y0 : y0 + 9);
   }
   return formatSingleEdtfDate(side);

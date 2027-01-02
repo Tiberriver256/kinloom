@@ -8,7 +8,8 @@ import { initialsOf, resolveAssetUrl } from '../Atoms.js';
 import {
   buildLayoutSpatialIndex,
   computeQuantizedCullRect,
-  rectsIntersect,
+  type LayoutSpatialIndex,
+  querySpatialGridIndices,
   shouldUpdateCullRect,
   type TreeViewportSnapshot,
 } from './treeViewportCulling.js';
@@ -160,6 +161,23 @@ export function prepareDiagramNodes(
   });
 }
 
+function gatherByIndices<T>(items: readonly T[], indices: readonly number[]): T[] {
+  const out: T[] = new Array<T>(indices.length);
+  let write = 0;
+  for (let i = 0; i < indices.length; i += 1) {
+    const idx = indices[i];
+    if (idx !== undefined) {
+      const item = items[idx];
+      if (item !== undefined) {
+        out[write] = item;
+        write += 1;
+      }
+    }
+  }
+  out.length = write;
+  return out;
+}
+
 export function useCulledDiagramLayers(params: {
   readonly layout: ArchivalDiagramLayout;
   readonly preparedNodes: readonly PreparedDiagramNode[];
@@ -168,7 +186,15 @@ export function useCulledDiagramLayers(params: {
   readonly anchorPersonId: string | null;
   readonly kinshipPathPersonIds: ReadonlySet<string> | null;
   readonly focusedTarget: FocusedCanvasTarget | null;
-}) {
+}): {
+  readonly spatialIndex: LayoutSpatialIndex;
+  readonly visibleBuses: ArchivalDiagramLayout['buses'];
+  readonly visibleHangingRails: ArchivalDiagramLayout['hangingRails'];
+  readonly visibleEarlyLossStrips: ArchivalDiagramLayout['earlyLossStrips'];
+  readonly visibleSiblingToggles: ArchivalDiagramLayout['siblingToggles'];
+  readonly visibleHubs: ArchivalDiagramLayout['hubs'];
+  readonly visibleNodes: readonly PreparedDiagramNode[];
+} {
   const {
     layout,
     preparedNodes,
@@ -183,75 +209,87 @@ export function useCulledDiagramLayers(params: {
   const visibleBuses = useMemo(
     () =>
       cullRect
-        ? layout.buses.filter((_, idx) => {
-            const bounds = spatialIndex.busBounds[idx];
-            return bounds ? rectsIntersect(bounds, cullRect) : true;
-          })
+        ? gatherByIndices(layout.buses, querySpatialGridIndices(spatialIndex.busGrid, cullRect))
         : layout.buses,
-    [layout.buses, spatialIndex.busBounds, cullRect]
+    [layout.buses, spatialIndex.busGrid, cullRect]
   );
 
   const visibleHangingRails = useMemo(
     () =>
       cullRect
-        ? layout.hangingRails.filter((_, idx) => {
-            const bounds = spatialIndex.hangingRailBounds[idx];
-            return bounds ? rectsIntersect(bounds, cullRect) : true;
-          })
+        ? gatherByIndices(
+            layout.hangingRails,
+            querySpatialGridIndices(spatialIndex.hangingRailGrid, cullRect)
+          )
         : layout.hangingRails,
-    [layout.hangingRails, spatialIndex.hangingRailBounds, cullRect]
+    [layout.hangingRails, spatialIndex.hangingRailGrid, cullRect]
   );
 
   const focusedEarlyStripUnionId = focusedTarget?.kind === 'early-strip' ? focusedTarget.unionId : null;
-  const visibleEarlyLossStrips = useMemo(
-    () =>
-      cullRect
-        ? layout.earlyLossStrips.filter((strip, idx) => {
-            if (focusedEarlyStripUnionId === strip.unionId) {
-              return true;
-            }
-            const chipIds = spatialIndex.earlyLossStripPersonIds[idx];
-            if (selectedPersonId && chipIds?.has(selectedPersonId)) {
-              return true;
-            }
-            const bounds = spatialIndex.earlyLossStripBounds[idx];
-            return bounds ? rectsIntersect(bounds, cullRect) : true;
-          })
-        : layout.earlyLossStrips,
-    [
-      layout.earlyLossStrips,
-      spatialIndex.earlyLossStripBounds,
-      spatialIndex.earlyLossStripPersonIds,
-      cullRect,
-      selectedPersonId,
-      focusedEarlyStripUnionId,
-    ]
-  );
+  const visibleEarlyLossStrips = useMemo(() => {
+    if (!cullRect) {
+      return layout.earlyLossStrips;
+    }
+    const hitIndices = querySpatialGridIndices(spatialIndex.earlyLossStripGrid, cullRect);
+    if (!focusedEarlyStripUnionId && !selectedPersonId) {
+      return gatherByIndices(layout.earlyLossStrips, hitIndices);
+    }
+    const hitSet = new Set(hitIndices);
+    for (let idx = 0; idx < layout.earlyLossStrips.length; idx += 1) {
+      if (hitSet.has(idx)) {
+        continue;
+      }
+      const strip = layout.earlyLossStrips[idx];
+      if (!strip) {
+        continue;
+      }
+      if (
+        focusedEarlyStripUnionId === strip.unionId ||
+        (selectedPersonId && spatialIndex.earlyLossStripPersonIds[idx]?.has(selectedPersonId))
+      ) {
+        hitIndices.push(idx);
+      }
+    }
+    if (hitIndices.length > hitSet.size) {
+      hitIndices.sort((a, b) => a - b);
+    }
+    return gatherByIndices(layout.earlyLossStrips, hitIndices);
+  }, [
+    layout.earlyLossStrips,
+    spatialIndex.earlyLossStripGrid,
+    spatialIndex.earlyLossStripPersonIds,
+    cullRect,
+    selectedPersonId,
+    focusedEarlyStripUnionId,
+  ]);
 
   const focusedSiblingToggleUnionId = focusedTarget?.kind === 'sibling-toggle' ? focusedTarget.unionId : null;
-  const visibleSiblingToggles = useMemo(
-    () =>
-      cullRect
-        ? layout.siblingToggles.filter((toggle, idx) => {
-            if (focusedSiblingToggleUnionId === toggle.unionId) {
-              return true;
-            }
-            const bounds = spatialIndex.siblingToggleBounds[idx];
-            return bounds ? rectsIntersect(bounds, cullRect) : true;
-          })
-        : layout.siblingToggles,
-    [layout.siblingToggles, spatialIndex.siblingToggleBounds, cullRect, focusedSiblingToggleUnionId]
-  );
+  const visibleSiblingToggles = useMemo(() => {
+    if (!cullRect) {
+      return layout.siblingToggles;
+    }
+    const hitIndices = querySpatialGridIndices(spatialIndex.siblingToggleGrid, cullRect);
+    if (!focusedSiblingToggleUnionId) {
+      return gatherByIndices(layout.siblingToggles, hitIndices);
+    }
+    const hitSet = new Set(hitIndices);
+    for (let idx = 0; idx < layout.siblingToggles.length; idx += 1) {
+      const toggle = layout.siblingToggles[idx];
+      if (toggle && toggle.unionId === focusedSiblingToggleUnionId && !hitSet.has(idx)) {
+        hitIndices.push(idx);
+        hitIndices.sort((a, b) => a - b);
+        break;
+      }
+    }
+    return gatherByIndices(layout.siblingToggles, hitIndices);
+  }, [layout.siblingToggles, spatialIndex.siblingToggleGrid, cullRect, focusedSiblingToggleUnionId]);
 
   const visibleHubs = useMemo(
     () =>
       cullRect
-        ? layout.hubs.filter((_, idx) => {
-            const bounds = spatialIndex.hubBounds[idx];
-            return bounds ? rectsIntersect(bounds, cullRect) : true;
-          })
+        ? gatherByIndices(layout.hubs, querySpatialGridIndices(spatialIndex.hubGrid, cullRect))
         : layout.hubs,
-    [layout.hubs, spatialIndex.hubBounds, cullRect]
+    [layout.hubs, spatialIndex.hubGrid, cullRect]
   );
 
   const focusedPersonId = focusedTarget?.kind === 'person' ? focusedTarget.id : null;
@@ -259,41 +297,45 @@ export function useCulledDiagramLayers(params: {
     if (!cullRect) {
       return preparedNodes;
     }
-    const focusedIndex = focusedPersonId
-      ? preparedNodes.findIndex((prepared) => prepared.node.person.id === focusedPersonId)
-      : -1;
-    const pinnedNeighborIds = new Set<string>();
-    if (focusedIndex >= 0) {
-      const prevNode = preparedNodes[focusedIndex - 1];
-      const nextNode = preparedNodes[focusedIndex + 1];
-      if (prevNode) {
-        pinnedNeighborIds.add(prevNode.node.person.id);
+    const hitIndices = querySpatialGridIndices(spatialIndex.nodeGrid, cullRect);
+    const hitSet = new Set(hitIndices);
+    const pinIndex = (idx: number | undefined): void => {
+      if (idx !== undefined && idx >= 0 && idx < preparedNodes.length && !hitSet.has(idx)) {
+        hitSet.add(idx);
+        hitIndices.push(idx);
       }
-      if (nextNode) {
-        pinnedNeighborIds.add(nextNode.node.person.id);
+    };
+    const indexById = spatialIndex.nodeIndexByPersonId;
+    if (selectedPersonId) {
+      pinIndex(indexById.get(selectedPersonId));
+    }
+    if (anchorPersonId) {
+      pinIndex(indexById.get(anchorPersonId));
+    }
+    if (focusedPersonId) {
+      const focusedIndex = indexById.get(focusedPersonId);
+      if (focusedIndex !== undefined) {
+        pinIndex(focusedIndex);
+        pinIndex(focusedIndex - 1);
+        pinIndex(focusedIndex + 1);
       }
     }
-    const filtered = preparedNodes.filter((prepared, idx) => {
-      const pid = prepared.node.person.id;
-      if (
-        pid === selectedPersonId ||
-        pid === anchorPersonId ||
-        pid === focusedPersonId ||
-        kinshipPathPersonIds?.has(pid) ||
-        pinnedNeighborIds.has(pid)
-      ) {
-        return true;
+    if (kinshipPathPersonIds) {
+      for (const pid of kinshipPathPersonIds) {
+        pinIndex(indexById.get(pid));
       }
-      const bounds = spatialIndex.nodeBounds[idx];
-      return bounds ? rectsIntersect(bounds, cullRect) : true;
-    });
-    if (filtered.length === 0 && preparedNodes.length > 0 && preparedNodes[0]) {
+    }
+    if (hitIndices.length === 0 && preparedNodes.length > 0 && preparedNodes[0]) {
       return [preparedNodes[0]];
     }
-    return filtered;
+    if (hitIndices.length > 1) {
+      hitIndices.sort((a, b) => a - b);
+    }
+    return gatherByIndices(preparedNodes, hitIndices);
   }, [
     preparedNodes,
-    spatialIndex.nodeBounds,
+    spatialIndex.nodeGrid,
+    spatialIndex.nodeIndexByPersonId,
     cullRect,
     selectedPersonId,
     anchorPersonId,
@@ -302,6 +344,7 @@ export function useCulledDiagramLayers(params: {
   ]);
 
   return {
+    spatialIndex,
     visibleBuses,
     visibleHangingRails,
     visibleEarlyLossStrips,

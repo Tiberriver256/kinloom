@@ -13,6 +13,7 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
     emit: (event: string, payload?: unknown) => void;
     panByCalls: Array<{ offset: [number, number]; options?: { duration?: number } | undefined }>;
     fitBoundsCalls: number;
+    resizeCalls: number;
     getCanvas: () => HTMLCanvasElement;
   }> = [];
   class FakeMap {
@@ -24,6 +25,7 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
     private zoom = 4;
     panByCalls: Array<{ offset: [number, number]; options?: { duration?: number } | undefined }> = [];
     fitBoundsCalls = 0;
+    resizeCalls = 0;
 
     constructor(opts: { container: HTMLElement }) {
       this.container = opts.container;
@@ -73,8 +75,19 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
       this.on(event, wrapped);
     }
 
-    addControl(): void {}
-    removeControl(): void {}
+    addControl(): void {
+      const existing = this.container.querySelector('.maplibregl-ctrl-attrib');
+      if (!existing) {
+        const details = document.createElement('details');
+        details.className =
+          'maplibregl-ctrl maplibregl-ctrl-attrib maplibregl-compact maplibregl-compact-show';
+        details.setAttribute('open', '');
+        this.container.append(details);
+      }
+    }
+    removeControl(): void {
+      this.container.querySelector('.maplibregl-ctrl-attrib')?.remove();
+    }
     setStyle(): void {
       queueMicrotask(() => {
         this.emit('style.load');
@@ -141,7 +154,9 @@ const { FakeMap, mapInstances } = vi.hoisted(() => {
     queryRenderedFeatures(): Array<{ properties: { id: string } }> {
       return [{ properties: { id: 'stop-1' } }];
     }
-    resize(): void {}
+    resize(): void {
+      this.resizeCalls += 1;
+    }
     remove(): void {}
   }
   return { FakeMap, mapInstances };
@@ -1453,7 +1468,7 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
       const desktopStopLayer = desktopMap.addedLayers.find((l) => l.id === STOP_LAYER_ID);
       expect(desktopStopLayer?.paint?.['circle-radius']).toEqual([
         'case',
-        ['==', ['get', 'selected'], true],
+        ['any', ['boolean', ['feature-state', 'selected'], false], ['==', ['get', 'selected'], true]],
         9,
         5,
       ]);
@@ -1493,7 +1508,7 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
       const mobileStopLayer = mobileMap.addedLayers.find((l) => l.id === STOP_LAYER_ID);
       expect(mobileStopLayer?.paint?.['circle-radius']).toEqual([
         'case',
-        ['==', ['get', 'selected'], true],
+        ['any', ['boolean', ['feature-state', 'selected'], false], ['==', ['get', 'selected'], true]],
         10,
         6,
       ]);
@@ -1903,5 +1918,86 @@ describe('MapPage affordance honesty and zoom control accessibility', () => {
 
     expect(container.querySelector('.map-canvas')?.getAttribute('data-basemap-mode')).toBe('pending');
     expect(playbackBarSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it('does not call map.resize() when toolbar or dock resizes (preventing mid-drag touch freeze) and collapses compact attribution on mount', async () => {
+    const observers: Array<{
+      callback: ResizeObserverCallback;
+      targets: Element[];
+    }> = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      private record: { callback: ResizeObserverCallback; targets: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [] };
+        observers.push(this.record);
+      }
+      observe(target: Element): void {
+        this.record.targets.push(target);
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
+
+    try {
+      const instancesBefore = mapInstances.length;
+      const container = mountEl(
+        <MemoryRouter initialEntries={['/map']}>
+          <ArchiveProvider siteConfig={SITE_CONFIG} initialBundle={SAMPLE_BUNDLE}>
+            <MapPage />
+          </ArchiveProvider>
+        </MemoryRouter>
+      );
+      await flushUi();
+      await flushUi();
+
+      const mapInstance = mapInstances[instancesBefore];
+      expect(mapInstance).toBeDefined();
+
+      // Compact attribution should be collapsed immediately on mount (no dark-mode white pill flash)
+      const attrib = container.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact');
+      expect(attrib).not.toBeNull();
+      expect(attrib?.hasAttribute('open')).toBe(false);
+      expect(attrib?.classList.contains('maplibregl-compact-show')).toBe(false);
+
+      const host = container.querySelector<HTMLElement>('.map-canvas');
+      const toolbar = container.querySelector<HTMLElement>('.map-toolbar');
+      expect(host).not.toBeNull();
+      expect(toolbar).not.toBeNull();
+
+      const mapObserver = observers.find((obs) => host && obs.targets.includes(host));
+      expect(mapObserver).toBeDefined();
+
+      const fireResize = (target: Element, width: number, height: number): void => {
+        const entry = {
+          target,
+          contentRect: { width, height } as DOMRectReadOnly,
+        } as ResizeObserverEntry;
+        mapObserver?.callback([entry], {} as ResizeObserver);
+      };
+
+      // Toolbar width shrink (caused by topbar auto-hiding mid-drag) must NOT call map.resize()
+      if (toolbar) {
+        fireResize(toolbar, 318, 44);
+      }
+      expect(mapInstance?.resizeCalls).toBe(0);
+
+      // Host callback with unchanged 0x0 dimensions must NOT call map.resize()
+      if (host) {
+        fireResize(host, 0, 0);
+      }
+      expect(mapInstance?.resizeCalls).toBe(0);
+
+      // Actual host canvas resize MUST call map.resize() once, and repeat with same size must NOT
+      if (host) {
+        fireResize(host, 390, 844);
+        fireResize(host, 390, 844);
+      }
+      expect(mapInstance?.resizeCalls).toBe(1);
+    } finally {
+      vi.stubGlobal('ResizeObserver', OriginalResizeObserver);
+    }
   });
 });

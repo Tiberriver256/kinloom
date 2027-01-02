@@ -342,26 +342,83 @@ function computeReachableCounts(
   }
   dagOffsets[sccCount] = dagTargetsList.length;
 
-  // Batched 32-person bitset propagation across the condensed DAG
-  const bits = new Uint32Array(sccCount);
-  const sccCounts = new Uint32Array(sccCount);
-  for (let batchStart = 0; batchStart < n; batchStart += 32) {
-    bits.fill(0);
-    const batchEnd = Math.min(n, batchStart + 32);
-    for (let v = batchStart; v < batchEnd; v += 1) {
-      const c = compOf[v] as number;
-      bits[c] = (bits[c] as number) | (1 << (v - batchStart));
+  // Fast O(V+E) path when the condensed DAG is a tree/forest (no node has >1 incoming DAG edge):
+  // exact reachability is simply subtreeSize(c) = sccSize(c) + sum(subtreeSize(v)).
+  const dagInDegree = new Int32Array(sccCount);
+  let isForest = true;
+  for (let e = 0; e < dagTargetsList.length; e += 1) {
+    const v = dagTargetsList[e] as number;
+    const nextIn = (dagInDegree[v] as number) + 1;
+    dagInDegree[v] = nextIn;
+    if (nextIn > 1) {
+      isForest = false;
+      break;
     }
+  }
+
+  const sccCounts = new Uint32Array(sccCount);
+  if (isForest) {
     for (let c = 0; c < sccCount; c += 1) {
-      let mask = bits[c] as number;
+      let total = (sccNodeOffsets[c + 1] as number) - (sccNodeOffsets[c] as number);
       const start = dagOffsets[c] as number;
       const end = dagOffsets[c + 1] as number;
       for (let e = start; e < end; e += 1) {
-        mask |= bits[dagTargetsList[e] as number] as number;
+        total += sccCounts[dagTargetsList[e] as number] as number;
       }
-      bits[c] = mask;
-      if (mask !== 0) {
-        sccCounts[c] = (sccCounts[c] as number) + popcount32(mask);
+      sccCounts[c] = total;
+    }
+  } else {
+    // Batched 128-person (4x Uint32) bitset propagation across the condensed DAG (4x fewer DAG passes)
+    const b0 = new Uint32Array(sccCount);
+    const b1 = new Uint32Array(sccCount);
+    const b2 = new Uint32Array(sccCount);
+    const b3 = new Uint32Array(sccCount);
+    const dagTargets = Int32Array.from(dagTargetsList);
+    for (let batchStart = 0; batchStart < n; batchStart += 128) {
+      b0.fill(0);
+      b1.fill(0);
+      b2.fill(0);
+      b3.fill(0);
+      const batchEnd = Math.min(n, batchStart + 128);
+      for (let v = batchStart; v < batchEnd; v += 1) {
+        const c = compOf[v] as number;
+        const bitIdx = v - batchStart;
+        if (bitIdx < 32) {
+          b0[c] = (b0[c] as number) | (1 << bitIdx);
+        } else if (bitIdx < 64) {
+          b1[c] = (b1[c] as number) | (1 << (bitIdx - 32));
+        } else if (bitIdx < 96) {
+          b2[c] = (b2[c] as number) | (1 << (bitIdx - 64));
+        } else {
+          b3[c] = (b3[c] as number) | (1 << (bitIdx - 96));
+        }
+      }
+      for (let c = 0; c < sccCount; c += 1) {
+        let m0 = b0[c] as number;
+        let m1 = b1[c] as number;
+        let m2 = b2[c] as number;
+        let m3 = b3[c] as number;
+        const start = dagOffsets[c] as number;
+        const end = dagOffsets[c + 1] as number;
+        for (let e = start; e < end; e += 1) {
+          const t = dagTargets[e] as number;
+          m0 |= b0[t] as number;
+          m1 |= b1[t] as number;
+          m2 |= b2[t] as number;
+          m3 |= b3[t] as number;
+        }
+        b0[c] = m0;
+        b1[c] = m1;
+        b2[c] = m2;
+        b3[c] = m3;
+        if ((m0 | m1 | m2 | m3) !== 0) {
+          let add = 0;
+          if (m0 !== 0) add += popcount32(m0);
+          if (m1 !== 0) add += popcount32(m1);
+          if (m2 !== 0) add += popcount32(m2);
+          if (m3 !== 0) add += popcount32(m3);
+          sccCounts[c] = (sccCounts[c] as number) + add;
+        }
       }
     }
   }
@@ -481,38 +538,6 @@ function pickFocalPersonId(
   return bestId;
 }
 
-function mergeSortedNumbers(a: readonly number[], b: readonly number[]): number[] {
-  const aLen = a.length;
-  const bLen = b.length;
-  const merged = new Array<number>(aLen + bLen);
-  let i = 0;
-  let j = 0;
-  let k = 0;
-  while (i < aLen && j < bLen) {
-    const av = a[i] as number;
-    const bv = b[j] as number;
-    if (av <= bv) {
-      merged[k] = av;
-      i += 1;
-    } else {
-      merged[k] = bv;
-      j += 1;
-    }
-    k += 1;
-  }
-  while (i < aLen) {
-    merged[k] = a[i] as number;
-    i += 1;
-    k += 1;
-  }
-  while (j < bLen) {
-    merged[k] = b[j] as number;
-    j += 1;
-    k += 1;
-  }
-  return merged;
-}
-
 function buildPlaceBands(
   bundle: ArchiveBundle,
   people: readonly PrintPerson[],
@@ -593,15 +618,36 @@ function buildPlaceBands(
     readonly mergedTitles: string[];
     readonly placeIds: Set<string>;
     readonly subNames: Set<string>;
-    readonly lats: number[];
-    readonly lngs: number[];
+    readonly coordPlaceWeights: Map<Place, number>;
+    coordCount: number;
     latSum: number;
     lngSum: number;
-    years: number[];
+    readonly yearCounts: Map<number, number>;
+    yearTotal: number;
     earliestYear: number;
     weight: number;
     cachedMedianYear: number;
   }
+
+  const computeWeightedMedianYear = (acc: BandAccumulator): number => {
+    if (acc.yearTotal === 0) {
+      return acc.earliestYear;
+    }
+    const entries = [...acc.yearCounts.entries()];
+    if (entries.length > 1) {
+      entries.sort((a, b) => a[0] - b[0]);
+    }
+    const targetIdx = Math.floor(acc.yearTotal / 2);
+    let seen = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i] as [number, number];
+      seen += entry[1];
+      if (seen > targetIdx) {
+        return entry[0];
+      }
+    }
+    return acc.earliestYear;
+  };
 
   const accumulators = new Map<string, BandAccumulator>();
   const ensureBand = (placeId: string, yearHint: number | null, weightInc: number): void => {
@@ -620,11 +666,12 @@ function buildPlaceBands(
         mergedTitles: [region.name],
         placeIds: new Set<string>([region.id]),
         subNames: new Set<string>(),
-        lats: [],
-        lngs: [],
+        coordPlaceWeights: new Map<Place, number>(),
+        coordCount: 0,
         latSum: 0,
         lngSum: 0,
-        years: [],
+        yearCounts: new Map<number, number>(),
+        yearTotal: 0,
         earliestYear: initialYear,
         weight: 0,
         cachedMedianYear: initialYear,
@@ -636,13 +683,14 @@ function buildPlaceBands(
       acc.subNames.add(place.name);
     }
     if (Number.isFinite(place.lat) && Number.isFinite(place.lng) && (place.lat !== 0 || place.lng !== 0)) {
-      acc.lats.push(place.lat);
-      acc.lngs.push(place.lng);
+      acc.coordPlaceWeights.set(place, (acc.coordPlaceWeights.get(place) ?? 0) + 1);
+      acc.coordCount += 1;
       acc.latSum += place.lat;
       acc.lngSum += place.lng;
     }
     if (yearHint !== null) {
-      acc.years.push(yearHint);
+      acc.yearCounts.set(yearHint, (acc.yearCounts.get(yearHint) ?? 0) + 1);
+      acc.yearTotal += 1;
       if (yearHint < acc.earliestYear) {
         acc.earliestYear = yearHint;
       }
@@ -686,11 +734,7 @@ function buildPlaceBands(
   }
 
   for (const acc of accumulators.values()) {
-    if (acc.years.length > 1) {
-      acc.years.sort((a, b) => a - b);
-    }
-    acc.cachedMedianYear =
-      acc.years.length === 0 ? acc.earliestYear : (acc.years[Math.floor(acc.years.length / 2)] as number);
+    acc.cachedMedianYear = computeWeightedMedianYear(acc);
   }
 
   const regionTransitions = new Map<string, Map<string, number>>();
@@ -771,9 +815,9 @@ function buildPlaceBands(
     active.pop();
 
     const vMed = victim.cachedMedianYear;
-    const vHasCenter = victim.lats.length > 0;
-    const vLat = vHasCenter ? victim.latSum / victim.lats.length : 0;
-    const vLng = vHasCenter ? victim.lngSum / victim.lngs.length : 0;
+    const vHasCenter = victim.coordCount > 0;
+    const vLat = vHasCenter ? victim.latSum / victim.coordCount : 0;
+    const vLng = vHasCenter ? victim.lngSum / victim.coordCount : 0;
     const victimTransitions = regionTransitions.get(victim.key);
 
     let bestTarget = active[0] as BandAccumulator;
@@ -790,9 +834,9 @@ function buildPlaceBands(
       }
 
       let geoPenalty = 10;
-      if (vHasCenter && cand.lats.length > 0) {
-        const dLat = vLat - cand.latSum / cand.lats.length;
-        const dLng = vLng - cand.lngSum / cand.lngs.length;
+      if (vHasCenter && cand.coordCount > 0) {
+        const dLat = vLat - cand.latSum / cand.coordCount;
+        const dLng = vLng - cand.lngSum / cand.coordCount;
         geoPenalty =
           Math.abs(dLat) >= 80 || Math.abs(dLng) >= 80 ? 40 : Math.min(40, Math.hypot(dLat, dLng) * 0.5);
       }
@@ -821,23 +865,22 @@ function buildPlaceBands(
     for (const sub of victim.subNames) {
       bestTarget.subNames.add(sub);
     }
-    for (let i = 0; i < victim.lats.length; i += 1) {
-      bestTarget.lats.push(victim.lats[i] as number);
-      bestTarget.lngs.push(victim.lngs[i] as number);
+    for (const [pl, cnt] of victim.coordPlaceWeights) {
+      bestTarget.coordPlaceWeights.set(pl, (bestTarget.coordPlaceWeights.get(pl) ?? 0) + cnt);
     }
+    bestTarget.coordCount += victim.coordCount;
     bestTarget.latSum += victim.latSum;
     bestTarget.lngSum += victim.lngSum;
-    if (victim.years.length > 0) {
-      bestTarget.years =
-        bestTarget.years.length === 0 ? victim.years : mergeSortedNumbers(bestTarget.years, victim.years);
+    if (victim.yearTotal > 0) {
+      for (const [yr, cnt] of victim.yearCounts) {
+        bestTarget.yearCounts.set(yr, (bestTarget.yearCounts.get(yr) ?? 0) + cnt);
+      }
+      bestTarget.yearTotal += victim.yearTotal;
     }
     if (victim.earliestYear < bestTarget.earliestYear) {
       bestTarget.earliestYear = victim.earliestYear;
     }
-    bestTarget.cachedMedianYear =
-      bestTarget.years.length === 0
-        ? bestTarget.earliestYear
-        : (bestTarget.years[Math.floor(bestTarget.years.length / 2)] as number);
+    bestTarget.cachedMedianYear = computeWeightedMedianYear(bestTarget);
     bestTarget.weight += victim.weight;
   }
 
@@ -852,20 +895,31 @@ function buildPlaceBands(
   const computeRepresentativeCentroid = (
     acc: BandAccumulator
   ): { readonly lat: number; readonly lng: number } | null => {
-    if (acc.lats.length === 0 || acc.lngs.length === 0) {
+    if (acc.coordCount === 0) {
       return null;
     }
-    const sortedLngs = [...acc.lngs].sort((a, b) => a - b);
-    const medLng = sortedLngs[Math.floor(sortedLngs.length / 2)] as number;
+    const entries = [...acc.coordPlaceWeights.entries()];
+    entries.sort((a, b) => a[0].lng - b[0].lng);
+    const targetIdx = Math.floor(acc.coordCount / 2);
+    let seen = 0;
+    let medLng = entries[0]?.[0].lng ?? 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i] as [Place, number];
+      seen += entry[1];
+      if (seen > targetIdx) {
+        medLng = entry[0].lng;
+        break;
+      }
+    }
     let cLatSum = 0;
     let cLngSum = 0;
     let cCount = 0;
-    for (let i = 0; i < acc.lats.length; i += 1) {
-      const lng = acc.lngs[i] as number;
-      if (Math.abs(lng - medLng) <= 20) {
-        cLatSum += acc.lats[i] as number;
-        cLngSum += lng;
-        cCount += 1;
+    for (let i = 0; i < entries.length; i += 1) {
+      const [pl, cnt] = entries[i] as [Place, number];
+      if (Math.abs(pl.lng - medLng) <= 20) {
+        cLatSum += pl.lat * cnt;
+        cLngSum += pl.lng * cnt;
+        cCount += cnt;
       }
     }
     return {
@@ -1123,12 +1177,17 @@ function selectMilestoneEvents(
   yearMin: number,
   yearMax: number
 ): readonly PrintMilestoneEvent[] {
-  const candidates = validEvents.filter((e) => e.year !== null && e.title.trim().length > 0);
-  if (candidates.length === 0) {
-    return [];
-  }
+  const MAX_BUCKET = 119;
+  const buckets: Array<
+    Array<{ readonly evt: ArchiveEvent; readonly principalId: string | null }> | undefined
+  > = new Array(MAX_BUCKET + 1);
+  let highestScore = -1;
 
-  const scored = candidates.map((evt) => {
+  for (let i = 0; i < validEvents.length; i += 1) {
+    const evt = validEvents[i];
+    if (!evt || evt.year === null || evt.title.trim().length === 0) {
+      continue;
+    }
     let score = 0;
     if (evt.scope === 'national' || evt.scope === 'global') {
       score += 25;
@@ -1139,33 +1198,65 @@ function selectMilestoneEvents(
       score += 22;
     }
     if (evt.severity_rank !== null && evt.severity_rank !== undefined) {
-      score += Math.min(20, evt.severity_rank * 4);
+      score += Math.min(20, Math.max(0, Math.trunc(evt.severity_rank * 4)));
     }
-    const principal = evt.participants.find((pt) => pt.role === 'principal' && byId.has(pt.person_id));
-    if (principal && focalPersonId && principal.person_id === focalPersonId) {
+    let principalId: string | null = null;
+    const pts = evt.participants;
+    for (let j = 0; j < pts.length; j += 1) {
+      const pt = pts[j];
+      if (pt && pt.role === 'principal' && byId.has(pt.person_id)) {
+        principalId = pt.person_id;
+        break;
+      }
+    }
+    if (principalId !== null && focalPersonId && principalId === focalPersonId) {
       score += 26;
     }
     if (evt.place_id) {
       score += 6;
     }
-    return { evt, score, principalId: principal?.person_id ?? null };
-  });
+    const clampedScore = score > MAX_BUCKET ? MAX_BUCKET : score < 0 ? 0 : score;
+    if (clampedScore > highestScore) {
+      highestScore = clampedScore;
+    }
+    let bucket = buckets[clampedScore];
+    if (!bucket) {
+      bucket = [];
+      buckets[clampedScore] = bucket;
+    }
+    bucket.push({ evt, principalId });
+  }
 
-  scored.sort((a, b) => b.score - a.score || (a.evt.year as number) - (b.evt.year as number));
+  if (highestScore < 0) {
+    return [];
+  }
 
   const maxEvents = 14;
   const minGapYears = Math.max(2, Math.floor((yearMax - yearMin) / (maxEvents * 3.2)));
-  const picked: Array<(typeof scored)[number]> = [];
+  const picked: Array<{ readonly evt: ArchiveEvent; readonly principalId: string | null }> = [];
 
-  for (const cand of scored) {
-    if (picked.length >= maxEvents) {
-      break;
-    }
-    const yr = cand.evt.year as number;
-    if (picked.some((p) => Math.abs((p.evt.year as number) - yr) < minGapYears)) {
+  for (let s = highestScore; s >= 0 && picked.length < maxEvents; s -= 1) {
+    const bucket = buckets[s];
+    if (!bucket || bucket.length === 0) {
       continue;
     }
-    picked.push(cand);
+    if (bucket.length > 1) {
+      bucket.sort((a, b) => (a.evt.year as number) - (b.evt.year as number));
+    }
+    for (let i = 0; i < bucket.length && picked.length < maxEvents; i += 1) {
+      const cand = bucket[i] as { readonly evt: ArchiveEvent; readonly principalId: string | null };
+      const yr = cand.evt.year as number;
+      let tooClose = false;
+      for (let k = 0; k < picked.length; k += 1) {
+        if (Math.abs(((picked[k]?.evt.year as number) ?? 0) - yr) < minGapYears) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (!tooClose) {
+        picked.push(cand);
+      }
+    }
   }
 
   picked.sort((a, b) => (a.evt.year as number) - (b.evt.year as number));

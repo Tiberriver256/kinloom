@@ -191,14 +191,42 @@ async function loadUiPlugins(
 export const WorkerSpaRoot: React.FC<{
   readonly initialEnvelope: BootstrapEnvelope;
   readonly initialPlugins: readonly KinloomUiPlugin[];
+  readonly bootstrapPromise?: Promise<BootstrapEnvelope> | undefined;
   readonly fetchImpl?: typeof fetch;
   readonly initialEntries?: string[];
-}> = ({ initialEnvelope, initialPlugins, fetchImpl, initialEntries }) => {
+}> = ({ initialEnvelope, initialPlugins, bootstrapPromise, fetchImpl, initialEntries }) => {
   const [envelope, setEnvelope] = useState<BootstrapEnvelope>(initialEnvelope);
+  const [bootstrapSettled, setBootstrapSettled] = useState<boolean>(bootstrapPromise === undefined);
   const [uiPlugins, setUiPlugins] = useState<readonly KinloomUiPlugin[]>(initialPlugins);
   const authenticatedRef = useRef<boolean>(initialEnvelope.authenticated);
   authenticatedRef.current = envelope.authenticated;
   const initialCapabilitiesRef = useRef(initialEnvelope.authState?.capabilities);
+  const bootstrapPromiseRef = useRef<Promise<BootstrapEnvelope> | null>(bootstrapPromise ?? null);
+
+  useEffect(() => {
+    if (!bootstrapPromise) {
+      return undefined;
+    }
+    let cancelled = false;
+    void bootstrapPromise
+      .then((resolved) => {
+        if (cancelled) {
+          return;
+        }
+        initialCapabilitiesRef.current = resolved.authState?.capabilities;
+        authenticatedRef.current = resolved.authenticated;
+        setEnvelope(resolved);
+        setBootstrapSettled(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBootstrapSettled(true);
+        }
+      });
+    return (): void => {
+      cancelled = true;
+    };
+  }, [bootstrapPromise]);
 
   useEffect(() => {
     if (envelope.siteConfig.site.title) {
@@ -207,7 +235,7 @@ export const WorkerSpaRoot: React.FC<{
   }, [envelope.siteConfig.site.title]);
 
   useEffect(() => {
-    if (initialPlugins.length > 0) {
+    if (initialPlugins.length > 0 || !bootstrapSettled) {
       return undefined;
     }
     let cancelled = false;
@@ -221,7 +249,7 @@ export const WorkerSpaRoot: React.FC<{
     return (): void => {
       cancelled = true;
     };
-  }, [envelope.enabledServerPlugins, initialPlugins.length]);
+  }, [envelope.enabledServerPlugins, initialPlugins.length, bootstrapSettled]);
 
   const dataSource = useMemo<ArchiveDataSource>(() => {
     const resolvedFetch: typeof fetch = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -235,6 +263,18 @@ export const WorkerSpaRoot: React.FC<{
     const originalGetSession = httpDs.getSession.bind(httpDs);
     return Object.assign(Object.create(Object.getPrototypeOf(httpDs)), httpDs, {
       async getSession(options?: { signal?: AbortSignal }) {
+        const pendingBootstrap = bootstrapPromiseRef.current;
+        if (pendingBootstrap) {
+          bootstrapPromiseRef.current = null;
+          try {
+            const boot = await pendingBootstrap;
+            if (boot.authState) {
+              return boot.authState;
+            }
+          } catch {
+            // Fall through to live /api/session request if bootstrap fails.
+          }
+        }
         const sessionInfo = await originalGetSession(options);
         if (!authenticatedRef.current && sessionInfo.session.principal_kind !== 'anonymous') {
           const refreshed = await fetchRuntimeBootstrap(resolvedFetch);
@@ -264,24 +304,26 @@ export const WorkerSpaRoot: React.FC<{
   );
 };
 
-async function bootstrap(): Promise<void> {
+function bootstrap(): void {
   installGlobalErrorHandlers();
   const rootElement = document.querySelector('#root');
   if (!rootElement) {
     throw new Error('Root element #root not found');
   }
-  const initialEnvelope = await fetchRuntimeBootstrap();
-  if (initialEnvelope.siteConfig.site.title) {
-    document.title = initialEnvelope.siteConfig.site.title;
-  }
-  // Mount the application immediately without blocking first paint on optional plugin chunks.
+  // Start /api/bootstrap and mount React immediately in parallel so UI shell hydration
+  // and IndexedDB bundle cache reads overlap the bootstrap network round-trip.
+  const bootstrapPromise = fetchRuntimeBootstrap();
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
-      <WorkerSpaRoot initialEnvelope={initialEnvelope} initialPlugins={[]} />
+      <WorkerSpaRoot
+        initialEnvelope={buildFallbackEnvelope()}
+        initialPlugins={[]}
+        bootstrapPromise={bootstrapPromise}
+      />
     </React.StrictMode>
   );
 }
 
 if (typeof document !== 'undefined' && document.querySelector('#root')) {
-  void bootstrap();
+  bootstrap();
 }

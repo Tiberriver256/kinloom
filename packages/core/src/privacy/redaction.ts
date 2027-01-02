@@ -13,7 +13,12 @@ import type {
   SourceRecord,
 } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
-import { buildCompiledPrivacyContext, type CompiledPrivacyContext } from './context.js';
+import {
+  buildCompiledPrivacyContext,
+  type CompiledPrivacyContext,
+  getInternalPrivacyFastMatchers,
+  type InternalPrivacyFastMatchers,
+} from './context.js';
 import {
   type FilterMediaPrivacyOptions,
   isCompiledPerson,
@@ -25,7 +30,13 @@ import {
   stripLivingResearchExtensions,
   UNICODE_LIVING_BOUNDARY_PREFIX,
 } from './policy.js';
-import { mayMatchPattern } from './prefilter.js';
+import {
+  mayMatchPattern,
+  tryCollectAsciiMatchesWithPrefilter,
+  tryCollectAsciiMatchesWithPrefilterObj,
+  tryScrubAsciiWithPrefilterObj,
+  type WordTokenPrefilter,
+} from './prefilter.js';
 
 export interface ApplyPrivacyFilterOptions {
   privacy?: Partial<PrivacyConfig> | undefined;
@@ -264,12 +275,44 @@ function collectReviewFlagsForField(
   pattern: RegExp,
   reviewFlags: string[]
 ): boolean {
-  if (!fieldText || !mayMatchPattern(pattern, fieldText)) {
+  if (!fieldText) {
+    return false;
+  }
+  const hasLeadingBoundaryGroup = pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX);
+  if (hasLeadingBoundaryGroup) {
+    const fastMatches = tryCollectAsciiMatchesWithPrefilter(pattern, fieldText);
+    if (fastMatches !== null) {
+      if (fastMatches.length === 0) {
+        return false;
+      }
+      if (fastMatches.length === 1) {
+        const only = fastMatches[0];
+        if (only) {
+          reviewFlags.push(`[${eventId}] '${title}' mentions living person '${only}' in ${fieldLabel}.`);
+          return true;
+        }
+        return false;
+      }
+      const seen = new Set<string>();
+      let matched = false;
+      for (let i = 0; i < fastMatches.length; i += 1) {
+        const lname = fastMatches[i];
+        if (lname) {
+          matched = true;
+          if (!seen.has(lname)) {
+            seen.add(lname);
+            reviewFlags.push(`[${eventId}] '${title}' mentions living person '${lname}' in ${fieldLabel}.`);
+          }
+        }
+      }
+      return matched;
+    }
+  }
+  if (!mayMatchPattern(pattern, fieldText)) {
     return false;
   }
   let matched = false;
   const seen = new Set<string>();
-  const hasLeadingBoundaryGroup = pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX);
   pattern.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(fieldText)) !== null) {
@@ -283,6 +326,95 @@ function collectReviewFlagsForField(
     }
   }
   return matched;
+}
+
+function scrubWithLazyPattern(
+  text: string,
+  pf: WordTokenPrefilter | null,
+  getPattern: () => RegExp | null
+): string {
+  if (!text) {
+    return text;
+  }
+  if (pf) {
+    const fast = tryScrubAsciiWithPrefilterObj(pf, text, 'Living');
+    if (fast !== null) {
+      return fast;
+    }
+  }
+  const pattern = getPattern();
+  return pattern ? scrubLivingNames(text, pattern) : text;
+}
+
+function collectReviewFlagsFast(
+  eventId: string,
+  title: string,
+  fieldText: string,
+  fieldLabel: 'event title' | 'summary prose',
+  pf: WordTokenPrefilter | null,
+  getPattern: () => RegExp | null,
+  reviewFlags: string[]
+): boolean {
+  if (!fieldText) {
+    return false;
+  }
+  if (pf) {
+    const fastMatches = tryCollectAsciiMatchesWithPrefilterObj(pf, fieldText);
+    if (fastMatches !== null) {
+      if (fastMatches.length === 0) {
+        return false;
+      }
+      if (fastMatches.length === 1) {
+        const only = fastMatches[0];
+        if (only) {
+          reviewFlags.push(`[${eventId}] '${title}' mentions living person '${only}' in ${fieldLabel}.`);
+          return true;
+        }
+        return false;
+      }
+      const seen = new Set<string>();
+      let matched = false;
+      for (let i = 0; i < fastMatches.length; i += 1) {
+        const lname = fastMatches[i];
+        if (lname) {
+          matched = true;
+          if (!seen.has(lname)) {
+            seen.add(lname);
+            reviewFlags.push(`[${eventId}] '${title}' mentions living person '${lname}' in ${fieldLabel}.`);
+          }
+        }
+      }
+      return matched;
+    }
+  }
+  const pattern = getPattern();
+  return pattern
+    ? collectReviewFlagsForField(eventId, title, fieldText, fieldLabel, pattern, reviewFlags)
+    : false;
+}
+
+function scrubEventSourcesFast(sources: RawEvent['sources'], fast: InternalPrivacyFastMatchers): void {
+  if (!fast.hasSourceNames || sources.length === 0) {
+    return;
+  }
+  for (let i = 0; i < sources.length; i += 1) {
+    const src = sources[i];
+    if (!src) continue;
+    if (src.citation_detail) {
+      src.citation_detail = scrubWithLazyPattern(
+        src.citation_detail,
+        fast.sourcePrefilter,
+        fast.getSourceLivingPattern
+      );
+    }
+    if (src.scan_title) {
+      src.scan_title = scrubWithLazyPattern(
+        src.scan_title,
+        fast.sourcePrefilter,
+        fast.getSourceLivingPattern
+      );
+    }
+  }
 }
 
 function applyPrivacyFilterCore<TPerson extends RawPerson>(
@@ -329,10 +461,11 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
     });
   }
   const livingIds = ctx.livingIds;
-  const livingPattern = mode === 'public' ? ctx.livingPattern : null;
-  const sourceLivingPattern = mode === 'public' ? ctx.sourceLivingPattern : null;
-  const unlinkedEventTextPattern = mode === 'public' ? ctx.unlinkedEventTextPattern : null;
-  const reviewPattern = mode === 'public' ? ctx.reviewPattern : null;
+  const fastMatchers = mode === 'public' ? getInternalPrivacyFastMatchers(ctx) : undefined;
+  const livingPattern = mode === 'public' && !fastMatchers ? ctx.livingPattern : null;
+  const sourceLivingPattern = mode === 'public' && !fastMatchers ? ctx.sourceLivingPattern : null;
+  const unlinkedEventTextPattern = mode === 'public' && !fastMatchers ? ctx.unlinkedEventTextPattern : null;
+  const reviewPattern = mode === 'public' && !fastMatchers ? ctx.reviewPattern : null;
   const reviewFlags: string[] = [];
 
   const outPeople: TPerson[] = people.map((p) =>
@@ -370,39 +503,90 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
     if (!hasLivingParticipant) {
       const copy = cloneInputs ? cloneEventFast(ev) : ev;
       if (mode === 'public') {
-        scrubEventSourcesLivingNames(copy.sources, sourceLivingPattern);
-        if (reviewPattern || unlinkedEventTextPattern) {
-          const title = copy.title || '';
-          const summary = copy.summary || '';
-          const combinedText = title && summary ? `${title}\n${summary}` : title || summary;
-          if (combinedText && (!livingPattern || mayMatchPattern(livingPattern, combinedText))) {
-            let titleMatchedReview = true;
-            let summaryMatchedReview = true;
-            if (reviewPattern) {
-              titleMatchedReview = collectReviewFlagsForField(
-                copy.id,
-                title,
-                title,
-                'event title',
-                reviewPattern,
-                reviewFlags
-              );
-              summaryMatchedReview = collectReviewFlagsForField(
-                copy.id,
-                title,
-                summary,
-                'summary prose',
-                reviewPattern,
-                reviewFlags
-              );
-            }
-            if (unlinkedEventTextPattern) {
-              const samePattern = reviewPattern === unlinkedEventTextPattern;
-              if (title && (!samePattern || titleMatchedReview)) {
-                copy.title = scrubLivingNames(title, unlinkedEventTextPattern);
+        if (fastMatchers) {
+          scrubEventSourcesFast(copy.sources, fastMatchers);
+          if (fastMatchers.hasReviewNames || fastMatchers.hasUnlinkedNames) {
+            const title = copy.title || '';
+            const summary = copy.summary || '';
+            const combinedText = title && summary ? `${title}\n${summary}` : title || summary;
+            const sentinel = fastMatchers.livingPrefilterSentinel;
+            if (combinedText && (!sentinel || mayMatchPattern(sentinel, combinedText))) {
+              let titleMatchedReview = true;
+              let summaryMatchedReview = true;
+              if (fastMatchers.hasReviewNames) {
+                titleMatchedReview = collectReviewFlagsFast(
+                  copy.id,
+                  title,
+                  title,
+                  'event title',
+                  fastMatchers.reviewPrefilter,
+                  fastMatchers.getReviewPattern,
+                  reviewFlags
+                );
+                summaryMatchedReview = collectReviewFlagsFast(
+                  copy.id,
+                  title,
+                  summary,
+                  'summary prose',
+                  fastMatchers.reviewPrefilter,
+                  fastMatchers.getReviewPattern,
+                  reviewFlags
+                );
               }
-              if (summary && (!samePattern || summaryMatchedReview)) {
-                copy.summary = scrubLivingNames(summary, unlinkedEventTextPattern);
+              if (fastMatchers.hasUnlinkedNames) {
+                const samePattern = fastMatchers.reviewSameAsUnlinked;
+                if (title && (!samePattern || titleMatchedReview)) {
+                  copy.title = scrubWithLazyPattern(
+                    title,
+                    fastMatchers.unlinkedPrefilter,
+                    fastMatchers.getUnlinkedEventTextPattern
+                  );
+                }
+                if (summary && (!samePattern || summaryMatchedReview)) {
+                  copy.summary = scrubWithLazyPattern(
+                    summary,
+                    fastMatchers.unlinkedPrefilter,
+                    fastMatchers.getUnlinkedEventTextPattern
+                  );
+                }
+              }
+            }
+          }
+        } else {
+          scrubEventSourcesLivingNames(copy.sources, sourceLivingPattern);
+          if (reviewPattern || unlinkedEventTextPattern) {
+            const title = copy.title || '';
+            const summary = copy.summary || '';
+            const combinedText = title && summary ? `${title}\n${summary}` : title || summary;
+            if (combinedText && (!livingPattern || mayMatchPattern(livingPattern, combinedText))) {
+              let titleMatchedReview = true;
+              let summaryMatchedReview = true;
+              if (reviewPattern) {
+                titleMatchedReview = collectReviewFlagsForField(
+                  copy.id,
+                  title,
+                  title,
+                  'event title',
+                  reviewPattern,
+                  reviewFlags
+                );
+                summaryMatchedReview = collectReviewFlagsForField(
+                  copy.id,
+                  title,
+                  summary,
+                  'summary prose',
+                  reviewPattern,
+                  reviewFlags
+                );
+              }
+              if (unlinkedEventTextPattern) {
+                const samePattern = reviewPattern === unlinkedEventTextPattern;
+                if (title && (!samePattern || titleMatchedReview)) {
+                  copy.title = scrubLivingNames(title, unlinkedEventTextPattern);
+                }
+                if (summary && (!samePattern || summaryMatchedReview)) {
+                  copy.summary = scrubLivingNames(summary, unlinkedEventTextPattern);
+                }
               }
             }
           }
@@ -412,7 +596,9 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
       continue;
     }
 
-    const redacted = redactSingleEvent(ev, livingIds, livingPattern, mode, redactOpts);
+    const effectiveLivingPattern =
+      mode === 'public' ? (fastMatchers ? fastMatchers.getLivingPattern() : livingPattern) : null;
+    const redacted = redactSingleEvent(ev, livingIds, effectiveLivingPattern, mode, redactOpts);
     if (redacted) {
       outEvents.push(redacted);
     }
@@ -423,10 +609,47 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
     ? residenceSpans.filter((s) => !livingIds.has(s.person_id))
     : [...residenceSpans];
   const outSpans = cloneInputs ? filteredSpans.map((s) => ({ ...s })) : filteredSpans;
-  const outSources =
-    options?.sources !== undefined
-      ? filterSourcesForPrivacy(options.sources, sourceLivingPattern, mode, { cloneInputs })
-      : undefined;
+  let outSources: SourceRecord[] | undefined;
+  if (options?.sources !== undefined) {
+    if (mode === 'public' && fastMatchers) {
+      if (!fastMatchers.hasSourceNames) {
+        outSources = cloneInputs ? options.sources.map((s) => ({ ...s })) : [...options.sources];
+      } else {
+        outSources = options.sources.map((source) => {
+          const copy = cloneInputs ? { ...source } : source;
+          copy.citation = scrubWithLazyPattern(
+            copy.citation,
+            fastMatchers.sourcePrefilter,
+            fastMatchers.getSourceLivingPattern
+          );
+          if (copy.author) {
+            copy.author = scrubWithLazyPattern(
+              copy.author,
+              fastMatchers.sourcePrefilter,
+              fastMatchers.getSourceLivingPattern
+            );
+          }
+          if (copy.publisher) {
+            copy.publisher = scrubWithLazyPattern(
+              copy.publisher,
+              fastMatchers.sourcePrefilter,
+              fastMatchers.getSourceLivingPattern
+            );
+          }
+          if (copy.repository) {
+            copy.repository = scrubWithLazyPattern(
+              copy.repository,
+              fastMatchers.sourcePrefilter,
+              fastMatchers.getSourceLivingPattern
+            );
+          }
+          return copy;
+        });
+      }
+    } else {
+      outSources = filterSourcesForPrivacy(options.sources, sourceLivingPattern, mode, { cloneInputs });
+    }
+  }
 
   return {
     people: outPeople,

@@ -24,6 +24,7 @@ import {
   getFitOptions,
   setPeriodBasemap,
   syncFamilyOverlay,
+  syncFamilyOverlayTransientState,
 } from './mapLibreLayers.js';
 import {
   computeAntimeridianSafeBounds,
@@ -48,6 +49,7 @@ export interface UseMigrationMapControllerParams {
   readonly playing: boolean;
   readonly drawerExpanded: boolean;
   readonly overlay: FeatureCollection;
+  readonly segmentToStopIndex?: readonly number[] | undefined;
   readonly defaultBounds: [[number, number], [number, number]];
   readonly setSelectedPersonId: React.Dispatch<React.SetStateAction<string>>;
   readonly setSelectedStopId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -190,6 +192,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     playing,
     drawerExpanded,
     overlay,
+    segmentToStopIndex,
     defaultBounds,
     setSelectedPersonId,
     setSelectedStopId,
@@ -220,6 +223,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
   const retryTriggerRef = useRef<(() => void) | null>(null);
   const switchBasemapTriggerRef = useRef<((next: MapBasemapStyle) => void) | null>(null);
   const basemapStyleRef = useRef<MapBasemapStyle>('modern');
+  const prevSelectedStopIdRef = useRef<string | null>(null);
 
   const [basemapStyle, setBasemapStyleState] = useState<MapBasemapStyle>('modern');
   const [historicalMap, setHistoricalMap] = useState<HistoricalMapStatus>({ kind: 'modern' });
@@ -247,9 +251,32 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     };
   });
 
+  const latestSegmentIndex = (() => {
+    if (stepIndex < 0 || !segmentToStopIndex || segmentToStopIndex.length === 0) {
+      return -1;
+    }
+    let lastIdx = -1;
+    for (let i = 0; i < segmentToStopIndex.length; i += 1) {
+      if ((segmentToStopIndex[i] ?? Infinity) <= stepIndex) {
+        lastIdx = i;
+      }
+    }
+    return lastIdx;
+  })();
+
   const overlayRef = useRef(overlay);
+  const transientStateRef = useRef({
+    selectedStopId: selectedStop?.id ?? null,
+    stepIndex,
+    latestSegmentIndex,
+  });
   useLayoutEffect(() => {
     overlayRef.current = overlay;
+    transientStateRef.current = {
+      selectedStopId: selectedStop?.id ?? null,
+      stepIndex,
+      latestSegmentIndex,
+    };
   });
 
   const eraYear = selectedStop?.year ?? (stepIndex >= 0 ? stops[stepIndex]?.year : null);
@@ -362,8 +389,24 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     if (typeof ResizeObserver === 'undefined') {
       return undefined;
     }
-    const observer = new ResizeObserver(() => {
+    let lastHostWidth = host ? host.clientWidth : 0;
+    let lastHostHeight = host ? host.clientHeight : 0;
+    const observer = new ResizeObserver((entries) => {
       syncOverlayOffsets();
+      if (!host) {
+        return;
+      }
+      const hostEntry = entries.find((entry) => entry.target === host);
+      if (!hostEntry) {
+        return;
+      }
+      const nextWidth = Math.round(hostEntry.contentRect?.width ?? host.clientWidth);
+      const nextHeight = Math.round(hostEntry.contentRect?.height ?? host.clientHeight);
+      if (nextWidth === lastHostWidth && nextHeight === lastHostHeight) {
+        return;
+      }
+      lastHostWidth = nextWidth;
+      lastHostHeight = nextHeight;
       const active = mapRef.current;
       if (active && typeof active.resize === 'function') {
         active.resize();
@@ -440,6 +483,13 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
       activeAttribution = buildAttributionControl(loadedMapLibre, mode);
       map.addControl(activeAttribution, 'bottom-left');
+      // MapLibre v5 defaults compact AttributionControl to expanded (`open` + `maplibregl-compact-show`)
+      // until the first map move; start collapsed so mobile viewports do not flash and snap shut on first touch.
+      const attribEl = host.querySelector<HTMLElement>('.maplibregl-ctrl-attrib.maplibregl-compact');
+      if (attribEl) {
+        attribEl.removeAttribute('open');
+        attribEl.classList.remove('maplibregl-compact-show');
+      }
     };
 
     const initialIsDark = readResolvedDarkMode();
@@ -641,7 +691,20 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
         styleLoadedRef.current = true;
         const darkNow = readResolvedDarkMode();
         if (typeof mapInstance.resize === 'function') {
-          mapInstance.resize();
+          const canvas = typeof mapInstance.getCanvas === 'function' ? mapInstance.getCanvas() : null;
+          const hostW = host.clientWidth;
+          const hostH = host.clientHeight;
+          const needsResize =
+            hostW > 0 &&
+            hostH > 0 &&
+            (!canvas ||
+              canvas.width === 0 ||
+              canvas.height === 0 ||
+              Math.round(canvas.clientWidth) !== hostW ||
+              Math.round(canvas.clientHeight) !== hostH);
+          if (needsResize) {
+            mapInstance.resize();
+          }
         }
         if (usingOhmStyleRef.current) {
           setPeriodBasemap(mapInstance, darkNow);
@@ -666,6 +729,14 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
           },
           darkNow
         );
+        const transientNow = transientStateRef.current;
+        syncFamilyOverlayTransientState(mapInstance, {
+          prevSelectedStopId: null,
+          selectedStopId: transientNow.selectedStopId,
+          stepIndex: transientNow.stepIndex,
+          latestSegmentIndex: transientNow.latestSegmentIndex,
+        });
+        prevSelectedStopIdRef.current = transientNow.selectedStopId;
         applyMapThemeToLayers(mapInstance, darkNow);
       };
 
@@ -800,7 +871,30 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       },
       readResolvedDarkMode()
     );
+    const transientNow = transientStateRef.current;
+    syncFamilyOverlayTransientState(map, {
+      prevSelectedStopId: null,
+      selectedStopId: transientNow.selectedStopId,
+      stepIndex: transientNow.stepIndex,
+      latestSegmentIndex: transientNow.latestSegmentIndex,
+    });
+    prevSelectedStopIdRef.current = transientNow.selectedStopId;
   }, [overlay]);
+
+  const effectiveSelectedStopId = selectedStop?.id ?? null;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) {
+      return;
+    }
+    syncFamilyOverlayTransientState(map, {
+      prevSelectedStopId: prevSelectedStopIdRef.current,
+      selectedStopId: effectiveSelectedStopId,
+      stepIndex,
+      latestSegmentIndex,
+    });
+    prevSelectedStopIdRef.current = effectiveSelectedStopId;
+  }, [effectiveSelectedStopId, stepIndex, latestSegmentIndex]);
 
   useEffect(() => {
     const map = mapRef.current;

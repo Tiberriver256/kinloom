@@ -14,6 +14,7 @@ import {
 } from '@kinloom/core';
 import { z } from 'zod';
 import type { BundleReadService } from '../../services/bundleReadService.js';
+import { tryFastValidateBatchSubmission } from '../../services/wikiWrite/batchCompiler.js';
 import { KINLOOM_CHANGESET_VERSION_HEADER } from '../../services/wikiWrite/changesetPolicy.js';
 import type { WikiWriteService } from '../../services/wikiWriteService.js';
 import { KINLOOM_SERVER_VERSION } from '../../version.js';
@@ -390,7 +391,9 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
         telemetry,
         bearerRejected: auth.bearerRejected,
       });
-      const submission = BatchSubmissionSchema.parse(await readJsonBody(request));
+      const rawSubmission = await readJsonBody(request);
+      const submission =
+        tryFastValidateBatchSubmission(rawSubmission) ?? BatchSubmissionSchema.parse(rawSubmission);
       const committed = await timeSpan(telemetry, 'd1', () =>
         wikiWriteService.submitBatch({
           submission,

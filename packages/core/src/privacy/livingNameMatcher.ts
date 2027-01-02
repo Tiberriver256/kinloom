@@ -663,7 +663,7 @@ export function mayMatchLivingNameMatcher(matcher: CompiledLivingNameMatcher, te
   }
   const combined = matcherCombinedPrefilter.get(matcher);
   if (combined) {
-    return text.length >= combined.minLen && combined.regex.test(text);
+    return mayMatchPrefilter(combined, text);
   }
   if (matcher.exactPattern && mayMatchPattern(matcher.exactPattern, text)) {
     return true;
@@ -676,10 +676,10 @@ export function mayMatchLivingNameMatcher(matcher: CompiledLivingNameMatcher, te
   return false;
 }
 
-export function compileLivingNameRegex(
+export function collectLivingNameRegexLabels(
   livingPeople: readonly LivingNamePerson[],
   deceasedPeople: readonly LivingNamePerson[] = []
-): RegExp | null {
+): string[] {
   const names = new Set<string>();
   const candidateDerived = new Map<string, string>();
   for (const person of livingPeople) {
@@ -707,7 +707,14 @@ export function compileLivingNameRegex(
       }
     }
   }
-  return buildUnicodeAlternationRegex([...names]);
+  return [...names];
+}
+
+export function compileLivingNameRegex(
+  livingPeople: readonly LivingNamePerson[],
+  deceasedPeople: readonly LivingNamePerson[] = []
+): RegExp | null {
+  return buildUnicodeAlternationRegex(collectLivingNameRegexLabels(livingPeople, deceasedPeople));
 }
 
 export function collectLivingNameHits(
@@ -788,7 +795,7 @@ export function collectLivingNameHitsWithMatcher(
     if (!target.text) {
       continue;
     }
-    if (combined && (target.text.length < combined.minLen || !combined.regex.test(target.text))) {
+    if (combined && !mayMatchPrefilter(combined, target.text)) {
       continue;
     }
     let deceasedSpans: Array<[number, number]> | null = null;

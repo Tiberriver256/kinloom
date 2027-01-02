@@ -4,7 +4,12 @@ import type { PrivacyConfig } from '../schemas/config.js';
 import type { ArchiveEvent, BuildMode, MediaItem, Person, RawEvent, RawPerson } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import { safeParseEntityPayload } from '../schemas/revisions.js';
-import { buildPrefixTrieRegexBody, mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
+import {
+  buildPrefixTrieRegexBody,
+  mayMatchPattern,
+  registerPatternPrefilter,
+  tryScrubAsciiWithPrefilter,
+} from './prefilter.js';
 
 /**
  * Default age threshold in years for the living-person privacy heuristic.
@@ -238,11 +243,21 @@ export function compileLivingNamePattern(livingNames: readonly string[]): RegExp
  * @returns Scrubbed string with living names replaced.
  */
 export function scrubLivingNames(text: string, pattern: RegExp | null, replacement = 'Living'): string {
-  if (!text || !pattern || !mayMatchPattern(pattern, text)) {
+  if (!text || !pattern) {
     return text;
   }
   if (pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX)) {
+    const fast = tryScrubAsciiWithPrefilter(pattern, text, replacement);
+    if (fast !== null) {
+      return fast;
+    }
+    if (!mayMatchPattern(pattern, text)) {
+      return text;
+    }
     return text.replace(pattern, (_full, prefix: string) => `${prefix}${replacement}`);
+  }
+  if (!mayMatchPattern(pattern, text)) {
+    return text;
   }
   return text.replace(pattern, replacement);
 }

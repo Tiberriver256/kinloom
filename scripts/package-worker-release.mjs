@@ -224,6 +224,40 @@ function isForbiddenBundledSpecifier(specifier) {
   return specifier.startsWith('@kinloom/') || specifier.startsWith('./') || specifier.startsWith('../');
 }
 
+function parseStringLiteralToken(rawToken) {
+  const trimmed = rawToken.trim();
+  if (trimmed.length < 2) {
+    return undefined;
+  }
+  const quote = trimmed[0];
+  if (quote !== '"' && quote !== "'") {
+    return undefined;
+  }
+  if (trimmed[trimmed.length - 1] !== quote) {
+    return undefined;
+  }
+  if (quote === '"') {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return typeof parsed === 'string' ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  // Single-quoted JS string literal
+  const inner = trimmed.slice(1, -1);
+  if (!inner.includes('\\')) {
+    return inner;
+  }
+  try {
+    const asDouble = `"${inner.replace(/\\'|"/g, (m) => (m === '"' ? '\\"' : "'"))}"`;
+    const parsed = JSON.parse(asDouble);
+    return typeof parsed === 'string' ? parsed : undefined;
+  } catch {
+    return inner;
+  }
+}
+
 /**
  * Verifies that the bundled Worker ESM output contains zero unbundled `@kinloom/*`
  * or relative `./` / `../` module specifiers (other than explicitly allowlisted static
@@ -237,29 +271,26 @@ export function assertSelfContainedWorkerBundle(bundleSource, options = {}) {
     throw new Error(`Bundled Worker failed JS syntax check: ${parsed.errors[0].message}`);
   }
 
+  const mod = parsed.module;
   let hasDefaultExport = false;
-  for (const stmt of parsed.program.body) {
-    if (stmt.type === 'ExportDefaultDeclaration') {
-      hasDefaultExport = true;
-    } else if (stmt.type === 'ExportNamedDeclaration') {
-      if (
-        Array.isArray(stmt.specifiers) &&
-        stmt.specifiers.some(
-          (spec) => spec.exported?.name === 'default' || spec.exported?.value === 'default'
-        )
-      ) {
+
+  for (const imp of mod?.staticImports ?? []) {
+    const source = imp.moduleRequest?.value;
+    if (
+      typeof source === 'string' &&
+      isForbiddenBundledSpecifier(source) &&
+      !allowedRelativeImports.has(source)
+    ) {
+      throw new Error(`Bundled Worker contains unbundled module specifier "${source}".`);
+    }
+  }
+
+  for (const exp of mod?.staticExports ?? []) {
+    for (const entry of exp.entries ?? []) {
+      if (entry.exportName?.kind === 'Default' || entry.exportName?.name === 'default') {
         hasDefaultExport = true;
       }
-      const source = stmt.source?.value;
-      if (
-        typeof source === 'string' &&
-        isForbiddenBundledSpecifier(source) &&
-        !allowedRelativeImports.has(source)
-      ) {
-        throw new Error(`Bundled Worker contains unbundled module specifier "${source}".`);
-      }
-    } else if (stmt.type === 'ImportDeclaration' || stmt.type === 'ExportAllDeclaration') {
-      const source = stmt.source?.value;
+      const source = entry.moduleRequest?.value;
       if (
         typeof source === 'string' &&
         isForbiddenBundledSpecifier(source) &&
@@ -270,27 +301,18 @@ export function assertSelfContainedWorkerBundle(bundleSource, options = {}) {
     }
   }
 
-  const stack = [parsed.program];
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (!node || typeof node !== 'object') {
-      continue;
-    }
-    if (node.type === 'ImportExpression') {
-      const source = node.source?.type === 'Literal' ? node.source.value : undefined;
+  const dynImports = mod?.dynamicImports ?? [];
+  if (dynImports.length > 0) {
+    const sourceBuf = Buffer.from(bundleSource, 'utf8');
+    for (const dyn of dynImports) {
+      const req = dyn.moduleRequest;
+      if (!req || typeof req.start !== 'number' || typeof req.end !== 'number') {
+        continue;
+      }
+      const rawToken = sourceBuf.subarray(req.start, req.end).toString('utf8');
+      const source = parseStringLiteralToken(rawToken);
       if (typeof source === 'string' && isForbiddenBundledSpecifier(source)) {
         throw new Error(`Bundled Worker contains unbundled dynamic import "${source}".`);
-      }
-    }
-    for (const value of Object.values(node)) {
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          if (item && typeof item === 'object' && typeof item.type === 'string') {
-            stack.push(item);
-          }
-        }
-      } else if (value && typeof value === 'object' && typeof value.type === 'string') {
-        stack.push(value);
       }
     }
   }
@@ -368,13 +390,20 @@ async function buildDefaultReleaseRasterIcons() {
 }
 
 function buildSpaFileEntry(assetPath, buf) {
+  const normalized = assetPath.replaceAll('\\', '/');
+  const extension = extname(normalized).slice(1);
+  const contentBase64 = buf.toString('base64');
+  const hash = createHash('sha256')
+    .update(contentBase64 + extension)
+    .digest('hex')
+    .slice(0, 32);
   return {
     path: assetPath,
-    hash: computeCloudflareSpaAssetHash(buf, assetPath),
+    hash,
     size: buf.byteLength,
     content_type: contentTypeForAsset(assetPath),
     sha256: sha256Hex(buf),
-    content_base64: buf.toString('base64'),
+    content_base64: contentBase64,
   };
 }
 
@@ -390,12 +419,13 @@ function mergeDefaultReleaseRasterIcons(collected, defaultIcons) {
 }
 
 async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
-  const defaultIcons = await buildDefaultReleaseRasterIcons();
+  const iconsPromise = buildDefaultReleaseRasterIcons();
   if (spaDistDir) {
     const resolvedDir = resolve(spaDistDir);
     if (!existsSync(join(resolvedDir, 'index.html'))) {
       throw new Error(`Provided spaDistDir is missing index.html at ${resolvedDir}`);
     }
+    const defaultIcons = await iconsPromise;
     return mergeDefaultReleaseRasterIcons(collectSpaFiles(resolvedDir), defaultIcons);
   }
 
@@ -406,45 +436,48 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
 
   const stagingDir = mkdtempSync(join(tmpdir(), 'kinloom-worker-spa-'));
   try {
-    await viteBuild({
-      root: spaSourceRoot,
-      configFile: false,
-      logLevel: 'silent',
-      base: '/',
-      plugins: [react(), workerSpaPerfPlugin()],
-      resolve: {
-        dedupe: ['react', 'react-dom', 'react-router-dom'],
-      },
-      define: {
-        __APP_BUILD_ID__: JSON.stringify(`v${version}`),
-      },
-      build: {
-        target: ['es2020', 'safari14'],
-        outDir: stagingDir,
-        emptyOutDir: true,
-        sourcemap: false,
-        chunkSizeWarningLimit: 1150,
-        rolldownOptions: {
-          treeshake: {
-            moduleSideEffects(rawId) {
-              const id = rawId.replaceAll('\\', '/');
-              if (/\.css(?:$|\?)/.test(id) || /\/browserCompat\.(?:js|ts)(?:$|\?)/.test(id)) {
-                return true;
-              }
-              if (id.includes('/packages/core/dist/') || id.includes('/packages/ui/dist/')) {
-                return false;
-              }
-              return undefined;
+    const [, defaultIcons] = await Promise.all([
+      viteBuild({
+        root: spaSourceRoot,
+        configFile: false,
+        logLevel: 'silent',
+        base: '/',
+        plugins: [react(), workerSpaPerfPlugin()],
+        resolve: {
+          dedupe: ['react', 'react-dom', 'react-router-dom'],
+        },
+        define: {
+          __APP_BUILD_ID__: JSON.stringify(`v${version}`),
+        },
+        build: {
+          target: ['es2020', 'safari14'],
+          outDir: stagingDir,
+          emptyOutDir: true,
+          sourcemap: false,
+          chunkSizeWarningLimit: 1150,
+          rolldownOptions: {
+            treeshake: {
+              moduleSideEffects(rawId) {
+                const id = rawId.replaceAll('\\', '/');
+                if (/\.css(?:$|\?)/.test(id) || /\/browserCompat\.(?:js|ts)(?:$|\?)/.test(id)) {
+                  return true;
+                }
+                if (id.includes('/packages/core/dist/') || id.includes('/packages/ui/dist/')) {
+                  return false;
+                }
+                return undefined;
+              },
             },
-          },
-          output: {
-            codeSplitting: {
-              groups: WORKER_SPA_ADVANCED_CHUNK_GROUPS,
+            output: {
+              codeSplitting: {
+                groups: WORKER_SPA_ADVANCED_CHUNK_GROUPS,
+              },
             },
           },
         },
-      },
-    });
+      }),
+      iconsPromise,
+    ]);
     return mergeDefaultReleaseRasterIcons(collectSpaFiles(stagingDir), defaultIcons);
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
@@ -456,18 +489,7 @@ function collectSpaFiles(distDir) {
   if (entries.length === 0 || !entries.some((e) => e.assetPath === '/index.html')) {
     throw new Error(`Built SPA directory ${distDir} must contain /index.html.`);
   }
-  return entries.map(({ absPath, assetPath }) => {
-    const buf = readFileSync(absPath);
-    const stat = statSync(absPath);
-    return {
-      path: assetPath,
-      hash: computeCloudflareSpaAssetHash(buf, assetPath),
-      size: stat.size,
-      content_type: contentTypeForAsset(assetPath),
-      sha256: sha256Hex(buf),
-      content_base64: buf.toString('base64'),
-    };
-  });
+  return entries.map(({ absPath, assetPath }) => buildSpaFileEntry(assetPath, readFileSync(absPath)));
 }
 
 function parseArgs(argv) {
@@ -561,35 +583,6 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
 
   const workerBundleFilename = `kinloom-worker-${tag}.mjs`;
   const workerBundlePath = join(outDir, workerBundleFilename);
-
-  await esbuildBuild({
-    stdin: {
-      contents: buildSelfHostedReleaseEntrySource(
-        './packages/worker/dist/selfHostedEntry.js',
-        'createSelfHostedCloudflareWorker'
-      ),
-      resolveDir: repoRoot,
-      sourcefile: 'kinloom-self-hosted-release-entry.mjs',
-      loader: 'js',
-    },
-    outfile: workerBundlePath,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['worker', 'browser', 'import'],
-    target: 'es2022',
-    treeShaking: true,
-    minifySyntax: true,
-    minifyWhitespace: true,
-    external: ['cloudflare:*', 'node:*'],
-    logLevel: 'silent',
-  });
-
-  const workerBundleSource = readFileSync(workerBundlePath, 'utf8');
-  assertSelfContainedWorkerBundle(workerBundleSource);
-  const workerBundleSha256 = sha256Hex(Buffer.from(workerBundleSource, 'utf8'));
-
   const dynamicOgWasmModuleName = 'resvg.wasm';
   const dynamicOgWorkerBundleFilename = `kinloom-worker-dynamic-og-${tag}.mjs`;
   const dynamicOgWorkerBundlePath = join(outDir, dynamicOgWorkerBundleFilename);
@@ -598,54 +591,88 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
 
   const workerRequire = createRequire(join(repoRoot, 'packages', 'worker', 'package.json'));
   const resvgWasmSourcePath = workerRequire.resolve('@resvg/resvg-wasm/index_bg.wasm');
-  copyFileSync(resvgWasmSourcePath, dynamicOgWasmPath);
-  const dynamicOgWasmSha256 = sha256Hex(readFileSync(dynamicOgWasmPath));
 
-  await esbuildBuild({
-    stdin: {
-      contents: buildSelfHostedReleaseEntrySource(
-        './packages/worker/dist/selfHostedDynamicOgEntry.js',
-        'createSelfHostedDynamicOgCloudflareWorker'
-      ),
-      resolveDir: repoRoot,
-      sourcefile: 'kinloom-self-hosted-dynamic-og-release-entry.mjs',
-      loader: 'js',
-    },
-    outfile: dynamicOgWorkerBundlePath,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['worker', 'browser', 'import'],
-    target: 'es2022',
-    treeShaking: true,
-    minifySyntax: true,
-    minifyWhitespace: true,
-    external: ['cloudflare:*', 'node:*'],
-    plugins: [
-      {
-        name: 'cloudflare-compiled-wasm',
-        setup(build) {
-          build.onResolve({ filter: /\.wasm$/ }, () => ({
-            path: `./${dynamicOgWasmModuleName}`,
-            external: true,
-          }));
-        },
+  // Execute independent Go (esbuild x2), Rust (Vite/Rolldown + Sharp icons), WASM copy, and migration reads in parallel
+  const [, , spaFiles] = await Promise.all([
+    esbuildBuild({
+      stdin: {
+        contents: buildSelfHostedReleaseEntrySource(
+          './packages/worker/dist/selfHostedEntry.js',
+          'createSelfHostedCloudflareWorker'
+        ),
+        resolveDir: repoRoot,
+        sourcefile: 'kinloom-self-hosted-release-entry.mjs',
+        loader: 'js',
       },
-    ],
-    logLevel: 'silent',
-  });
+      outfile: workerBundlePath,
+      bundle: true,
+      format: 'esm',
+      platform: 'neutral',
+      mainFields: ['module', 'main'],
+      conditions: ['worker', 'browser', 'import'],
+      target: 'es2022',
+      treeShaking: true,
+      minifySyntax: true,
+      minifyWhitespace: true,
+      external: ['cloudflare:*', 'node:*'],
+      logLevel: 'silent',
+    }),
+    esbuildBuild({
+      stdin: {
+        contents: buildSelfHostedReleaseEntrySource(
+          './packages/worker/dist/selfHostedDynamicOgEntry.js',
+          'createSelfHostedDynamicOgCloudflareWorker'
+        ),
+        resolveDir: repoRoot,
+        sourcefile: 'kinloom-self-hosted-dynamic-og-release-entry.mjs',
+        loader: 'js',
+      },
+      outfile: dynamicOgWorkerBundlePath,
+      bundle: true,
+      format: 'esm',
+      platform: 'neutral',
+      mainFields: ['module', 'main'],
+      conditions: ['worker', 'browser', 'import'],
+      target: 'es2022',
+      treeShaking: true,
+      minifySyntax: true,
+      minifyWhitespace: true,
+      external: ['cloudflare:*', 'node:*'],
+      plugins: [
+        {
+          name: 'cloudflare-compiled-wasm',
+          setup(build) {
+            build.onResolve({ filter: /\.wasm$/ }, () => ({
+              path: `./${dynamicOgWasmModuleName}`,
+              external: true,
+            }));
+          },
+        },
+      ],
+      logLevel: 'silent',
+    }),
+    buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }),
+  ]);
 
-  const dynamicOgBundleSource = readFileSync(dynamicOgWorkerBundlePath, 'utf8');
+  const workerBundleBuf = readFileSync(workerBundlePath);
+  const workerBundleSource = workerBundleBuf.toString('utf8');
+  assertSelfContainedWorkerBundle(workerBundleSource);
+  const workerBundleSha256 = sha256Hex(workerBundleBuf);
+
+  const resvgWasmBuf = readFileSync(resvgWasmSourcePath);
+  writeFileSync(dynamicOgWasmPath, resvgWasmBuf);
+  const dynamicOgWasmSha256 = sha256Hex(resvgWasmBuf);
+
+  const dynamicOgBundleBuf = readFileSync(dynamicOgWorkerBundlePath);
+  const dynamicOgBundleSource = dynamicOgBundleBuf.toString('utf8');
   assertSelfContainedWorkerBundle(dynamicOgBundleSource, {
     allowedRelativeImports: [`./${dynamicOgWasmModuleName}`],
   });
   if (!/['"]\.\/resvg\.wasm['"]/.test(dynamicOgBundleSource)) {
     throw new Error('Dynamic-OG Worker bundle is missing the static "./resvg.wasm" module import.');
   }
-  const dynamicOgWorkerBundleSha256 = sha256Hex(Buffer.from(dynamicOgBundleSource, 'utf8'));
+  const dynamicOgWorkerBundleSha256 = sha256Hex(dynamicOgBundleBuf);
 
-  const spaFiles = await buildLiveServerSpaAssets({ repoRoot, version, spaDistDir });
   const spaAssetsFilename = `kinloom-spa-assets-${tag}.json`;
   const spaAssetsPath = join(outDir, spaAssetsFilename);
   const spaAssetsPayload = `${JSON.stringify(
@@ -721,13 +748,23 @@ export async function packageWorkerRelease({ version, outDir, repoRoot = REPO_RO
     2
   )}\n`;
   writeFileSync(manifestPath, manifestPayload, 'utf8');
+  const manifestSha256 = sha256Hex(manifestPayload);
+
+  const knownDigests = new Map([
+    [workerBundleFilename, workerBundleSha256],
+    [dynamicOgWorkerBundleFilename, dynamicOgWorkerBundleSha256],
+    [dynamicOgWasmFilename, dynamicOgWasmSha256],
+    [spaAssetsFilename, spaAssetsSha256],
+    [migrationsFilename, migrationsSha256],
+    [manifestFilename, manifestSha256],
+  ]);
 
   const checksumTargets = readdirSync(outDir)
     .filter((name) => name !== 'SHA256SUMS.txt' && !name.endsWith('.intoto.jsonl'))
     .sort((a, b) => a.localeCompare(b));
 
   const checksumLines = checksumTargets.map((name) => {
-    const digest = sha256Hex(readFileSync(join(outDir, name)));
+    const digest = knownDigests.get(name) ?? sha256Hex(readFileSync(join(outDir, name)));
     return `${digest}  ${name}`;
   });
   const checksumsPath = join(outDir, 'SHA256SUMS.txt');

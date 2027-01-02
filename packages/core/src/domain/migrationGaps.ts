@@ -6,12 +6,21 @@ import type { ArchiveBundle, ArchiveEvent, Person, Place } from '../schemas/enti
 export const DEFAULT_MIGRATION_GAP_MIN_KM = 50;
 
 const KM_PER_STATUTE_MILE = 1.609344;
+const EARTH_RADIUS_KM = 3958.7613 * KM_PER_STATUTE_MILE;
+const DEG_TO_RAD = Math.PI / 180;
 
 const MILITARY_OR_WARTIME_RE =
-  /\b(military|wartime|war service|army|navy|marines|air force|infantry|regiment|battalion|deployed|deployment|enlist(?:ed|ment)|draft(?:ed)?|stationed|combat|battle of|world war|wwi|wwii|civil war|korean war|vietnam war|garrison|barracks|naval|soldier|tour of duty)\b/i;
+  /\b(?:a(?:ir force|rmy)|b(?:a(?:rracks|tt(?:alion|le of)))|c(?:ivil war|ombat)|d(?:eploy(?:ed|ment)|raft(?:ed)?)|enlist(?:ed|ment)|garrison|infantry|korean war|m(?:arines|ilitary)|nav(?:al|y)|regiment|s(?:oldier|tationed)|tour of duty|vietnam war|w(?:ar(?: service|time)|orld war|wi{1,2}))\b/i;
 
 const RECORDED_MIGRATION_RE =
-  /\b(migrat|immigrat|emigrat|moved|relocat|settled|arrival|arrived|passenger list|ship manifest|naturaliz|homestead)/i;
+  /\b(?:arriv(?:al|ed)|emigrat|homestead|immigrat|m(?:igrat|oved)|naturaliz|passenger list|relocat|s(?:ettled|hip manifest))/i;
+
+const RE_BIRTH_TITLE = /\b(?:birth|born)\b/i;
+const RE_MARRIAGE_TITLE = /\b(?:marr|wedding)\b/i;
+const RE_DEATH_TITLE = /\b(?:death|died)\b/i;
+const RE_BURIAL_TITLE = /\b(?:burial|buried)\b/i;
+const RE_CENSUS_TITLE = /\bcensus\b/i;
+const RE_RESIDENCE_TITLE = /\b(?:resid|lived|home)\b/i;
 
 const MILITARY_CATEGORIES = new Set(['military', 'wartime', 'war_service', 'deployment']);
 const MIGRATION_CATEGORIES = new Set([
@@ -61,10 +70,11 @@ export interface DetectMigrationGapsOptions {
 interface PersonDatedAnchor {
   readonly event: ArchiveEvent;
   readonly place: Place;
+  readonly placeIdx: number;
   readonly year: number | null;
   readonly sortKey: number;
-  readonly label: string;
   readonly isMigration: boolean;
+  readonly isDated: boolean;
 }
 
 /**
@@ -75,27 +85,15 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
 }
 
 function isLivingPerson(person: Pick<Person, 'is_living' | 'full_name'>): boolean {
-  return person.is_living || person.full_name.trim() === 'Living';
+  if (person.is_living) {
+    return true;
+  }
+  const name = person.full_name;
+  return name === 'Living' || (name.length >= 6 && name.trim() === 'Living');
 }
 
 function isGeocodedPlace(place: Place | undefined): place is Place {
   return place !== undefined && Number.isFinite(place.lat) && Number.isFinite(place.lng);
-}
-
-function isSamePlaceHierarchy(
-  placeAId: string,
-  placeBId: string,
-  placeAncestors: Readonly<Record<string, readonly string[]>>
-): boolean {
-  if (placeAId === placeBId) {
-    return true;
-  }
-  const ancestorsA = placeAncestors[placeAId];
-  if (ancestorsA?.includes(placeBId)) {
-    return true;
-  }
-  const ancestorsB = placeAncestors[placeBId];
-  return ancestorsB?.includes(placeAId) ?? false;
 }
 
 /**
@@ -104,41 +102,49 @@ function isSamePlaceHierarchy(
 export function isMilitaryOrWartimePostingEvent(
   event: Pick<ArchiveEvent, 'category' | 'title' | 'summary'>
 ): boolean {
-  const category = event.category?.trim().toLowerCase() ?? '';
-  if (category === 'birth') {
-    return false;
-  }
-  if (MILITARY_CATEGORIES.has(category)) {
-    return true;
+  const rawCat = event.category;
+  if (rawCat) {
+    const category = rawCat.trim().toLowerCase();
+    if (category === 'birth') {
+      return false;
+    }
+    if (MILITARY_CATEGORIES.has(category)) {
+      return true;
+    }
   }
   return MILITARY_OR_WARTIME_RE.test(event.title) || MILITARY_OR_WARTIME_RE.test(event.summary);
 }
 
 function isRecordedMigrationEvent(event: Pick<ArchiveEvent, 'category' | 'title'>): boolean {
-  const category = event.category?.trim().toLowerCase() ?? '';
-  if (MIGRATION_CATEGORIES.has(category)) {
-    return true;
+  const rawCat = event.category;
+  if (rawCat) {
+    const category = rawCat.trim().toLowerCase();
+    if (MIGRATION_CATEGORIES.has(category)) {
+      return true;
+    }
   }
   return RECORDED_MIGRATION_RE.test(event.title);
 }
 
 function resolveAnchorLabel(event: Pick<ArchiveEvent, 'category' | 'event_kind' | 'title'>): string {
-  const category = event.category?.trim().toLowerCase() ?? '';
-  if (category === 'birth') return 'birth';
-  if (category === 'marriage') return 'marriage';
-  if (category === 'death') return 'death';
-  if (category === 'burial') return 'burial';
-  if (category === 'census') return 'census';
-  if (category === 'residence') return 'residence';
+  const rawCat = event.category;
+  if (rawCat) {
+    const category = rawCat.trim().toLowerCase();
+    if (category === 'birth') return 'birth';
+    if (category === 'marriage') return 'marriage';
+    if (category === 'death') return 'death';
+    if (category === 'burial') return 'burial';
+    if (category === 'census') return 'census';
+    if (category === 'residence') return 'residence';
+  }
   if (event.event_kind === 'residence_anchor') return 'residence';
-
   const title = event.title;
-  if (/\b(birth|born)\b/i.test(title)) return 'birth';
-  if (/\b(marr|wedding)\b/i.test(title)) return 'marriage';
-  if (/\b(death|died)\b/i.test(title)) return 'death';
-  if (/\b(burial|buried)\b/i.test(title)) return 'burial';
-  if (/\bcensus\b/i.test(title)) return 'census';
-  if (/\b(resid|lived|home)\b/i.test(title)) return 'residence';
+  if (RE_BIRTH_TITLE.test(title)) return 'birth';
+  if (RE_MARRIAGE_TITLE.test(title)) return 'marriage';
+  if (RE_DEATH_TITLE.test(title)) return 'death';
+  if (RE_BURIAL_TITLE.test(title)) return 'burial';
+  if (RE_CENSUS_TITLE.test(title)) return 'census';
+  if (RE_RESIDENCE_TITLE.test(title)) return 'residence';
   return 'record';
 }
 
@@ -171,14 +177,61 @@ function computeEventSortKey(event: ArchiveEvent): number {
 }
 
 function isBirthEventForChild(event: ArchiveEvent, childId: string): boolean {
-  const category = event.category?.trim().toLowerCase() ?? '';
-  const looksLikeBirth = category === 'birth' || /\b(birth|born)\b/i.test(event.title);
-  if (!looksLikeBirth) {
-    return false;
+  const rawCat = event.category;
+  let looksLikeBirth = false;
+  if (typeof rawCat === 'string' && rawCat.length > 0) {
+    const category = rawCat.trim().toLowerCase();
+    if (category === 'birth') {
+      looksLikeBirth = true;
+    } else if (
+      category === 'marriage' ||
+      category === 'death' ||
+      category === 'burial' ||
+      category === 'census' ||
+      category === 'residence'
+    ) {
+      return false;
+    }
   }
-  return event.participants.some(
-    (pt) => pt.person_id === childId && !PARENT_PARTICIPANT_ROLES.has(pt.role.trim().toLowerCase())
-  );
+  if (!looksLikeBirth) {
+    if (event.event_kind === 'residence_anchor' || !RE_BIRTH_TITLE.test(event.title)) {
+      return false;
+    }
+  }
+  for (let i = 0; i < event.participants.length; i += 1) {
+    const pt = event.participants[i];
+    if (pt && pt.person_id === childId && !PARENT_PARTICIPANT_ROLES.has(pt.role.trim().toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sortAnchors(list: PersonDatedAnchor[]): void {
+  const len = list.length;
+  if (len <= 1) {
+    return;
+  }
+  if (len <= 16) {
+    for (let i = 1; i < len; i += 1) {
+      const curr = list[i] as PersonDatedAnchor;
+      let j = i - 1;
+      while (j >= 0) {
+        const prev = list[j] as PersonDatedAnchor;
+        if (
+          prev.sortKey < curr.sortKey ||
+          (prev.sortKey === curr.sortKey && prev.event.id <= curr.event.id)
+        ) {
+          break;
+        }
+        list[j + 1] = prev;
+        j -= 1;
+      }
+      list[j + 1] = curr;
+    }
+    return;
+  }
+  list.sort((a, b) => a.sortKey - b.sortKey || fastLocaleCompare(a.event.id, b.event.id));
 }
 
 /**
@@ -199,32 +252,182 @@ export function detectMigrationGaps(
   const includeGenerational = options?.includeGenerational ?? true;
 
   const peopleById = new Map<string, Person>();
-  for (const person of bundle.people) {
+  const eligiblePeople = new Set<string>();
+  for (let i = 0; i < bundle.people.length; i += 1) {
+    const person = bundle.people[i];
+    if (!person) {
+      continue;
+    }
     peopleById.set(person.id, person);
+    if (!isLivingPerson(person)) {
+      eligiblePeople.add(person.id);
+    }
   }
 
-  const placesById = new Map<string, Place>();
-  for (const place of bundle.places) {
-    placesById.set(place.id, place);
+  // Dense integer place indexing + precomputed unit-sphere (px, py, pz) coordinates
+  // so distance threshold checks use 1 dot product (3 muls + 2 adds) instead of 7 trig calls!
+  const placeCount = bundle.places.length;
+  const placeIdxById = new Map<string, number>();
+  const geocodedPlaces: (Place | undefined)[] = new Array(placeCount);
+  const px = new Float64Array(placeCount);
+  const py = new Float64Array(placeCount);
+  const pz = new Float64Array(placeCount);
+  for (let i = 0; i < placeCount; i += 1) {
+    const place = bundle.places[i];
+    if (!place) {
+      continue;
+    }
+    placeIdxById.set(place.id, i);
+    if (isGeocodedPlace(place)) {
+      geocodedPlaces[i] = place;
+      const latRad = place.lat * DEG_TO_RAD;
+      const lngRad = place.lng * DEG_TO_RAD;
+      const cosLat = Math.cos(latRad);
+      px[i] = cosLat * Math.cos(lngRad);
+      py[i] = cosLat * Math.sin(lngRad);
+      pz[i] = Math.sin(latRad);
+    }
   }
+
+  // Precompute dense ancestor Sets keyed by integer place index for O(1) hierarchy checks
+  const ancestorIdxSets: (Set<number> | null)[] = new Array(placeCount).fill(null);
+  const placeAncestors = bundle.place_ancestors;
+  for (let i = 0; i < placeCount; i += 1) {
+    const place = bundle.places[i];
+    if (!place) {
+      continue;
+    }
+    const ancIds = placeAncestors[place.id];
+    if (ancIds && ancIds.length > 0) {
+      const set = new Set<number>();
+      for (let j = 0; j < ancIds.length; j += 1) {
+        const aid = ancIds[j];
+        if (aid !== undefined) {
+          const aIdx = placeIdxById.get(aid);
+          if (aIdx !== undefined) {
+            set.add(aIdx);
+          }
+        }
+      }
+      if (set.size > 0) {
+        ancestorIdxSets[i] = set;
+      }
+    }
+  }
+
+  const isSameHierarchyIdx = (idxA: number, idxB: number): boolean => {
+    if (idxA === idxB) {
+      return true;
+    }
+    const setA = ancestorIdxSets[idxA];
+    if (setA !== null && setA !== undefined && setA.has(idxB)) {
+      return true;
+    }
+    const setB = ancestorIdxSets[idxB];
+    return setB !== null && setB !== undefined && setB.has(idxA);
+  };
+
+  // Conservative cosine margin (1e-5 rad ~ 60 meters) ensures dot-product reject is exact
+  // and falls back to exact haversineKm near the boundary.
+  const thresholdAngle = minDistanceKm / EARTH_RADIUS_KM;
+  const definitelyWithinCos = Math.cos(Math.max(0, thresholdAngle - 1e-5));
+  const definitelyBeyondCos = Math.cos(thresholdAngle + 1e-5);
+
+  const isWithinOrEqualKm = (idxA: number, idxB: number, placeA: Place, placeB: Place): boolean => {
+    if (idxA === idxB) {
+      return true;
+    }
+    const dot =
+      (px[idxA] ?? 0) * (px[idxB] ?? 0) +
+      (py[idxA] ?? 0) * (py[idxB] ?? 0) +
+      (pz[idxA] ?? 0) * (pz[idxB] ?? 0);
+    if (dot >= definitelyWithinCos) {
+      return true;
+    }
+    if (dot <= definitelyBeyondCos) {
+      return false;
+    }
+    return haversineKm(placeA.lat, placeA.lng, placeB.lat, placeB.lng) <= minDistanceKm;
+  };
 
   const anchorsByPerson = new Map<string, PersonDatedAnchor[]>();
   const migrationYearsByPerson = new Map<string, number[]>();
   const migrationSortKeysByPerson = new Map<string, number[]>();
 
-  for (const ev of bundle.events) {
-    if (ev.scope !== 'personal' && ev.scope !== 'family') {
+  const events = bundle.events;
+  for (let ei = 0; ei < events.length; ei += 1) {
+    const ev = events[ei];
+    if (!ev || (ev.scope !== 'personal' && ev.scope !== 'family')) {
       continue;
     }
+    const pts = ev.participants;
+    const ptsLen = pts.length;
+    if (ptsLen === 0) {
+      continue;
+    }
+    // Skip events with no eligible (non-living) participants before running any regexes
+    let hasEligible = false;
+    if (ptsLen === 1) {
+      const p0 = pts[0];
+      hasEligible = p0 !== undefined && eligiblePeople.has(p0.person_id);
+    } else {
+      for (let pi = 0; pi < ptsLen; pi += 1) {
+        const pt = pts[pi];
+        if (pt && eligiblePeople.has(pt.person_id)) {
+          hasEligible = true;
+          break;
+        }
+      }
+    }
+    if (!hasEligible) {
+      continue;
+    }
+
+    const pIdx = ev.place_id ? placeIdxById.get(ev.place_id) : undefined;
+    const place = pIdx !== undefined ? geocodedPlaces[pIdx] : undefined;
+    const hasChronology = ev.year !== null || ev.time_min !== null;
+
+    if (!place) {
+      // Unplaced events only matter if they are dated recorded migrations
+      if (!hasChronology || !isRecordedMigrationEvent(ev) || isMilitaryOrWartimePostingEvent(ev)) {
+        continue;
+      }
+      const sortKey = computeEventSortKey(ev);
+      for (let pi = 0; pi < ptsLen; pi += 1) {
+        const pt = pts[pi];
+        if (!pt || !eligiblePeople.has(pt.person_id)) {
+          continue;
+        }
+        let keys = migrationSortKeysByPerson.get(pt.person_id);
+        if (!keys) {
+          keys = [];
+          migrationSortKeysByPerson.set(pt.person_id, keys);
+        }
+        keys.push(sortKey);
+        if (ev.year !== null) {
+          let years = migrationYearsByPerson.get(pt.person_id);
+          if (!years) {
+            years = [];
+            migrationYearsByPerson.set(pt.person_id, years);
+          }
+          years.push(ev.year);
+        }
+      }
+      continue;
+    }
+
     if (isMilitaryOrWartimePostingEvent(ev)) {
       continue;
     }
     const isMigration = isRecordedMigrationEvent(ev);
-    const hasChronology = ev.year !== null || ev.time_min !== null;
     const sortKey = computeEventSortKey(ev);
 
     if (isMigration && hasChronology) {
-      for (const pt of ev.participants) {
+      for (let pi = 0; pi < ptsLen; pi += 1) {
+        const pt = pts[pi];
+        if (!pt || !eligiblePeople.has(pt.person_id)) {
+          continue;
+        }
         let keys = migrationSortKeysByPerson.get(pt.person_id);
         if (!keys) {
           keys = [];
@@ -242,41 +445,33 @@ export function detectMigrationGaps(
       }
     }
 
-    if (!ev.place_id) {
-      continue;
-    }
-    const place = placesById.get(ev.place_id);
-    if (!isGeocodedPlace(place)) {
-      continue;
-    }
-
-    const label = resolveAnchorLabel(ev);
-    for (const pt of ev.participants) {
-      const person = peopleById.get(pt.person_id);
-      if (!person || isLivingPerson(person)) {
+    for (let pi = 0; pi < ptsLen; pi += 1) {
+      const pt = pts[pi];
+      if (!pt || !eligiblePeople.has(pt.person_id)) {
         continue;
       }
-      if (!hasChronology && !isBirthEventForChild(ev, person.id)) {
+      if (!hasChronology && !isBirthEventForChild(ev, pt.person_id)) {
         continue;
       }
-      let list = anchorsByPerson.get(person.id);
+      let list = anchorsByPerson.get(pt.person_id);
       if (!list) {
         list = [];
-        anchorsByPerson.set(person.id, list);
+        anchorsByPerson.set(pt.person_id, list);
       }
       list.push({
         event: ev,
         place,
+        placeIdx: pIdx as number,
         year: ev.year,
         sortKey,
-        label,
         isMigration,
+        isDated: hasChronology,
       });
     }
   }
 
   for (const list of anchorsByPerson.values()) {
-    list.sort((a, b) => a.sortKey - b.sortKey || fastLocaleCompare(a.event.id, b.event.id));
+    sortAnchors(list);
   }
 
   const gaps: MigrationGap[] = [];
@@ -291,11 +486,14 @@ export function detectMigrationGaps(
       if (!person) {
         continue;
       }
-      const datedAnchors = anchors.filter((a) => a.event.year !== null || a.event.time_min !== null);
-      const migrationKeys = migrationSortKeysByPerson.get(personId) ?? [];
+      const migrationKeys = migrationSortKeysByPerson.get(personId);
 
       let prev: PersonDatedAnchor | undefined;
-      for (const curr of datedAnchors) {
+      for (let ai = 0; ai < anchors.length; ai += 1) {
+        const curr = anchors[ai];
+        if (!curr || !curr.isDated) {
+          continue;
+        }
         if (!prev) {
           prev = curr;
           continue;
@@ -304,13 +502,26 @@ export function detectMigrationGaps(
           prev = curr;
           continue;
         }
-        const prevSortKey = prev.sortKey;
-        const bridgedByMigration = migrationKeys.some((k) => k > prevSortKey && k <= curr.sortKey);
-        if (bridgedByMigration) {
+        if (migrationKeys && migrationKeys.length > 0) {
+          const prevSortKey = prev.sortKey;
+          let bridged = false;
+          for (let mi = 0; mi < migrationKeys.length; mi += 1) {
+            const k = migrationKeys[mi] ?? 0;
+            if (k > prevSortKey && k <= curr.sortKey) {
+              bridged = true;
+              break;
+            }
+          }
+          if (bridged) {
+            prev = curr;
+            continue;
+          }
+        }
+        if (isSameHierarchyIdx(prev.placeIdx, curr.placeIdx)) {
           prev = curr;
           continue;
         }
-        if (isSamePlaceHierarchy(prev.place.id, curr.place.id, bundle.place_ancestors)) {
+        if (isWithinOrEqualKm(prev.placeIdx, curr.placeIdx, prev.place, curr.place)) {
           prev = curr;
           continue;
         }
@@ -319,6 +530,8 @@ export function detectMigrationGaps(
           const distanceKm = Math.round(rawDist * 10) / 10;
           const pairKey = `${personId}|${prev.place.id}|${curr.place.id}`;
           emittedPairsByPerson.add(pairKey);
+          const prevLabel = resolveAnchorLabel(prev.event);
+          const currLabel = resolveAnchorLabel(curr.event);
           gaps.push({
             id: `gap:intra:${personId}:${prev.event.id}:${curr.event.id}`,
             kind: 'intra_life',
@@ -333,17 +546,17 @@ export function detectMigrationGaps(
             toYear: curr.year,
             fromAnchor: {
               year: prev.year,
-              label: prev.label,
+              label: prevLabel,
               eventId: prev.event.id,
               place: prev.place,
             },
             toAnchor: {
               year: curr.year,
-              label: curr.label,
+              label: currLabel,
               eventId: curr.event.id,
               place: curr.place,
             },
-            windowLabel: formatMigrationWindowLabel(prev.year, prev.label, curr.year, curr.label),
+            windowLabel: formatMigrationWindowLabel(prev.year, prevLabel, curr.year, currLabel),
             epistemicStatus: 'inferred',
           });
         }
@@ -355,7 +568,11 @@ export function detectMigrationGaps(
   if (includeGenerational) {
     const parentChildPairs = new Set<string>();
     const pairs: [string, string][] = [];
-    for (const edge of bundle.kinship) {
+    for (let i = 0; i < bundle.kinship.length; i += 1) {
+      const edge = bundle.kinship[i];
+      if (!edge) {
+        continue;
+      }
       let parentId: string | null = null;
       let childId: string | null = null;
       if (edge.relation === 'parent') {
@@ -368,6 +585,12 @@ export function detectMigrationGaps(
       if (!parentId || !childId) {
         continue;
       }
+      if (personIdFilter && parentId !== personIdFilter) {
+        continue;
+      }
+      if (!eligiblePeople.has(parentId) || !eligiblePeople.has(childId)) {
+        continue;
+      }
       const key = `${parentId}|${childId}`;
       if (parentChildPairs.has(key)) {
         continue;
@@ -376,148 +599,200 @@ export function detectMigrationGaps(
       pairs.push([parentId, childId]);
     }
 
-    const residencePlaceIdsByPerson = new Map<string, Set<string>>();
-    for (const span of bundle.residence_spans) {
-      let set = residencePlaceIdsByPerson.get(span.person_id);
-      if (!set) {
-        set = new Set<string>();
-        residencePlaceIdsByPerson.set(span.person_id, set);
-      }
-      set.add(span.place_id);
-    }
-
-    for (const [parentId, childId] of pairs) {
-      if (personIdFilter && parentId !== personIdFilter) {
-        continue;
-      }
-      const parent = peopleById.get(parentId);
-      const child = peopleById.get(childId);
-      if (!parent || !child || isLivingPerson(parent) || isLivingPerson(child)) {
-        continue;
-      }
-
-      const childAnchors = anchorsByPerson.get(childId) ?? [];
-      const childBirth = childAnchors.find((a) => isBirthEventForChild(a.event, childId));
-      if (!childBirth) {
-        continue;
-      }
-
-      const childBirthYear = childBirth.year ?? child.birth_year;
-      const parentAnchors = anchorsByPerson.get(parentId) ?? [];
-      if (parentAnchors.length === 0) {
-        continue;
-      }
-
-      const parentAlreadyAtChildPlace = parentAnchors.some((anchor) => {
-        if (childBirthYear !== null && anchor.year !== null && anchor.year > childBirthYear) {
-          return false;
+    if (pairs.length > 0) {
+      // Precompute birth anchors only for children that appear in parent-child pairs
+      const birthAnchorByPerson = new Map<string, PersonDatedAnchor | null>();
+      const getChildBirthAnchor = (childId: string): PersonDatedAnchor | null => {
+        const cached = birthAnchorByPerson.get(childId);
+        if (cached !== undefined) {
+          return cached;
         }
-        if (isSamePlaceHierarchy(anchor.place.id, childBirth.place.id, bundle.place_ancestors)) {
-          return true;
+        const childAnchors = anchorsByPerson.get(childId);
+        let found: PersonDatedAnchor | null = null;
+        if (childAnchors) {
+          for (let i = 0; i < childAnchors.length; i += 1) {
+            const a = childAnchors[i];
+            if (a && isBirthEventForChild(a.event, childId)) {
+              found = a;
+              break;
+            }
+          }
         }
-        return (
-          haversineKm(anchor.place.lat, anchor.place.lng, childBirth.place.lat, childBirth.place.lng) <=
-          minDistanceKm
-        );
-      });
-      if (parentAlreadyAtChildPlace) {
-        continue;
+        birthAnchorByPerson.set(childId, found);
+        return found;
+      };
+
+      const residencePlaceIdxByPerson = new Map<string, Set<number>>();
+      for (let i = 0; i < bundle.residence_spans.length; i += 1) {
+        const span = bundle.residence_spans[i];
+        if (!span) {
+          continue;
+        }
+        const pIdx = placeIdxById.get(span.place_id);
+        if (pIdx === undefined || !geocodedPlaces[pIdx]) {
+          continue;
+        }
+        let set = residencePlaceIdxByPerson.get(span.person_id);
+        if (!set) {
+          set = new Set<number>();
+          residencePlaceIdxByPerson.set(span.person_id, set);
+        }
+        set.add(pIdx);
       }
 
-      const parentResidencePlaceIds = residencePlaceIdsByPerson.get(parentId);
-      if (parentResidencePlaceIds) {
-        let residedNearChildBirth = false;
-        for (const pid of parentResidencePlaceIds) {
-          const rPlace = placesById.get(pid);
-          if (!isGeocodedPlace(rPlace)) {
+      for (let i = 0; i < pairs.length; i += 1) {
+        const pair = pairs[i];
+        if (!pair) {
+          continue;
+        }
+        const [parentId, childId] = pair;
+        const parent = peopleById.get(parentId);
+        const child = peopleById.get(childId);
+        if (!parent || !child) {
+          continue;
+        }
+
+        const childBirth = getChildBirthAnchor(childId);
+        if (!childBirth) {
+          continue;
+        }
+
+        const childBirthYear = childBirth.year ?? child.birth_year;
+        const parentAnchors = anchorsByPerson.get(parentId);
+        if (!parentAnchors || parentAnchors.length === 0) {
+          continue;
+        }
+
+        let parentAlreadyAtChildPlace = false;
+        for (let ai = 0; ai < parentAnchors.length; ai += 1) {
+          const anchor = parentAnchors[ai];
+          if (!anchor) {
+            continue;
+          }
+          if (childBirthYear !== null && anchor.year !== null && anchor.year > childBirthYear) {
             continue;
           }
           if (
-            isSamePlaceHierarchy(rPlace.id, childBirth.place.id, bundle.place_ancestors) ||
-            haversineKm(rPlace.lat, rPlace.lng, childBirth.place.lat, childBirth.place.lng) <= minDistanceKm
+            isSameHierarchyIdx(anchor.placeIdx, childBirth.placeIdx) ||
+            isWithinOrEqualKm(anchor.placeIdx, childBirth.placeIdx, anchor.place, childBirth.place)
           ) {
-            residedNearChildBirth = true;
+            parentAlreadyAtChildPlace = true;
             break;
           }
         }
-        if (residedNearChildBirth) {
+        if (parentAlreadyAtChildPlace) {
           continue;
         }
-      }
 
-      let parentAnchor: PersonDatedAnchor | undefined;
-      if (childBirthYear !== null) {
-        for (const anchor of parentAnchors) {
-          if (anchor.year !== null && anchor.year <= childBirthYear) {
-            parentAnchor = anchor;
+        const parentResidencePlaceIdx = residencePlaceIdxByPerson.get(parentId);
+        if (parentResidencePlaceIdx) {
+          let residedNearChildBirth = false;
+          for (const rIdx of parentResidencePlaceIdx) {
+            const rPlace = geocodedPlaces[rIdx];
+            if (!rPlace) {
+              continue;
+            }
+            if (
+              isSameHierarchyIdx(rIdx, childBirth.placeIdx) ||
+              isWithinOrEqualKm(rIdx, childBirth.placeIdx, rPlace, childBirth.place)
+            ) {
+              residedNearChildBirth = true;
+              break;
+            }
+          }
+          if (residedNearChildBirth) {
+            continue;
           }
         }
-        if (!parentAnchor) {
-          parentAnchor = parentAnchors.find((anchor) => anchor.year === null);
+
+        let parentAnchor: PersonDatedAnchor | undefined;
+        if (childBirthYear !== null) {
+          for (let ai = 0; ai < parentAnchors.length; ai += 1) {
+            const anchor = parentAnchors[ai];
+            if (anchor && anchor.year !== null && anchor.year <= childBirthYear) {
+              parentAnchor = anchor;
+            }
+          }
+          if (!parentAnchor) {
+            for (let ai = 0; ai < parentAnchors.length; ai += 1) {
+              const anchor = parentAnchors[ai];
+              if (anchor && anchor.year === null) {
+                parentAnchor = anchor;
+                break;
+              }
+            }
+          }
+        } else {
+          parentAnchor = parentAnchors[0];
         }
-      } else {
-        parentAnchor = parentAnchors[0];
-      }
-      if (!parentAnchor) {
-        continue;
-      }
+        if (!parentAnchor) {
+          continue;
+        }
 
-      const migrationYears = migrationYearsByPerson.get(parentId) ?? [];
-      const parentAnchorYear = parentAnchor.year;
-      const hasMigrationInWindow =
-        parentAnchorYear !== null &&
-        childBirthYear !== null &&
-        migrationYears.some((yr) => yr >= parentAnchorYear && yr <= childBirthYear);
-      if (hasMigrationInWindow) {
-        continue;
+        const migrationYears = migrationYearsByPerson.get(parentId);
+        const parentAnchorYear = parentAnchor.year;
+        if (migrationYears && parentAnchorYear !== null && childBirthYear !== null) {
+          let hasMigrationInWindow = false;
+          for (let mi = 0; mi < migrationYears.length; mi += 1) {
+            const yr = migrationYears[mi] ?? 0;
+            if (yr >= parentAnchorYear && yr <= childBirthYear) {
+              hasMigrationInWindow = true;
+              break;
+            }
+          }
+          if (hasMigrationInWindow) {
+            continue;
+          }
+        }
+
+        const rawDist = haversineKm(
+          parentAnchor.place.lat,
+          parentAnchor.place.lng,
+          childBirth.place.lat,
+          childBirth.place.lng
+        );
+
+        const pairKey = `${parentId}|${parentAnchor.place.id}|${childBirth.place.id}`;
+        if (emittedPairsByPerson.has(pairKey)) {
+          continue;
+        }
+        emittedPairsByPerson.add(pairKey);
+
+        const distanceKm = Math.round(rawDist * 10) / 10;
+        const parentAnchorLabel = resolveAnchorLabel(parentAnchor.event);
+        gaps.push({
+          id: `gap:gen:${parentId}:${childId}:${parentAnchor.event.id}:${childBirth.event.id}`,
+          kind: 'generational',
+          personId: parentId,
+          personName: parent.full_name,
+          relatedPersonId: childId,
+          relatedPersonName: child.full_name,
+          fromPlace: parentAnchor.place,
+          toPlace: childBirth.place,
+          distanceKm,
+          fromYear: parentAnchor.year,
+          toYear: childBirthYear,
+          fromAnchor: {
+            year: parentAnchor.year,
+            label: parentAnchorLabel,
+            eventId: parentAnchor.event.id,
+            place: parentAnchor.place,
+          },
+          toAnchor: {
+            year: childBirthYear,
+            label: 'child born',
+            eventId: childBirth.event.id,
+            place: childBirth.place,
+          },
+          windowLabel: formatMigrationWindowLabel(
+            parentAnchor.year,
+            parentAnchorLabel,
+            childBirthYear,
+            'child born'
+          ),
+          epistemicStatus: 'inferred',
+        });
       }
-
-      const rawDist = haversineKm(
-        parentAnchor.place.lat,
-        parentAnchor.place.lng,
-        childBirth.place.lat,
-        childBirth.place.lng
-      );
-
-      const pairKey = `${parentId}|${parentAnchor.place.id}|${childBirth.place.id}`;
-      if (emittedPairsByPerson.has(pairKey)) {
-        continue;
-      }
-      emittedPairsByPerson.add(pairKey);
-
-      const distanceKm = Math.round(rawDist * 10) / 10;
-      gaps.push({
-        id: `gap:gen:${parentId}:${childId}:${parentAnchor.event.id}:${childBirth.event.id}`,
-        kind: 'generational',
-        personId: parentId,
-        personName: parent.full_name,
-        relatedPersonId: childId,
-        relatedPersonName: child.full_name,
-        fromPlace: parentAnchor.place,
-        toPlace: childBirth.place,
-        distanceKm,
-        fromYear: parentAnchor.year,
-        toYear: childBirthYear,
-        fromAnchor: {
-          year: parentAnchor.year,
-          label: parentAnchor.label,
-          eventId: parentAnchor.event.id,
-          place: parentAnchor.place,
-        },
-        toAnchor: {
-          year: childBirthYear,
-          label: 'child born',
-          eventId: childBirth.event.id,
-          place: childBirth.place,
-        },
-        windowLabel: formatMigrationWindowLabel(
-          parentAnchor.year,
-          parentAnchor.label,
-          childBirthYear,
-          'child born'
-        ),
-        epistemicStatus: 'inferred',
-      });
     }
   }
 

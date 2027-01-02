@@ -234,11 +234,186 @@ export interface StampPdfPrepressBoxesOptions {
   readonly allowTransferInputBuffer?: boolean | undefined;
 }
 
+const PDF_HEADER_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // %PDF-
+
+function hasPdfHeader(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < PDF_HEADER_BYTES.length) {
+    return false;
+  }
+  for (let i = 0; i < PDF_HEADER_BYTES.length; i += 1) {
+    if (bytes[i] !== PDF_HEADER_BYTES[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasPdfEof(bytes: Uint8Array): boolean {
+  const tailStart = Math.max(0, bytes.byteLength - 64);
+  return TEXT_DECODER.decode(bytes.subarray(tailStart)).trimEnd().endsWith('%%EOF');
+}
+
+function findAsciiSequence(bytes: Uint8Array, start: number, end: number, needle: string): number {
+  const needleLen = needle.length;
+  if (needleLen === 0 || end - start < needleLen) {
+    return -1;
+  }
+  const first = needle.charCodeAt(0);
+  const limit = end - needleLen;
+  outer: for (let i = start; i <= limit; i += 1) {
+    if (bytes[i] !== first) {
+      continue;
+    }
+    for (let j = 1; j < needleLen; j += 1) {
+      if (bytes[i + j] !== needle.charCodeAt(j)) {
+        continue outer;
+      }
+    }
+    return i;
+  }
+  return -1;
+}
+
+interface ParsedPdfXrefTable {
+  /** Latest byte offset for each active generation-0 indirect object ID. */
+  readonly latestOffsets: Map<number, number>;
+}
+
+/**
+ * Parses an uncompressed PDF `xref` table chain starting at `startXrefOffset`,
+ * following `/Prev` pointers from newest to oldest. Returns `null` if the PDF
+ * uses a compressed XRef stream or has malformed/synthetic offsets so callers
+ * can safely fall back to sequential scanning.
+ */
+function parsePdfXrefTable(pdfBytes: Uint8Array, startXrefOffset: number): ParsedPdfXrefTable | null {
+  const totalLen = pdfBytes.byteLength;
+  const latestOffsets = new Map<number, number>();
+  const visitedXrefs = new Set<number>();
+  let cursorOffset = startXrefOffset;
+
+  while (cursorOffset >= 0 && cursorOffset < totalLen && !visitedXrefs.has(cursorOffset)) {
+    visitedXrefs.add(cursorOffset);
+    // Allow optional leading whitespace before `xref`
+    let pos = cursorOffset;
+    while (
+      pos < totalLen &&
+      (pdfBytes[pos] === 0x20 || pdfBytes[pos] === 0x0a || pdfBytes[pos] === 0x0d || pdfBytes[pos] === 0x09)
+    ) {
+      pos += 1;
+    }
+    if (
+      pos + 4 > totalLen ||
+      pdfBytes[pos] !== 0x78 || // x
+      pdfBytes[pos + 1] !== 0x72 || // r
+      pdfBytes[pos + 2] !== 0x65 || // e
+      pdfBytes[pos + 3] !== 0x66 // f
+    ) {
+      return null;
+    }
+    // Locate the trailer dictionary that terminates this xref table.
+    // XRef tables are small ASCII text blocks (20 bytes per object); scan forward
+    // in bounded chunks up to 8 MiB max.
+    const maxSearchEnd = Math.min(totalLen, pos + 8 * 1024 * 1024);
+    const trailerPos = findAsciiSequence(pdfBytes, pos + 4, maxSearchEnd, 'trailer');
+    if (trailerPos < 0) {
+      return null;
+    }
+    const xrefText = TEXT_DECODER.decode(pdfBytes.subarray(pos + 4, trailerPos));
+    const lines = xrefText.split(/\r?\n/);
+    let lineIdx = 0;
+    while (lineIdx < lines.length) {
+      const line = lines[lineIdx]?.trim() ?? '';
+      lineIdx += 1;
+      if (line.length === 0) {
+        continue;
+      }
+      const subMatch = /^(\d+)\s+(\d+)$/.exec(line);
+      if (!subMatch) {
+        return null;
+      }
+      const firstId = Number(subMatch[1]);
+      const count = Number(subMatch[2]);
+      if (
+        !Number.isSafeInteger(firstId) ||
+        !Number.isSafeInteger(count) ||
+        count < 0 ||
+        lineIdx + count > lines.length
+      ) {
+        return null;
+      }
+      for (let i = 0; i < count; i += 1) {
+        const entryLine = lines[lineIdx + i]?.trim() ?? '';
+        const entryMatch = /^(\d{10})\s+(\d{5})\s+([nf])$/.exec(entryLine);
+        if (!entryMatch) {
+          return null;
+        }
+        if (entryMatch[3] === 'n' && entryMatch[2] === '00000') {
+          const objId = firstId + i;
+          const byteOffset = Number(entryMatch[1]);
+          if (byteOffset <= 0 || byteOffset >= totalLen) {
+            return null;
+          }
+          if (!latestOffsets.has(objId)) {
+            latestOffsets.set(objId, byteOffset);
+          }
+        }
+      }
+      lineIdx += count;
+    }
+
+    // Parse trailer slice for `/Prev`
+    const trailerEnd = Math.min(totalLen, trailerPos + 4096);
+    const trailerText = TEXT_DECODER.decode(pdfBytes.subarray(trailerPos, trailerEnd));
+    const prevMatch = /\/Prev\s+(\d+)/.exec(trailerText);
+    if (!prevMatch) {
+      break;
+    }
+    cursorOffset = Number(prevMatch[1]);
+  }
+
+  if (latestOffsets.size === 0) {
+    return null;
+  }
+  return { latestOffsets };
+}
+
+/**
+ * Reads only the indirect object header/dictionary at `offset`, stopping immediately
+ * before `stream` or right after `endobj` so multi-megabyte binary image payloads
+ * are never touched or decoded.
+ */
+function readPdfObjectHeaderAt(
+  pdfBytes: Uint8Array,
+  objId: number,
+  offset: number
+): { readonly header: string; readonly hasStream: boolean; readonly matched: boolean } {
+  const totalLen = pdfBytes.byteLength;
+  const maxEnd = Math.min(totalLen, offset + 16384);
+  const streamIdx = findAsciiSequence(pdfBytes, offset, maxEnd, 'stream');
+  const endObjIdx = findAsciiSequence(pdfBytes, offset, streamIdx >= 0 ? streamIdx : maxEnd, 'endobj');
+  let sliceEnd: number;
+  let hasStream = false;
+  if (endObjIdx >= 0 && (streamIdx < 0 || endObjIdx < streamIdx)) {
+    sliceEnd = endObjIdx + 6;
+  } else if (streamIdx >= 0) {
+    sliceEnd = streamIdx;
+    hasStream = true;
+  } else {
+    sliceEnd = maxEnd;
+  }
+  const header = TEXT_DECODER.decode(pdfBytes.subarray(offset, sliceEnd));
+  const prefixMatch = /^\s*(\d+)\s+0\s+obj\b/.exec(header);
+  if (!prefixMatch || Number(prefixMatch[1]) !== objId) {
+    return { header: '', hasStream: false, matched: false };
+  }
+  return { header, hasStream, matched: true };
+}
+
 /**
  * Stamps exact PDF /BleedBox and /TrimBox entries into every /Type /Page dictionary
- * of a Chromium/Playwright-generated PDF using 64 KiB overlapping byte windows so
- * large photo-heavy volumes never decode multi-megabyte image streams into a single
- * JS string inside 128 MiB Cloudflare Workers isolates.
+ * of a Chromium/Playwright-generated PDF. Uses O(objects) `xref` table seeks to skip
+ * multi-megabyte binary image streams completely, falling back to 64 KiB overlapping
+ * byte windows only when an uncompressed `xref` table has non-standard offsets.
  */
 export function stampPdfPrepressBoxes(
   pdfBytes: Uint8Array,
@@ -246,11 +421,7 @@ export function stampPdfPrepressBoxes(
   trimBox: PdfBoxPt,
   options?: StampPdfPrepressBoxesOptions
 ): Uint8Array {
-  if (pdfBytes.byteLength < 32) {
-    return pdfBytes;
-  }
-  const headerSlice = TEXT_DECODER.decode(pdfBytes.subarray(0, Math.min(16, pdfBytes.byteLength)));
-  if (!headerSlice.startsWith('%PDF-')) {
+  if (pdfBytes.byteLength < 32 || !hasPdfHeader(pdfBytes)) {
     return pdfBytes;
   }
   const tailWindow = TEXT_DECODER.decode(pdfBytes.subarray(Math.max(0, pdfBytes.byteLength - 4096)));
@@ -268,66 +439,97 @@ export function stampPdfPrepressBoxes(
     return pdfBytes;
   }
 
-  let hasXrefTable = false;
-  const XREF_SCAN_CHUNK = 65536;
-  const XREF_SCAN_OVERLAP = 16;
-  for (let end = pdfBytes.byteLength; end > 0; end -= XREF_SCAN_CHUNK - XREF_SCAN_OVERLAP) {
-    const start = Math.max(0, end - XREF_SCAN_CHUNK);
-    if (TEXT_DECODER.decode(pdfBytes.subarray(start, end)).includes('\nxref\n')) {
-      hasXrefTable = true;
-      break;
-    }
-    if (start === 0) {
-      break;
-    }
-  }
-  if (!hasXrefTable) {
-    return pdfBytes;
-  }
-
   const prevXref = Number(startxrefMatch[1]);
   const size = Number(sizeMatch[1]);
   const rootRef = rootMatch[1] ?? '1 0 R';
   const boxes = `/BleedBox ${formatPdfBox(bleedBox)} /TrimBox ${formatPdfBox(trimBox)}`;
 
-  const PAGE_SCAN_CHUNK = 65536;
-  const PAGE_SCAN_OVERLAP = 16384;
   const seenObjIds = new Set<number>();
   const updates: Array<{ id: number; body: string }> = [];
 
-  for (let offset = 0; offset < pdfBytes.byteLength; offset += PAGE_SCAN_CHUNK - PAGE_SCAN_OVERLAP) {
-    const end = Math.min(pdfBytes.byteLength, offset + PAGE_SCAN_CHUNK);
-    const windowText = TEXT_DECODER.decode(pdfBytes.subarray(offset, end));
-    if (windowText.includes('/Page') || windowText.includes('/Suspects')) {
-      const pageObjRe = /(\d+)\s+0\s+obj\b\s*(<<(?:(?!\bendobj\b|\bobj\b|\bstream\b)[\s\S])*?>>)\s*endobj\b/g;
-      let m: RegExpExecArray | null = pageObjRe.exec(windowText);
-      while (m !== null) {
-        const id = Number(m[1]);
-        const dict = m[2] ?? '';
-        if (!seenObjIds.has(id)) {
-          if (
-            /\/Type\s*\/Page\b(?!s)/.test(dict) &&
-            /\/MediaBox\s*\[/.test(dict) &&
-            !/\/TrimBox\b/.test(dict)
-          ) {
-            seenObjIds.add(id);
-            const updatedDict = dict.replace(/(\/MediaBox\s*\[[^\]]+\])/, `$1 ${boxes}`);
-            updates.push({ id, body: updatedDict });
-          } else if (/\/Marked\s+true\b/.test(dict) && /\/Suspects\s+false\b/.test(dict)) {
-            // ISO 32000-1 Table 321 defaults /Suspects to false when omitted; omitting explicit `/Suspects false`
-            // preserves Tagged PDF compliance while silencing Poppler <= 23.08's Catalog::getMarkInfo boolean bug.
-            seenObjIds.add(id);
-            const cleanedMarkDict = dict.replace(/\s*\/Suspects\s+false\b/g, '');
-            updates.push({ id, body: cleanedMarkDict });
-          }
-        }
-        m = pageObjRe.exec(windowText);
+  const maybeCollectObjectUpdate = (id: number, dict: string): void => {
+    if (seenObjIds.has(id)) {
+      return;
+    }
+    if (/\/Type\s*\/Page\b(?!s)/.test(dict) && /\/MediaBox\s*\[/.test(dict) && !/\/TrimBox\b/.test(dict)) {
+      seenObjIds.add(id);
+      const updatedDict = dict.replace(/(\/MediaBox\s*\[[^\]]+\])/, `$1 ${boxes}`);
+      updates.push({ id, body: updatedDict });
+    } else if (/\/Marked\s+true\b/.test(dict) && /\/Suspects\s+false\b/.test(dict)) {
+      // ISO 32000-1 Table 321 defaults /Suspects to false when omitted; omitting explicit `/Suspects false`
+      // preserves Tagged PDF compliance while silencing Poppler <= 23.08's Catalog::getMarkInfo boolean bug.
+      seenObjIds.add(id);
+      const cleanedMarkDict = dict.replace(/\s*\/Suspects\s+false\b/g, '');
+      updates.push({ id, body: cleanedMarkDict });
+    }
+  };
+
+  // Fast path: jump straight to the `xref` table at `prevXref` and inspect only
+  // non-stream object headers (skips all multi-megabyte binary image streams).
+  const parsedXref = parsePdfXrefTable(pdfBytes, prevXref);
+  let xrefFastPathSucceeded = false;
+  if (parsedXref) {
+    xrefFastPathSucceeded = true;
+    const singleObjRe = /^\s*(\d+)\s+0\s+obj\b\s*(<<[\s\S]*>>)\s*endobj\b/;
+    for (const [objId, objOffset] of parsedXref.latestOffsets) {
+      const inspected = readPdfObjectHeaderAt(pdfBytes, objId, objOffset);
+      if (!inspected.matched) {
+        xrefFastPathSucceeded = false;
+        updates.length = 0;
+        seenObjIds.clear();
+        break;
+      }
+      if (inspected.hasStream) {
+        continue;
+      }
+      if (!inspected.header.includes('/Page') && !inspected.header.includes('/Suspects')) {
+        continue;
+      }
+      const m = singleObjRe.exec(inspected.header);
+      if (m?.[2]) {
+        maybeCollectObjectUpdate(objId, m[2]);
       }
     }
-    if (end === pdfBytes.byteLength) {
-      break;
+  }
+
+  if (!xrefFastPathSucceeded) {
+    let hasXrefTable = false;
+    const XREF_SCAN_CHUNK = 65536;
+    const XREF_SCAN_OVERLAP = 16;
+    for (let end = pdfBytes.byteLength; end > 0; end -= XREF_SCAN_CHUNK - XREF_SCAN_OVERLAP) {
+      const start = Math.max(0, end - XREF_SCAN_CHUNK);
+      if (TEXT_DECODER.decode(pdfBytes.subarray(start, end)).includes('\nxref\n')) {
+        hasXrefTable = true;
+        break;
+      }
+      if (start === 0) {
+        break;
+      }
+    }
+    if (!hasXrefTable) {
+      return pdfBytes;
+    }
+
+    const PAGE_SCAN_CHUNK = 65536;
+    const PAGE_SCAN_OVERLAP = 16384;
+    for (let offset = 0; offset < pdfBytes.byteLength; offset += PAGE_SCAN_CHUNK - PAGE_SCAN_OVERLAP) {
+      const end = Math.min(pdfBytes.byteLength, offset + PAGE_SCAN_CHUNK);
+      const windowText = TEXT_DECODER.decode(pdfBytes.subarray(offset, end));
+      if (windowText.includes('/Page') || windowText.includes('/Suspects')) {
+        const pageObjRe =
+          /(\d+)\s+0\s+obj\b\s*(<<(?:(?!\bendobj\b|\bobj\b|\bstream\b)[\s\S])*?>>)\s*endobj\b/g;
+        let m: RegExpExecArray | null = pageObjRe.exec(windowText);
+        while (m !== null) {
+          maybeCollectObjectUpdate(Number(m[1]), m[2] ?? '');
+          m = pageObjRe.exec(windowText);
+        }
+      }
+      if (end === pdfBytes.byteLength) {
+        break;
+      }
     }
   }
+
   if (updates.length === 0) {
     return pdfBytes;
   }
@@ -1381,11 +1583,91 @@ function parseLastPdfBox(raw: string, boxName: 'MediaBox' | 'BleedBox' | 'TrimBo
 
 /**
  * Inspects a PDF binary for header/EOF validity, exact page count, and PDF prepress boxes.
+ * Uses O(objects) `xref` table seeks to skip multi-megabyte binary image streams and
+ * decodes `rawText` lazily only when a caller explicitly reads it.
  */
 export function inspectPdfPrepress(bytes: Uint8Array): InspectedPdfPrepress {
-  const raw = TEXT_DECODER.decode(bytes);
-  const validHeader = raw.startsWith('%PDF-');
-  const validEof = raw.trimEnd().endsWith('%%EOF');
+  const validHeader = hasPdfHeader(bytes);
+  const validEof = hasPdfEof(bytes);
+  let cachedRawText: string | undefined;
+  const getRawText = (): string => {
+    if (cachedRawText === undefined) {
+      cachedRawText = TEXT_DECODER.decode(bytes);
+    }
+    return cachedRawText;
+  };
+
+  if (validHeader && bytes.byteLength >= 32) {
+    const tailWindow = TEXT_DECODER.decode(bytes.subarray(Math.max(0, bytes.byteLength - 4096)));
+    const startxrefMatch = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tailWindow);
+    if (startxrefMatch) {
+      const parsedXref = parsePdfXrefTable(bytes, Number(startxrefMatch[1]));
+      if (parsedXref) {
+        const sortedEntries = Array.from(parsedXref.latestOffsets.entries()).sort((a, b) => a[1] - b[1]);
+        const seenPageObjIds = new Set<number>();
+        let embeddedImageCount = 0;
+        let mediaBoxPt: PdfBoxPt | null = null;
+        let bleedBoxPt: PdfBoxPt | null = null;
+        let trimBoxPt: PdfBoxPt | null = null;
+        let fastPathOk = true;
+
+        for (let i = 0; i < sortedEntries.length; i += 1) {
+          const entry = sortedEntries[i];
+          if (!entry) {
+            continue;
+          }
+          const [objId, objOffset] = entry;
+          const inspected = readPdfObjectHeaderAt(bytes, objId, objOffset);
+          if (!inspected.matched) {
+            fastPathOk = false;
+            break;
+          }
+          const hdr = inspected.header;
+          if (!inspected.hasStream && hdr.includes('/Page') && /\/Type\s*\/Page\b(?!s)/.test(hdr)) {
+            seenPageObjIds.add(objId);
+          }
+          if (hdr.includes('/Image')) {
+            const imgMatches = hdr.match(/\/Subtype\s*\/Image\b/g);
+            if (imgMatches) {
+              embeddedImageCount += imgMatches.length;
+            }
+          }
+          if (hdr.includes('Box')) {
+            const mb = parseLastPdfBox(hdr, 'MediaBox');
+            if (mb) {
+              mediaBoxPt = mb;
+            }
+            const bb = parseLastPdfBox(hdr, 'BleedBox');
+            if (bb) {
+              bleedBoxPt = bb;
+            }
+            const tb = parseLastPdfBox(hdr, 'TrimBox');
+            if (tb) {
+              trimBoxPt = tb;
+            }
+          }
+        }
+
+        if (fastPathOk) {
+          return {
+            validHeader,
+            validEof,
+            byteLength: bytes.byteLength,
+            pageCount: seenPageObjIds.size,
+            embeddedImageCount,
+            mediaBoxPt,
+            bleedBoxPt,
+            trimBoxPt,
+            get rawText(): string {
+              return getRawText();
+            },
+          };
+        }
+      }
+    }
+  }
+
+  const raw = getRawText();
   const seenPageObjIds = new Set<number>();
   const pageObjRe = /(\d+)\s+0\s+obj\b\s*(<<(?:(?!\bendobj\b|\bobj\b|\bstream\b)[\s\S])*?>>)\s*endobj\b/g;
   let objMatch: RegExpExecArray | null = pageObjRe.exec(raw);

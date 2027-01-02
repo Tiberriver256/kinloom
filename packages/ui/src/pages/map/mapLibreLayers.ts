@@ -403,7 +403,12 @@ function addFamilyLayers(map: MapLibreMap, isDark = false): void {
     source: SOURCE_ID,
     filter: ['==', ['get', 'kind'], 'stop'],
     paint: {
-      'circle-radius': ['case', ['==', ['get', 'selected'], true], isCoarse ? 10 : 9, isCoarse ? 6 : 5],
+      'circle-radius': [
+        'case',
+        ['any', ['boolean', ['feature-state', 'selected'], false], ['==', ['get', 'selected'], true]],
+        isCoarse ? 10 : 9,
+        isCoarse ? 6 : 5,
+      ],
       'circle-color': ['coalesce', ['get', 'color'], palette.stopDefault],
       'circle-stroke-width': isCoarse ? 1.75 : 1.5,
       'circle-stroke-color': palette.stopStroke,
@@ -573,6 +578,138 @@ function isGeoJsonSource(source: Source | undefined): source is GeoJSONSource {
   return source?.type === 'geojson';
 }
 
+export interface FamilyOverlayTransientState {
+  readonly prevSelectedStopId: string | null;
+  readonly selectedStopId: string | null;
+  readonly stepIndex: number;
+  readonly latestSegmentIndex: number;
+}
+
+/**
+ * Applies transient stop selection (`selectedStopId`) and playback stepping (`stepIndex`)
+ * directly via MapLibre GPU `setFeatureState` and `setFilter` without rebuilding GeoJSON
+ * or invoking `source.setData()`.
+ */
+export function syncFamilyOverlayTransientState(map: MapLibreMap, state: FamilyOverlayTransientState): void {
+  if (!map.getSource(SOURCE_ID)) {
+    return;
+  }
+  const { prevSelectedStopId, selectedStopId, stepIndex, latestSegmentIndex } = state;
+  if (typeof map.setFeatureState === 'function') {
+    if (prevSelectedStopId && prevSelectedStopId !== selectedStopId) {
+      map.setFeatureState({ source: SOURCE_ID, id: prevSelectedStopId }, { selected: false });
+    }
+    if (selectedStopId) {
+      map.setFeatureState({ source: SOURCE_ID, id: selectedStopId }, { selected: true });
+    }
+  }
+  if (typeof map.setFilter !== 'function') {
+    return;
+  }
+  const setLayerFilter = (layerId: string, filter: Parameters<MapLibreMap['setFilter']>[1]): void => {
+    if (map.getLayer(layerId)) {
+      map.setFilter(layerId, filter);
+    }
+  };
+  const stepping = stepIndex >= 0;
+  const selectedMatchId = selectedStopId ?? '__kinloom_none__';
+
+  setLayerFilter(
+    'migration-guide',
+    stepping ? ['==', ['get', 'kind'], 'route'] : ['==', ['get', 'kind'], 'guide']
+  );
+  setLayerFilter(
+    'migration-future',
+    stepping
+      ? ['all', ['==', ['get', 'kind'], 'stop'], ['>', ['get', 'stopIndex'], stepIndex]]
+      : ['==', ['get', 'kind'], 'future']
+  );
+
+  if (stepping) {
+    setLayerFilter('migration-route', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], false],
+      ['<=', ['get', 'toStopIndex'], stepIndex],
+      ['!=', ['get', 'segIndex'], latestSegmentIndex],
+    ]);
+    setLayerFilter('migration-route-latest', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], false],
+      ['==', ['get', 'segIndex'], latestSegmentIndex],
+    ]);
+    setLayerFilter('migration-route-dash', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], true],
+      ['<=', ['get', 'toStopIndex'], stepIndex],
+      ['!=', ['get', 'segIndex'], latestSegmentIndex],
+    ]);
+    setLayerFilter('migration-route-dash-latest', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], true],
+      ['==', ['get', 'segIndex'], latestSegmentIndex],
+    ]);
+    setLayerFilter(STOP_LAYER_ID, [
+      'all',
+      ['==', ['get', 'kind'], 'stop'],
+      ['<=', ['get', 'stopIndex'], stepIndex],
+    ]);
+    setLayerFilter('migration-labels', [
+      'all',
+      ['==', ['get', 'kind'], 'stop'],
+      ['<=', ['get', 'stopIndex'], stepIndex],
+      ['any', ['==', ['get', 'showLabel'], true], ['==', ['get', 'stopIndex'], stepIndex]],
+      ['!=', ['get', 'id'], selectedMatchId],
+    ]);
+  } else {
+    setLayerFilter('migration-route', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], false],
+      ['==', ['get', 'latest'], false],
+    ]);
+    setLayerFilter('migration-route-latest', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], false],
+      ['==', ['get', 'latest'], true],
+    ]);
+    setLayerFilter('migration-route-dash', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], true],
+      ['==', ['get', 'latest'], false],
+    ]);
+    setLayerFilter('migration-route-dash-latest', [
+      'all',
+      ['==', ['get', 'kind'], 'route'],
+      ['==', ['get', 'dashed'], true],
+      ['==', ['get', 'latest'], true],
+    ]);
+    setLayerFilter(STOP_LAYER_ID, ['==', ['get', 'kind'], 'stop']);
+    setLayerFilter('migration-labels', [
+      'all',
+      ['==', ['get', 'kind'], 'stop'],
+      ['==', ['get', 'showLabel'], true],
+      ['!=', ['get', 'id'], selectedMatchId],
+    ]);
+  }
+
+  setLayerFilter('migration-stop-halo', [
+    'all',
+    ['==', ['get', 'kind'], 'stop'],
+    ['==', ['get', 'id'], selectedMatchId],
+  ]);
+  setLayerFilter('migration-label-selected', [
+    'all',
+    ['==', ['get', 'kind'], 'stop'],
+    ['==', ['get', 'id'], selectedMatchId],
+  ]);
+}
+
 export function syncFamilyOverlay(
   map: MapLibreMap,
   data: FeatureCollection,
@@ -584,7 +721,7 @@ export function syncFamilyOverlay(
     void source.setData(data);
     return;
   }
-  map.addSource(SOURCE_ID, { type: 'geojson', data });
+  map.addSource(SOURCE_ID, { type: 'geojson', data, promoteId: 'id' });
   addFamilyLayers(map, isDark);
   bindStopClicks(map, onSelect);
 }

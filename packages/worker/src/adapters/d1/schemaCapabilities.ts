@@ -48,6 +48,12 @@ export interface D1SchemaCapabilities {
   personNarrativeLinksTable?: boolean | undefined;
   /** Projection table `person_narrative_links_meta` watermark row has been seeded. */
   personNarrativeLinksMetaSeeded?: boolean | undefined;
+  /** Migration 0024 (`person_privacy_index` table exists and backfill is complete). */
+  personPrivacyIndex?: boolean | undefined;
+  /** Migration 0024 (`person_privacy_index` table exists for atomic write-side sync). */
+  personPrivacyIndexTable?: boolean | undefined;
+  /** Migration 0024 (`person_privacy_index_meta` watermark row has been seeded). */
+  personPrivacyIndexMetaSeeded?: boolean | undefined;
 }
 
 export type D1SchemaCapabilityKey = keyof D1SchemaCapabilities;

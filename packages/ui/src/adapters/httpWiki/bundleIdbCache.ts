@@ -7,11 +7,15 @@ export const ARCHIVE_CACHE_STORE_NAME = 'bundles';
 export const DEFAULT_IDB_READ_TIMEOUT_MS = 750;
 export const DEFAULT_IDB_WRITE_TIMEOUT_MS = 1000;
 
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
 export interface PersistedArchiveBundleRecord {
   readonly schemaVersion: typeof ARCHIVE_CACHE_SCHEMA_VERSION;
   readonly key: string;
   readonly etag: string | null;
-  readonly bundle: ArchiveBundle;
+  readonly bundle?: ArchiveBundle | undefined;
+  readonly bundleBytes?: Uint8Array | ArrayBuffer | undefined;
   readonly savedAtMs: number;
 }
 
@@ -80,48 +84,95 @@ function safeCloseDb(db: IDBDatabase | null): void {
   }
 }
 
+function decodeStoredBundlePayload(raw: Record<string, unknown>): unknown {
+  const rawBytes = raw['bundleBytes'];
+  if (rawBytes !== null && rawBytes !== undefined) {
+    if (ArrayBuffer.isView(rawBytes)) {
+      try {
+        const view = new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+        return JSON.parse(textDecoder.decode(view));
+      } catch {
+        try {
+          // Cross-realm fallback when jsdom's TextDecoder rejects another realm's ArrayBufferView.
+          const src = new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+          const localCopy = new Uint8Array(src.byteLength);
+          localCopy.set(src);
+          return JSON.parse(textDecoder.decode(localCopy));
+        } catch {
+          return null;
+        }
+      }
+    }
+    if (
+      rawBytes instanceof ArrayBuffer ||
+      Object.prototype.toString.call(rawBytes) === '[object ArrayBuffer]'
+    ) {
+      try {
+        return JSON.parse(textDecoder.decode(new Uint8Array(rawBytes as ArrayBuffer)));
+      } catch {
+        return null;
+      }
+    }
+  }
+  if ('bundle' in raw) {
+    return raw['bundle'];
+  }
+  return null;
+}
+
 function parseCachedArchiveRecord(raw: unknown, expectedKey: string): CachedArchiveBundleEntry | null {
   if (typeof raw !== 'object' || raw === null) {
     return null;
   }
+  const rec = raw as Record<string, unknown>;
   if (
-    !('schemaVersion' in raw) ||
-    !('key' in raw) ||
-    !('etag' in raw) ||
-    !('bundle' in raw) ||
-    !('savedAtMs' in raw)
+    !('schemaVersion' in rec) ||
+    !('key' in rec) ||
+    !('etag' in rec) ||
+    !('savedAtMs' in rec) ||
+    (!('bundleBytes' in rec) && !('bundle' in rec))
   ) {
     return null;
   }
-  if (raw.schemaVersion !== ARCHIVE_CACHE_SCHEMA_VERSION) {
+  if (rec['schemaVersion'] !== ARCHIVE_CACHE_SCHEMA_VERSION) {
     return null;
   }
-  if (raw.key !== expectedKey) {
+  if (rec['key'] !== expectedKey) {
     return null;
   }
-  if (raw.etag !== null && typeof raw.etag !== 'string') {
+  const etag = rec['etag'];
+  if (etag !== null && typeof etag !== 'string') {
     return null;
   }
-  if (typeof raw.savedAtMs !== 'number' || !Number.isFinite(raw.savedAtMs)) {
+  const savedAtMs = rec['savedAtMs'];
+  if (typeof savedAtMs !== 'number' || !Number.isFinite(savedAtMs)) {
     return null;
   }
-  const validatedBundle = tryValidateArchiveBundle(raw.bundle);
+  const decoded = decodeStoredBundlePayload(rec);
+  const validatedBundle = tryValidateArchiveBundle(decoded);
   if (validatedBundle === null) {
     return null;
   }
   return {
     bundle: validatedBundle,
-    etag: raw.etag,
-    savedAtMs: raw.savedAtMs,
+    etag,
+    savedAtMs,
   };
 }
 
+const singletonDbByFactory = new WeakMap<IDBFactory, Promise<IDBDatabase | null>>();
+
 function openBundleCacheDb(factory: IDBFactory): Promise<IDBDatabase | null> {
-  return new Promise<IDBDatabase | null>((resolve) => {
+  const existing = singletonDbByFactory.get(factory);
+  if (existing) {
+    return existing;
+  }
+  const opening = new Promise<IDBDatabase | null>((resolve) => {
     let request: IDBOpenDBRequest;
     try {
       request = factory.open(ARCHIVE_CACHE_DB_NAME, ARCHIVE_CACHE_SCHEMA_VERSION);
     } catch {
+      singletonDbByFactory.delete(factory);
       resolve(null);
       return;
     }
@@ -140,19 +191,37 @@ function openBundleCacheDb(factory: IDBFactory): Promise<IDBDatabase | null> {
     request.onsuccess = (): void => {
       const db = request.result;
       db.onversionchange = (): void => {
+        if (singletonDbByFactory.get(factory) === opening) {
+          singletonDbByFactory.delete(factory);
+        }
         safeCloseDb(db);
       };
+      if ('onclose' in db) {
+        db.onclose = (): void => {
+          if (singletonDbByFactory.get(factory) === opening) {
+            singletonDbByFactory.delete(factory);
+          }
+        };
+      }
       resolve(db);
     };
 
     request.onerror = (): void => {
+      if (singletonDbByFactory.get(factory) === opening) {
+        singletonDbByFactory.delete(factory);
+      }
       resolve(null);
     };
 
     request.onblocked = (): void => {
+      if (singletonDbByFactory.get(factory) === opening) {
+        singletonDbByFactory.delete(factory);
+      }
       resolve(null);
     };
   });
+  singletonDbByFactory.set(factory, opening);
+  return opening;
 }
 
 function runWithBundleDb<T>(
@@ -189,6 +258,7 @@ function runWithBundleDb<T>(
           return;
         }
         if (timedOut) {
+          singletonDbByFactory.delete(factory);
           safeCloseDb(db);
           return;
         }
@@ -196,9 +266,9 @@ function runWithBundleDb<T>(
           const result = await operation(db);
           finish(result);
         } catch {
-          finish(fallback);
-        } finally {
+          singletonDbByFactory.delete(factory);
           safeCloseDb(db);
+          finish(fallback);
         }
       })
       .catch(() => {
@@ -254,11 +324,17 @@ export async function writeCachedArchiveBundle(
     return;
   }
   const timeoutMs = options?.timeoutMs ?? DEFAULT_IDB_WRITE_TIMEOUT_MS;
+  let bundleBytes: Uint8Array;
+  try {
+    bundleBytes = textEncoder.encode(JSON.stringify(entry.bundle));
+  } catch {
+    return;
+  }
   const record: PersistedArchiveBundleRecord = {
     schemaVersion: ARCHIVE_CACHE_SCHEMA_VERSION,
     key,
     etag: entry.etag,
-    bundle: entry.bundle,
+    bundleBytes,
     savedAtMs: entry.savedAtMs ?? Date.now(),
   };
   await runWithBundleDb<void>(factory, timeoutMs, undefined, (db) => {

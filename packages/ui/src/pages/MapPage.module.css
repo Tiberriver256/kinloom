@@ -21,14 +21,22 @@
   background-color: var(--surface-canvas);
 }
 
+:global(.kinloom-app) > .map-shell {
+  height: auto;
+}
+
 .map-shell :global(.topbar) {
   position: relative;
   flex: 0 0 auto;
 }
 
 @media (max-width: 1023px) {
-  .map-shell {
+  .map-shell,
+  :global(.kinloom-app) > .map-shell {
     position: relative;
+    height: calc(100vh - var(--auth-banner-height, 0px));
+    /* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback before 100dvh */
+    height: calc(100dvh - var(--auth-banner-height, 0px));
   }
 
   .map-shell :global(.topbar) {
@@ -52,7 +60,8 @@
     left: 60px;
   }
 
-  .map-shell :global(.topbar-canvas-reveal-btn) {
+  .map-shell :global(.topbar-canvas-reveal-btn),
+  :global(.kinloom-app:has(.map-shell)) :global(.topbar-canvas-reveal-btn) {
     top: calc(16px + var(--safe-area-top, env(safe-area-inset-top, 0px)));
   }
 }
@@ -95,15 +104,22 @@
   left: 18px;
 }
 
-.map-page :global(.maplibregl-ctrl-attrib) {
+.map-page :global(.maplibregl-ctrl-attrib),
+.map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact),
+.map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact-show) {
   background: var(--surface-overlay-card);
   background-clip: padding-box;
   color: var(--text-secondary);
   font-size: var(--text-2xs);
 }
 
-.map-page :global(.maplibregl-ctrl-attrib) a {
+.map-page :global(.maplibregl-ctrl-attrib) a,
+.map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact) a {
   color: var(--text-primary);
+}
+
+.map-page :global(.maplibregl-ctrl-attrib.maplibregl-compact) :global(.maplibregl-ctrl-attrib-button) {
+  background-color: transparent;
 }
 
 .map-page :global(.maplibregl-ctrl-attrib-inner a) {

@@ -77,21 +77,55 @@ export function generateEntityId(prefix: string): string {
   return `${prefix}_${toHex(randomBytes(8))}`;
 }
 
-export async function sha256Bytes(input: string | ArrayBuffer | Uint8Array): Promise<Uint8Array> {
-  let buffer: ArrayBuffer;
-  if (typeof input === 'string') {
-    const encoded = TEXT_ENCODER.encode(input);
-    buffer = encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength);
-  } else if (input instanceof Uint8Array) {
-    buffer = new Uint8Array(input).buffer;
-  } else {
-    buffer = input;
+interface NodeCryptoLike {
+  createHash(algorithm: string): {
+    update(data: string | Uint8Array): {
+      digest(): Uint8Array;
+      digest(encoding: 'hex'): string;
+    };
+  };
+}
+
+let resolvedNodeCrypto: NodeCryptoLike | null | undefined;
+function getNodeCrypto(): NodeCryptoLike | null {
+  if (resolvedNodeCrypto !== undefined) {
+    return resolvedNodeCrypto;
   }
-  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  try {
+    const proc = Reflect.get(globalThis, 'process') as
+      | { getBuiltinModule?: (id: string) => unknown }
+      | undefined;
+    const mod = proc?.getBuiltinModule?.('node:crypto') as NodeCryptoLike | undefined;
+    resolvedNodeCrypto = mod && typeof mod.createHash === 'function' ? mod : null;
+  } catch {
+    resolvedNodeCrypto = null;
+  }
+  return resolvedNodeCrypto;
+}
+
+export async function sha256Bytes(input: string | ArrayBuffer | Uint8Array): Promise<Uint8Array> {
+  const nodeCrypto = getNodeCrypto();
+  if (nodeCrypto) {
+    const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+    const digest = nodeCrypto.createHash('sha256').update(bytes).digest();
+    return new Uint8Array(digest.buffer, digest.byteOffset, digest.byteLength);
+  }
+  let source: ArrayBuffer | ArrayBufferView;
+  if (typeof input === 'string') {
+    source = TEXT_ENCODER.encode(input);
+  } else {
+    source = input;
+  }
+  const digest = await crypto.subtle.digest('SHA-256', source as ArrayBuffer);
   return new Uint8Array(digest);
 }
 
 export async function sha256Hex(input: string | ArrayBuffer | Uint8Array): Promise<Sha256Hex> {
+  const nodeCrypto = getNodeCrypto();
+  if (nodeCrypto) {
+    const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+    return asSha256Hex(nodeCrypto.createHash('sha256').update(bytes).digest('hex'));
+  }
   const digest = await sha256Bytes(input);
   return asSha256Hex(toHex(digest));
 }

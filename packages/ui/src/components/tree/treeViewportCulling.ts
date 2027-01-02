@@ -16,6 +16,24 @@ export interface TreeViewportSnapshot {
   readonly viewportHeight: number;
 }
 
+export interface UniformSpatialGrid {
+  readonly count: number;
+  readonly minX: number;
+  readonly minY: number;
+  readonly invCellW: number;
+  readonly invCellH: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly boundsMinX: Float64Array;
+  readonly boundsMinY: Float64Array;
+  readonly boundsMaxX: Float64Array;
+  readonly boundsMaxY: Float64Array;
+  readonly cellOffsets: Int32Array;
+  readonly cellItems: Int32Array;
+  readonly visitMarks: Uint32Array;
+  visitEpoch: number;
+}
+
 export interface LayoutSpatialIndex {
   readonly nodeBounds: readonly DiagramBounds[];
   readonly busBounds: readonly DiagramBounds[];
@@ -24,6 +42,241 @@ export interface LayoutSpatialIndex {
   readonly earlyLossStripPersonIds: readonly ReadonlySet<string>[];
   readonly siblingToggleBounds: readonly DiagramBounds[];
   readonly hubBounds: readonly DiagramBounds[];
+  readonly nodeGrid: UniformSpatialGrid;
+  readonly busGrid: UniformSpatialGrid;
+  readonly hangingRailGrid: UniformSpatialGrid;
+  readonly earlyLossStripGrid: UniformSpatialGrid;
+  readonly siblingToggleGrid: UniformSpatialGrid;
+  readonly hubGrid: UniformSpatialGrid;
+  readonly nodeIndexByPersonId: ReadonlyMap<string, number>;
+}
+
+const SPATIAL_GRID_CELL_W = 640;
+const SPATIAL_GRID_CELL_H = 480;
+const MAX_GRID_DIM = 512;
+
+export function buildUniformSpatialGrid(bounds: readonly DiagramBounds[]): UniformSpatialGrid {
+  const count = bounds.length;
+  const boundsMinX = new Float64Array(count);
+  const boundsMinY = new Float64Array(count);
+  const boundsMaxX = new Float64Array(count);
+  const boundsMaxY = new Float64Array(count);
+
+  if (count === 0) {
+    return {
+      count: 0,
+      minX: 0,
+      minY: 0,
+      invCellW: 1 / SPATIAL_GRID_CELL_W,
+      invCellH: 1 / SPATIAL_GRID_CELL_H,
+      cols: 0,
+      rows: 0,
+      boundsMinX,
+      boundsMinY,
+      boundsMaxX,
+      boundsMaxY,
+      cellOffsets: new Int32Array(1),
+      cellItems: new Int32Array(0),
+      visitMarks: new Uint32Array(0),
+      visitEpoch: 0,
+    };
+  }
+
+  let globalMinX = Infinity;
+  let globalMinY = Infinity;
+  let globalMaxX = -Infinity;
+  let globalMaxY = -Infinity;
+  for (let i = 0; i < count; i += 1) {
+    const b = bounds[i];
+    if (!b) {
+      continue;
+    }
+    boundsMinX[i] = b.minX;
+    boundsMinY[i] = b.minY;
+    boundsMaxX[i] = b.maxX;
+    boundsMaxY[i] = b.maxY;
+    if (b.minX < globalMinX) globalMinX = b.minX;
+    if (b.minY < globalMinY) globalMinY = b.minY;
+    if (b.maxX > globalMaxX) globalMaxX = b.maxX;
+    if (b.maxY > globalMaxY) globalMaxY = b.maxY;
+  }
+
+  const spanX = Math.max(1, globalMaxX - globalMinX);
+  const spanY = Math.max(1, globalMaxY - globalMinY);
+  const cellW = Math.max(SPATIAL_GRID_CELL_W, spanX / MAX_GRID_DIM);
+  const cellH = Math.max(SPATIAL_GRID_CELL_H, spanY / MAX_GRID_DIM);
+  const invCellW = 1 / cellW;
+  const invCellH = 1 / cellH;
+  const cols = Math.max(1, Math.min(MAX_GRID_DIM, Math.floor(spanX * invCellW) + 1));
+  const rows = Math.max(1, Math.min(MAX_GRID_DIM, Math.floor(spanY * invCellH) + 1));
+  const totalCells = cols * rows;
+
+  const cellCounts = new Int32Array(totalCells);
+  const itemC0 = new Int32Array(count);
+  const itemC1 = new Int32Array(count);
+  const itemR0 = new Int32Array(count);
+  const itemR1 = new Int32Array(count);
+  let totalRefs = 0;
+
+  for (let i = 0; i < count; i += 1) {
+    const c0 = Math.max(0, Math.min(cols - 1, Math.floor(((boundsMinX[i] ?? 0) - globalMinX) * invCellW)));
+    const c1 = Math.max(0, Math.min(cols - 1, Math.floor(((boundsMaxX[i] ?? 0) - globalMinX) * invCellW)));
+    const r0 = Math.max(0, Math.min(rows - 1, Math.floor(((boundsMinY[i] ?? 0) - globalMinY) * invCellH)));
+    const r1 = Math.max(0, Math.min(rows - 1, Math.floor(((boundsMaxY[i] ?? 0) - globalMinY) * invCellH)));
+    itemC0[i] = c0;
+    itemC1[i] = c1;
+    itemR0[i] = r0;
+    itemR1[i] = r1;
+    for (let r = r0; r <= r1; r += 1) {
+      const rowBase = r * cols;
+      for (let c = c0; c <= c1; c += 1) {
+        const cellIdx = rowBase + c;
+        cellCounts[cellIdx] = (cellCounts[cellIdx] ?? 0) + 1;
+        totalRefs += 1;
+      }
+    }
+  }
+
+  const cellOffsets = new Int32Array(totalCells + 1);
+  let offset = 0;
+  for (let cellIdx = 0; cellIdx < totalCells; cellIdx += 1) {
+    cellOffsets[cellIdx] = offset;
+    offset += cellCounts[cellIdx] ?? 0;
+  }
+  cellOffsets[totalCells] = offset;
+
+  const cellItems = new Int32Array(totalRefs);
+  const writeCursor = new Int32Array(cellOffsets.subarray(0, totalCells));
+  for (let i = 0; i < count; i += 1) {
+    const c0 = itemC0[i] ?? 0;
+    const c1 = itemC1[i] ?? 0;
+    const r0 = itemR0[i] ?? 0;
+    const r1 = itemR1[i] ?? 0;
+    for (let r = r0; r <= r1; r += 1) {
+      const rowBase = r * cols;
+      for (let c = c0; c <= c1; c += 1) {
+        const cellIdx = rowBase + c;
+        const pos = writeCursor[cellIdx] ?? 0;
+        cellItems[pos] = i;
+        writeCursor[cellIdx] = pos + 1;
+      }
+    }
+  }
+
+  return {
+    count,
+    minX: globalMinX,
+    minY: globalMinY,
+    invCellW,
+    invCellH,
+    cols,
+    rows,
+    boundsMinX,
+    boundsMinY,
+    boundsMaxX,
+    boundsMaxY,
+    cellOffsets,
+    cellItems,
+    visitMarks: new Uint32Array(count),
+    visitEpoch: 0,
+  };
+}
+
+/**
+ * Queries all item indices whose bounding box intersects `rect` in O(touched cells + hits)
+ * using zero-allocation epoch stamping. Returns indices in ascending document order.
+ */
+export function querySpatialGridIndices(grid: UniformSpatialGrid, rect: DiagramBounds): number[] {
+  const { count, cols, rows, minX, minY, invCellW, invCellH } = grid;
+  if (count === 0 || cols === 0 || rows === 0) {
+    return [];
+  }
+  const c0 = Math.floor((rect.minX - minX) * invCellW);
+  const c1 = Math.floor((rect.maxX - minX) * invCellW);
+  const r0 = Math.floor((rect.minY - minY) * invCellH);
+  const r1 = Math.floor((rect.maxY - minY) * invCellH);
+  if (c1 < 0 || c0 >= cols || r1 < 0 || r0 >= rows) {
+    return [];
+  }
+  const clampedC0 = c0 < 0 ? 0 : c0;
+  const clampedC1 = c1 >= cols ? cols - 1 : c1;
+  const clampedR0 = r0 < 0 ? 0 : r0;
+  const clampedR1 = r1 >= rows ? rows - 1 : r1;
+
+  let epoch = grid.visitEpoch + 1;
+  if (epoch >= 0xffff_ffff) {
+    grid.visitMarks.fill(0);
+    epoch = 1;
+  }
+  grid.visitEpoch = epoch;
+
+  const { boundsMinX, boundsMinY, boundsMaxX, boundsMaxY, cellOffsets, cellItems, visitMarks } = grid;
+  const qMinX = rect.minX;
+  const qMinY = rect.minY;
+  const qMaxX = rect.maxX;
+  const qMaxY = rect.maxY;
+  const hits: number[] = [];
+
+  for (let r = clampedR0; r <= clampedR1; r += 1) {
+    const rowBase = r * cols;
+    for (let c = clampedC0; c <= clampedC1; c += 1) {
+      const cellIdx = rowBase + c;
+      const start = cellOffsets[cellIdx] ?? 0;
+      const end = cellOffsets[cellIdx + 1] ?? start;
+      for (let p = start; p < end; p += 1) {
+        const idx = cellItems[p] ?? 0;
+        if (visitMarks[idx] === epoch) {
+          continue;
+        }
+        visitMarks[idx] = epoch;
+        if (
+          (boundsMaxX[idx] ?? 0) >= qMinX &&
+          (boundsMinX[idx] ?? 0) <= qMaxX &&
+          (boundsMaxY[idx] ?? 0) >= qMinY &&
+          (boundsMinY[idx] ?? 0) <= qMaxY
+        ) {
+          hits.push(idx);
+        }
+      }
+    }
+  }
+
+  if (hits.length > 1) {
+    hits.sort((a, b) => a - b);
+  }
+  return hits;
+}
+
+/**
+ * O(1) point hit-test against a UniformSpatialGrid, returning the highest-index item
+ * containing `(x, y)` or `-1` if no item covers the point.
+ */
+export function hitTestSpatialGrid(grid: UniformSpatialGrid, x: number, y: number): number {
+  const { count, cols, rows, minX, minY, invCellW, invCellH } = grid;
+  if (count === 0 || cols === 0 || rows === 0) {
+    return -1;
+  }
+  const c = Math.floor((x - minX) * invCellW);
+  const r = Math.floor((y - minY) * invCellH);
+  if (c < 0 || c >= cols || r < 0 || r >= rows) {
+    return -1;
+  }
+  const cellIdx = r * cols + c;
+  const start = grid.cellOffsets[cellIdx] ?? 0;
+  const end = grid.cellOffsets[cellIdx + 1] ?? start;
+  const { boundsMinX, boundsMinY, boundsMaxX, boundsMaxY, cellItems } = grid;
+  for (let p = end - 1; p >= start; p -= 1) {
+    const idx = cellItems[p] ?? 0;
+    if (
+      x >= (boundsMinX[idx] ?? 0) &&
+      x <= (boundsMaxX[idx] ?? 0) &&
+      y >= (boundsMinY[idx] ?? 0) &&
+      y <= (boundsMaxY[idx] ?? 0)
+    ) {
+      return idx;
+    }
+  }
+  return -1;
 }
 
 const MIN_SAFE_ZOOM = 0.05;
@@ -210,15 +463,58 @@ function computeHubBounds(hub: DiagramUnionHub): DiagramBounds {
 }
 
 export function buildLayoutSpatialIndex(layout: ArchivalDiagramLayout): LayoutSpatialIndex {
+  const nodeBounds = layout.nodes.map(computeNodeBounds);
+  const busBounds = layout.buses.map(computeBusBounds);
+  const hangingRailBounds = layout.hangingRails.map(computeHangingRailBounds);
+  const earlyLossStripBounds = layout.earlyLossStrips.map(computeEarlyLossStripBounds);
+  const siblingToggleBounds = layout.siblingToggles.map(computeSiblingToggleBounds);
+  const hubBounds = layout.hubs.map(computeHubBounds);
+  const nodeIndexByPersonId = new Map<string, number>();
+  for (let i = 0; i < layout.nodes.length; i += 1) {
+    const node = layout.nodes[i];
+    if (node?.person?.id) {
+      nodeIndexByPersonId.set(node.person.id, i);
+    }
+  }
   return {
-    nodeBounds: layout.nodes.map(computeNodeBounds),
-    busBounds: layout.buses.map(computeBusBounds),
-    hangingRailBounds: layout.hangingRails.map(computeHangingRailBounds),
-    earlyLossStripBounds: layout.earlyLossStrips.map(computeEarlyLossStripBounds),
+    nodeBounds,
+    busBounds,
+    hangingRailBounds,
+    earlyLossStripBounds,
     earlyLossStripPersonIds: layout.earlyLossStrips.map(
       (strip) => new Set(strip.chips.map((chip) => chip.person.id))
     ),
-    siblingToggleBounds: layout.siblingToggles.map(computeSiblingToggleBounds),
-    hubBounds: layout.hubs.map(computeHubBounds),
+    siblingToggleBounds,
+    hubBounds,
+    nodeGrid: buildUniformSpatialGrid(nodeBounds),
+    busGrid: buildUniformSpatialGrid(busBounds),
+    hangingRailGrid: buildUniformSpatialGrid(hangingRailBounds),
+    earlyLossStripGrid: buildUniformSpatialGrid(earlyLossStripBounds),
+    siblingToggleGrid: buildUniformSpatialGrid(siblingToggleBounds),
+    hubGrid: buildUniformSpatialGrid(hubBounds),
+    nodeIndexByPersonId,
+  };
+}
+
+export interface SpatialIndexQueryResult {
+  readonly nodes: readonly number[];
+  readonly buses: readonly number[];
+  readonly hangingRails: readonly number[];
+  readonly earlyLossStrips: readonly number[];
+  readonly siblingToggles: readonly number[];
+  readonly hubs: readonly number[];
+}
+
+export function queryLayoutSpatialIndex(
+  index: LayoutSpatialIndex,
+  rect: DiagramBounds
+): SpatialIndexQueryResult {
+  return {
+    nodes: querySpatialGridIndices(index.nodeGrid, rect),
+    buses: querySpatialGridIndices(index.busGrid, rect),
+    hangingRails: querySpatialGridIndices(index.hangingRailGrid, rect),
+    earlyLossStrips: querySpatialGridIndices(index.earlyLossStripGrid, rect),
+    siblingToggles: querySpatialGridIndices(index.siblingToggleGrid, rect),
+    hubs: querySpatialGridIndices(index.hubGrid, rect),
   };
 }

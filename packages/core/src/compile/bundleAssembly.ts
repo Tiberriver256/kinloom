@@ -1,5 +1,6 @@
 import { markTrustedArchiveBundle } from '../fastCompare.js';
-import type { CompiledPrivacyContext } from '../privacy/context.js';
+import { type CompiledPrivacyContext, getInternalPrivacyFastMatchers } from '../privacy/context.js';
+import { tryScrubAsciiWithPrefilterObj } from '../privacy/prefilter.js';
 import { filterNarrativesForPrivacy, scrubLivingNames } from '../privacy.js';
 import type {
   ArchiveBundle,
@@ -61,51 +62,76 @@ export function assembleArchiveBundle(params: AssembleArchiveBundleInput): Compi
     enrichedHouseholdCount,
   } = params;
 
-  const {
-    livingIds,
-    livingPattern: narrativeLivingPattern,
-    unlinkedEventTextPattern: publicUnlinkedTextPattern,
-  } = privacyContext;
+  const { livingIds } = privacyContext;
+  const fastMatchers = mode === 'public' ? getInternalPrivacyFastMatchers(privacyContext) : undefined;
 
-  if (publicUnlinkedTextPattern) {
+  const scrubUnlinked = (text: string): string => {
+    if (!text) {
+      return text;
+    }
+    if (fastMatchers) {
+      if (!fastMatchers.hasUnlinkedNames) {
+        return text;
+      }
+      if (fastMatchers.unlinkedPrefilter) {
+        const fast = tryScrubAsciiWithPrefilterObj(fastMatchers.unlinkedPrefilter, text, 'Living');
+        if (fast !== null) {
+          return fast;
+        }
+      }
+      const pat = fastMatchers.getUnlinkedEventTextPattern();
+      return pat ? scrubLivingNames(text, pat) : text;
+    }
+    const pat = privacyContext.unlinkedEventTextPattern;
+    return pat ? scrubLivingNames(text, pat) : text;
+  };
+
+  const shouldScrubUnlinked = fastMatchers
+    ? fastMatchers.hasUnlinkedNames
+    : privacyContext.unlinkedEventTextPattern !== null;
+
+  if (shouldScrubUnlinked) {
     for (const pl of places) {
       if (pl.summary) {
-        pl.summary = scrubLivingNames(pl.summary, publicUnlinkedTextPattern);
+        pl.summary = scrubUnlinked(pl.summary);
       }
       if (pl.photo_caption) {
-        pl.photo_caption = scrubLivingNames(pl.photo_caption, publicUnlinkedTextPattern);
+        pl.photo_caption = scrubUnlinked(pl.photo_caption);
       }
     }
     for (const item of finalMedia) {
       if (item.caption) {
-        item.caption = scrubLivingNames(item.caption, publicUnlinkedTextPattern);
+        item.caption = scrubUnlinked(item.caption);
       }
       if (item.provenance) {
-        item.provenance = scrubLivingNames(item.provenance, publicUnlinkedTextPattern);
+        item.provenance = scrubUnlinked(item.provenance);
       }
       if (item.transcription) {
-        item.transcription = scrubLivingNames(item.transcription, publicUnlinkedTextPattern);
+        item.transcription = scrubUnlinked(item.transcription);
       }
       if (item.translation) {
-        item.translation = scrubLivingNames(item.translation, publicUnlinkedTextPattern);
+        item.translation = scrubUnlinked(item.translation);
       }
       if (item.callouts) {
         for (const callout of item.callouts) {
-          callout.label = scrubLivingNames(callout.label, publicUnlinkedTextPattern);
+          callout.label = scrubUnlinked(callout.label);
           if (callout.note) {
-            callout.note = scrubLivingNames(callout.note, publicUnlinkedTextPattern);
+            callout.note = scrubUnlinked(callout.note);
           }
         }
       }
     }
   }
 
-  const narratives = rawNarratives
-    ? filterNarrativesForPrivacy(rawNarratives, livingIds, narrativeLivingPattern, mode, {
-        cloneInputs: true,
-        unlinkedLivingPattern: publicUnlinkedTextPattern,
-      })
-    : undefined;
+  const narratives =
+    rawNarratives === undefined
+      ? undefined
+      : rawNarratives.length === 0
+        ? []
+        : filterNarrativesForPrivacy(rawNarratives, livingIds, privacyContext.livingPattern, mode, {
+            cloneInputs: true,
+            unlinkedLivingPattern: privacyContext.unlinkedEventTextPattern,
+          });
 
   if (narratives) {
     for (const n of narratives) {

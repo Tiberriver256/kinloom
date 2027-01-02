@@ -91,7 +91,32 @@ export interface GedcomParseResult {
  * @returns Unescaped string value.
  */
 export function unescapeGedcomValue(value: string): string {
-  return value.replaceAll('@@', '@');
+  return value.includes('@@') ? value.replaceAll('@@', '@') : value;
+}
+
+function collapseAsciiSpacesTrim(s: string): string {
+  const len = s.length;
+  let start = 0;
+  while (start < len && s.charCodeAt(start) <= 32) {
+    start += 1;
+  }
+  let end = len;
+  while (end > start && s.charCodeAt(end - 1) <= 32) {
+    end -= 1;
+  }
+  if (start >= end) {
+    return '';
+  }
+  let needsCollapse = false;
+  for (let i = start; i < end; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c < 32 || (c === 32 && i + 1 < end && s.charCodeAt(i + 1) <= 32)) {
+      needsCollapse = true;
+      break;
+    }
+  }
+  const sub = start === 0 && end === len ? s : s.slice(start, end);
+  return needsCollapse ? sub.replaceAll(/\s+/g, ' ') : sub;
 }
 
 /**
@@ -102,6 +127,42 @@ export function unescapeGedcomValue(value: string): string {
  */
 export function parseGedcomNameValue(rawVal: string): GedcomNameEntry {
   const unescaped = unescapeGedcomValue(rawVal);
+  const firstSlash = unescaped.indexOf('/');
+  if (firstSlash === -1) {
+    const clean = collapseAsciiSpacesTrim(unescaped);
+    return {
+      raw: unescaped,
+      fullName: clean,
+      givenName: clean,
+      surname: '',
+    };
+  }
+  const secondSlash = unescaped.indexOf('/', firstSlash + 1);
+  if (secondSlash === -1) {
+    const cleanName = collapseAsciiSpacesTrim(unescaped.replaceAll('/', ''));
+    return {
+      raw: unescaped,
+      fullName: cleanName,
+      givenName: cleanName,
+      surname: '',
+    };
+  }
+  // Fast common case: exactly two slashes "Given /Surname/" or "Given /Surname/ Suffix"
+  if (unescaped.indexOf('/', secondSlash + 1) === -1) {
+    const surname = unescaped.slice(firstSlash + 1, secondSlash).trim();
+    const before = unescaped.slice(0, firstSlash);
+    const after = unescaped.slice(secondSlash + 1);
+    const givenName = collapseAsciiSpacesTrim(after.length === 0 ? before : `${before}${after}`);
+    const fullName = collapseAsciiSpacesTrim(
+      after.length === 0 ? `${before}${surname}` : `${before}${surname}${after}`
+    );
+    return {
+      raw: unescaped,
+      fullName,
+      givenName: givenName || fullName,
+      surname,
+    };
+  }
   const cleanName = unescaped.replaceAll('/', '').replaceAll(/\s+/g, ' ').trim();
   const surMatch = /\/([^/]+)\//.exec(unescaped);
   const surname = surMatch?.[1]?.trim() ?? '';
@@ -134,7 +195,7 @@ export function attachPageToLastSource(curEvent: GedcomEvent, curSourRef: string
   if (curEvent.sources.length === 0) {
     return;
   }
-  const last = curEvent.sources.at(-1);
+  const last = curEvent.sources[curEvent.sources.length - 1];
   if (!last) {
     return;
   }
@@ -156,11 +217,13 @@ export function recordIndiPage(
     return;
   }
   const key = `${curXref}|${curSubTag}|${curSourRef}`;
-  const arr = eventPages.get(key) ?? [];
-  if (!arr.includes(cleanPage)) {
+  let arr = eventPages.get(key);
+  if (!arr) {
+    arr = [cleanPage];
+    eventPages.set(key, arr);
+  } else if (!arr.includes(cleanPage)) {
     arr.push(cleanPage);
   }
-  eventPages.set(key, arr);
   if (curEvent) {
     attachPageToLastSource(curEvent, curSourRef, cleanPage);
   }
@@ -184,11 +247,43 @@ const INDI_EVENT_TAGS = new Set([
 const FAM_EVENT_TAGS = new Set(['MARR', 'DIV', 'EVEN']);
 
 function isXrefPointer(value: string): boolean {
-  return value !== '@VOID@' && /^@[^@\s]+@$/.test(value);
+  const len = value.length;
+  if (len < 3 || value.charCodeAt(0) !== 64 || value.charCodeAt(len - 1) !== 64 || value === '@VOID@') {
+    return false;
+  }
+  for (let i = 1; i < len - 1; i += 1) {
+    const c = value.charCodeAt(i);
+    if (c === 64 || c <= 32) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function unescapeGedcom7LineValue(value: string): string {
-  return value.startsWith('@@') ? value.slice(1) : value;
+  return value.length >= 2 && value.charCodeAt(0) === 64 && value.charCodeAt(1) === 64
+    ? value.slice(1)
+    : value;
+}
+
+function isGedcomWs(c: number): boolean {
+  return c === 32 || c === 9 || c === 11 || c === 12 || c === 160;
+}
+
+function isGedcomTagChar(c: number): boolean {
+  return (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
+}
+
+function trimSpan(text: string, start: number, end: number): string {
+  let s = start;
+  let e = end;
+  while (s < e && text.charCodeAt(s) <= 32) {
+    s += 1;
+  }
+  while (e > s && text.charCodeAt(e - 1) <= 32) {
+    e -= 1;
+  }
+  return s >= e ? '' : text.slice(s, e);
 }
 
 /**
@@ -204,8 +299,8 @@ function unescapeGedcom7LineValue(value: string): string {
  * @returns {@link GedcomParseResult} maps for `indis`, `fams`, `sours`, `snotes`, `repos`, and `objes`.
  */
 export function parseGedcomText(text: string): GedcomParseResult {
-  const cleanedText = text.startsWith('\uFEFF') ? text.slice(1) : text;
-  const lines = cleanedText.split(/\r\n|\r|\n/);
+  const len = text.length;
+  let pos = len > 0 && text.charCodeAt(0) === 0xfeff ? 1 : 0;
 
   const repos = new Map<string, string>();
   const sours = new Map<string, GedcomSourMeta>();
@@ -218,6 +313,11 @@ export function parseGedcomText(text: string): GedcomParseResult {
 
   let curType = '';
   let curXref = '';
+  let curIndi: GedcomIndi | null = null;
+  let curFam: GedcomFam | null = null;
+  let curSour: GedcomSourMeta | null = null;
+  let curObje: GedcomObje | null = null;
+  let curSnote: GedcomSnote | null = null;
   let curSubTag = '';
   let curEvent: GedcomEvent | null = null;
   let curNameEntry: GedcomNameEntry | null = null;
@@ -227,27 +327,123 @@ export function parseGedcomText(text: string): GedcomParseResult {
   let curInlineNoteTarget: string[] | null = null;
   let curInlineNoteHasText = false;
 
-  for (const line of lines) {
-    const m = /^(\d+)\s+(?:(@[^@]+@)\s+)?([A-Z0-9_]+)/.exec(line);
-    if (!m) {
+  // Detect whether text contains bare '\r' without '\n' (classic Mac line endings) once up-front
+  let hasCR = text.indexOf('\r', pos) !== -1;
+
+  while (pos < len) {
+    let lineEnd: number;
+    let nextPos: number;
+    if (!hasCR) {
+      const lf = text.indexOf('\n', pos);
+      if (lf === -1) {
+        lineEnd = len;
+        nextPos = len;
+      } else {
+        lineEnd = lf;
+        nextPos = lf + 1;
+      }
+    } else {
+      const lf = text.indexOf('\n', pos);
+      const cr = text.indexOf('\r', pos);
+      if (cr === -1) {
+        hasCR = false;
+        if (lf === -1) {
+          lineEnd = len;
+          nextPos = len;
+        } else {
+          lineEnd = lf;
+          nextPos = lf + 1;
+        }
+      } else if (lf !== -1 && lf < cr) {
+        lineEnd = lf;
+        nextPos = lf + 1;
+      } else if (cr + 1 === lf) {
+        lineEnd = cr;
+        nextPos = lf + 1;
+      } else {
+        lineEnd = cr;
+        nextPos = cr + 1;
+      }
+    }
+
+    const lineStart = pos;
+    pos = nextPos;
+
+    if (lineStart >= lineEnd) {
       continue;
     }
-    const tail = line.slice(m[0].length);
-    if (tail.length > 0 && !/^\s/.test(tail)) {
+
+    // Parse level: ^(\d+)
+    let p = lineStart;
+    const d0 = text.charCodeAt(p);
+    if (d0 < 48 || d0 > 57) {
       continue;
     }
-    const [, levelStr, xrefRaw, tag] = m;
-    if (!levelStr || !tag) {
+    let level = d0 - 48;
+    p += 1;
+    while (p < lineEnd) {
+      const dc = text.charCodeAt(p);
+      if (dc < 48 || dc > 57) {
+        break;
+      }
+      level = level * 10 + (dc - 48);
+      p += 1;
+    }
+
+    // Require \s+
+    const wsStart = p;
+    while (p < lineEnd && isGedcomWs(text.charCodeAt(p))) {
+      p += 1;
+    }
+    if (p === wsStart || p >= lineEnd) {
       continue;
     }
-    const level = Number(levelStr);
-    const xref = xrefRaw || '';
-    const rawPayload = tail.startsWith(' ') ? tail.slice(1) : tail;
-    const val = tail.trim();
+
+    // Optional (@[^@]+@)\s+
+    let xref = '';
+    if (text.charCodeAt(p) === 64) {
+      const closeAt = text.indexOf('@', p + 1);
+      if (closeAt !== -1 && closeAt < lineEnd && closeAt > p + 1) {
+        let afterXref = closeAt + 1;
+        while (afterXref < lineEnd && isGedcomWs(text.charCodeAt(afterXref))) {
+          afterXref += 1;
+        }
+        if (afterXref > closeAt + 1 && afterXref < lineEnd) {
+          xref = text.slice(p, closeAt + 1);
+          p = afterXref;
+        } else {
+          continue;
+        }
+      } else {
+        continue;
+      }
+    }
+
+    // Parse tag: ([A-Z0-9_]+)
+    const tagStart = p;
+    while (p < lineEnd && isGedcomTagChar(text.charCodeAt(p))) {
+      p += 1;
+    }
+    if (p === tagStart) {
+      continue;
+    }
+    // Tail check: if tail has chars, must start with whitespace
+    if (p < lineEnd && !isGedcomWs(text.charCodeAt(p))) {
+      continue;
+    }
+    const tag = text.slice(tagStart, p);
+    const tailStart = p;
+    const rawPayloadStart =
+      tailStart < lineEnd && text.charCodeAt(tailStart) === 32 ? tailStart + 1 : tailStart;
 
     if (level === 0) {
       curType = tag;
       curXref = xref;
+      curIndi = null;
+      curFam = null;
+      curSour = null;
+      curObje = null;
+      curSnote = null;
       curSubTag = '';
       curEvent = null;
       curNameEntry = null;
@@ -256,29 +452,8 @@ export function parseGedcomText(text: string): GedcomParseResult {
       curSnoteIsGedcom7 = false;
       curInlineNoteTarget = null;
       curInlineNoteHasText = false;
-      if (tag === 'SOUR' && xref) {
-        sours.set(xref, { xref, title: '', author: '', publisher: '', repoXref: '' });
-      } else if (tag === 'OBJE' && xref) {
-        objes.set(xref, {
-          xref,
-          title: '',
-          form: '',
-          mtype: '',
-          width: null,
-          height: null,
-          date: '',
-        });
-      } else if ((tag === 'SNOTE' || tag === 'NOTE') && xref) {
-        curType = 'SNOTE';
-        curSnoteIsGedcom7 = tag === 'SNOTE';
-        curSnoteHasText = rawPayload.length > 0;
-        snotes.set(xref, {
-          xref,
-          text: curSnoteIsGedcom7 ? unescapeGedcom7LineValue(rawPayload) : unescapeGedcomValue(rawPayload),
-          sources: [],
-        });
-      } else if (tag === 'INDI' && xref) {
-        indis.set(xref, {
+      if (tag === 'INDI' && xref) {
+        curIndi = {
           xref,
           fullName: '',
           givenName: '',
@@ -293,9 +468,10 @@ export function parseGedcomText(text: string): GedcomParseResult {
           objes: [],
           snotes: [],
           notes: [],
-        });
+        };
+        indis.set(xref, curIndi);
       } else if (tag === 'FAM' && xref) {
-        fams.set(xref, {
+        curFam = {
           xref,
           husb: '',
           wife: '',
@@ -304,83 +480,38 @@ export function parseGedcomText(text: string): GedcomParseResult {
           sources: [],
           snotes: [],
           notes: [],
-        });
+        };
+        fams.set(xref, curFam);
+      } else if (tag === 'SOUR' && xref) {
+        curSour = { xref, title: '', author: '', publisher: '', repoXref: '' };
+        sours.set(xref, curSour);
+      } else if (tag === 'OBJE' && xref) {
+        curObje = {
+          xref,
+          title: '',
+          form: '',
+          mtype: '',
+          width: null,
+          height: null,
+          date: '',
+        };
+        objes.set(xref, curObje);
+      } else if ((tag === 'SNOTE' || tag === 'NOTE') && xref) {
+        curType = 'SNOTE';
+        curSnoteIsGedcom7 = tag === 'SNOTE';
+        const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
+        curSnoteHasText = rawPayload.length > 0;
+        curSnote = {
+          xref,
+          text: curSnoteIsGedcom7 ? unescapeGedcom7LineValue(rawPayload) : unescapeGedcomValue(rawPayload),
+          sources: [],
+        };
+        snotes.set(xref, curSnote);
       }
       continue;
     }
 
-    if (curType === 'REPO' && level === 1 && tag === 'NAME') {
-      repos.set(curXref, unescapeGedcomValue(val));
-    } else if (curType === 'SNOTE') {
-      const sn = snotes.get(curXref);
-      if (!sn) {
-        continue;
-      }
-      if (level === 1 && tag === 'CONT') {
-        const contText = curSnoteIsGedcom7
-          ? unescapeGedcom7LineValue(rawPayload)
-          : unescapeGedcomValue(rawPayload);
-        if (!curSnoteHasText) {
-          sn.text = contText;
-          curSnoteHasText = true;
-        } else {
-          sn.text = `${sn.text}\n${contText}`;
-        }
-      } else if (level === 1 && tag === 'CONC') {
-        const concText = curSnoteIsGedcom7
-          ? unescapeGedcom7LineValue(rawPayload)
-          : unescapeGedcomValue(rawPayload);
-        sn.text = `${sn.text}${concText}`;
-        if (concText.length > 0) {
-          curSnoteHasText = true;
-        }
-      } else if (level === 1 && tag === 'SOUR' && isXrefPointer(val)) {
-        if (!sn.sources.includes(val)) {
-          sn.sources.push(val);
-        }
-      }
-    } else if (curType === 'SOUR') {
-      const s = sours.get(curXref);
-      if (!s) {
-        continue;
-      }
-      if (level === 1 && tag === 'TITL') {
-        s.title = unescapeGedcomValue(val);
-      } else if (level === 1 && tag === 'AUTH') {
-        s.author = unescapeGedcomValue(val);
-      } else if (level === 1 && tag === 'PUBL') {
-        s.publisher = unescapeGedcomValue(val);
-      } else if (level === 1 && tag === 'REPO') {
-        s.repoXref = val;
-      } else if (level === 2 && tag === 'CONT' && curSubTag === 'PUBL') {
-        s.publisher += ` ${unescapeGedcomValue(val)}`;
-      }
-      if (level === 1) {
-        curSubTag = tag;
-      }
-    } else if (curType === 'OBJE') {
-      const o = objes.get(curXref);
-      if (!o) {
-        continue;
-      }
-      if (tag === 'TITL' && !o.title) {
-        o.title = unescapeGedcomValue(val);
-      } else if (tag === 'FORM' && !o.form) {
-        o.form = val;
-      } else if (tag === '_MTYPE') {
-        o.mtype = val;
-      } else if (tag === '_WDTH') {
-        o.width = Number(val) || null;
-      } else if (tag === '_HGHT') {
-        o.height = Number(val) || null;
-      } else if (tag === 'DATE' && !o.date) {
-        o.date = val;
-      }
-    } else if (curType === 'INDI') {
-      const ind = indis.get(curXref);
-      if (!ind) {
-        continue;
-      }
+    if (curIndi !== null) {
       if (level === 1) {
         curSubTag = tag;
         curEvent = null;
@@ -389,49 +520,62 @@ export function parseGedcomText(text: string): GedcomParseResult {
         curInlineNoteTarget = null;
         curInlineNoteHasText = false;
         if (tag === 'NAME') {
-          curNameEntry = applyIndiName(ind, val);
+          curNameEntry = applyIndiName(curIndi, trimSpan(text, tailStart, lineEnd));
         } else if (tag === 'SEX') {
-          ind.sex = val || 'U';
+          curIndi.sex = trimSpan(text, tailStart, lineEnd) || 'U';
         } else if (tag === 'RESN') {
-          ind.resn = val;
-        } else if (tag === 'FAMC' && val) {
-          if (!ind.famc.includes(val)) {
-            ind.famc.push(val);
+          curIndi.resn = trimSpan(text, tailStart, lineEnd);
+        } else if (tag === 'FAMC') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val && !curIndi.famc.includes(val)) {
+            curIndi.famc.push(val);
           }
-        } else if (tag === 'FAMS' && val) {
-          if (!ind.fams.includes(val)) {
-            ind.fams.push(val);
+        } else if (tag === 'FAMS') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val && !curIndi.fams.includes(val)) {
+            curIndi.fams.push(val);
           }
-        } else if (tag === 'SNOTE' && isXrefPointer(val)) {
-          if (!ind.snotes.includes(val)) {
-            ind.snotes.push(val);
+        } else if (tag === 'SNOTE') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (isXrefPointer(val) && !curIndi.snotes.includes(val)) {
+            curIndi.snotes.push(val);
           }
         } else if (tag === 'NOTE') {
+          const val = trimSpan(text, tailStart, lineEnd);
           if (isXrefPointer(val)) {
-            if (!ind.snotes.includes(val)) {
-              ind.snotes.push(val);
+            if (!curIndi.snotes.includes(val)) {
+              curIndi.snotes.push(val);
             }
           } else {
-            ind.notes.push(unescapeGedcomValue(rawPayload));
-            curInlineNoteTarget = ind.notes;
+            const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
+            curIndi.notes.push(unescapeGedcomValue(rawPayload));
+            curInlineNoteTarget = curIndi.notes;
             curInlineNoteHasText = rawPayload.length > 0;
           }
-        } else if (tag === 'SOUR' && val.startsWith('@')) {
-          if (!ind.sources.includes(val)) {
-            ind.sources.push(val);
+        } else if (tag === 'SOUR') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val.charCodeAt(0) === 64 && !curIndi.sources.includes(val)) {
+            curIndi.sources.push(val);
           }
         } else if (INDI_EVENT_TAGS.has(tag)) {
           curEvent = { tag, date: '', place: '', notes: [], sources: [] };
-          ind.events.push(curEvent);
-        } else if (tag === 'OBJE' && val.startsWith('@')) {
-          ind.objes.push(val);
-          const set = indiObjes.get(curXref) ?? new Set<string>();
-          set.add(val);
-          indiObjes.set(curXref, set);
+          curIndi.events.push(curEvent);
+        } else if (tag === 'OBJE') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val.charCodeAt(0) === 64) {
+            curIndi.objes.push(val);
+            let set = indiObjes.get(curXref);
+            if (!set) {
+              set = new Set<string>();
+              indiObjes.set(curXref, set);
+            }
+            set.add(val);
+          }
         }
       } else if (level === 2) {
         if (curInlineNoteTarget && tag === 'CONT' && curInlineNoteTarget.length > 0) {
           const lastIdx = curInlineNoteTarget.length - 1;
+          const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
           const contText = unescapeGedcomValue(rawPayload);
           if (!curInlineNoteHasText) {
             curInlineNoteTarget[lastIdx] = contText;
@@ -441,43 +585,69 @@ export function parseGedcomText(text: string): GedcomParseResult {
           }
         } else if (curInlineNoteTarget && tag === 'CONC' && curInlineNoteTarget.length > 0) {
           const lastIdx = curInlineNoteTarget.length - 1;
+          const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
           const concText = unescapeGedcomValue(rawPayload);
           curInlineNoteTarget[lastIdx] = `${curInlineNoteTarget[lastIdx]}${concText}`;
           if (concText.length > 0) {
             curInlineNoteHasText = true;
           }
-        } else if (curNameEntry && tag === 'TYPE') {
-          curNameEntry.nameType = val.toLowerCase();
-        } else if (curNameEntry && tag === 'GIVN' && val) {
-          curNameEntry.givenName = unescapeGedcomValue(val);
-        } else if (curNameEntry && tag === 'SURN' && val) {
-          curNameEntry.surname = unescapeGedcomValue(val);
-        } else if (curEvent && tag === 'DATE' && !curEvent.date) {
-          curEvent.date = unescapeGedcomValue(val);
-        } else if (curEvent && tag === 'PLAC' && !curEvent.place) {
-          curEvent.place = unescapeGedcomValue(val);
-        } else if (curEvent && tag === 'NOTE' && val) {
-          curEvent.notes.push(unescapeGedcomValue(val));
-        } else if (tag === 'SOUR' && val.startsWith('@')) {
-          curSourRef = val;
-          curEvent?.sources.push({ sourXref: val, page: '' });
-          if (!ind.sources.includes(val)) {
-            ind.sources.push(val);
+        } else if (curEvent !== null && tag === 'DATE') {
+          if (!curEvent.date) {
+            curEvent.date = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
           }
-        } else if (tag === 'OBJE' && val.startsWith('@')) {
-          ind.objes.push(val);
-          const set = indiObjes.get(curXref) ?? new Set<string>();
-          set.add(val);
-          indiObjes.set(curXref, set);
+        } else if (curEvent !== null && tag === 'PLAC') {
+          if (!curEvent.place) {
+            curEvent.place = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
+          }
+        } else if (curNameEntry !== null && tag === 'GIVN') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val) {
+            curNameEntry.givenName = unescapeGedcomValue(val);
+          }
+        } else if (curNameEntry !== null && tag === 'SURN') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val) {
+            curNameEntry.surname = unescapeGedcomValue(val);
+          }
+        } else if (curNameEntry !== null && tag === 'TYPE') {
+          curNameEntry.nameType = trimSpan(text, tailStart, lineEnd).toLowerCase();
+        } else if (curEvent !== null && tag === 'NOTE') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val) {
+            curEvent.notes.push(unescapeGedcomValue(val));
+          }
+        } else if (tag === 'SOUR') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val.charCodeAt(0) === 64) {
+            curSourRef = val;
+            curEvent?.sources.push({ sourXref: val, page: '' });
+            if (!curIndi.sources.includes(val)) {
+              curIndi.sources.push(val);
+            }
+          }
+        } else if (tag === 'OBJE') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val.charCodeAt(0) === 64) {
+            curIndi.objes.push(val);
+            let set = indiObjes.get(curXref);
+            if (!set) {
+              set = new Set<string>();
+              indiObjes.set(curXref, set);
+            }
+            set.add(val);
+          }
         }
       } else if (level === 3 && tag === 'PAGE' && curSourRef) {
-        recordIndiPage(curXref, curSubTag, curSourRef, val, eventPages, curEvent);
+        recordIndiPage(
+          curXref,
+          curSubTag,
+          curSourRef,
+          trimSpan(text, tailStart, lineEnd),
+          eventPages,
+          curEvent
+        );
       }
-    } else if (curType === 'FAM') {
-      const fam = fams.get(curXref);
-      if (!fam) {
-        continue;
-      }
+    } else if (curFam !== null) {
       if (level === 1) {
         curSubTag = tag;
         curEvent = null;
@@ -485,38 +655,43 @@ export function parseGedcomText(text: string): GedcomParseResult {
         curInlineNoteTarget = null;
         curInlineNoteHasText = false;
         if (tag === 'HUSB') {
-          fam.husb = val;
+          curFam.husb = trimSpan(text, tailStart, lineEnd);
         } else if (tag === 'WIFE') {
-          fam.wife = val;
+          curFam.wife = trimSpan(text, tailStart, lineEnd);
         } else if (tag === 'CHIL') {
-          fam.children.push(val);
-        } else if (tag === 'SNOTE' && isXrefPointer(val)) {
-          if (!fam.snotes.includes(val)) {
-            fam.snotes.push(val);
+          curFam.children.push(trimSpan(text, tailStart, lineEnd));
+        } else if (tag === 'SNOTE') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (isXrefPointer(val) && !curFam.snotes.includes(val)) {
+            curFam.snotes.push(val);
           }
         } else if (tag === 'NOTE') {
+          const val = trimSpan(text, tailStart, lineEnd);
           if (isXrefPointer(val)) {
-            if (!fam.snotes.includes(val)) {
-              fam.snotes.push(val);
+            if (!curFam.snotes.includes(val)) {
+              curFam.snotes.push(val);
             }
           } else {
-            fam.notes.push(unescapeGedcomValue(rawPayload));
-            curInlineNoteTarget = fam.notes;
+            const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
+            curFam.notes.push(unescapeGedcomValue(rawPayload));
+            curInlineNoteTarget = curFam.notes;
             curInlineNoteHasText = rawPayload.length > 0;
           }
-        } else if (tag === 'SOUR' && val.startsWith('@')) {
-          if (!fam.sources.includes(val)) {
-            fam.sources.push(val);
+        } else if (tag === 'SOUR') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val.charCodeAt(0) === 64 && !curFam.sources.includes(val)) {
+            curFam.sources.push(val);
           }
         } else if (FAM_EVENT_TAGS.has(tag)) {
           curEvent = { tag, date: '', place: '', notes: [], sources: [] };
-          fam.events.push(curEvent);
-          if (tag === 'MARR' && !fam.marr) {
-            fam.marr = curEvent;
+          curFam.events.push(curEvent);
+          if (tag === 'MARR' && !curFam.marr) {
+            curFam.marr = curEvent;
           }
         }
       } else if (level === 2 && curInlineNoteTarget && tag === 'CONT' && curInlineNoteTarget.length > 0) {
         const lastIdx = curInlineNoteTarget.length - 1;
+        const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
         const contText = unescapeGedcomValue(rawPayload);
         if (!curInlineNoteHasText) {
           curInlineNoteTarget[lastIdx] = contText;
@@ -526,30 +701,95 @@ export function parseGedcomText(text: string): GedcomParseResult {
         }
       } else if (level === 2 && curInlineNoteTarget && tag === 'CONC' && curInlineNoteTarget.length > 0) {
         const lastIdx = curInlineNoteTarget.length - 1;
+        const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
         const concText = unescapeGedcomValue(rawPayload);
         curInlineNoteTarget[lastIdx] = `${curInlineNoteTarget[lastIdx]}${concText}`;
         if (concText.length > 0) {
           curInlineNoteHasText = true;
         }
-      } else if (level === 2 && curEvent) {
+      } else if (level === 2 && curEvent !== null) {
         if (tag === 'DATE' && !curEvent.date) {
-          curEvent.date = unescapeGedcomValue(val);
+          curEvent.date = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
         } else if (tag === 'PLAC' && !curEvent.place) {
-          curEvent.place = unescapeGedcomValue(val);
-        } else if (tag === 'NOTE' && val) {
-          curEvent.notes.push(unescapeGedcomValue(val));
-        } else if (tag === 'SOUR' && val.startsWith('@')) {
-          curSourRef = val;
-          curEvent.sources.push({ sourXref: val, page: '' });
-          if (!fam.sources.includes(val)) {
-            fam.sources.push(val);
+          curEvent.place = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
+        } else if (tag === 'NOTE') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val) {
+            curEvent.notes.push(unescapeGedcomValue(val));
+          }
+        } else if (tag === 'SOUR') {
+          const val = trimSpan(text, tailStart, lineEnd);
+          if (val.charCodeAt(0) === 64) {
+            curSourRef = val;
+            curEvent.sources.push({ sourXref: val, page: '' });
+            if (!curFam.sources.includes(val)) {
+              curFam.sources.push(val);
+            }
           }
         }
-      } else if (level === 3 && curEvent && tag === 'PAGE' && curSourRef) {
-        const cleanPage = redactSensitiveCitationDetail(val);
+      } else if (level === 3 && curEvent !== null && tag === 'PAGE' && curSourRef) {
+        const cleanPage = redactSensitiveCitationDetail(trimSpan(text, tailStart, lineEnd));
         if (cleanPage) {
           attachPageToLastSource(curEvent, curSourRef, cleanPage);
         }
+      }
+    } else if (curType === 'REPO' && level === 1 && tag === 'NAME') {
+      repos.set(curXref, unescapeGedcomValue(trimSpan(text, tailStart, lineEnd)));
+    } else if (curSnote !== null) {
+      if (level === 1 && tag === 'CONT') {
+        const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
+        const contText = curSnoteIsGedcom7
+          ? unescapeGedcom7LineValue(rawPayload)
+          : unescapeGedcomValue(rawPayload);
+        if (!curSnoteHasText) {
+          curSnote.text = contText;
+          curSnoteHasText = true;
+        } else {
+          curSnote.text = `${curSnote.text}\n${contText}`;
+        }
+      } else if (level === 1 && tag === 'CONC') {
+        const rawPayload = rawPayloadStart < lineEnd ? text.slice(rawPayloadStart, lineEnd) : '';
+        const concText = curSnoteIsGedcom7
+          ? unescapeGedcom7LineValue(rawPayload)
+          : unescapeGedcomValue(rawPayload);
+        curSnote.text = `${curSnote.text}${concText}`;
+        if (concText.length > 0) {
+          curSnoteHasText = true;
+        }
+      } else if (level === 1 && tag === 'SOUR') {
+        const val = trimSpan(text, tailStart, lineEnd);
+        if (isXrefPointer(val) && !curSnote.sources.includes(val)) {
+          curSnote.sources.push(val);
+        }
+      }
+    } else if (curSour !== null) {
+      if (level === 1 && tag === 'TITL') {
+        curSour.title = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
+      } else if (level === 1 && tag === 'AUTH') {
+        curSour.author = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
+      } else if (level === 1 && tag === 'PUBL') {
+        curSour.publisher = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
+      } else if (level === 1 && tag === 'REPO') {
+        curSour.repoXref = trimSpan(text, tailStart, lineEnd);
+      } else if (level === 2 && tag === 'CONT' && curSubTag === 'PUBL') {
+        curSour.publisher += ` ${unescapeGedcomValue(trimSpan(text, tailStart, lineEnd))}`;
+      }
+      if (level === 1) {
+        curSubTag = tag;
+      }
+    } else if (curObje !== null) {
+      if (tag === 'TITL' && !curObje.title) {
+        curObje.title = unescapeGedcomValue(trimSpan(text, tailStart, lineEnd));
+      } else if (tag === 'FORM' && !curObje.form) {
+        curObje.form = trimSpan(text, tailStart, lineEnd);
+      } else if (tag === '_MTYPE') {
+        curObje.mtype = trimSpan(text, tailStart, lineEnd);
+      } else if (tag === '_WDTH') {
+        curObje.width = Number(trimSpan(text, tailStart, lineEnd)) || null;
+      } else if (tag === '_HGHT') {
+        curObje.height = Number(trimSpan(text, tailStart, lineEnd)) || null;
+      } else if (tag === 'DATE' && !curObje.date) {
+        curObje.date = trimSpan(text, tailStart, lineEnd);
       }
     }
   }

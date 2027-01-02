@@ -20,6 +20,40 @@ import {
   selectMapPeople,
 } from './mapPageHelpers.js';
 
+let lastMigrationStopsCache: {
+  readonly bundle: unknown;
+  readonly placesById: unknown;
+  readonly peopleById: unknown;
+  readonly personId: string;
+  readonly migrationEras: readonly MigrationEraConfig[];
+  readonly stops: readonly MigrationStop[];
+} | null = null;
+
+function getMemoizedMigrationStops(
+  bundle: Parameters<typeof buildMigrationStops>[0],
+  placesById: Parameters<typeof buildMigrationStops>[1],
+  peopleById: Parameters<typeof buildMigrationStops>[2],
+  personId: string,
+  migrationEras: readonly MigrationEraConfig[]
+): readonly MigrationStop[] {
+  if (
+    lastMigrationStopsCache &&
+    lastMigrationStopsCache.bundle === bundle &&
+    lastMigrationStopsCache.placesById === placesById &&
+    lastMigrationStopsCache.peopleById === peopleById &&
+    lastMigrationStopsCache.personId === personId &&
+    lastMigrationStopsCache.migrationEras === migrationEras
+  ) {
+    return lastMigrationStopsCache.stops;
+  }
+  const stops = buildMigrationStops(bundle, placesById, peopleById, {
+    personIdFilter: personId === 'all' ? null : personId,
+    migrationEras,
+  });
+  lastMigrationStopsCache = { bundle, placesById, peopleById, personId, migrationEras, stops };
+  return stops;
+}
+
 function resolveScopedInitialStop(
   stops: readonly MigrationStop[],
   personId: string,
@@ -117,10 +151,7 @@ export function useMapJourneyState() {
   const allStopsForPerson = useMemo(
     () =>
       bundle
-        ? buildMigrationStops(bundle, placesById, peopleById, {
-            personIdFilter: selectedPersonId === 'all' ? null : selectedPersonId,
-            migrationEras,
-          })
+        ? getMemoizedMigrationStops(bundle, placesById, peopleById, selectedPersonId, migrationEras)
         : [],
     [bundle, placesById, peopleById, selectedPersonId, migrationEras]
   );
@@ -164,10 +195,7 @@ export function useMapJourneyState() {
   const handleSelectPersonId = useCallback(
     (nextPersonId: string) => {
       const nextPersonStops = bundle
-        ? buildMigrationStops(bundle, placesById, peopleById, {
-            personIdFilter: nextPersonId === 'all' ? null : nextPersonId,
-            migrationEras,
-          })
+        ? getMemoizedMigrationStops(bundle, placesById, peopleById, nextPersonId, migrationEras)
         : [];
       const nextStopId = resolveScopedInitialStop(nextPersonStops, nextPersonId, selectedEraId);
       setPlaying(false);

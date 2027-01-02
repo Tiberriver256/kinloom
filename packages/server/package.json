@@ -28,6 +28,10 @@
     "./testing": {
       "types": "./dist/testing/adapterContractSuite.d.ts",
       "import": "./dist/testing/adapterContractSuite.js"
+    },
+    "./og-head": {
+      "types": "./dist/http/ogHeadRender.d.ts",
+      "import": "./dist/http/ogHeadRender.js"
     }
   },
   "files": [

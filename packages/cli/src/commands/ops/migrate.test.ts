@@ -216,6 +216,8 @@ function createFullyMigratedCoreState(): MockD1State {
       'reading_source_links',
       'reading_source_links_meta',
       'personal_share_email_log',
+      'person_privacy_index',
+      'person_privacy_index_meta',
     ]),
     indexes: new Set([
       'idx_plugin_setting_secrets_plugin_id',
@@ -242,6 +244,8 @@ function createFullyMigratedCoreState(): MockD1State {
       'idx_revisions_change_kind_recent',
       'idx_reading_source_links_entity',
       'idx_personal_share_email_log_sender_sent_at',
+      'idx_person_privacy_living_cutoff',
+      'idx_revisions_entity_id',
     ]),
     columnsByTable: new Map([
       ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -286,6 +290,7 @@ describe('kinloom migrate', () => {
       '0021_revisions_change_kind_index.sql',
       '0022_reading_source_links.sql',
       '0023_personal_share_email_log.sql',
+      '0024_person_privacy_and_revision_index.sql',
     ]);
     expect(migrations[0]!.requirements.isInitialSchema).toBe(true);
     expect(migrations[0]!.requirements.createdTables).toContain('revisions');
@@ -392,6 +397,7 @@ database_name = "example-toml-db" # archive database
       '0021_revisions_change_kind_index.sql',
       '0022_reading_source_links.sql',
       '0023_personal_share_email_log.sql',
+      '0024_person_privacy_and_revision_index.sql',
     ]);
     expect(calls.every((c) => !c.args.includes('--file'))).toBe(true);
     expect(calls.every((c) => c.args.includes('--remote'))).toBe(true);
@@ -456,6 +462,7 @@ database_name = "example-toml-db" # archive database
       '0021_revisions_change_kind_index.sql',
       '0022_reading_source_links.sql',
       '0023_personal_share_email_log.sql',
+      '0024_person_privacy_and_revision_index.sql',
     ]);
     expect(first.applied.map((m) => [m.id, m.satisfiedBy])).toEqual([
       ['0001_initial.sql', 'schema'],
@@ -481,10 +488,11 @@ database_name = "example-toml-db" # archive database
       ['0021_revisions_change_kind_index.sql', 'applied_now'],
       ['0022_reading_source_links.sql', 'applied_now'],
       ['0023_personal_share_email_log.sql', 'applied_now'],
+      ['0024_person_privacy_and_revision_index.sql', 'applied_now'],
     ]);
 
     const fileExecs = calls.filter((c) => c.args.includes('--file'));
-    expect(fileExecs).toHaveLength(22);
+    expect(fileExecs).toHaveLength(23);
     expect(path.basename(fileExecs[0]!.args[fileExecs[0]!.args.indexOf('--file') + 1]!)).toBe(
       '0002_pronunciations.sql'
     );
@@ -519,7 +527,7 @@ database_name = "example-toml-db" # archive database
     expect(second.verified).toBe(true);
     expect(second.executed).toEqual([]);
     expect(second.pending).toEqual([]);
-    expect(second.applied).toHaveLength(23);
+    expect(second.applied).toHaveLength(24);
     const secondCalls = calls.slice(callCountBeforeSecond);
     expect(secondCalls.every((c) => !c.args.includes('--file'))).toBe(true);
   });
@@ -559,6 +567,8 @@ database_name = "example-toml-db" # archive database
         'reading_source_links',
         'reading_source_links_meta',
         'personal_share_email_log',
+        'person_privacy_index',
+        'person_privacy_index_meta',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -585,6 +595,8 @@ database_name = "example-toml-db" # archive database
         'idx_revisions_change_kind_recent',
         'idx_reading_source_links_entity',
         'idx_personal_share_email_log_sender_sent_at',
+        'idx_person_privacy_living_cutoff',
+        'idx_revisions_entity_id',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['term', 'phonetic', 'source_url', 'source_label'])],
@@ -744,6 +756,8 @@ database_name = "example-toml-db" # archive database
         'reading_source_links',
         'reading_source_links_meta',
         'personal_share_email_log',
+        'person_privacy_index',
+        'person_privacy_index_meta',
       ]),
       indexes: new Set([
         'idx_plugin_setting_secrets_plugin_id',
@@ -769,6 +783,8 @@ database_name = "example-toml-db" # archive database
         'idx_revisions_change_kind_recent',
         'idx_reading_source_links_entity',
         'idx_personal_share_email_log_sender_sent_at',
+        'idx_person_privacy_living_cutoff',
+        'idx_revisions_entity_id',
       ]),
       columnsByTable: new Map([
         ['pronunciation_lexicon', new Set(['source_url', 'source_label', 'region', 'variants_json'])],
@@ -1031,6 +1047,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       'book_publishing/0003_book_publishing_hash_cache',
       'recipes/0001_recipes_initial',
       'recipes/0002_recipes_search_indexes',
+      'recipes/0003_recipes_search_tokens',
     ]);
     expect(dry.rendered).toContain(`Built-in plugins: ${BOOK_PUBLISHING_PLUGIN_ID}, ${RECIPES_PLUGIN_ID}`);
     expect(dry.rendered).toContain('Plugin pending:');
@@ -1066,11 +1083,13 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       'book_publishing/0003_book_publishing_hash_cache',
       'recipes/0001_recipes_initial',
       'recipes/0002_recipes_search_indexes',
+      'recipes/0003_recipes_search_tokens',
     ]);
     expect(live.pluginApplied?.map((p) => [p.namespace, p.satisfiedBy])).toEqual([
       ['book_publishing', 'applied_now'],
       ['book_publishing', 'applied_now'],
       ['book_publishing', 'applied_now'],
+      ['recipes', 'applied_now'],
       ['recipes', 'applied_now'],
       ['recipes', 'applied_now'],
     ]);
@@ -1119,6 +1138,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     expect(serverRun.skipped.map((r) => r.plugin_id)).toEqual([
       RECIPES_PLUGIN_ID,
       RECIPES_PLUGIN_ID,
+      RECIPES_PLUGIN_ID,
       BOOK_PUBLISHING_PLUGIN_ID,
       BOOK_PUBLISHING_PLUGIN_ID,
       BOOK_PUBLISHING_PLUGIN_ID,
@@ -1136,6 +1156,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     expect(second.verified).toBe(true);
     expect(second.pluginExecuted).toEqual([]);
     expect(second.pluginApplied?.map((p) => p.satisfiedBy)).toEqual([
+      'plugin_migrations',
       'plugin_migrations',
       'plugin_migrations',
       'plugin_migrations',
@@ -1164,7 +1185,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
     const builtIn = await discoverBuiltInPluginMigrations(repoDir);
     const merged = mergePluginMigrations(fsMigrations, builtIn.migrations);
 
-    expect(merged).toHaveLength(5);
+    expect(merged).toHaveLength(6);
     const recipesEntry = merged.find((m) => m.pluginId === RECIPES_PLUGIN_ID);
     const bookEntry = merged.find((m) => m.pluginId === BOOK_PUBLISHING_PLUGIN_ID);
     expect(recipesEntry?.source).toBe('filesystem');
@@ -1243,13 +1264,14 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
       });
       expect(first.ok).toBe(true);
       expect(first.verified).toBe(true);
-      expect(first.executed).toHaveLength(23);
+      expect(first.executed).toHaveLength(24);
       expect(first.pluginExecuted).toEqual([
         'book_publishing/0001_book_publishing_initial',
         'book_publishing/0002_book_publishing_state',
         'book_publishing/0003_book_publishing_hash_cache',
         'recipes/0001_recipes_initial',
         'recipes/0002_recipes_search_indexes',
+        'recipes/0003_recipes_search_tokens',
       ]);
 
       const ledgerRes = await db
@@ -1257,7 +1279,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
           'SELECT plugin_id, namespace, version, migration_id, checksum_sha256, applied_at FROM plugin_migrations ORDER BY plugin_id ASC;'
         )
         .all<AppliedPluginMigrationRecord>();
-      expect(ledgerRes.results).toHaveLength(5);
+      expect(ledgerRes.results).toHaveLength(6);
 
       const serverRun = await runPluginMigrations(
         {
@@ -1272,7 +1294,7 @@ export const plugins = [createRecipesServerPlugin(), createBookPublishingServerP
         new FixedClock('2026-11-28T16:00:00.000Z')
       );
       expect(serverRun.applied).toEqual([]);
-      expect(serverRun.skipped).toHaveLength(5);
+      expect(serverRun.skipped).toHaveLength(6);
 
       const execsBeforeSecond = fileExecCount;
       const second = await runMigrateCommand({

@@ -32,7 +32,12 @@ ensurePwaInstallCapture();
 
 import { registerRoutePreloaders, schedulePrimaryRoutePrefetch } from './browser/routePreload.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
-import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
+import {
+  ExplorerTopBar,
+  ShellSkipLinkContext,
+  ShellTopBarContext,
+  SkipToContentLink,
+} from './components/ExplorerTopBar.js';
 import { lazyImport } from './components/lazyImport.js';
 import { ScrollMemory } from './components/ScrollMemory.js';
 import { hasUrlAuthErrorParam, parseInviteRoutePath } from './components/wiki/authRouteParams.js';
@@ -188,15 +193,12 @@ export interface KinloomAppProps {
 }
 
 const RouteLoading: React.FC = () => (
-  <div>
-    <ExplorerTopBar />
-    <main id="main-content" className={cx(layoutStyles, 'index-page')}>
-      <output className={cx(statusShellStyles, 'archive-loading-shell')} aria-live="polite">
-        <span className={cx(statusShellStyles, 'archive-loading-spinner')} aria-hidden="true" />
-        <span>Loading archival view…</span>
-      </output>
-    </main>
-  </div>
+  <main id="main-content" className={cx(layoutStyles, 'index-page')}>
+    <output className={cx(statusShellStyles, 'archive-loading-shell')} aria-live="polite">
+      <span className={cx(statusShellStyles, 'archive-loading-spinner')} aria-hidden="true" />
+      <span>Loading archival view…</span>
+    </output>
+  </main>
 );
 
 const ShellOverlays: React.FC = () => {
@@ -561,6 +563,19 @@ const ArchiveRoutes: React.FC = () => {
   );
 };
 
+function isCanvasChromeCollapsibleRoute(pathname: string, search: string): boolean {
+  const cleanPathname = pathname.replace(/\/+$/, '') || '/';
+  return cleanPathname === '/map' || (cleanPathname === '/tree' && !isFanTreeSearch(search));
+}
+
+function shouldMountAppShellTopBar(params: {
+  isPrivacyRoute: boolean;
+  bundle: ArchiveBundle | null;
+  session: ArchiveSession | null;
+}): boolean {
+  return !(params.isPrivacyRoute && params.bundle === null && params.session?.principal_kind === 'anonymous');
+}
+
 const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ siteTitle, baseUrl }) => {
   const location = useLocation();
   const { bundle, loading, session, authProviders, dataSource } = useArchiveData();
@@ -625,29 +640,36 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
       session?.principal_kind === 'invite_viewer' ||
       hasUrlAuthErrorParam(location.search)
   );
+  const canvasChromeCollapsible = isCanvasChromeCollapsibleRoute(location.pathname, location.search);
+  const shouldMountShellTopBar = shouldMountAppShellTopBar({ isPrivacyRoute, bundle, session });
 
   return (
-    <ShellSkipLinkContext.Provider value={true}>
-      <ShellOnboardingDrawerContext.Provider value={true}>
-        <Suspense fallback={null}>
-          <LazyBlankScreenWatchdog />
-        </Suspense>
-        <SkipToContentLink />
-        {shouldMountAuthStatusBanner && (
+    <ShellSkipLinkContext.Provider value={shouldMountShellTopBar}>
+      <ShellTopBarContext.Provider value={shouldMountShellTopBar}>
+        <ShellOnboardingDrawerContext.Provider value={true}>
           <Suspense fallback={null}>
-            <LazyAuthStatusBanner />
+            <LazyBlankScreenWatchdog />
           </Suspense>
-        )}
-        <AppErrorBoundary resetKey={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
-          <RouteDocumentTitle pathname={location.pathname} search={location.search} siteTitle={siteTitle} />
-          <ScrollMemory />
-          <Suspense fallback={<RouteLoading />}>
-            <ArchiveRoutes />
-          </Suspense>
-        </AppErrorBoundary>
-        <ShellOverlays />
-        <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
-      </ShellOnboardingDrawerContext.Provider>
+          {shouldMountShellTopBar && <SkipToContentLink />}
+          {shouldMountAuthStatusBanner && (
+            <Suspense fallback={null}>
+              <LazyAuthStatusBanner />
+            </Suspense>
+          )}
+          {shouldMountShellTopBar && (
+            <ExplorerTopBar canvasChromeCollapsible={canvasChromeCollapsible} isShellHost />
+          )}
+          <AppErrorBoundary resetKey={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
+            <RouteDocumentTitle pathname={location.pathname} search={location.search} siteTitle={siteTitle} />
+            <ScrollMemory />
+            <Suspense fallback={<RouteLoading />}>
+              <ArchiveRoutes />
+            </Suspense>
+          </AppErrorBoundary>
+          <ShellOverlays />
+          <PluginSlot name="appShell" className={'kinloom-app-shell-slot'} />
+        </ShellOnboardingDrawerContext.Provider>
+      </ShellTopBarContext.Provider>
     </ShellSkipLinkContext.Provider>
   );
 };

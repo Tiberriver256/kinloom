@@ -166,6 +166,58 @@ CREATE INDEX IF NOT EXISTS idx_plugin_recipes_items_star_order
   WHERE deleted_at IS NULL;
 `;
 
+export const RECIPES_SEARCH_TOKENS_MIGRATION_SQL = `-- Kinloom Family Recipe Sharing Plugin (namespace: recipes, version: 3)
+-- Add sandbox-compliant inverted trigram B-tree index table plugin_recipes_search_tokens
+-- for O(log N) substring search without leading-wildcard full-table scans.
+
+CREATE TABLE IF NOT EXISTS plugin_recipes_search_tokens AS
+WITH RECURSIVE
+  recipe_corpus(recipe_id, text_val, len) AS (
+    SELECT
+      id,
+      LOWER(
+        title || ' ' || summary || ' ' || provenance_note || ' ' || source_era || ' ' ||
+        REPLACE(REPLACE(REPLACE(REPLACE(tags_json, '[', ' '), ']', ' '), '"', ' '), ',', ' ')
+      ),
+      LENGTH(
+        title || ' ' || summary || ' ' || provenance_note || ' ' || source_era || ' ' ||
+        REPLACE(REPLACE(REPLACE(REPLACE(tags_json, '[', ' '), ']', ' '), '"', ' '), ',', ' ')
+      )
+    FROM plugin_recipes_items
+    WHERE deleted_at IS NULL
+  ),
+  trigram_walk(recipe_id, text_val, pos, max_pos, gram) AS (
+    SELECT
+      recipe_id,
+      text_val,
+      1,
+      len - 2,
+      SUBSTR(text_val, 1, 3)
+    FROM recipe_corpus
+    WHERE len >= 3
+    UNION ALL
+    SELECT
+      recipe_id,
+      text_val,
+      pos + 1,
+      max_pos,
+      SUBSTR(text_val, pos + 1, 3)
+    FROM trigram_walk
+    WHERE pos < max_pos
+  )
+SELECT DISTINCT
+  CAST(gram AS TEXT) AS token,
+  CAST(recipe_id AS TEXT) AS recipe_id
+FROM trigram_walk
+WHERE gram NOT LIKE '% %' AND LENGTH(gram) = 3;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_recipes_search_tokens_pk
+  ON plugin_recipes_search_tokens (token, recipe_id);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_recipes_search_tokens_recipe
+  ON plugin_recipes_search_tokens (recipe_id);
+`;
+
 export const RECIPES_PLUGIN_MIGRATIONS: readonly PluginSqlMigration[] = [
   {
     version: 1,
@@ -178,5 +230,11 @@ export const RECIPES_PLUGIN_MIGRATIONS: readonly PluginSqlMigration[] = [
     id: '0002_recipes_search_indexes',
     description: 'Normalize active recipe tags and add search, era, and star-order indexes.',
     sql: RECIPES_SEARCH_INDEXES_MIGRATION_SQL,
+  },
+  {
+    version: 3,
+    id: '0003_recipes_search_tokens',
+    description: 'Add inverted trigram B-tree search token index for substring recipe search.',
+    sql: RECIPES_SEARCH_TOKENS_MIGRATION_SQL,
   },
 ];

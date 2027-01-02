@@ -95,6 +95,73 @@ function escapeSqlLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+const TRIGRAM_INSERT_BATCH_SIZE = 45; // 45 * 2 = 90 bind params (< 100 D1 cap)
+
+function extractSearchTrigrams(parts: readonly string[]): string[] {
+  const seen = new Set<string>();
+  for (const raw of parts) {
+    if (!raw || raw.length < 3) {
+      continue;
+    }
+    const lower = raw.toLowerCase();
+    for (let i = 0; i <= lower.length - 3; i += 1) {
+      if (lower.charCodeAt(i) === 32 || lower.charCodeAt(i + 1) === 32 || lower.charCodeAt(i + 2) === 32) {
+        continue;
+      }
+      seen.add(lower.slice(i, i + 3));
+    }
+  }
+  return [...seen];
+}
+
+function extractQueryProbeTrigrams(query: string): string[] {
+  const lower = query.toLowerCase();
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i <= lower.length - 3; i += 1) {
+    if (lower.charCodeAt(i) === 32 || lower.charCodeAt(i + 1) === 32 || lower.charCodeAt(i + 2) === 32) {
+      continue;
+    }
+    const gram = lower.slice(i, i + 3);
+    if (!seen.has(gram)) {
+      seen.add(gram);
+      candidates.push(gram);
+    }
+  }
+  if (candidates.length <= 3) {
+    return candidates;
+  }
+  // Pick first, middle, and last distinct trigrams for maximal B-tree selectivity
+  return [
+    candidates[0] as string,
+    candidates[Math.floor(candidates.length / 2)] as string,
+    candidates[candidates.length - 1] as string,
+  ];
+}
+
+function buildInsertRecipeSearchTokenStatements(
+  recipeId: string,
+  tokens: readonly string[]
+): PluginSqlStatement[] {
+  if (tokens.length === 0) {
+    return [];
+  }
+  const statements: PluginSqlStatement[] = [];
+  for (let i = 0; i < tokens.length; i += TRIGRAM_INSERT_BATCH_SIZE) {
+    const chunk = tokens.slice(i, i + TRIGRAM_INSERT_BATCH_SIZE);
+    const placeholders = chunk.map(() => '(?, ?)').join(', ');
+    const params: PluginSqlValue[] = [];
+    for (const token of chunk) {
+      params.push(token, recipeId);
+    }
+    statements.push({
+      sql: `INSERT OR IGNORE INTO plugin_recipes_search_tokens (token, recipe_id) VALUES ${placeholders}`,
+      params,
+    });
+  }
+  return statements;
+}
+
 const RECIPE_COLUMNS = `
   id, slug, title, summary, story_md, ingredients_json, steps_json,
   prep_minutes, cook_minutes, servings, course, tags_json,
@@ -117,6 +184,8 @@ const COMMENT_COLUMNS = `
 `.trim();
 
 const RECIPE_FACETS_CACHE_TTL_MS = 30_000;
+const recipeSearchTokensTableReady = new WeakSet<PluginDatabasePort>();
+
 const recipeFacetsCache = new WeakMap<
   PluginDatabasePort,
   { readonly facets: RecipeListFacets; readonly expiresAtMs: number }
@@ -176,7 +245,14 @@ export class SqlRecipesRepository implements RecipesRepository {
   async createRecipe(input: CreateRecipeRepoInput): Promise<RecipeRecord> {
     const slug = await this.resolveUniqueSlug(input.data.title, input.data.slug);
     const tags = normalizeRecipeTags(input.data.tags);
-    const statements: PluginSqlStatement[] = [
+    const searchTokens = extractSearchTrigrams([
+      input.data.title,
+      input.data.summary,
+      input.data.provenance_note,
+      input.data.source_era,
+      ...tags,
+    ]);
+    const baseStatements: PluginSqlStatement[] = [
       {
         sql: `INSERT INTO plugin_recipes_items (
           id, slug, title, summary, story_md, ingredients_json, steps_json,
@@ -215,13 +291,30 @@ export class SqlRecipesRepository implements RecipesRepository {
         params: [input.id, tag] as readonly PluginSqlValue[],
       })),
     ];
-    await this.db.batch(statements);
+    const hasTokensTable = await this.hasSearchTokensTable();
+    const tokenStatements = hasTokensTable
+      ? buildInsertRecipeSearchTokenStatements(input.id, searchTokens)
+      : [];
+    await this.db.batch([...baseStatements, ...tokenStatements]);
     recipeFacetsCache.delete(this.db);
     const created = await this.getRecipeById(input.id);
     if (!created) {
       throw new Error(`Failed to reload newly created recipe '${input.id}'.`);
     }
     return created;
+  }
+
+  private async hasSearchTokensTable(): Promise<boolean> {
+    if (recipeSearchTokensTableReady.has(this.db)) {
+      return true;
+    }
+    try {
+      await this.db.query('SELECT 1 AS ok FROM plugin_recipes_search_tokens LIMIT 1', [], () => 1);
+      recipeSearchTokensTableReady.add(this.db);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async getRecipeById(id: string): Promise<RecipeRecord | null> {
@@ -328,13 +421,36 @@ export class SqlRecipesRepository implements RecipesRepository {
     }
 
     const searchNeedle = query.q?.trim();
-    if (searchNeedle && searchNeedle.length > 0) {
-      const likeArg = `%${escapeSqlLikePattern(searchNeedle.toLowerCase())}%`;
-      where.push(
-        "(LOWER(r.title) LIKE ? ESCAPE '\\' OR LOWER(r.summary) LIKE ? ESCAPE '\\' OR LOWER(r.provenance_note) LIKE ? ESCAPE '\\' OR LOWER(r.source_era) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM plugin_recipes_tags st WHERE st.recipe_id = r.id AND LOWER(st.tag) LIKE ? ESCAPE '\\'))"
-      );
-      params.push(likeArg, likeArg, likeArg, likeArg, likeArg);
-    }
+    const probeTrigrams =
+      searchNeedle !== undefined && searchNeedle.length >= 3 ? extractQueryProbeTrigrams(searchNeedle) : [];
+    const canUseTrigramIndex = probeTrigrams.length > 0;
+    const buildQueryPlan = (
+      useTrigramIndex: boolean
+    ): { joinSql: string; whereSql: string; params: PluginSqlValue[] } => {
+      const qJoins = [...joins];
+      const qWhere = [...where];
+      const qParams = [...params];
+      if (searchNeedle && searchNeedle.length > 0) {
+        const likeArg = `%${escapeSqlLikePattern(searchNeedle.toLowerCase())}%`;
+        if (useTrigramIndex) {
+          for (let ti = 0; ti < probeTrigrams.length; ti += 1) {
+            const alias = `stx${ti}`;
+            qJoins.push(`INNER JOIN plugin_recipes_search_tokens ${alias} ON ${alias}.recipe_id = r.id`);
+            qWhere.push(`${alias}.token = ?`);
+            qParams.push(probeTrigrams[ti] as string);
+          }
+        }
+        qWhere.push(
+          "(LOWER(r.title) LIKE ? ESCAPE '\\' OR LOWER(r.summary) LIKE ? ESCAPE '\\' OR LOWER(r.provenance_note) LIKE ? ESCAPE '\\' OR LOWER(r.source_era) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM plugin_recipes_tags st WHERE st.recipe_id = r.id AND LOWER(st.tag) LIKE ? ESCAPE '\\'))"
+        );
+        qParams.push(likeArg, likeArg, likeArg, likeArg, likeArg);
+      }
+      return {
+        joinSql: qJoins.length > 0 ? ` ${qJoins.join(' ')}` : '',
+        whereSql: qWhere.join(' AND '),
+        params: qParams,
+      };
+    };
 
     const sort = query.sort ?? 'newest';
     const orderBy =
@@ -344,8 +460,6 @@ export class SqlRecipesRepository implements RecipesRepository {
           ? 'LOWER(r.title) ASC, r.created_at DESC, r.id ASC'
           : 'r.created_at DESC, r.id ASC';
 
-    const joinSql = joins.length > 0 ? ` ${joins.join(' ')}` : '';
-    const whereSql = where.join(' AND ');
     const { limit, offset } = clampRecipeListPagination(query.limit, query.offset);
 
     const rColumns = RECIPE_COLUMNS.split(',')
@@ -361,46 +475,71 @@ export class SqlRecipesRepository implements RecipesRepository {
       ? this.getCatalogFacets()
       : Promise.resolve(emptyFacets);
 
-    const pageSql =
-      viewerActorKey !== undefined
-        ? `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred, COUNT(*) OVER() AS __total_count
-           FROM plugin_recipes_items r${joinSql}
-           LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
-           WHERE ${whereSql}
-           ORDER BY ${orderBy}
-           LIMIT ? OFFSET ?`
-        : `SELECT ${rColumns}, 0 AS viewer_has_starred, COUNT(*) OVER() AS __total_count
-           FROM plugin_recipes_items r${joinSql}
-           WHERE ${whereSql}
-           ORDER BY ${orderBy}
-           LIMIT ? OFFSET ?`;
-    const pageParams: PluginSqlValue[] =
-      viewerActorKey !== undefined ? [viewerActorKey, ...params, limit, offset] : [...params, limit, offset];
+    const executeSearchPlan = async (
+      useTrigramIndex: boolean
+    ): Promise<{ pageItems: readonly RecipeListItem[]; total: number }> => {
+      const plan = buildQueryPlan(useTrigramIndex);
+      const pageSql =
+        viewerActorKey !== undefined
+          ? `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred, COUNT(*) OVER() AS __total_count
+             FROM plugin_recipes_items r${plan.joinSql}
+             LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
+             WHERE ${plan.whereSql}
+             ORDER BY ${orderBy}
+             LIMIT ? OFFSET ?`
+          : `SELECT ${rColumns}, 0 AS viewer_has_starred, COUNT(*) OVER() AS __total_count
+             FROM plugin_recipes_items r${plan.joinSql}
+             WHERE ${plan.whereSql}
+             ORDER BY ${orderBy}
+             LIMIT ? OFFSET ?`;
+      const pageParams: PluginSqlValue[] =
+        viewerActorKey !== undefined
+          ? [viewerActorKey, ...plan.params, limit, offset]
+          : [...plan.params, limit, offset];
 
-    let windowedTotal: number | null = null;
-    const [facets, pageItems] = await Promise.all([
-      facetsPromise,
-      this.db.query(pageSql, pageParams, (raw) => {
+      let windowedTotal: number | null = null;
+      const pageItems = await this.db.query(pageSql, pageParams, (raw) => {
         if (windowedTotal === null && typeof raw['__total_count'] === 'number') {
           windowedTotal = raw['__total_count'];
         }
         return parseRecipeListItemDbRow(raw);
-      }),
-    ]);
+      });
 
-    let total: number;
-    if (windowedTotal !== null) {
-      total = windowedTotal;
-    } else if (offset === 0) {
-      total = 0;
-    } else {
-      const countRow = await this.db.first(
-        `SELECT COUNT(*) AS count FROM plugin_recipes_items r${joinSql} WHERE ${whereSql}`,
-        params,
-        (raw) => CountRowSchema.parse(raw)
-      );
-      total = countRow?.count ?? 0;
-    }
+      let total: number;
+      if (windowedTotal !== null) {
+        total = windowedTotal;
+      } else if (offset === 0) {
+        total = 0;
+      } else {
+        const countRow = await this.db.first(
+          `SELECT COUNT(*) AS count FROM plugin_recipes_items r${plan.joinSql} WHERE ${plan.whereSql}`,
+          plan.params,
+          (raw) => CountRowSchema.parse(raw)
+        );
+        total = countRow?.count ?? 0;
+      }
+      return { pageItems, total };
+    };
+
+    const runSearchWithFallback = async (): Promise<{
+      pageItems: readonly RecipeListItem[];
+      total: number;
+    }> => {
+      if (!canUseTrigramIndex) {
+        return executeSearchPlan(false);
+      }
+      try {
+        return await executeSearchPlan(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        if (msg.includes('plugin_recipes_search_tokens') || msg.includes('no such table')) {
+          return executeSearchPlan(false);
+        }
+        throw err;
+      }
+    };
+
+    const [facets, { pageItems, total }] = await Promise.all([facetsPromise, runSearchWithFallback()]);
 
     const items: RecipeListItem[] = livingIds
       ? pageItems.map((item) => ({
@@ -460,7 +599,14 @@ export class SqlRecipesRepository implements RecipesRepository {
     }
 
     const tags = normalizeRecipeTags(input.data.tags);
-    const statements: PluginSqlStatement[] = [
+    const searchTokens = extractSearchTrigrams([
+      input.data.title,
+      input.data.summary,
+      input.data.provenance_note,
+      input.data.source_era,
+      ...tags,
+    ]);
+    const baseStatements: PluginSqlStatement[] = [
       {
         sql: `DELETE FROM plugin_recipes_tags
               WHERE recipe_id = ?
@@ -509,7 +655,27 @@ export class SqlRecipesRepository implements RecipesRepository {
         ],
       },
     ];
-    const batchResults = await this.db.batch(statements);
+    const hasTokensTable = await this.hasSearchTokensTable();
+    const tokenSyncStatements: PluginSqlStatement[] = hasTokensTable
+      ? [
+          {
+            sql: `DELETE FROM plugin_recipes_search_tokens
+                  WHERE recipe_id = ?
+                    AND EXISTS (
+                      SELECT 1 FROM plugin_recipes_items
+                      WHERE id = ? AND version = ? AND deleted_at IS NULL
+                    )`,
+            params: [input.id, input.id, input.data.expected_version],
+          },
+          ...searchTokens.map((token) => ({
+            sql: `INSERT OR IGNORE INTO plugin_recipes_search_tokens (token, recipe_id)
+                  SELECT ?, id FROM plugin_recipes_items
+                  WHERE id = ? AND version = ? AND deleted_at IS NULL`,
+            params: [token, input.id, input.data.expected_version] as readonly PluginSqlValue[],
+          })),
+        ]
+      : [];
+    const batchResults = await this.db.batch([...tokenSyncStatements, ...baseStatements]);
     recipeFacetsCache.delete(this.db);
     const updateChanges = batchResults[batchResults.length - 1]?.changes ?? 0;
 
@@ -533,7 +699,7 @@ export class SqlRecipesRepository implements RecipesRepository {
   }
 
   async softDeleteRecipe(id: string, deletedAt: string, actor: RecipeActorIdentity): Promise<boolean> {
-    const results = await this.db.batch([
+    const baseStatements: PluginSqlStatement[] = [
       {
         sql: `UPDATE plugin_recipes_items
               SET deleted_at = ?, updated_at = ?, updated_by_id = ?, updated_by_name = ?
@@ -544,7 +710,19 @@ export class SqlRecipesRepository implements RecipesRepository {
         sql: 'DELETE FROM plugin_recipes_tags WHERE recipe_id = ?',
         params: [id],
       },
-    ]);
+    ];
+    const hasTokensTable = await this.hasSearchTokensTable();
+    const results = await this.db.batch(
+      hasTokensTable
+        ? [
+            ...baseStatements,
+            {
+              sql: 'DELETE FROM plugin_recipes_search_tokens WHERE recipe_id = ?',
+              params: [id],
+            },
+          ]
+        : baseStatements
+    );
     recipeFacetsCache.delete(this.db);
     return (results[0]?.changes ?? 0) > 0;
   }

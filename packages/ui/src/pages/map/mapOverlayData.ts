@@ -281,6 +281,125 @@ export function buildFamilyOverlay(input: {
   return collection;
 }
 
+interface StaticOverlayCacheEntry {
+  readonly stops: readonly MigrationStop[];
+  readonly allSegments: readonly MigrationSegment[];
+  readonly personFilter: string;
+  readonly stageColors: ReadonlyMap<string, string>;
+  readonly collection: FeatureCollection;
+  readonly segmentToStopIndex: readonly number[];
+}
+
+let lastStaticOverlayCache: StaticOverlayCacheEntry | null = null;
+
+/**
+ * Builds the static GeoJSON FeatureCollection for all stops and route arcs in the
+ * current person/era filter. Transient selection (`selectedStopId`) and playback
+ * stepping (`stepIndex`) are driven entirely on the GPU via `setFeatureState` and
+ * `setFilter`, so clicking stops or stepping playback issues zero `source.setData()`.
+ */
+export function buildStaticFamilyOverlay(input: {
+  readonly stops: readonly MigrationStop[];
+  readonly allSegments: readonly MigrationSegment[];
+  readonly personFilter: string;
+  readonly stageColors: ReadonlyMap<string, string>;
+}): { readonly collection: FeatureCollection; readonly segmentToStopIndex: readonly number[] } {
+  if (
+    lastStaticOverlayCache &&
+    lastStaticOverlayCache.stops === input.stops &&
+    lastStaticOverlayCache.allSegments === input.allSegments &&
+    lastStaticOverlayCache.personFilter === input.personFilter &&
+    lastStaticOverlayCache.stageColors === input.stageColors
+  ) {
+    return {
+      collection: lastStaticOverlayCache.collection,
+      segmentToStopIndex: lastStaticOverlayCache.segmentToStopIndex,
+    };
+  }
+
+  const features: Feature[] = [];
+  const stopIndexById = new Map<string, number>();
+  let minStopLng = Infinity;
+  let maxStopLng = -Infinity;
+  for (let i = 0; i < input.stops.length; i += 1) {
+    const stop = input.stops[i];
+    if (!stop) {
+      continue;
+    }
+    stopIndexById.set(stop.id, i);
+    const lng = normalizeLongitude(stop.place.lng);
+    if (lng < minStopLng) {
+      minStopLng = lng;
+    }
+    if (lng > maxStopLng) {
+      maxStopLng = lng;
+    }
+  }
+
+  const segmentToStopIndex: number[] = new Array<number>(input.allSegments.length);
+  for (let index = 0; index < input.allSegments.length; index += 1) {
+    const segment = input.allSegments[index];
+    if (!segment) {
+      continue;
+    }
+    const toStopIndex = stopIndexById.get(segment.to.id) ?? index + 1;
+    segmentToStopIndex[index] = toStopIndex;
+    features.push({
+      type: 'Feature',
+      properties: {
+        kind: 'route',
+        segIndex: index,
+        toStopIndex,
+        dashed: segment.distanceMiles > 2000,
+        latest: false,
+      },
+      geometry: {
+        type: 'LineString',
+        coordinates: routeArc(segment.from.place, segment.to.place),
+      },
+    });
+  }
+
+  const count = input.stops.length;
+  for (let index = 0; index < count; index += 1) {
+    const stop = input.stops[index];
+    if (!stop) {
+      continue;
+    }
+    const labelAnchor =
+      Number.isFinite(minStopLng) && Number.isFinite(maxStopLng)
+        ? resolveStopLabelAnchor(normalizeLongitude(stop.place.lng), minStopLng, maxStopLng)
+        : 'left';
+    const stageColor = input.stageColors.get(stop.lineageStage);
+    features.push({
+      type: 'Feature',
+      id: stop.id,
+      properties: {
+        kind: 'stop',
+        id: stop.id,
+        stopIndex: index,
+        ...(stageColor !== undefined ? { color: stageColor } : {}),
+        label: `${stop.year} · ${stop.place.name}`,
+        labelAnchor,
+        selected: false,
+        showLabel: input.personFilter !== 'all' || index === 0 || index === count - 1,
+      },
+      geometry: { type: 'Point', coordinates: [stop.place.lng, stop.place.lat] },
+    });
+  }
+
+  const collection: FeatureCollection = { type: 'FeatureCollection', features };
+  lastStaticOverlayCache = {
+    stops: input.stops,
+    allSegments: input.allSegments,
+    personFilter: input.personFilter,
+    stageColors: input.stageColors,
+    collection,
+    segmentToStopIndex,
+  };
+  return { collection, segmentToStopIndex };
+}
+
 export function computeAntimeridianSafeBounds(
   stops: readonly MigrationStop[],
   mapDefaults: MapDefaultsConfig

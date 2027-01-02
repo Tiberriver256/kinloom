@@ -34,6 +34,13 @@
     calc(26px + env(safe-area-inset-right, 0px)) 8px calc(26px + env(safe-area-inset-left, 0px));
 }
 
+@media (min-width: 1024px) {
+  .topbar[data-canvas-chrome="collapsible"] {
+    position: relative;
+    flex: 0 0 auto;
+  }
+}
+
 .topbar-left,
 .topbar-right {
   display: flex;

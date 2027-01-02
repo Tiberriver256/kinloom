@@ -150,7 +150,6 @@ export function pushCreateRunStatements(
   if (!firstOp) {
     return;
   }
-  const afterJsons = new Array<string>(ops.length);
   const projectionRows = new Array<PreparedCreateProjectionRow>(ops.length);
   for (const [i, op] of ops.entries()) {
     const afterJson = op.after_json;
@@ -159,18 +158,36 @@ export function pushCreateRunStatements(
     }
     const deletedAt = op.soft_delete === true ? nowIso : null;
     if (op.entity_type === 'kinship_edge') {
-      const edge = parseEntityPayload('kinship_edge', afterJson);
-      projectionRows[i] = {
-        kind: 'kinship',
-        row: [op.entity_id, edge.from, edge.to, edge.relation, edge.family_xref ?? null, deletedAt],
-      };
+      const rec = afterJson as Record<string, unknown>;
+      const fromVal = rec['from'];
+      const toVal = rec['to'];
+      const relVal = rec['relation'];
+      const famVal = rec['family_xref'];
+      if (
+        typeof fromVal === 'string' &&
+        fromVal.length > 0 &&
+        typeof toVal === 'string' &&
+        toVal.length > 0 &&
+        (relVal === 'parent' || relVal === 'child' || relVal === 'spouse') &&
+        (famVal === undefined || famVal === null || typeof famVal === 'string')
+      ) {
+        projectionRows[i] = {
+          kind: 'kinship',
+          row: [op.entity_id, fromVal, toVal, relVal, famVal ?? null, deletedAt],
+        };
+      } else {
+        const edge = parseEntityPayload('kinship_edge', afterJson);
+        projectionRows[i] = {
+          kind: 'kinship',
+          row: [op.entity_id, edge.from, edge.to, edge.relation, edge.family_xref ?? null, deletedAt],
+        };
+      }
     } else {
       projectionRows[i] = {
         kind: 'entity',
         row: [op.entity_type, op.entity_id, resolveSlugForOp(op).value, deletedAt],
       };
     }
-    afterJsons[i] = JSON.stringify(afterJson);
   }
 
   const firstSummary = firstOp.summary;
@@ -189,7 +206,10 @@ export function pushCreateRunStatements(
   );
 
   if (uniformMetadata) {
-    const compactRows = ops.map((op, i) => [op.entity_type, op.entity_id, afterJsons[i]]);
+    // Pass raw after_json objects (not pre-stringified strings) so chunkJsonArrayWithRanges
+    // performs a single JSON.stringify with zero backslash escaping; SQLite json_extract()
+    // returns compact JSON TEXT directly for object elements.
+    const compactRows = ops.map((op) => [op.entity_type, op.entity_id, op.after_json]);
     const uniformPrimaryInt = firstPrimary ? 1 : 0;
     for (const chunk of chunkJsonArrayWithRanges(compactRows)) {
       const chunkOps = ops.slice(chunk.start, chunk.start + chunk.count);
@@ -258,7 +278,7 @@ export function pushCreateRunStatements(
     }
   } else {
     const revisionRows = includeChangesetColumns
-      ? ops.map((op, i) => [
+      ? ops.map((op) => [
           op.entity_type,
           op.entity_id,
           op.reverted_revision_id ?? null,
@@ -266,17 +286,17 @@ export function pushCreateRunStatements(
           op.has_primary_source ? 1 : 0,
           resolveOpChangeKind(op, defaultChangeKind),
           resolveOpIncludeInDigestInt(op, defaultIncludeInDigest),
-          op.before_json !== null ? JSON.stringify(op.before_json) : null,
-          afterJsons[i],
+          op.before_json,
+          op.after_json,
         ])
-      : ops.map((op, i) => [
+      : ops.map((op) => [
           op.entity_type,
           op.entity_id,
           op.reverted_revision_id ?? null,
           op.summary,
           op.has_primary_source ? 1 : 0,
-          op.before_json !== null ? JSON.stringify(op.before_json) : null,
-          afterJsons[i],
+          op.before_json,
+          op.after_json,
         ]);
     for (const chunk of chunkJsonArrayWithRanges(revisionRows)) {
       const chunkOps = ops.slice(chunk.start, chunk.start + chunk.count);
@@ -407,10 +427,6 @@ export function pushUpdateRunStatements(
   if (!firstOp) {
     return;
   }
-  const afterJsons = new Array<string>(ops.length);
-  for (const [i, op] of ops.entries()) {
-    afterJsons[i] = JSON.stringify(op.after_json);
-  }
 
   const firstSummary = firstOp.summary;
   const firstPrimary = firstOp.has_primary_source;
@@ -427,12 +443,12 @@ export function pushUpdateRunStatements(
   );
 
   if (uniformMetadata) {
-    const compactRows = ops.map((op, i) => [
+    const compactRows = ops.map((op) => [
       op.entity_type,
       op.entity_id,
       op.expected_parent_revision_id,
-      op.before_json !== null ? JSON.stringify(op.before_json) : null,
-      afterJsons[i],
+      op.before_json,
+      op.after_json,
     ]);
     const uniformPrimaryInt = firstPrimary ? 1 : 0;
     for (const chunk of chunkJsonArrayWithRanges(compactRows)) {
@@ -524,7 +540,7 @@ export function pushUpdateRunStatements(
     }
   } else {
     const revisionRows = includeChangesetColumns
-      ? ops.map((op, i) => [
+      ? ops.map((op) => [
           op.entity_type,
           op.entity_id,
           op.expected_parent_revision_id,
@@ -533,18 +549,18 @@ export function pushUpdateRunStatements(
           op.has_primary_source ? 1 : 0,
           resolveOpChangeKind(op, defaultChangeKind),
           resolveOpIncludeInDigestInt(op, defaultIncludeInDigest),
-          op.before_json !== null ? JSON.stringify(op.before_json) : null,
-          afterJsons[i],
+          op.before_json,
+          op.after_json,
         ])
-      : ops.map((op, i) => [
+      : ops.map((op) => [
           op.entity_type,
           op.entity_id,
           op.expected_parent_revision_id,
           op.reverted_revision_id ?? null,
           op.summary,
           op.has_primary_source ? 1 : 0,
-          op.before_json !== null ? JSON.stringify(op.before_json) : null,
-          afterJsons[i],
+          op.before_json,
+          op.after_json,
         ]);
 
     for (const chunk of chunkJsonArrayWithRanges(revisionRows)) {

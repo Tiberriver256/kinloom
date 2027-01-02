@@ -2,6 +2,7 @@ import type { PrivacyConfig } from '../schemas/config.js';
 import type { BuildMode, RawPerson } from '../schemas/entities.js';
 import {
   type CompiledLivingNameMatcher,
+  collectLivingNameRegexLabels,
   compileLivingNameMatcher,
   compileLivingNameRegex,
 } from './livingNameMatcher.js';
@@ -11,6 +12,7 @@ import {
   DEFAULT_LIVING_CUTOFF_YEARS,
   resolveEffectiveLiving,
 } from './policy.js';
+import { buildPatternPrefilter, registerPrefilterObject, type WordTokenPrefilter } from './prefilter.js';
 
 /**
  * Minimal unredacted person slice captured before in-place privacy redaction so
@@ -64,6 +66,28 @@ export interface BuildCompiledPrivacyContextOptions {
   preClassified?: boolean | undefined;
 }
 
+/**
+ * Internal zero-regex pure-ASCII matcher bundle attached to `CompiledPrivacyContext`.
+ * Allows `applyPrivacyFilter` to scan and scrub pure-ASCII archives using L1-resident
+ * bigram hash tables without ever compiling multi-thousand-branch Unicode trie RegExps.
+ */
+export interface InternalPrivacyFastMatchers {
+  readonly hasLivingNames: boolean;
+  readonly hasUnlinkedNames: boolean;
+  readonly hasReviewNames: boolean;
+  readonly hasSourceNames: boolean;
+  readonly reviewSameAsUnlinked: boolean;
+  readonly livingPrefilter: WordTokenPrefilter | null;
+  readonly livingPrefilterSentinel: RegExp | null;
+  readonly unlinkedPrefilter: WordTokenPrefilter | null;
+  readonly reviewPrefilter: WordTokenPrefilter | null;
+  readonly sourcePrefilter: WordTokenPrefilter | null;
+  getLivingPattern(): RegExp | null;
+  getUnlinkedEventTextPattern(): RegExp | null;
+  getReviewPattern(): RegExp | null;
+  getSourceLivingPattern(): RegExp | null;
+}
+
 const EMPTY_LIVING_NAME_MATCHER: CompiledLivingNameMatcher = {
   exactPattern: null,
   derivedRules: [],
@@ -71,6 +95,13 @@ const EMPTY_LIVING_NAME_MATCHER: CompiledLivingNameMatcher = {
 };
 
 const cachedLivingNameMatchers = new WeakMap<CompiledPrivacyContext, CompiledLivingNameMatcher>();
+const internalFastMatchers = new WeakMap<CompiledPrivacyContext, InternalPrivacyFastMatchers>();
+
+export function getInternalPrivacyFastMatchers(
+  ctx: CompiledPrivacyContext
+): InternalPrivacyFastMatchers | undefined {
+  return internalFastMatchers.get(ctx);
+}
 
 class CompiledPrivacyContextImpl implements CompiledPrivacyContext {
   readonly mode: BuildMode;
@@ -79,10 +110,22 @@ class CompiledPrivacyContextImpl implements CompiledPrivacyContext {
   readonly livingIds: ReadonlySet<string>;
   readonly effectiveLivingPeople: readonly PrivacyPersonSlice[];
   readonly effectiveDeceasedPeople: readonly PrivacyPersonSlice[];
-  readonly livingPattern: RegExp | null;
-  readonly unlinkedEventTextPattern: RegExp | null;
-  readonly reviewPattern: RegExp | null;
-  readonly sourceLivingPattern: RegExp | null;
+
+  private readonly livingNames: readonly string[];
+  private readonly unlinkedNames: readonly string[];
+  private readonly reviewNames: readonly string[];
+  private readonly unlinkedSameAsLiving: boolean;
+  private readonly reviewSameAsLiving: boolean;
+  private readonly hasPublicLiving: boolean;
+
+  private livingPatternBuilt = false;
+  private livingPatternValue: RegExp | null = null;
+  private unlinkedPatternBuilt = false;
+  private unlinkedPatternValue: RegExp | null = null;
+  private reviewPatternBuilt = false;
+  private reviewPatternValue: RegExp | null = null;
+  private sourcePatternBuilt = false;
+  private sourcePatternValue: RegExp | null = null;
 
   constructor(params: {
     mode: BuildMode;
@@ -91,10 +134,11 @@ class CompiledPrivacyContextImpl implements CompiledPrivacyContext {
     livingIds: ReadonlySet<string>;
     effectiveLivingPeople: readonly PrivacyPersonSlice[];
     effectiveDeceasedPeople: readonly PrivacyPersonSlice[];
-    livingPattern: RegExp | null;
-    unlinkedEventTextPattern: RegExp | null;
-    reviewPattern: RegExp | null;
-    sourceLivingPattern: RegExp | null;
+    livingNames: readonly string[];
+    unlinkedNames: readonly string[];
+    reviewNames: readonly string[];
+    unlinkedSameAsLiving: boolean;
+    reviewSameAsLiving: boolean;
   }) {
     this.mode = params.mode;
     this.referenceYear = params.referenceYear;
@@ -102,10 +146,130 @@ class CompiledPrivacyContextImpl implements CompiledPrivacyContext {
     this.livingIds = params.livingIds;
     this.effectiveLivingPeople = params.effectiveLivingPeople;
     this.effectiveDeceasedPeople = params.effectiveDeceasedPeople;
-    this.livingPattern = params.livingPattern;
-    this.unlinkedEventTextPattern = params.unlinkedEventTextPattern;
-    this.reviewPattern = params.reviewPattern;
-    this.sourceLivingPattern = params.sourceLivingPattern;
+    this.livingNames = params.livingNames;
+    this.unlinkedNames = params.unlinkedNames;
+    this.reviewNames = params.reviewNames;
+    this.unlinkedSameAsLiving = params.unlinkedSameAsLiving;
+    this.reviewSameAsLiving = params.reviewSameAsLiving;
+    this.hasPublicLiving = params.mode === 'public' && params.effectiveLivingPeople.length > 0;
+
+    if (this.hasPublicLiving) {
+      const livingPf = this.livingNames.length > 0 ? buildPatternPrefilter(this.livingNames, false) : null;
+      let unlinkedPfBuilt = this.unlinkedSameAsLiving || this.unlinkedNames.length === 0;
+      let unlinkedPfValue: WordTokenPrefilter | null = this.unlinkedSameAsLiving ? livingPf : null;
+      let reviewPfBuilt = this.reviewSameAsLiving || this.reviewNames.length === 0;
+      let reviewPfValue: WordTokenPrefilter | null = this.reviewSameAsLiving ? livingPf : null;
+      let sourcePfBuilt = false;
+      let sourcePfValue: WordTokenPrefilter | null = null;
+      let hasSourceNamesValue = true;
+
+      const ensureSourcePf = (): WordTokenPrefilter | null => {
+        if (!sourcePfBuilt) {
+          sourcePfBuilt = true;
+          const sourceLabels = collectLivingNameRegexLabels(
+            this.effectiveLivingPeople,
+            this.effectiveDeceasedPeople
+          );
+          hasSourceNamesValue = sourceLabels.length > 0;
+          sourcePfValue = sourceLabels.length > 0 ? buildPatternPrefilter(sourceLabels, true) : null;
+        }
+        return sourcePfValue;
+      };
+
+      let livingSentinel: RegExp | null = null;
+      if (livingPf) {
+        livingSentinel = new RegExp('', 'gu');
+        registerPrefilterObject(livingSentinel, livingPf);
+      }
+
+      const self = this;
+      internalFastMatchers.set(this, {
+        hasLivingNames: this.livingNames.length > 0,
+        hasUnlinkedNames: this.unlinkedNames.length > 0,
+        hasReviewNames: this.reviewNames.length > 0,
+        get hasSourceNames(): boolean {
+          ensureSourcePf();
+          return hasSourceNamesValue;
+        },
+        reviewSameAsUnlinked: this.reviewSameAsLiving && this.unlinkedSameAsLiving,
+        livingPrefilter: livingPf,
+        livingPrefilterSentinel: livingSentinel,
+        get unlinkedPrefilter(): WordTokenPrefilter | null {
+          if (!unlinkedPfBuilt) {
+            unlinkedPfBuilt = true;
+            unlinkedPfValue = buildPatternPrefilter(self.unlinkedNames, false);
+          }
+          return unlinkedPfValue;
+        },
+        get reviewPrefilter(): WordTokenPrefilter | null {
+          if (!reviewPfBuilt) {
+            reviewPfBuilt = true;
+            reviewPfValue = buildPatternPrefilter(self.reviewNames, false);
+          }
+          return reviewPfValue;
+        },
+        get sourcePrefilter(): WordTokenPrefilter | null {
+          return ensureSourcePf();
+        },
+        getLivingPattern: () => this.livingPattern,
+        getUnlinkedEventTextPattern: () => this.unlinkedEventTextPattern,
+        getReviewPattern: () => this.reviewPattern,
+        getSourceLivingPattern: () => this.sourceLivingPattern,
+      });
+    }
+  }
+
+  get livingPattern(): RegExp | null {
+    if (!this.hasPublicLiving) {
+      return null;
+    }
+    if (!this.livingPatternBuilt) {
+      this.livingPatternValue = compileLivingNamePattern(this.livingNames);
+      this.livingPatternBuilt = true;
+    }
+    return this.livingPatternValue;
+  }
+
+  get unlinkedEventTextPattern(): RegExp | null {
+    if (!this.hasPublicLiving) {
+      return null;
+    }
+    if (this.unlinkedSameAsLiving) {
+      return this.livingPattern;
+    }
+    if (!this.unlinkedPatternBuilt) {
+      this.unlinkedPatternValue = compileLivingNamePattern(this.unlinkedNames);
+      this.unlinkedPatternBuilt = true;
+    }
+    return this.unlinkedPatternValue;
+  }
+
+  get reviewPattern(): RegExp | null {
+    if (!this.hasPublicLiving) {
+      return null;
+    }
+    if (this.reviewSameAsLiving) {
+      return this.livingPattern;
+    }
+    if (!this.reviewPatternBuilt) {
+      this.reviewPatternValue = compileLivingNamePattern(this.reviewNames);
+      this.reviewPatternBuilt = true;
+    }
+    return this.reviewPatternValue;
+  }
+
+  get sourceLivingPattern(): RegExp | null {
+    if (!this.hasPublicLiving) {
+      return null;
+    }
+    if (!this.sourcePatternBuilt) {
+      this.sourcePatternValue = compileLivingNameRegex(
+        this.effectiveLivingPeople,
+        this.effectiveDeceasedPeople
+      );
+      this.sourcePatternBuilt = true;
+    }
+    return this.sourcePatternValue;
   }
 
   getLivingNameMatcher(): CompiledLivingNameMatcher {
@@ -173,21 +337,17 @@ export function buildPrivateLivingIdsContext(
     livingIds,
     effectiveLivingPeople: [],
     effectiveDeceasedPeople: [],
-    livingPattern: null,
-    unlinkedEventTextPattern: null,
-    reviewPattern: null,
-    sourceLivingPattern: null,
+    livingNames: [],
+    unlinkedNames: [],
+    reviewNames: [],
+    unlinkedSameAsLiving: true,
+    reviewSameAsLiving: true,
   });
 }
 
 /**
  * Classifies effective living vs. deceased people once and compiles the living-name
- * regex patterns required for the target {@link BuildMode}.
- *
- * @param people - Raw (unredacted) person records.
- * @param mode - Target visibility mode (`'public'` compiles living-name patterns; `'private'` skips them).
- * @param options - Optional privacy config, `referenceYear`, and `preClassified` flag.
- * @returns Shared {@link CompiledPrivacyContext} reusable across redaction and verification.
+ * prefilters (and lazy regex patterns) required for the target {@link BuildMode}.
  */
 export function buildCompiledPrivacyContext(
   people: readonly Pick<
@@ -235,19 +395,17 @@ export function buildCompiledPrivacyContext(
     }
   }
 
-  let livingPattern: RegExp | null = null;
-  let unlinkedEventTextPattern: RegExp | null = null;
-  let reviewPattern: RegExp | null = null;
-  let sourceLivingPattern: RegExp | null = null;
+  let livingNames: readonly string[] = [];
+  let unlinkedNames: readonly string[] = [];
+  let reviewNames: readonly string[] = [];
+  let unlinkedSameAsLiving = true;
+  let reviewSameAsLiving = true;
 
   if (mode === 'public' && effectiveLivingPeople.length > 0) {
-    const livingNames = collectLivingNames(effectiveLivingPeople);
-    livingPattern = compileLivingNamePattern(livingNames);
-    sourceLivingPattern = compileLivingNameRegex(effectiveLivingPeople, effectiveDeceasedPeople);
+    livingNames = collectLivingNames(effectiveLivingPeople);
+    unlinkedNames = livingNames;
 
-    if (livingNames.length === 0 || effectiveDeceasedPeople.length === 0) {
-      unlinkedEventTextPattern = livingPattern;
-    } else {
+    if (livingNames.length > 0 && effectiveDeceasedPeople.length > 0) {
       const livingLowerSet = new Set<string>();
       let firstCharMask = 0;
       let hasNonAsciiFirst = false;
@@ -295,12 +453,10 @@ export function buildCompiledPrivacyContext(
         }
       }
 
-      if (!collidedLower) {
-        unlinkedEventTextPattern = livingPattern;
-      } else {
+      if (collidedLower) {
         const collisions = collidedLower;
-        const unlinkedLivingNames = livingNames.filter((name) => !collisions.has(name.toLowerCase()));
-        unlinkedEventTextPattern = compileLivingNamePattern(unlinkedLivingNames);
+        unlinkedNames = livingNames.filter((name) => !collisions.has(name.toLowerCase()));
+        unlinkedSameAsLiving = false;
       }
     }
 
@@ -312,9 +468,13 @@ export function buildCompiledPrivacyContext(
         break;
       }
     }
-    reviewPattern = allAtLeastFive
-      ? livingPattern
-      : compileLivingNamePattern(livingNames.filter((name) => name.length >= 5));
+    if (allAtLeastFive) {
+      reviewNames = livingNames;
+      reviewSameAsLiving = true;
+    } else {
+      reviewNames = livingNames.filter((name) => name.length >= 5);
+      reviewSameAsLiving = false;
+    }
   }
 
   return new CompiledPrivacyContextImpl({
@@ -324,9 +484,10 @@ export function buildCompiledPrivacyContext(
     livingIds,
     effectiveLivingPeople,
     effectiveDeceasedPeople,
-    livingPattern,
-    unlinkedEventTextPattern,
-    reviewPattern,
-    sourceLivingPattern,
+    livingNames,
+    unlinkedNames,
+    reviewNames,
+    unlinkedSameAsLiving,
+    reviewSameAsLiving,
   });
 }

@@ -10,6 +10,11 @@ import {
   parsePersonNarrativeLinksMetaRow,
 } from './personNarrativeLinks.js';
 import {
+  PERSON_PRIVACY_INDEX_INIT_META_SQL,
+  PERSON_PRIVACY_INDEX_META_SQL,
+  parsePersonPrivacyIndexMetaRow,
+} from './personPrivacyIndex.js';
+import {
   PORTRAIT_MEDIA_LINKS_INIT_META_SQL,
   PORTRAIT_MEDIA_LINKS_META_SQL,
   parsePortraitMediaLinksMetaRow,
@@ -34,12 +39,13 @@ const verifiedMediaUrlReferencesSchemaDbs = new WeakSet<D1Database>();
 const verifiedPortraitMediaLinksSchemaDbs = new WeakSet<D1Database>();
 const verifiedReadingSourceLinksSchemaDbs = new WeakSet<D1Database>();
 const verifiedPersonNarrativeLinksSchemaDbs = new WeakSet<D1Database>();
+const verifiedPersonPrivacyIndexSchemaDbs = new WeakSet<D1Database>();
 const verifiedDiscussionsAndViewerRoleSchemaDbs = new WeakSet<D1Database>();
 
 /**
  * Idempotent core D1 schema statements for zero-config first-boot provisioning
  * (used by 1-click "Deploy to Cloudflare" deployments before manual `kinloom migrate`).
- * Mirrors canonical migrations `0001_initial.sql` through `0023_personal_share_email_log.sql`.
+ * Mirrors canonical migrations `0001_initial.sql` through `0024_person_privacy_and_revision_index.sql`.
  */
 export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   // 0001_initial.sql — core tables (+ 0011_revision_batches.sql additive columns on revisions)
@@ -498,6 +504,22 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
     updated_at TEXT NOT NULL,
     entity_cursor_id TEXT
   )`,
+  // 0024_person_privacy_and_revision_index.sql
+  `CREATE TABLE IF NOT EXISTS person_privacy_index (
+    entity_id TEXT PRIMARY KEY,
+    is_living INTEGER NOT NULL CHECK (is_living IN (0, 1)),
+    has_death_date INTEGER NOT NULL CHECK (has_death_date IN (0, 1)),
+    birth_year INTEGER,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_person_privacy_living_cutoff
+    ON person_privacy_index (is_living, has_death_date, birth_year, entity_id)`,
+  `CREATE TABLE IF NOT EXISTS person_privacy_index_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL
+  )`,
 ];
 
 export interface AutoBootstrapResult {
@@ -579,7 +601,8 @@ const BOOTSTRAP_PROBE_MASTER_SQL = `SELECT type, name, sql FROM sqlite_master
     'discussion_threads', 'discussion_comments',
     'portrait_media_links', 'portrait_media_links_meta',
     'reading_source_links', 'reading_source_links_meta',
-    'person_narrative_links', 'person_narrative_links_meta'
+    'person_narrative_links', 'person_narrative_links_meta',
+    'person_privacy_index', 'person_privacy_index_meta'
   ))
   OR (type = 'index' AND name IN (
     'idx_revisions_type_rev_entity',
@@ -650,12 +673,13 @@ async function runAllPostBootstrapEnsures(db: D1Database): Promise<void> {
     ensurePortraitMediaLinksSchema(db),
     ensureReadingSourceLinksSchema(db),
     ensurePersonNarrativeLinksSchema(db),
+    ensurePersonPrivacyIndexSchema(db),
   ]);
 }
 
 function applyMetaCapabilitiesFromBatchRow(
   db: D1Database,
-  kind: 'media' | 'portrait' | 'reading' | 'personNarrative',
+  kind: 'media' | 'portrait' | 'reading' | 'personNarrative' | 'personPrivacy',
   row: unknown
 ): void {
   if (kind === 'media') {
@@ -679,13 +703,20 @@ function applyMetaCapabilitiesFromBatchRow(
       setD1SchemaCapability(db, 'readingSourceLinks', true);
     }
     verifiedReadingSourceLinksSchemaDbs.add(db);
-  } else {
+  } else if (kind === 'personNarrative') {
     setD1SchemaCapability(db, 'personNarrativeLinksTable', true);
     setD1SchemaCapability(db, 'personNarrativeLinksMetaSeeded', true);
     if (parsePersonNarrativeLinksMetaRow(row)?.backfillComplete) {
       setD1SchemaCapability(db, 'personNarrativeLinks', true);
     }
     verifiedPersonNarrativeLinksSchemaDbs.add(db);
+  } else {
+    setD1SchemaCapability(db, 'personPrivacyIndexTable', true);
+    setD1SchemaCapability(db, 'personPrivacyIndexMetaSeeded', true);
+    if (parsePersonPrivacyIndexMetaRow(row)?.backfillComplete) {
+      setD1SchemaCapability(db, 'personPrivacyIndex', true);
+    }
+    verifiedPersonPrivacyIndexSchemaDbs.add(db);
   }
 }
 
@@ -847,7 +878,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     // meta rows already exist; seed only any missing meta rows on demand).
     const metaSelectStmts: ReturnType<D1Database['prepare']>[] = [];
     const metaKinds: Array<{
-      kind: 'media' | 'portrait' | 'reading' | 'personNarrative';
+      kind: 'media' | 'portrait' | 'reading' | 'personNarrative' | 'personPrivacy';
       selectIdx: number;
     }> = [];
 
@@ -907,12 +938,27 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       tasks.push(ensurePersonNarrativeLinksSchema(db));
     }
 
+    const personPrivacyIndexReady =
+      tableSqlByName.has('entities') &&
+      tableSqlByName.has('person_privacy_index') &&
+      tableSqlByName.has('person_privacy_index_meta');
+    if (personPrivacyIndexReady) {
+      if (!verifiedPersonPrivacyIndexSchemaDbs.has(db)) {
+        metaKinds.push({ kind: 'personPrivacy', selectIdx: metaSelectStmts.length });
+        metaSelectStmts.push(db.prepare(PERSON_PRIVACY_INDEX_META_SQL));
+      }
+    } else {
+      tasks.push(ensurePersonPrivacyIndexSchema(db));
+    }
+
     if (metaSelectStmts.length > 0) {
       tasks.push(
         (async () => {
           try {
             const metaResults = await db.batch(metaSelectStmts);
-            const missingKinds: Array<'media' | 'portrait' | 'reading' | 'personNarrative'> = [];
+            const missingKinds: Array<
+              'media' | 'portrait' | 'reading' | 'personNarrative' | 'personPrivacy'
+            > = [];
             for (const entry of metaKinds) {
               const row = metaResults[entry.selectIdx]?.results?.[0] ?? null;
               if (row === null) {
@@ -925,7 +971,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
               const nowIso = new Date().toISOString();
               const seedStmts: ReturnType<D1Database['prepare']>[] = [];
               const seedEntries: Array<{
-                kind: 'media' | 'portrait' | 'reading' | 'personNarrative';
+                kind: 'media' | 'portrait' | 'reading' | 'personNarrative' | 'personPrivacy';
                 selectIdx: number;
               }> = [];
               for (const kind of missingKinds) {
@@ -941,10 +987,14 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
                   seedStmts.push(db.prepare(READING_SOURCE_LINKS_INIT_META_SQL).bind(nowIso));
                   seedEntries.push({ kind, selectIdx: seedStmts.length });
                   seedStmts.push(db.prepare(READING_SOURCE_LINKS_META_SQL));
-                } else {
+                } else if (kind === 'personNarrative') {
                   seedStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(nowIso));
                   seedEntries.push({ kind, selectIdx: seedStmts.length });
                   seedStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_META_SQL));
+                } else {
+                  seedStmts.push(db.prepare(PERSON_PRIVACY_INDEX_INIT_META_SQL).bind(nowIso));
+                  seedEntries.push({ kind, selectIdx: seedStmts.length });
+                  seedStmts.push(db.prepare(PERSON_PRIVACY_INDEX_META_SQL));
                 }
               }
               const seedResults = await db.batch(seedStmts);
@@ -962,7 +1012,9 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
                     ? ensurePortraitMediaLinksSchema(db)
                     : entry.kind === 'reading'
                       ? ensureReadingSourceLinksSchema(db)
-                      : ensurePersonNarrativeLinksSchema(db)
+                      : entry.kind === 'personNarrative'
+                        ? ensurePersonNarrativeLinksSchema(db)
+                        : ensurePersonPrivacyIndexSchema(db)
               )
             );
           }
@@ -976,7 +1028,7 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     return { bootstrapped: false, statementsExecuted: 0 };
   }
 
-  // Fresh empty DB: provision all CORE_BOOTSTRAP_STATEMENTS + seed & read all 3 meta watermarks in 1 batch!
+  // Fresh empty DB: provision all CORE_BOOTSTRAP_STATEMENTS + seed & read all meta watermarks in 1 batch!
   if (tableSqlByName.size === 0) {
     const nowIso = new Date().toISOString();
     const batchStmts = CORE_BOOTSTRAP_STATEMENTS.map((sql) => db.prepare(sql));
@@ -1000,6 +1052,11 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       db.prepare(PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(nowIso),
       db.prepare(PERSON_NARRATIVE_LINKS_META_SQL)
     );
+    const personPrivacySelectIdx = batchStmts.length + 1;
+    batchStmts.push(
+      db.prepare(PERSON_PRIVACY_INDEX_INIT_META_SQL).bind(nowIso),
+      db.prepare(PERSON_PRIVACY_INDEX_META_SQL)
+    );
 
     const results = await db.batch(batchStmts);
     setD1SchemaCapability(db, 'stewardReviews', true);
@@ -1020,6 +1077,11 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       db,
       'personNarrative',
       results[personNarrativeSelectIdx]?.results?.[0] ?? null
+    );
+    applyMetaCapabilitiesFromBatchRow(
+      db,
+      'personPrivacy',
+      results[personPrivacySelectIdx]?.results?.[0] ?? null
     );
     return { bootstrapped: true, statementsExecuted: CORE_BOOTSTRAP_STATEMENTS.length };
   }
@@ -1611,6 +1673,60 @@ export async function ensurePersonNarrativeLinksSchema(db: D1Database): Promise<
       setD1SchemaCapability(db, 'personNarrativeLinks', true);
     }
     verifiedPersonNarrativeLinksSchemaDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const PERSON_PRIVACY_INDEX_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS person_privacy_index (
+    entity_id TEXT PRIMARY KEY,
+    is_living INTEGER NOT NULL CHECK (is_living IN (0, 1)),
+    has_death_date INTEGER NOT NULL CHECK (has_death_date IN (0, 1)),
+    birth_year INTEGER,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_person_privacy_living_cutoff
+    ON person_privacy_index (is_living, has_death_date, birth_year, entity_id)`,
+  `CREATE TABLE IF NOT EXISTS person_privacy_index_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    backfilled_revision_id INTEGER NOT NULL DEFAULT 0,
+    backfill_complete INTEGER NOT NULL DEFAULT 0 CHECK (backfill_complete IN (0, 1)),
+    updated_at TEXT NOT NULL
+  )`,
+];
+
+/**
+ * Idempotently ensures the `person_privacy_index` tables, covering index, and initial meta watermark
+ * row exist for fresh bootstraps and upgrades of pre-0024 archives.
+ */
+export async function ensurePersonPrivacyIndexSchema(db: D1Database): Promise<boolean> {
+  if (verifiedPersonPrivacyIndexSchemaDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('entities', 'person_privacy_index', 'person_privacy_index_meta')"
+      )
+      .all<{ name?: unknown }>();
+    const names = new Set((Array.isArray(info.results) ? info.results : []).map((row) => String(row.name)));
+    if (!names.has('entities')) {
+      return false;
+    }
+    if (!names.has('person_privacy_index') || !names.has('person_privacy_index_meta')) {
+      await runDdlStatementsBatched(db, PERSON_PRIVACY_INDEX_DDL);
+    }
+    await db.prepare(PERSON_PRIVACY_INDEX_INIT_META_SQL).bind(new Date().toISOString()).run();
+    setD1SchemaCapability(db, 'personPrivacyIndexTable', true);
+    setD1SchemaCapability(db, 'personPrivacyIndexMetaSeeded', true);
+    const metaRow = await db.prepare(PERSON_PRIVACY_INDEX_META_SQL).first<unknown>();
+    const meta = parsePersonPrivacyIndexMetaRow(metaRow);
+    if (meta?.backfillComplete) {
+      setD1SchemaCapability(db, 'personPrivacyIndex', true);
+    }
+    verifiedPersonPrivacyIndexSchemaDbs.add(db);
     return true;
   } catch {
     return false;

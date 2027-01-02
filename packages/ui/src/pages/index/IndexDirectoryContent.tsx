@@ -1,6 +1,6 @@
 import type { Person, Place } from '@kinloom/core';
 import type React from 'react';
-import { memo, Suspense } from 'react';
+import { memo, Suspense, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyStateNotice, PersonPortrait } from '../../components/Atoms.js';
 import atomStyles from '../../components/Atoms.module.css';
@@ -303,6 +303,132 @@ function buildFilteredEmptyBody(hasActiveQuery: boolean, onlyWithPhotos: boolean
   return 'Try clearing the active branch filter to view all relatives.';
 }
 
+const VIRTUALIZE_CARD_THRESHOLD = 48;
+const DEFAULT_CARD_ESTIMATE_HEIGHT = 128;
+const DEFAULT_CARD_MIN_WIDTH = 260;
+const DEFAULT_CARD_GAP = 14;
+const VIRTUAL_OVERSCAN_ROWS = 4;
+
+interface VirtualizedPersonGridProps {
+  readonly people: readonly Person[];
+  readonly placesById: ReadonlyMap<string, Place>;
+  readonly personThumbMap: ReadonlyMap<string, string>;
+  readonly storyHooks: ReadonlyMap<string, string>;
+  readonly baseUrl: string;
+}
+
+const VirtualizedPersonGrid = memo<VirtualizedPersonGridProps>(function VirtualizedPersonGrid({
+  people,
+  placesById,
+  personThumbMap,
+  storyHooks,
+  baseUrl,
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [metrics, setMetrics] = useState<{
+    readonly cols: number;
+    readonly startRow: number;
+    readonly endRow: number;
+  }>(() => {
+    const initialCols = typeof window !== 'undefined' && window.innerWidth < 640 ? 1 : 3;
+    const initialRows = Math.min(Math.ceil(people.length / initialCols), 12);
+    return { cols: initialCols, startRow: 0, endRow: initialRows };
+  });
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof window === 'undefined') {
+      return undefined;
+    }
+    let rafId: number | null = null;
+    const recompute = (): void => {
+      rafId = null;
+      const rect = el.getBoundingClientRect();
+      const width = rect.width > 0 ? rect.width : window.innerWidth || 960;
+      const cols = Math.max(
+        1,
+        Math.floor((width + DEFAULT_CARD_GAP) / (DEFAULT_CARD_MIN_WIDTH + DEFAULT_CARD_GAP))
+      );
+      const totalRows = Math.ceil(people.length / cols);
+      const rowHeight = DEFAULT_CARD_ESTIMATE_HEIGHT + DEFAULT_CARD_GAP;
+      const viewportH = window.innerHeight > 0 ? window.innerHeight : 900;
+      const visibleTop = Math.max(0, -rect.top);
+      const visibleBottom = Math.max(viewportH, visibleTop + viewportH);
+      const startRow = Math.max(0, Math.floor(visibleTop / rowHeight) - VIRTUAL_OVERSCAN_ROWS);
+      const endRow = Math.min(totalRows, Math.ceil(visibleBottom / rowHeight) + VIRTUAL_OVERSCAN_ROWS);
+      setMetrics((prev) =>
+        prev.cols === cols && prev.startRow === startRow && prev.endRow === endRow
+          ? prev
+          : { cols, startRow, endRow }
+      );
+    };
+    const schedule = (): void => {
+      if (rafId !== null) {
+        return;
+      }
+      if (typeof window.requestAnimationFrame === 'function') {
+        rafId = window.requestAnimationFrame(recompute);
+      } else {
+        recompute();
+      }
+    };
+    recompute();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(schedule);
+      ro.observe(el);
+    }
+    return (): void => {
+      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      ro?.disconnect();
+    };
+  }, [people.length]);
+
+  const totalRows = Math.ceil(people.length / metrics.cols);
+  const clampedStartRow = Math.min(metrics.startRow, totalRows);
+  const clampedEndRow = Math.min(Math.max(metrics.endRow, clampedStartRow + 1), totalRows);
+  const startIdx = clampedStartRow * metrics.cols;
+  const endIdx = Math.min(people.length, clampedEndRow * metrics.cols);
+  const rowStep = DEFAULT_CARD_ESTIMATE_HEIGHT + DEFAULT_CARD_GAP;
+  const paddingTop = clampedStartRow * rowStep;
+  const paddingBottom = Math.max(0, (totalRows - clampedEndRow) * rowStep);
+
+  return (
+    <div
+      ref={containerRef}
+      className={cx(indexStyles, 'person-grid')}
+      data-virtualized-grid="true"
+      style={paddingTop > 0 || paddingBottom > 0 ? { paddingTop, paddingBottom } : undefined}
+    >
+      {people.slice(startIdx, endIdx).map((p) => {
+        const primaryPlaceFullName = p.primary_place_id
+          ? (placesById.get(p.primary_place_id)?.full_name ?? null)
+          : null;
+        const thumbUrl = personThumbMap.get(p.id) || p.portrait_url;
+        const storyHook = storyHooks.get(p.id) ?? null;
+
+        return (
+          <DirectoryPersonCard
+            key={p.id}
+            person={p}
+            primaryPlaceFullName={primaryPlaceFullName}
+            thumbUrl={thumbUrl}
+            baseUrl={baseUrl}
+            eagerPortrait={false}
+            storyHook={storyHook}
+          />
+        );
+      })}
+    </div>
+  );
+});
+
 interface IndexDirectorySectionBlockProps {
   readonly section: DirectorySection;
   readonly groupId: string;
@@ -374,27 +500,37 @@ const IndexDirectorySectionBlock = memo<IndexDirectorySectionBlockProps>(functio
             </div>
           )}
 
-          <div className={cx(indexStyles, 'person-grid')}>
-            {visibleInfo.visible.map((p) => {
-              const primaryPlaceFullName = p.primary_place_id
-                ? (placesById.get(p.primary_place_id)?.full_name ?? null)
-                : null;
-              const thumbUrl = personThumbMap.get(p.id) || p.portrait_url;
-              const storyHook = storyHooks.get(p.id) ?? null;
+          {visibleInfo.visible.length > VIRTUALIZE_CARD_THRESHOLD ? (
+            <VirtualizedPersonGrid
+              people={visibleInfo.visible}
+              placesById={placesById}
+              personThumbMap={personThumbMap}
+              storyHooks={storyHooks}
+              baseUrl={baseUrl}
+            />
+          ) : (
+            <div className={cx(indexStyles, 'person-grid')}>
+              {visibleInfo.visible.map((p) => {
+                const primaryPlaceFullName = p.primary_place_id
+                  ? (placesById.get(p.primary_place_id)?.full_name ?? null)
+                  : null;
+                const thumbUrl = personThumbMap.get(p.id) || p.portrait_url;
+                const storyHook = storyHooks.get(p.id) ?? null;
 
-              return (
-                <DirectoryPersonCard
-                  key={p.id}
-                  person={p}
-                  primaryPlaceFullName={primaryPlaceFullName}
-                  thumbUrl={thumbUrl}
-                  baseUrl={baseUrl}
-                  eagerPortrait={false}
-                  storyHook={storyHook}
-                />
-              );
-            })}
-          </div>
+                return (
+                  <DirectoryPersonCard
+                    key={p.id}
+                    person={p}
+                    primaryPlaceFullName={primaryPlaceFullName}
+                    thumbUrl={thumbUrl}
+                    baseUrl={baseUrl}
+                    eagerPortrait={false}
+                    storyHook={storyHook}
+                  />
+                );
+              })}
+            </div>
+          )}
 
           {visibleInfo.hiddenCount > 0 && (
             <div className={cx(indexStyles, 'index-section-expand-row')}>

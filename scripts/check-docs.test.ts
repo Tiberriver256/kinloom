@@ -1229,9 +1229,9 @@ describe('scripts/check-docs.mjs', () => {
   it('passes admin runbook parity on the live repository', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     const migrations = collectCoreD1Migrations(repoRoot);
-    expect(migrations.length).toBeGreaterThanOrEqual(23);
+    expect(migrations.length).toBeGreaterThanOrEqual(24);
     expect(migrations[0]).toBe('0001_initial.sql');
-    expect(migrations[migrations.length - 1]).toBe('0023_personal_share_email_log.sql');
+    expect(migrations[migrations.length - 1]).toBe('0024_person_privacy_and_revision_index.sql');
 
     const verifySpec = collectVerifyHelpSpec(repoRoot);
     expect(verifySpec).not.toBeNull();

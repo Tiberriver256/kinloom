@@ -57,6 +57,10 @@ const BACKFILL_ENTITY_CURSORS_MIGRATION_SQL = readFileSync(
   resolve(THIS_DIR, '../../../migrations/0019_backfill_entity_cursors.sql'),
   'utf8'
 );
+const PERSON_PRIVACY_INDEX_MIGRATION_SQL = readFileSync(
+  resolve(THIS_DIR, '../../../migrations/0024_person_privacy_and_revision_index.sql'),
+  'utf8'
+);
 
 const TEST_SITE_CONFIG: KinloomSiteConfig = KinloomSiteConfigSchema.parse({
   site: {
@@ -1410,6 +1414,7 @@ describe('D1EntityReadStore.isMediaUrlLinkedToLivingPerson', () => {
         .run();
 
       await applySqlScript(rawDb, MEDIA_URL_REFERENCES_MIGRATION_SQL);
+      await applySqlScript(rawDb, PERSON_PRIVACY_INDEX_MIGRATION_SQL);
 
       const batchSqls: string[] = [];
       const stmtSqlMap = new WeakMap<object, string>();
