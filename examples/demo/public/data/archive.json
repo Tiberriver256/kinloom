@@ -1728,12 +1728,7 @@
       "time_min": -126869,
       "time_max": -126869,
       "display_date": "Aug 24, 1622",
-      "year": 1622,
-      "place_ancestors": [
-        "pl_hingham_norfolk",
-        "pl_norfolk_uk",
-        "pl_england"
-      ]
+      "year": 1622
     },
     {
       "id": "evt_1637_samuel_atlantic_crossing",
@@ -1760,12 +1755,7 @@
       "time_min": -121474,
       "time_max": -121445,
       "display_date": "Jun 1637",
-      "year": 1637,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1637
     },
     {
       "id": "evt_1649_marr_samuel_martha",
@@ -1796,12 +1786,7 @@
       "time_min": -117608,
       "time_max": -116513,
       "display_date": "c. 1649",
-      "year": 1649,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1649
     },
     {
       "id": "evt_1650_birt_samuel_jr",
@@ -1836,12 +1821,7 @@
       "time_min": -116641,
       "time_max": -116641,
       "display_date": "Aug 25, 1650",
-      "year": 1650,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1650
     },
     {
       "id": "evt_1657_birt_mordecai_sr",
@@ -1876,12 +1856,7 @@
       "time_min": -114156,
       "time_max": -114156,
       "display_date": "Jun 14, 1657",
-      "year": 1657,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1657
     },
     {
       "id": "evt_1675_king_philips_war_macro",
@@ -1909,12 +1884,7 @@
       "time_min": -107595,
       "time_max": -107138,
       "display_date": "Jun 1675–Aug 1676",
-      "year": 1675,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1675
     },
     {
       "id": "evt_1681_old_ship_meetinghouse",
@@ -1951,12 +1921,7 @@
       "time_min": -105373,
       "time_max": -105343,
       "display_date": "Jul 1681",
-      "year": 1681,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1681
     },
     {
       "id": "evt_1685_marr_mordecai_sarah_jones",
@@ -1987,12 +1952,7 @@
       "time_min": -104459,
       "time_max": -103364,
       "display_date": "c. 1685",
-      "year": 1685,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1685
     },
     {
       "id": "evt_1686_birt_mordecai_jr",
@@ -2027,12 +1987,7 @@
       "time_min": -103615,
       "time_max": -103615,
       "display_date": "Apr 24, 1686",
-      "year": 1686,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1686
     },
     {
       "id": "evt_1688_birt_abraham_1688",
@@ -2067,12 +2022,7 @@
       "time_min": -102986,
       "time_max": -102986,
       "display_date": "Jan 13, 1688",
-      "year": 1688,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1688
     },
     {
       "id": "evt_1690_death_samuel_lincoln",
@@ -2103,12 +2053,7 @@
       "time_min": -102122,
       "time_max": -102122,
       "display_date": "May 26, 1690",
-      "year": 1690,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1690
     },
     {
       "id": "evt_1693_death_martha_lyford",
@@ -2135,12 +2080,7 @@
       "time_min": -101072,
       "time_max": -101072,
       "display_date": "Apr 10, 1693",
-      "year": 1693,
-      "place_ancestors": [
-        "pl_hingham_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1693
     },
     {
       "id": "evt_1704_scituate_ironworks",
@@ -2175,12 +2115,7 @@
       "time_min": -97155,
       "time_max": -96790,
       "display_date": "1704",
-      "year": 1704,
-      "place_ancestors": [
-        "pl_scituate_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1704
     },
     {
       "id": "evt_1714_marr_mordecai_jr_hannah_salter",
@@ -2211,12 +2146,7 @@
       "time_min": -93867,
       "time_max": -92773,
       "display_date": "c. 1714",
-      "year": 1714,
-      "place_ancestors": [
-        "pl_monmouth_nj",
-        "pl_new_jersey",
-        "pl_usa"
-      ]
+      "year": 1714
     },
     {
       "id": "evt_1716_birt_virginia_john",
@@ -2251,12 +2181,7 @@
       "time_min": -92649,
       "time_max": -92649,
       "display_date": "May 3, 1716",
-      "year": 1716,
-      "place_ancestors": [
-        "pl_monmouth_nj",
-        "pl_new_jersey",
-        "pl_usa"
-      ]
+      "year": 1716
     },
     {
       "id": "evt_1720_move_pennsylvania",
@@ -2295,12 +2220,7 @@
       "time_min": -91311,
       "time_max": -90946,
       "display_date": "1720",
-      "year": 1720,
-      "place_ancestors": [
-        "pl_berks_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1720
     },
     {
       "id": "evt_1723_birt_david_todd",
@@ -2327,11 +2247,7 @@
       "time_min": -90118,
       "time_max": -90118,
       "display_date": "Apr 8, 1723",
-      "year": 1723,
-      "place_ancestors": [
-        "pl_longford_ie",
-        "pl_ireland"
-      ]
+      "year": 1723
     },
     {
       "id": "evt_1727_death_mordecai_sr",
@@ -2358,12 +2274,7 @@
       "time_min": -88423,
       "time_max": -88423,
       "display_date": "Nov 28, 1727",
-      "year": 1727,
-      "place_ancestors": [
-        "pl_scituate_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1727
     },
     {
       "id": "evt_1733_exeter_homestead",
@@ -2401,12 +2312,7 @@
       "time_min": -86562,
       "time_max": -86198,
       "display_date": "1733",
-      "year": 1733,
-      "place_ancestors": [
-        "pl_berks_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1733
     },
     {
       "id": "evt_1736_death_mordecai_jr",
@@ -2437,12 +2343,7 @@
       "time_min": -85335,
       "time_max": -85335,
       "display_date": "May 12, 1736",
-      "year": 1736,
-      "place_ancestors": [
-        "pl_berks_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1736
     },
     {
       "id": "evt_1737_todd_emigration_pa",
@@ -2469,12 +2370,7 @@
       "time_min": -85101,
       "time_max": -84737,
       "display_date": "1737",
-      "year": 1737,
-      "place_ancestors": [
-        "pl_chester_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1737
     },
     {
       "id": "evt_1743_marr_john_rebecca",
@@ -2505,12 +2401,7 @@
       "time_min": -82725,
       "time_max": -82725,
       "display_date": "Jul 5, 1743",
-      "year": 1743,
-      "place_ancestors": [
-        "pl_berks_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1743
     },
     {
       "id": "evt_1744_birt_capt_abraham",
@@ -2553,12 +2444,7 @@
       "time_min": -82412,
       "time_max": -82412,
       "display_date": "May 13, 1744",
-      "year": 1744,
-      "place_ancestors": [
-        "pl_berks_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1744
     },
     {
       "id": "evt_1749_marr_david_hannah_todd",
@@ -2589,12 +2475,7 @@
       "time_min": -81084,
       "time_max": -79989,
       "display_date": "c. 1749",
-      "year": 1749,
-      "place_ancestors": [
-        "pl_chester_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1749
     },
     {
       "id": "evt_1756_birt_levi_todd",
@@ -2633,12 +2514,7 @@
       "time_min": -77885,
       "time_max": -77885,
       "display_date": "Oct 4, 1756",
-      "year": 1756,
-      "place_ancestors": [
-        "pl_chester_pa",
-        "pl_pennsylvania",
-        "pl_usa"
-      ]
+      "year": 1756
     },
     {
       "id": "evt_1765_hanks_hampshire_va",
@@ -2681,12 +2557,7 @@
       "time_min": -75240,
       "time_max": -74145,
       "display_date": "c. 1765",
-      "year": 1765,
-      "place_ancestors": [
-        "pl_hampshire_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1765
     },
     {
       "id": "evt_1768_linville_creek_va",
@@ -2721,12 +2592,7 @@
       "time_min": -73607,
       "time_max": -73607,
       "display_date": "Jun 21, 1768",
-      "year": 1768,
-      "place_ancestors": [
-        "pl_rockingham_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1768
     },
     {
       "id": "evt_1770_marr_capt_abraham_bathsheba",
@@ -2757,12 +2623,7 @@
       "time_min": -72889,
       "time_max": -72889,
       "display_date": "Jun 9, 1770",
-      "year": 1770,
-      "place_ancestors": [
-        "pl_rockingham_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1770
     },
     {
       "id": "evt_1771_birt_mordecai_1771",
@@ -2797,12 +2658,7 @@
       "time_min": -72683,
       "time_max": -72319,
       "display_date": "1771",
-      "year": 1771,
-      "place_ancestors": [
-        "pl_rockingham_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1771
     },
     {
       "id": "evt_1776_militia_captain_abraham",
@@ -2829,12 +2685,7 @@
       "time_min": -70857,
       "time_max": -70492,
       "display_date": "1776",
-      "year": 1776,
-      "place_ancestors": [
-        "pl_rockingham_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1776
     },
     {
       "id": "evt_1778_birt_thomas",
@@ -2888,12 +2739,7 @@
       "time_min": -70121,
       "time_max": -70121,
       "display_date": "Jan 6, 1778",
-      "year": 1778,
-      "place_ancestors": [
-        "pl_rockingham_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1778
     },
     {
       "id": "evt_1779_levi_todd_lexington",
@@ -2928,12 +2774,7 @@
       "time_min": -69706,
       "time_max": -69706,
       "display_date": "Feb 25, 1779",
-      "year": 1779,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1779
     },
     {
       "id": "evt_1780_land_warrant",
@@ -2972,12 +2813,7 @@
       "time_min": -69333,
       "time_max": -69333,
       "display_date": "Mar 4, 1780",
-      "year": 1780,
-      "place_ancestors": [
-        "pl_rockingham_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1780
     },
     {
       "id": "evt_1782_kentucky_settlement",
@@ -3028,12 +2864,7 @@
       "time_min": -68665,
       "time_max": -68301,
       "display_date": "1782",
-      "year": 1782,
-      "place_ancestors": [
-        "pl_jefferson_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1782
     },
     {
       "id": "evt_1782_blue_licks_todd",
@@ -3061,12 +2892,7 @@
       "time_min": -68435,
       "time_max": -68435,
       "display_date": "Aug 19, 1782",
-      "year": 1782,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1782
     },
     {
       "id": "evt_1784_birt_nancy_hanks",
@@ -3120,12 +2946,7 @@
       "time_min": -67900,
       "time_max": -67900,
       "display_date": "Feb 5, 1784",
-      "year": 1784,
-      "place_ancestors": [
-        "pl_hampshire_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1784
     },
     {
       "id": "evt_1785_death_david_todd",
@@ -3160,12 +2981,7 @@
       "time_min": -67531,
       "time_max": -67531,
       "display_date": "Feb 8, 1785",
-      "year": 1785,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1785
     },
     {
       "id": "evt_1786_death_capt_abraham",
@@ -3223,12 +3039,7 @@
       "time_min": -67084,
       "time_max": -67054,
       "display_date": "May 1786",
-      "year": 1786,
-      "place_ancestors": [
-        "pl_jefferson_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1786
     },
     {
       "id": "evt_1787_bathsheba_washington_ky",
@@ -3263,12 +3074,7 @@
       "time_min": -66839,
       "time_max": -66475,
       "display_date": "1787",
-      "year": 1787,
-      "place_ancestors": [
-        "pl_washington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1787
     },
     {
       "id": "evt_1788_death_virginia_john",
@@ -3299,12 +3105,7 @@
       "time_min": -66169,
       "time_max": -66140,
       "display_date": "Nov 1788",
-      "year": 1788,
-      "place_ancestors": [
-        "pl_rockingham_va",
-        "pl_virginia",
-        "pl_usa"
-      ]
+      "year": 1788
     },
     {
       "id": "evt_1788_birt_sarah_bush_johnston",
@@ -3331,12 +3132,7 @@
       "time_min": -66127,
       "time_max": -66127,
       "display_date": "Dec 13, 1788",
-      "year": 1788,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1788
     },
     {
       "id": "evt_1791_birt_robert_todd",
@@ -3371,12 +3167,7 @@
       "time_min": -65323,
       "time_max": -65323,
       "display_date": "Feb 25, 1791",
-      "year": 1791,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1791
     },
     {
       "id": "evt_1793_death_joseph_hanks",
@@ -3415,12 +3206,7 @@
       "time_min": -64527,
       "time_max": -64497,
       "display_date": "May 1793",
-      "year": 1793,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1793
     },
     {
       "id": "evt_1799_birt_dennis_hanks",
@@ -3451,12 +3237,7 @@
       "time_min": -62322,
       "time_max": -62322,
       "display_date": "May 15, 1799",
-      "year": 1799,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1799
     },
     {
       "id": "evt_1802_birt_john_hanks",
@@ -3487,12 +3268,7 @@
       "time_min": -61322,
       "time_max": -61322,
       "display_date": "Feb 9, 1802",
-      "year": 1802,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1802
     },
     {
       "id": "evt_1806_marr_thomas_nancy",
@@ -3532,12 +3308,7 @@
       "time_min": -59738,
       "time_max": -59738,
       "display_date": "Jun 12, 1806",
-      "year": 1806,
-      "place_ancestors": [
-        "pl_washington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1806
     },
     {
       "id": "evt_1807_birt_sarah_lincoln",
@@ -3572,12 +3343,7 @@
       "time_min": -59495,
       "time_max": -59495,
       "display_date": "Feb 10, 1807",
-      "year": 1807,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1807
     },
     {
       "id": "evt_1807_death_levi_todd",
@@ -3608,12 +3374,7 @@
       "time_min": -59287,
       "time_max": -59287,
       "display_date": "Sep 6, 1807",
-      "year": 1807,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1807
     },
     {
       "id": "evt_1809_birt_abraham",
@@ -3659,13 +3420,7 @@
       "time_min": -58762,
       "time_max": -58762,
       "display_date": "Feb 12, 1809",
-      "year": 1809,
-      "place_ancestors": [
-        "pl_hodgenville_ky",
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1809
     },
     {
       "id": "evt_1812_birt_thomas_jr",
@@ -3700,12 +3455,7 @@
       "time_min": -57709,
       "time_max": -57344,
       "display_date": "1812",
-      "year": 1812,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1812
     },
     {
       "id": "evt_1812_marr_robert_eliza_todd",
@@ -3736,12 +3486,7 @@
       "time_min": -57379,
       "time_max": -57379,
       "display_date": "Nov 26, 1812",
-      "year": 1812,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1812
     },
     {
       "id": "evt_1813_birt_elizabeth_todd",
@@ -3776,12 +3521,7 @@
       "time_min": -57027,
       "time_max": -57027,
       "display_date": "Nov 13, 1813",
-      "year": 1813,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1813
     },
     {
       "id": "evt_1815_birt_levi_o_todd",
@@ -3816,12 +3556,7 @@
       "time_min": -56613,
       "time_max": -56249,
       "display_date": "1815",
-      "year": 1815,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1815
     },
     {
       "id": "evt_1816_year_without_summer",
@@ -3844,12 +3579,7 @@
       "time_min": -56096,
       "time_max": -55975,
       "display_date": "Jun 1816–Sep 1816",
-      "year": 1816,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1816
     },
     {
       "id": "evt_1816_move_indiana",
@@ -3890,13 +3620,7 @@
       "time_min": -55913,
       "time_max": -55883,
       "display_date": "Dec 1816",
-      "year": 1816,
-      "place_ancestors": [
-        "pl_pigeon_creek_in",
-        "pl_spencer_in",
-        "pl_indiana",
-        "pl_usa"
-      ]
+      "year": 1816
     },
     {
       "id": "evt_1817_birt_frances_todd",
@@ -3931,12 +3655,7 @@
       "time_min": -55817,
       "time_max": -55817,
       "display_date": "Mar 7, 1817",
-      "year": 1817,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1817
     },
     {
       "id": "evt_1818_death_nancy_hanks",
@@ -3975,13 +3694,7 @@
       "time_min": -55240,
       "time_max": -55240,
       "display_date": "Oct 5, 1818",
-      "year": 1818,
-      "place_ancestors": [
-        "pl_pigeon_creek_in",
-        "pl_spencer_in",
-        "pl_indiana",
-        "pl_usa"
-      ]
+      "year": 1818
     },
     {
       "id": "evt_1818_birt_mary_todd",
@@ -4016,12 +3729,7 @@
       "time_min": -55171,
       "time_max": -55171,
       "display_date": "Dec 13, 1818",
-      "year": 1818,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1818
     },
     {
       "id": "evt_1819_marr_thomas_sarah",
@@ -4056,12 +3764,7 @@
       "time_min": -54817,
       "time_max": -54817,
       "display_date": "Dec 2, 1819",
-      "year": 1819,
-      "place_ancestors": [
-        "pl_hardin_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1819
     },
     {
       "id": "evt_1820_census_spencer",
@@ -4108,13 +3811,7 @@
       "time_min": -54568,
       "time_max": -54568,
       "display_date": "Aug 7, 1820",
-      "year": 1820,
-      "place_ancestors": [
-        "pl_pigeon_creek_in",
-        "pl_spencer_in",
-        "pl_indiana",
-        "pl_usa"
-      ]
+      "year": 1820
     },
     {
       "id": "evt_1820_birt_james_harlan",
@@ -4149,12 +3846,7 @@
       "time_min": -54549,
       "time_max": -54549,
       "display_date": "Aug 26, 1820",
-      "year": 1820,
-      "place_ancestors": [
-        "pl_coles_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1820
     },
     {
       "id": "evt_1821_marr_dennis_elizabeth_hanks",
@@ -4189,13 +3881,7 @@
       "time_min": -54262,
       "time_max": -54262,
       "display_date": "Jun 9, 1821",
-      "year": 1821,
-      "place_ancestors": [
-        "pl_pigeon_creek_in",
-        "pl_spencer_in",
-        "pl_indiana",
-        "pl_usa"
-      ]
+      "year": 1821
     },
     {
       "id": "evt_1826_marr_robert_betsy_todd",
@@ -4230,12 +3916,7 @@
       "time_min": -52291,
       "time_max": -52291,
       "display_date": "Nov 1, 1826",
-      "year": 1826,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1826
     },
     {
       "id": "evt_1828_death_sarah_grigsby",
@@ -4266,13 +3947,7 @@
       "time_min": -51846,
       "time_max": -51846,
       "display_date": "Jan 20, 1828",
-      "year": 1828,
-      "place_ancestors": [
-        "pl_pigeon_creek_in",
-        "pl_spencer_in",
-        "pl_indiana",
-        "pl_usa"
-      ]
+      "year": 1828
     },
     {
       "id": "evt_1830_move_macon_il",
@@ -4319,12 +3994,7 @@
       "time_min": -51075,
       "time_max": -51045,
       "display_date": "Mar 1830",
-      "year": 1830,
-      "place_ancestors": [
-        "pl_macon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1830
     },
     {
       "id": "evt_1831_coles_county_homestead",
@@ -4359,12 +4029,7 @@
       "time_min": -50649,
       "time_max": -50619,
       "display_date": "May 1831",
-      "year": 1831,
-      "place_ancestors": [
-        "pl_coles_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1831
     },
     {
       "id": "evt_1831_new_salem_residence",
@@ -4395,13 +4060,7 @@
       "time_min": -50588,
       "time_max": -50558,
       "display_date": "Jul 1831",
-      "year": 1831,
-      "place_ancestors": [
-        "pl_new_salem_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1831
     },
     {
       "id": "evt_1832_black_hawk_war",
@@ -4428,13 +4087,7 @@
       "time_min": -50293,
       "time_max": -50293,
       "display_date": "Apr 21, 1832",
-      "year": 1832,
-      "place_ancestors": [
-        "pl_new_salem_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1832
     },
     {
       "id": "evt_1836_birt_emilie_todd_helm",
@@ -4469,12 +4122,7 @@
       "time_min": -48628,
       "time_max": -48628,
       "display_date": "Nov 11, 1836",
-      "year": 1836,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1836
     },
     {
       "id": "evt_1837_springfield_move",
@@ -4501,13 +4149,7 @@
       "time_min": -48473,
       "time_max": -48473,
       "display_date": "Apr 15, 1837",
-      "year": 1837,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1837
     },
     {
       "id": "evt_1839_mary_todd_springfield",
@@ -4542,13 +4184,7 @@
       "time_min": -47574,
       "time_max": -47544,
       "display_date": "Oct 1839",
-      "year": 1839,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1839
     },
     {
       "id": "evt_1842_marr_abraham_mary",
@@ -4592,13 +4228,7 @@
       "time_min": -46444,
       "time_max": -46444,
       "display_date": "Nov 4, 1842",
-      "year": 1842,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1842
     },
     {
       "id": "evt_1843_birt_robert_todd_lincoln",
@@ -4633,13 +4263,7 @@
       "time_min": -46174,
       "time_max": -46174,
       "display_date": "Aug 1, 1843",
-      "year": 1843,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1843
     },
     {
       "id": "evt_1845_marr_james_harlan_ann_peck",
@@ -4670,12 +4294,7 @@
       "time_min": -45343,
       "time_max": -45343,
       "display_date": "Nov 9, 1845",
-      "year": 1845,
-      "place_ancestors": [
-        "pl_mount_pleasant_ia",
-        "pl_iowa",
-        "pl_usa"
-      ]
+      "year": 1845
     },
     {
       "id": "evt_1846_birt_edward_lincoln",
@@ -4710,13 +4329,7 @@
       "time_min": -45222,
       "time_max": -45222,
       "display_date": "Mar 10, 1846",
-      "year": 1846,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1846
     },
     {
       "id": "evt_1846_birt_mary_harlan",
@@ -4751,12 +4364,7 @@
       "time_min": -45023,
       "time_max": -45023,
       "display_date": "Sep 25, 1846",
-      "year": 1846,
-      "place_ancestors": [
-        "pl_mount_pleasant_ia",
-        "pl_iowa",
-        "pl_usa"
-      ]
+      "year": 1846
     },
     {
       "id": "evt_1849_patent_6469",
@@ -4787,11 +4395,7 @@
       "time_min": -44053,
       "time_max": -44053,
       "display_date": "May 22, 1849",
-      "year": 1849,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1849
     },
     {
       "id": "evt_1849_death_robert_smith_todd",
@@ -4826,12 +4430,7 @@
       "time_min": -43998,
       "time_max": -43998,
       "display_date": "Jul 16, 1849",
-      "year": 1849,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1849
     },
     {
       "id": "evt_1850_death_edward_lincoln",
@@ -4866,13 +4465,7 @@
       "time_min": -43798,
       "time_max": -43798,
       "display_date": "Feb 1, 1850",
-      "year": 1850,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1850
     },
     {
       "id": "evt_1850_census_springfield",
@@ -4923,13 +4516,7 @@
       "time_min": -43589,
       "time_max": -43589,
       "display_date": "Aug 29, 1850",
-      "year": 1850,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1850
     },
     {
       "id": "evt_1850_birt_willie_lincoln",
@@ -4964,13 +4551,7 @@
       "time_min": -43475,
       "time_max": -43475,
       "display_date": "Dec 21, 1850",
-      "year": 1850,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1850
     },
     {
       "id": "evt_1851_death_thomas_lincoln",
@@ -5005,12 +4586,7 @@
       "time_min": -43448,
       "time_max": -43448,
       "display_date": "Jan 17, 1851",
-      "year": 1851,
-      "place_ancestors": [
-        "pl_coles_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1851
     },
     {
       "id": "evt_1853_birt_tad_lincoln",
@@ -5045,13 +4621,7 @@
       "time_min": -42640,
       "time_max": -42640,
       "display_date": "Apr 4, 1853",
-      "year": 1853,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1853
     },
     {
       "id": "evt_1855_harlan_us_senate",
@@ -5086,12 +4656,7 @@
       "time_min": -41941,
       "time_max": -41941,
       "display_date": "Mar 4, 1855",
-      "year": 1855,
-      "place_ancestors": [
-        "pl_mount_pleasant_ia",
-        "pl_iowa",
-        "pl_usa"
-      ]
+      "year": 1855
     },
     {
       "id": "evt_1859_autobiography_written",
@@ -5118,13 +4683,7 @@
       "time_min": -40189,
       "time_max": -40189,
       "display_date": "Dec 20, 1859",
-      "year": 1859,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1859
     },
     {
       "id": "evt_1860_census_springfield",
@@ -5171,13 +4730,7 @@
       "time_min": -39982,
       "time_max": -39982,
       "display_date": "Jul 14, 1860",
-      "year": 1860,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1860
     },
     {
       "id": "evt_1860_springfield_rally",
@@ -5210,13 +4763,7 @@
       "time_min": -39957,
       "time_max": -39957,
       "display_date": "Aug 8, 1860",
-      "year": 1860,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1860
     },
     {
       "id": "evt_1860_robert_harvard",
@@ -5243,12 +4790,7 @@
       "time_min": -39933,
       "time_max": -39904,
       "display_date": "Sep 1860",
-      "year": 1860,
-      "place_ancestors": [
-        "pl_cambridge_ma",
-        "pl_massachusetts",
-        "pl_usa"
-      ]
+      "year": 1860
     },
     {
       "id": "evt_1860_macro_election",
@@ -5270,11 +4812,7 @@
       "time_min": -39867,
       "time_max": -39867,
       "display_date": "Nov 6, 1860",
-      "year": 1860,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1860
     },
     {
       "id": "evt_1861_washington_residence",
@@ -5319,11 +4857,7 @@
       "time_min": -39749,
       "time_max": -39749,
       "display_date": "Mar 4, 1861",
-      "year": 1861,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1861
     },
     {
       "id": "evt_1862_death_willie_lincoln",
@@ -5362,11 +4896,7 @@
       "time_min": -39396,
       "time_max": -39396,
       "display_date": "Feb 20, 1862",
-      "year": 1862,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1862
     },
     {
       "id": "evt_1863_emancipation_macro",
@@ -5398,11 +4928,7 @@
       "time_min": -39081,
       "time_max": -39081,
       "display_date": "Jan 1, 1863",
-      "year": 1863,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1863
     },
     {
       "id": "evt_1863_emilie_helm_white_house",
@@ -5437,11 +4963,7 @@
       "time_min": -38747,
       "time_max": -38717,
       "display_date": "Dec 1863",
-      "year": 1863,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1863
     },
     {
       "id": "evt_1865_gardner_portrait",
@@ -5474,11 +4996,7 @@
       "time_min": -38315,
       "time_max": -38315,
       "display_date": "Feb 5, 1865",
-      "year": 1865,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1865
     },
     {
       "id": "evt_1865_harlan_secretary_interior",
@@ -5513,11 +5031,7 @@
       "time_min": -38283,
       "time_max": -38283,
       "display_date": "Mar 9, 1865",
-      "year": 1865,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1865
     },
     {
       "id": "evt_1865_death_abraham",
@@ -5564,11 +5078,7 @@
       "time_min": -38246,
       "time_max": -38246,
       "display_date": "Apr 15, 1865",
-      "year": 1865,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1865
     },
     {
       "id": "evt_1868_treasury_redemption",
@@ -5603,11 +5113,7 @@
       "time_min": -37252,
       "time_max": -37252,
       "display_date": "Jan 4, 1868",
-      "year": 1868,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1868
     },
     {
       "id": "evt_1868_marr_robert_mary",
@@ -5646,11 +5152,7 @@
       "time_min": -36988,
       "time_max": -36988,
       "display_date": "Sep 24, 1868",
-      "year": 1868,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1868
     },
     {
       "id": "evt_1869_death_sarah_bush_johnston",
@@ -5681,12 +5183,7 @@
       "time_min": -36788,
       "time_max": -36788,
       "display_date": "Apr 12, 1869",
-      "year": 1869,
-      "place_ancestors": [
-        "pl_coles_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1869
     },
     {
       "id": "evt_1869_birt_mary_lincoln_isham",
@@ -5721,12 +5218,7 @@
       "time_min": -36602,
       "time_max": -36602,
       "display_date": "Oct 15, 1869",
-      "year": 1869,
-      "place_ancestors": [
-        "pl_chicago_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1869
     },
     {
       "id": "evt_1870_census_chicago_robert",
@@ -5761,12 +5253,7 @@
       "time_min": -36373,
       "time_max": -36344,
       "display_date": "Jun 1870",
-      "year": 1870,
-      "place_ancestors": [
-        "pl_chicago_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1870
     },
     {
       "id": "evt_1871_death_tad_lincoln",
@@ -5801,12 +5288,7 @@
       "time_min": -35964,
       "time_max": -35964,
       "display_date": "Jul 15, 1871",
-      "year": 1871,
-      "place_ancestors": [
-        "pl_chicago_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1871
     },
     {
       "id": "evt_1873_birt_abraham_lincoln_ii",
@@ -5841,12 +5323,7 @@
       "time_min": -35203,
       "time_max": -35203,
       "display_date": "Aug 14, 1873",
-      "year": 1873,
-      "place_ancestors": [
-        "pl_chicago_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1873
     },
     {
       "id": "evt_1875_birt_jessie_harlan_lincoln",
@@ -5891,12 +5368,7 @@
       "time_min": -34389,
       "time_max": -34389,
       "display_date": "Nov 6, 1875",
-      "year": 1875,
-      "place_ancestors": [
-        "pl_chicago_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1875
     },
     {
       "id": "evt_1880_census_mount_pleasant_harlan",
@@ -5927,12 +5399,7 @@
       "time_min": -32720,
       "time_max": -32691,
       "display_date": "Jun 1880",
-      "year": 1880,
-      "place_ancestors": [
-        "pl_mount_pleasant_ia",
-        "pl_iowa",
-        "pl_usa"
-      ]
+      "year": 1880
     },
     {
       "id": "evt_1881_robert_secretary_of_war",
@@ -5975,11 +5442,7 @@
       "time_min": -32443,
       "time_max": -32443,
       "display_date": "Mar 5, 1881",
-      "year": 1881,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1881
     },
     {
       "id": "evt_1882_death_mary_todd",
@@ -6012,13 +5475,7 @@
       "time_min": -31945,
       "time_max": -31945,
       "display_date": "Jul 16, 1882",
-      "year": 1882,
-      "place_ancestors": [
-        "pl_springfield_il",
-        "pl_sangamon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1882
     },
     {
       "id": "evt_1889_death_john_hanks",
@@ -6045,12 +5502,7 @@
       "time_min": -29403,
       "time_max": -29403,
       "display_date": "Jul 1, 1889",
-      "year": 1889,
-      "place_ancestors": [
-        "pl_macon_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1889
     },
     {
       "id": "evt_1890_death_jack_lincoln",
@@ -6085,11 +5537,7 @@
       "time_min": -29156,
       "time_max": -29156,
       "display_date": "Mar 5, 1890",
-      "year": 1890,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1890
     },
     {
       "id": "evt_1892_death_dennis_hanks",
@@ -6116,12 +5564,7 @@
       "time_min": -28185,
       "time_max": -28185,
       "display_date": "Oct 31, 1892",
-      "year": 1892,
-      "place_ancestors": [
-        "pl_coles_il",
-        "pl_illinois",
-        "pl_usa"
-      ]
+      "year": 1892
     },
     {
       "id": "evt_1899_death_james_harlan",
@@ -6152,12 +5595,7 @@
       "time_min": -25655,
       "time_max": -25655,
       "display_date": "Oct 5, 1899",
-      "year": 1899,
-      "place_ancestors": [
-        "pl_mount_pleasant_ia",
-        "pl_iowa",
-        "pl_usa"
-      ]
+      "year": 1899
     },
     {
       "id": "evt_1904_birt_robert_beckwith",
@@ -6188,12 +5626,7 @@
       "time_min": -23907,
       "time_max": -23907,
       "display_date": "Jul 19, 1904",
-      "year": 1904,
-      "place_ancestors": [
-        "pl_mount_pleasant_ia",
-        "pl_iowa",
-        "pl_usa"
-      ]
+      "year": 1904
     },
     {
       "id": "evt_1905_hildene_manchester",
@@ -6234,12 +5667,7 @@
       "time_min": -23741,
       "time_max": -23377,
       "display_date": "1905",
-      "year": 1905,
-      "place_ancestors": [
-        "pl_manchester_vt",
-        "pl_vermont",
-        "pl_usa"
-      ]
+      "year": 1905
     },
     {
       "id": "evt_1922_lincoln_memorial_dedication",
@@ -6270,11 +5698,7 @@
       "time_min": -17383,
       "time_max": -17383,
       "display_date": "May 30, 1922",
-      "year": 1922,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1922
     },
     {
       "id": "evt_1926_death_robert_todd_lincoln",
@@ -6305,12 +5729,7 @@
       "time_min": -15865,
       "time_max": -15865,
       "display_date": "Jul 26, 1926",
-      "year": 1926,
-      "place_ancestors": [
-        "pl_manchester_vt",
-        "pl_vermont",
-        "pl_usa"
-      ]
+      "year": 1926
     },
     {
       "id": "evt_1930_death_emilie_todd_helm",
@@ -6337,12 +5756,7 @@
       "time_min": -14560,
       "time_max": -14560,
       "display_date": "Feb 20, 1930",
-      "year": 1930,
-      "place_ancestors": [
-        "pl_lexington_ky",
-        "pl_kentucky",
-        "pl_usa"
-      ]
+      "year": 1930
     },
     {
       "id": "evt_1937_death_mary_harlan_lincoln",
@@ -6377,11 +5791,7 @@
       "time_min": -11964,
       "time_max": -11964,
       "display_date": "Mar 31, 1937",
-      "year": 1937,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1937
     },
     {
       "id": "evt_1948_death_jessie_harlan_lincoln",
@@ -6412,12 +5822,7 @@
       "time_min": -8033,
       "time_max": -8033,
       "display_date": "Jan 4, 1948",
-      "year": 1948,
-      "place_ancestors": [
-        "pl_manchester_vt",
-        "pl_vermont",
-        "pl_usa"
-      ]
+      "year": 1948
     },
     {
       "id": "evt_1954_beckwith_white_house_nara",
@@ -6444,11 +5849,7 @@
       "time_min": -5813,
       "time_max": -5786,
       "display_date": "Feb 1954",
-      "year": 1954,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1954
     },
     {
       "id": "evt_1985_death_robert_beckwith",
@@ -6475,11 +5876,7 @@
       "time_min": 5836,
       "time_max": 5836,
       "display_date": "Dec 24, 1985",
-      "year": 1985,
-      "place_ancestors": [
-        "pl_washington_dc",
-        "pl_usa"
-      ]
+      "year": 1985
     }
   ],
   "residence_spans": [

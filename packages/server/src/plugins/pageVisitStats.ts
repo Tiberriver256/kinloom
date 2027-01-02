@@ -221,7 +221,9 @@ function isNarrativeLinkedToLiving(
 
 async function buildSafeEntityCatalog(repository: ArchiveRepository): Promise<SafeArchiveEntityCatalog> {
   const [snapshot, livingIds] = await Promise.all([
-    repository.loadActiveSnapshot(),
+    typeof repository.loadActiveEntitiesByTypes === 'function'
+      ? repository.loadActiveEntitiesByTypes(['person', 'place', 'narrative'])
+      : repository.loadActiveSnapshot(),
     repository.getLivingPersonIds(),
   ]);
 

@@ -4,7 +4,7 @@ import type { PrivacyConfig } from '../schemas/config.js';
 import type { ArchiveEvent, BuildMode, MediaItem, Person, RawEvent, RawPerson } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
 import { safeParseEntityPayload } from '../schemas/revisions.js';
-import { mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
+import { buildPrefixTrieRegexBody, mayMatchPattern, registerPatternPrefilter } from './prefilter.js';
 
 /**
  * Default age threshold in years for the living-person privacy heuristic.
@@ -223,7 +223,7 @@ export function compileLivingNamePattern(livingNames: readonly string[]): RegExp
   if (livingNames.length === 0) {
     return null;
   }
-  const body = livingNames.map((name) => escapeLivingNameRegExp(name)).join('|');
+  const body = buildPrefixTrieRegexBody(livingNames, false);
   const pattern = new RegExp(`${UNICODE_LIVING_BOUNDARY_PREFIX}${body})(?![\\p{L}\\p{N}_])`, 'gu');
   registerPatternPrefilter(pattern, livingNames, false);
   return pattern;

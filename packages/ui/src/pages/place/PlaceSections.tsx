@@ -1,6 +1,6 @@
 import type { ArchiveEvent, MediaItem, Place, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DateStamp, PersonPortrait, SourceCitationTag } from '../../components/Atoms.js';
 import { FolioMarginaliaRail, useMarginaliaPreference } from '../../components/FolioMarginalia.js';
@@ -103,18 +103,56 @@ export const PlaceHistoricalProfileSection: React.FC<{
 
 PlaceHistoricalProfileSection.displayName = 'PlaceHistoricalProfileSection';
 
+const INITIAL_OCCUPANCY_LIMIT = 40;
+const OCCUPANCY_STEP = 60;
+
+function buildDecadeHairlineBackground(
+  decadeTicks: readonly number[],
+  minYear: number,
+  spanYears: number
+): string | undefined {
+  if (decadeTicks.length === 0) {
+    return undefined;
+  }
+  const layers: string[] = [];
+  for (let i = 0; i < decadeTicks.length; i += 1) {
+    const decade = decadeTicks[i];
+    if (decade === undefined) {
+      continue;
+    }
+    const pct = ((decade - minYear) / spanYears) * 100;
+    const rounded = pct.toFixed(3);
+    layers.push(
+      `linear-gradient(to right, transparent ${rounded}%, var(--border-decorative) ${rounded}%, var(--border-decorative) calc(${rounded}% + 1px), transparent calc(${rounded}% + 1px))`
+    );
+  }
+  return layers.join(', ');
+}
+
 export const PlaceOccupancySection: React.FC<{
   readonly occupancyRows: PlaceOccupancySummary;
   readonly personThumbMap?: ReadonlyMap<string, string>;
   readonly baseUrl?: string;
 }> = memo(({ occupancyRows, personThumbMap, baseUrl }) => {
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_OCCUPANCY_LIMIT);
   const spanYears = Math.max(1, occupancyRows.maxYear - occupancyRows.minYear);
-  const decadeTicks = computeOccupancyDecadeTicks(occupancyRows.minYear, occupancyRows.maxYear);
+  const decadeTicks = useMemo(
+    () => computeOccupancyDecadeTicks(occupancyRows.minYear, occupancyRows.maxYear),
+    [occupancyRows.minYear, occupancyRows.maxYear]
+  );
+  const trackHairlineBackground = useMemo(
+    () => buildDecadeHairlineBackground(decadeTicks, occupancyRows.minYear, spanYears),
+    [decadeTicks, occupancyRows.minYear, spanYears]
+  );
   const firstDecade = decadeTicks[0];
   const firstDecadePct =
     firstDecade !== undefined ? ((firstDecade - occupancyRows.minYear) / spanYears) * 100 : 0;
   const showStartBoundaryTick =
     firstDecade !== undefined && firstDecade - occupancyRows.minYear > 5 && firstDecadePct >= 18;
+  const visibleRows =
+    occupancyRows.rows.length > visibleLimit ? occupancyRows.rows.slice(0, visibleLimit) : occupancyRows.rows;
+  const remaining = occupancyRows.rows.length - visibleRows.length;
+
   return (
     <section className={cx(layoutStyles, 'place-map-box')}>
       <div className={cx(placeStyles, 'place-section-header')}>
@@ -153,6 +191,7 @@ export const PlaceOccupancySection: React.FC<{
                   }
                   return (
                     <span key={decade} className={cx(placeStyles, alignClass)} style={{ left: `${pct}%` }}>
+                      <span className={cx(placeStyles, 'occupancy-decade-hairline')} />
                       {decade}
                     </span>
                   );
@@ -160,7 +199,7 @@ export const PlaceOccupancySection: React.FC<{
               </div>
             </div>
           )}
-          {occupancyRows.rows.map((row) => {
+          {visibleRows.map((row) => {
             const rawLeftPct = ((row.startYear - occupancyRows.minYear) / spanYears) * 100;
             const widthPct = Math.max(4, (Math.max(1, row.endYear - row.startYear) / spanYears) * 100);
             const leftPct = Math.max(0, Math.min(100 - widthPct, rawLeftPct));
@@ -185,17 +224,11 @@ export const PlaceOccupancySection: React.FC<{
                   </span>{' '}
                   <span className={cx(placeStyles, 'occupancy-year-label')}>{yearLabel}</span>
                 </span>
-                <span className={cx(placeStyles, 'occupancy-track')} aria-hidden="true">
-                  {decadeTicks.map((decade) => {
-                    const pct = ((decade - occupancyRows.minYear) / spanYears) * 100;
-                    return (
-                      <span
-                        key={decade}
-                        className={cx(placeStyles, 'occupancy-decade-hairline')}
-                        style={{ left: `${pct}%` }}
-                      />
-                    );
-                  })}
+                <span
+                  className={cx(placeStyles, 'occupancy-track')}
+                  aria-hidden="true"
+                  style={trackHairlineBackground ? { backgroundImage: trackHairlineBackground } : undefined}
+                >
                   <span
                     className={cx(placeStyles, `occupancy-bar ${row.tier.toLowerCase()}`)}
                     style={{ left: `${leftPct}%`, width: `${Math.min(100 - leftPct, widthPct)}%` }}
@@ -204,6 +237,19 @@ export const PlaceOccupancySection: React.FC<{
               </Link>
             );
           })}
+          {remaining > 0 && (
+            <div style={{ marginTop: '0.75rem' }}>
+              <button
+                type="button"
+                className={cx(controlStyles, 'pill-btn')}
+                onClick={() => {
+                  setVisibleLimit((prev) => prev + OCCUPANCY_STEP);
+                }}
+              >
+                Show {Math.min(OCCUPANCY_STEP, remaining)} more ({remaining} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

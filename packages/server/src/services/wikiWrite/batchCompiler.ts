@@ -304,12 +304,21 @@ export async function compileBatchSubmissionOps(
     }
   }
 
+  const needsLivingIds = parsed.patches.some(
+    (p) =>
+      p.entity_type === 'event' ||
+      (p.entity_type === 'media' && deps.siteConfig.privacy.stripLivingPortraits !== false)
+  );
+
   let initialLivingIds: ReadonlySet<string>;
   let headRevisionId: RevisionId;
   let prefetchedRows: Map<string, StoredEntityRecord | null>;
 
   if (deps.repository.prefetchWriteContext) {
-    const ctx = await deps.repository.prefetchWriteContext(prefetchKeys, { checkBatchId: batchId });
+    const ctx = await deps.repository.prefetchWriteContext(prefetchKeys, {
+      checkBatchId: batchId,
+      includeLivingIds: needsLivingIds,
+    });
     if (ctx.batchIdExists === true) {
       throw new KinloomHttpError(409, 'DUPLICATE_BATCH_ID', `Batch '${batchId}' has already been submitted.`);
     }
@@ -327,11 +336,6 @@ export async function compileBatchSubmissionOps(
     headRevisionId = ctx.headRevisionId;
     prefetchedRows = ctx.entities;
   } else {
-    const needsLivingIds = parsed.patches.some(
-      (p) =>
-        p.entity_type === 'event' ||
-        (p.entity_type === 'media' && deps.siteConfig.privacy.stripLivingPortraits !== false)
-    );
     const dupCheckPromise = deps.repository.listRevisionBatchesByIds
       ? deps.repository.listRevisionBatchesByIds([batchId])
       : null;

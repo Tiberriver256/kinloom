@@ -141,32 +141,38 @@ export function compareArchiveEvents(
 
 export function buildTimedEvent(
   ev: RawEvent,
-  placeAncestors: Readonly<Record<string, readonly string[]>>
+  _placeAncestors: Readonly<Record<string, readonly string[]>>
 ): ArchiveEvent {
   const meta = getCompiledEdtfMeta(ev.edtf_date);
-  const ancestors = ev.place_id ? placeAncestors[ev.place_id] : undefined;
-  return {
+  const out: ArchiveEvent = {
     ...ev,
     time_min: meta.timeMin,
     time_max: meta.timeMax,
     display_date: meta.displayDate,
     year: meta.year,
-    place_ancestors: ancestors && ancestors.length > 0 ? ancestors.slice() : [],
   };
+  if (out.alternate_dates !== undefined && out.alternate_dates.length === 0) {
+    delete out.alternate_dates;
+  }
+  return out;
 }
 
 export function populateTimedEventInPlace(
   ev: RawEvent,
-  placeAncestors: Readonly<Record<string, readonly string[]>>
+  _placeAncestors: Readonly<Record<string, readonly string[]>>
 ): ArchiveEvent {
   const meta = getCompiledEdtfMeta(ev.edtf_date);
-  const ancestors = ev.place_id ? placeAncestors[ev.place_id] : undefined;
   const target = ev as ArchiveEvent;
   target.time_min = meta.timeMin;
   target.time_max = meta.timeMax;
   target.display_date = meta.displayDate;
   target.year = meta.year;
-  target.place_ancestors = ancestors && ancestors.length > 0 ? ancestors.slice() : [];
+  if (target.place_ancestors !== undefined) {
+    delete target.place_ancestors;
+  }
+  if (target.alternate_dates !== undefined && target.alternate_dates.length === 0) {
+    delete target.alternate_dates;
+  }
   return target;
 }
 

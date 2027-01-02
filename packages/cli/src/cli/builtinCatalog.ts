@@ -17,11 +17,8 @@ import {
   VERIFY_HELP,
   VERIFY_LIVE_HELP,
 } from '../commands/ops/help.js';
-import { formatRecordsDiscoveryHelp } from '../commands/records/dispatch.js';
-import { formatRecordCommandsHelp } from '../commands/records/help.js';
-import { STORIES_HELP } from '../commands/stories.js';
-import { STYLE_AUDIT_HELP } from './styleAuditCommand.js';
-import { WELCOME_GUIDE_HELP } from './welcomeGuideCommand.js';
+import { formatRecordCommandsHelp, formatRecordsDiscoveryHelp } from '../commands/records/catalogHelp.js';
+import { STORIES_HELP, STYLE_AUDIT_HELP, WELCOME_GUIDE_HELP } from './helpConstants.js';
 
 export type BuiltInCommandCategory = 'lifecycle' | 'ops' | 'meta';
 

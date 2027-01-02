@@ -417,6 +417,38 @@ export async function findMissingRemoteMedia(
     }
   }
 
+  interface CachedMediaHashEntry {
+    size: number;
+    mtimeMs: number;
+    md5?: string;
+    sha256?: string;
+  }
+
+  const hashCachePath = path.join(ctx.repoDir, '.kinloom', 'media-hash-cache.json');
+  const hashCache = new Map<string, CachedMediaHashEntry>();
+  if (candidates.length > 0) {
+    try {
+      const rawCache = await fs.promises.readFile(hashCachePath, 'utf8');
+      const parsed: unknown = JSON.parse(rawCache);
+      if (isPlainRecord(parsed) && parsed['version'] === 1 && isPlainRecord(parsed['entries'])) {
+        for (const [key, val] of Object.entries(parsed['entries'])) {
+          if (isPlainRecord(val) && typeof val['size'] === 'number' && typeof val['mtimeMs'] === 'number') {
+            const entry: CachedMediaHashEntry = {
+              size: val['size'],
+              mtimeMs: val['mtimeMs'],
+              ...(typeof val['md5'] === 'string' ? { md5: val['md5'] } : {}),
+              ...(typeof val['sha256'] === 'string' ? { sha256: val['sha256'] } : {}),
+            };
+            hashCache.set(key, entry);
+          }
+        }
+      }
+    } catch {
+      // Missing or malformed cache is ignored; hashes are computed freshly below.
+    }
+  }
+  let hashCacheDirty = false;
+
   type ProbeOutcome =
     | { readonly status: 'in_sync' }
     | { readonly status: 'missing'; readonly target: MediaUploadTarget }
@@ -469,7 +501,25 @@ export async function findMissingRemoteMedia(
       }
 
       if (remoteDigest !== null) {
-        const localHex = await hashFileHex(cand.localPath, remoteDigest.algorithm);
+        const cacheKey = path.relative(ctx.repoDir, cand.localPath).replaceAll('\\', '/');
+        const mtimeTrunc = Math.trunc(localStat.mtimeMs);
+        const existing = hashCache.get(cacheKey);
+        const cachedHex =
+          existing && existing.size === localSize && existing.mtimeMs === mtimeTrunc
+            ? existing[remoteDigest.algorithm]
+            : undefined;
+        let localHex: string;
+        if (cachedHex !== undefined) {
+          localHex = cachedHex;
+        } else {
+          localHex = await hashFileHex(cand.localPath, remoteDigest.algorithm);
+          const nextEntry: CachedMediaHashEntry =
+            existing && existing.size === localSize && existing.mtimeMs === mtimeTrunc
+              ? { ...existing, [remoteDigest.algorithm]: localHex }
+              : { size: localSize, mtimeMs: mtimeTrunc, [remoteDigest.algorithm]: localHex };
+          hashCache.set(cacheKey, nextEntry);
+          hashCacheDirty = true;
+        }
         if (localHex !== remoteDigest.hex) {
           return {
             status: 'drifted',
@@ -488,6 +538,19 @@ export async function findMissingRemoteMedia(
       return { status: 'in_sync' };
     }
   );
+
+  if (hashCacheDirty) {
+    try {
+      await fs.promises.mkdir(path.dirname(hashCachePath), { recursive: true });
+      const entriesObj: Record<string, CachedMediaHashEntry> = {};
+      for (const [k, v] of hashCache) {
+        entriesObj[k] = v;
+      }
+      await fs.promises.writeFile(hashCachePath, JSON.stringify({ version: 1, entries: entriesObj }), 'utf8');
+    } catch {
+      // Non-fatal: skip cache persistence if repoDir is read-only.
+    }
+  }
 
   const missing: MediaUploadTarget[] = [];
   const drifted: MediaUploadTarget[] = [];

@@ -53,6 +53,7 @@ const ASSET_CONTENT_TYPES = {
 };
 
 const WORKER_SPA_ROUTE_CHUNK_PATTERNS = [
+  ['/', 'IndexPage'],
   ['/person/', 'PersonPage'],
   ['/places', 'PlacesIndexPage'],
   ['/place/', 'PlacePage'],
@@ -71,6 +72,7 @@ const WORKER_SPA_EAGER_CHUNKS = new Set([
   'vendor-zod',
   'vendor-xstate',
   'kinloom-initial',
+  'rolldown-runtime',
 ]);
 
 function sha256Hex(bufOrStr) {
@@ -127,7 +129,7 @@ export function resolveWorkerSpaChunkGroup(rawId) {
 
 function workerSpaPerfPlugin() {
   return {
-    name: 'kinloom-worker-spa-inline-css-and-route-preload',
+    name: 'kinloom-worker-spa-route-preload-and-bootstrap',
     apply: 'build',
     enforce: 'post',
     transformIndexHtml(html, ctx) {
@@ -136,15 +138,7 @@ function workerSpaPerfPlugin() {
         return html;
       }
 
-      let out = html.replace(/<link\s+rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/g, (tag, href) => {
-        const clean = href.replace(/^\/+/, '');
-        const asset = bundle[clean];
-        if (asset && asset.type === 'asset' && typeof asset.source === 'string') {
-          return `<style>${asset.source}</style>`;
-        }
-        return tag;
-      });
-
+      let out = html;
       const routeMap = {};
       for (const [prefix, chunkName] of WORKER_SPA_ROUTE_CHUNK_PATTERNS) {
         const entry = Object.values(bundle).find((item) => item.type === 'chunk' && item.name === chunkName);
@@ -163,7 +157,7 @@ function workerSpaPerfPlugin() {
           for (const imp of entry.imports) {
             const dep = bundle[imp];
             if (dep && dep.type === 'chunk' && !dep.isEntry && !WORKER_SPA_EAGER_CHUNKS.has(dep.name)) {
-              if (jsUrls.size < 4) {
+              if (jsUrls.size < 8) {
                 jsUrls.add(`/${dep.fileName}`);
               }
               addCss(dep);
@@ -173,13 +167,19 @@ function workerSpaPerfPlugin() {
         }
       }
 
+      const bootstrapPreloadScript = `<script>window.__KINLOOM_BOOTSTRAP_PROMISE__=fetch('/api/bootstrap',{credentials:'same-origin',headers:{accept:'application/json'}});</script>`;
+      const injectedScripts = [bootstrapPreloadScript];
       if (Object.keys(routeMap).length > 0) {
         const encodedRouteMap = Buffer.from(JSON.stringify(routeMap), 'utf8').toString('base64');
-        const preloadScript =
+        injectedScripts.unshift(
           `<meta name="kinloom-route-preload" content="${encodedRouteMap}">\n` +
-          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,m=JSON.parse(atob(el.content));for(var k in m){if(p===k||p.indexOf(k)===0){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`;
-        out = out.replace('<script type="module"', `${preloadScript}\n    <script type="module"`);
+            `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,m=JSON.parse(atob(el.content));for(var k in m){if(p===k||(k!=='/'&&p.indexOf(k)===0)){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`
+        );
       }
+      out = out.replace(
+        '<script type="module"',
+        `${injectedScripts.join('\n    ')}\n    <script type="module"`
+      );
 
       return out;
     },
@@ -431,7 +431,7 @@ async function buildLiveServerSpaAssets({ repoRoot, version, spaDistDir }) {
               if (/\.css(?:$|\?)/.test(id) || /\/browserCompat\.(?:js|ts)(?:$|\?)/.test(id)) {
                 return true;
               }
-              if (id.includes('/packages/core/dist/')) {
+              if (id.includes('/packages/core/dist/') || id.includes('/packages/ui/dist/')) {
                 return false;
               }
               return undefined;

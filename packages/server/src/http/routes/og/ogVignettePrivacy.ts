@@ -23,7 +23,10 @@ export { loadLivingLinkedMediaKeySet };
 
 export async function listSafePortraitMediaForDeceasedPerson(
   personId: string,
-  repository: OgEntityStore
+  repository: OgEntityStore,
+  options?: {
+    readonly preloadedLivingIds?: ReadonlySet<string> | undefined;
+  }
 ): Promise<readonly MediaItem[]> {
   let rawMedia: readonly MediaItem[] = [];
   if (typeof repository.listPortraitMediaForPerson === 'function') {
@@ -51,19 +54,96 @@ export async function listSafePortraitMediaForDeceasedPerson(
     return [];
   }
 
-  if (typeof repository.getLivingPersonIds !== 'function') {
-    return [];
+  let livingIds = options?.preloadedLivingIds;
+  if (!livingIds) {
+    if (typeof repository.getLivingPersonIds !== 'function') {
+      return [];
+    }
+    livingIds = await repository.getLivingPersonIds();
   }
-  const livingIds = await repository.getLivingPersonIds();
   if (livingIds.size === 0) {
     return rawMedia;
   }
 
-  const blockedKeys = await loadLivingLinkedMediaKeySet(repository, livingIds);
-  return rawMedia.filter((item) => {
-    if (getMediaPersonIds(item).some((pid) => livingIds.has(pid))) {
-      return false;
+  const nonLivingDirect = rawMedia.filter(
+    (item) => !getMediaPersonIds(item).some((pid) => livingIds.has(pid))
+  );
+  if (nonLivingDirect.length === 0) {
+    return [];
+  }
+
+  // Prefer indexed living-media URL lookups (media_url_references) over a full 3-table scan.
+  if (typeof repository.findMediaUrlsLinkedToLiving === 'function') {
+    const candidateUrls = new Set<string>();
+    for (const item of nonLivingDirect) {
+      for (const candidate of [item.thumb_file, item.file, item.poster_url]) {
+        const trimmed = candidate?.trim();
+        if (trimmed) {
+          candidateUrls.add(trimmed);
+        }
+      }
     }
+    if (candidateUrls.size === 0) {
+      return nonLivingDirect;
+    }
+    const linkedCanonicalUrls = await repository.findMediaUrlsLinkedToLiving([...candidateUrls], livingIds);
+    if (linkedCanonicalUrls.size === 0) {
+      return nonLivingDirect;
+    }
+    const blockedKeys = new Set<string>();
+    for (const url of linkedCanonicalUrls) {
+      const keys = normalizeVignetteCandidateKeys(url);
+      if (keys) {
+        for (const key of keys) {
+          blockedKeys.add(key);
+        }
+      }
+    }
+    return nonLivingDirect.filter((item) => {
+      for (const candidate of [item.thumb_file, item.file, item.poster_url]) {
+        const keys = normalizeVignetteCandidateKeys(candidate);
+        if (keys?.some((key) => blockedKeys.has(key))) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  if (
+    typeof repository.isMediaUrlLinkedToLiving === 'function' ||
+    typeof repository.isMediaUrlLinkedToLivingPerson === 'function'
+  ) {
+    const isLinkedToLiving = createLivingMediaUrlChecker(repository, livingIds);
+    const checkedByUrl = new Map<string, boolean>();
+    const safeItems: MediaItem[] = [];
+    for (const item of nonLivingDirect) {
+      let blocked = false;
+      for (const candidate of [item.thumb_file, item.file, item.poster_url]) {
+        const trimmed = candidate?.trim();
+        if (!trimmed) {
+          continue;
+        }
+        let linked = checkedByUrl.get(trimmed);
+        if (linked === undefined) {
+          const keys = normalizeVignetteCandidateKeys(trimmed);
+          linked = await isLinkedToLiving(trimmed, keys ?? undefined);
+          checkedByUrl.set(trimmed, linked);
+        }
+        if (linked) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        safeItems.push(item);
+      }
+    }
+    return safeItems;
+  }
+
+  const blockedKeys = await loadLivingLinkedMediaKeySet(repository, livingIds);
+  return nonLivingDirect.filter((item) => {
     for (const candidate of [item.thumb_file, item.file, item.poster_url]) {
       const keys = normalizeVignetteCandidateKeys(candidate);
       if (keys?.some((key) => blockedKeys.has(key))) {
@@ -94,7 +174,8 @@ export async function resolvePersonPortraitVignetteDataUri(
 
   const tried = new Set<string>();
   const collectSafeCandidateKeySets = async (
-    rawCandidates: readonly (string | null | undefined)[]
+    rawCandidates: readonly (string | null | undefined)[],
+    alreadyVerifiedSafe = false
   ): Promise<Array<readonly string[]>> => {
     const keySets: Array<readonly string[]> = [];
     for (const rawCandidate of rawCandidates) {
@@ -107,7 +188,7 @@ export async function resolvePersonPortraitVignetteDataUri(
       if (!keys) {
         continue;
       }
-      if (await isLinkedToLiving(trimmed, keys)) {
+      if (!alreadyVerifiedSafe && (await isLinkedToLiving(trimmed, keys))) {
         continue;
       }
       keySets.push(keys);
@@ -123,12 +204,14 @@ export async function resolvePersonPortraitVignetteDataUri(
     }
   }
 
-  const linkedMedia = await listSafePortraitMediaForDeceasedPerson(person.id, repository);
+  const linkedMedia = await listSafePortraitMediaForDeceasedPerson(person.id, repository, {
+    preloadedLivingIds: livingIds,
+  });
   const linkedRawCandidates: Array<string | null | undefined> = [];
   for (const item of linkedMedia) {
     linkedRawCandidates.push(item.thumb_file, item.file);
   }
-  const linkedKeySets = await collectSafeCandidateKeySets(linkedRawCandidates);
+  const linkedKeySets = await collectSafeCandidateKeySets(linkedRawCandidates, true);
   if (linkedKeySets.length > 0) {
     return resolveFirstValidVignetteFromCandidates(linkedKeySets, mediaStore, maxBytes);
   }

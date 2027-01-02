@@ -38,6 +38,7 @@ export function selectGedcomLineage(
   const ancestors: string[] = [];
   const visitedAnc = new Set<string>();
   const ancestorFamilies: string[] = [];
+  const ancestorFamilySet = new Set<string>();
 
   const matchesAncestorSurname = (ind: GedcomIndi): boolean => {
     if (ancestorSurnamesLower.length === 0) {
@@ -69,7 +70,8 @@ export function selectGedcomLineage(
       if (!fam) {
         continue;
       }
-      if (!ancestorFamilies.includes(fid)) {
+      if (!ancestorFamilySet.has(fid)) {
+        ancestorFamilySet.add(fid);
         ancestorFamilies.push(fid);
       }
       for (const parentXref of [fam.husb, fam.wife]) {
@@ -91,6 +93,7 @@ export function selectGedcomLineage(
   walkAncestors(rootXref, true, 0);
 
   const ancestorSiblings: string[] = [];
+  const ancestorSiblingSet = new Set<string>();
   if (includeAncestorSiblings) {
     for (const fid of ancestorFamilies) {
       const fam = fams.get(fid);
@@ -98,7 +101,8 @@ export function selectGedcomLineage(
         continue;
       }
       for (const cid of fam.children) {
-        if (indis.has(cid) && !visitedAnc.has(cid) && !ancestorSiblings.includes(cid)) {
+        if (indis.has(cid) && !visitedAnc.has(cid) && !ancestorSiblingSet.has(cid)) {
+          ancestorSiblingSet.add(cid);
           ancestorSiblings.push(cid);
         }
       }
@@ -107,7 +111,9 @@ export function selectGedcomLineage(
 
   const descendants: string[] = [];
   const descendantSpouses: string[] = [];
+  const descendantSpouseSet = new Set<string>();
   const descendantFamilies: string[] = [];
+  const descendantFamilySet = new Set<string>();
   const visitedDesc = new Set<string>();
 
   const walkDescendants = (xref: string, depth: number): void => {
@@ -125,12 +131,14 @@ export function selectGedcomLineage(
       if (!fam) {
         continue;
       }
-      if (!descendantFamilies.includes(fid)) {
+      if (!descendantFamilySet.has(fid)) {
+        descendantFamilySet.add(fid);
         descendantFamilies.push(fid);
       }
       if (includeDescendantSpouses) {
         const sp = fam.husb === xref ? fam.wife : fam.husb;
-        if (sp && indis.has(sp) && !descendantSpouses.includes(sp) && !visitedDesc.has(sp)) {
+        if (sp && indis.has(sp) && !descendantSpouseSet.has(sp) && !visitedDesc.has(sp)) {
+          descendantSpouseSet.add(sp);
           descendantSpouses.push(sp);
         }
       }

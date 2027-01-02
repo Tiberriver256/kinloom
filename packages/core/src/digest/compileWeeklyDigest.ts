@@ -26,6 +26,7 @@ import {
   scrubLivingNames,
   validateMediaForPrivacy,
 } from '../privacy/policy.js';
+import { mayMatchPattern, registerPatternPrefilter } from '../privacy/prefilter.js';
 import {
   type DuplicateEventWarning,
   detectDuplicateEventWarnings,
@@ -56,28 +57,102 @@ export const MAX_BULLETS_PER_SECTION = 5;
 export const MAX_TOTAL_BULLETS = 15;
 export const MAX_LINKED_RECORDS_PER_BULLET = 3;
 
-const MAX_FORBIDDEN_LITERALS_PER_REGEX = 256;
+interface ForbiddenSurfaceMatcher {
+  matches(text: string): boolean;
+}
 
-function compileForbiddenSurfacePatterns(...sets: readonly ReadonlySet<string>[]): readonly RegExp[] {
-  const escaped: string[] = [];
-  const seen = new Set<string>();
+interface AhoNode {
+  readonly next: Map<number, number>;
+  fail: number;
+  match: boolean;
+}
+
+function compileForbiddenSurfaceMatcher(...sets: readonly ReadonlySet<string>[]): ForbiddenSurfaceMatcher {
+  const nodes: AhoNode[] = [{ next: new Map(), fail: 0, match: false }];
+  let count = 0;
+
   for (const set of sets) {
     for (const value of set) {
-      if (value.length === 0 || seen.has(value)) {
+      if (value.length === 0) {
         continue;
       }
-      seen.add(value);
-      escaped.push(escapeLivingNameRegExp(value));
+      let state = 0;
+      for (let i = 0; i < value.length; i += 1) {
+        const ch = value.charCodeAt(i);
+        const curNode = nodes[state];
+        if (!curNode) {
+          break;
+        }
+        let nextState = curNode.next.get(ch);
+        if (nextState === undefined) {
+          nextState = nodes.length;
+          nodes.push({ next: new Map(), fail: 0, match: false });
+          curNode.next.set(ch, nextState);
+        }
+        state = nextState;
+      }
+      const endNode = nodes[state];
+      if (endNode) {
+        endNode.match = true;
+      }
+      count += 1;
     }
   }
-  if (escaped.length === 0) {
-    return [];
+
+  if (count === 0) {
+    return { matches: () => false };
   }
-  const patterns: RegExp[] = [];
-  for (let i = 0; i < escaped.length; i += MAX_FORBIDDEN_LITERALS_PER_REGEX) {
-    patterns.push(new RegExp(escaped.slice(i, i + MAX_FORBIDDEN_LITERALS_PER_REGEX).join('|')));
+
+  // BFS to build Aho-Corasick failure links in O(sum(|pattern|)).
+  const queue: number[] = [];
+  const root = nodes[0];
+  if (root) {
+    for (const child of root.next.values()) {
+      queue.push(child);
+    }
   }
-  return patterns;
+  for (let head = 0; head < queue.length; head += 1) {
+    const state = queue[head];
+    if (state === undefined) {
+      continue;
+    }
+    const node = nodes[state];
+    if (!node) {
+      continue;
+    }
+    for (const [ch, nextState] of node.next.entries()) {
+      queue.push(nextState);
+      let fail = node.fail;
+      while (fail !== 0 && !nodes[fail]?.next.has(ch)) {
+        fail = nodes[fail]?.fail ?? 0;
+      }
+      const failTarget = nodes[fail]?.next.get(ch) ?? 0;
+      const nextNode = nodes[nextState];
+      if (nextNode) {
+        nextNode.fail = failTarget;
+        if (nodes[failTarget]?.match) {
+          nextNode.match = true;
+        }
+      }
+    }
+  }
+
+  return {
+    matches(text: string): boolean {
+      let state = 0;
+      for (let i = 0; i < text.length; i += 1) {
+        const ch = text.charCodeAt(i);
+        while (state !== 0 && !nodes[state]?.next.has(ch)) {
+          state = nodes[state]?.fail ?? 0;
+        }
+        state = nodes[state]?.next.get(ch) ?? 0;
+        if (nodes[state]?.match) {
+          return true;
+        }
+      }
+      return false;
+    },
+  };
 }
 
 export type DigestTriggerKind = 'scheduled' | 'manual' | 'manual_force';
@@ -406,9 +481,25 @@ export function buildLivingTextGuard(input: BuildLivingTextGuardInput): LivingTe
   }
 
   const rawIdentifierRegex = buildTokenBoundaryRegex(rawIdentifiers);
+  if (rawIdentifierRegex) {
+    registerPatternPrefilter(rawIdentifierRegex, rawIdentifiers, true);
+  }
   const foldedIdentifierRegex = buildTokenBoundaryRegex(foldedIdentifiers);
-  const livingFullAndAltRegex = buildTokenBoundaryRegex([...livingFullAndAltSet]);
-  const livingGivenNameRegex = buildTokenBoundaryRegex([...livingGivenNames]);
+  if (foldedIdentifierRegex) {
+    registerPatternPrefilter(foldedIdentifierRegex, foldedIdentifiers, true);
+  }
+  const livingFullAndAltList = [...livingFullAndAltSet];
+  const livingFullAndAltRegex = buildTokenBoundaryRegex(livingFullAndAltList);
+  if (livingFullAndAltRegex) {
+    registerPatternPrefilter(livingFullAndAltRegex, livingFullAndAltList, true);
+  }
+  const livingGivenNameList = [...livingGivenNames];
+  const livingGivenNameRegex = buildTokenBoundaryRegex(livingGivenNameList);
+  if (livingGivenNameRegex) {
+    registerPatternPrefilter(livingGivenNameRegex, livingGivenNameList, true);
+  }
+
+  const maskRegexByTouchedSet = new WeakMap<ReadonlySet<string>, RegExp | null>();
 
   return {
     livingPersonIds,
@@ -420,13 +511,23 @@ export function buildLivingTextGuard(input: BuildLivingTextGuardInput): LivingTe
         return false;
       }
       const folded = normalizeTextForLivingGuard(text);
-      if (rawIdentifierRegex?.test(text)) {
+      if (rawIdentifierRegex && mayMatchPattern(rawIdentifierRegex, text) && rawIdentifierRegex.test(text)) {
         return true;
       }
-      if (foldedIdentifierRegex && folded.length > 0 && foldedIdentifierRegex.test(folded)) {
+      if (
+        foldedIdentifierRegex &&
+        folded.length > 0 &&
+        mayMatchPattern(foldedIdentifierRegex, folded) &&
+        foldedIdentifierRegex.test(folded)
+      ) {
         return true;
       }
-      if (livingFullAndAltRegex && folded.length > 0 && livingFullAndAltRegex.test(folded)) {
+      if (
+        livingFullAndAltRegex &&
+        folded.length > 0 &&
+        mayMatchPattern(livingFullAndAltRegex, folded) &&
+        livingFullAndAltRegex.test(folded)
+      ) {
         return true;
       }
       if (collectLivingNameHitsWithMatcher(matcher, [{ location: 'raw', text }]).length > 0) {
@@ -438,10 +539,18 @@ export function buildLivingTextGuard(input: BuildLivingTextGuardInput): LivingTe
       ) {
         return true;
       }
-      if (livingGivenNameRegex && folded.length > 0) {
-        let candidateText = folded;
+      if (
+        livingGivenNameRegex &&
+        folded.length > 0 &&
+        mayMatchPattern(livingGivenNameRegex, folded) &&
+        livingGivenNameRegex.test(folded)
+      ) {
         const touchedDeceased = options?.touchedDeceasedPersonIds;
-        if (touchedDeceased && touchedDeceased.size > 0) {
+        if (!touchedDeceased || touchedDeceased.size === 0) {
+          return true;
+        }
+        let maskRegex = maskRegexByTouchedSet.get(touchedDeceased);
+        if (maskRegex === undefined) {
           const safeDeceasedNames: string[] = [];
           for (const deceasedId of touchedDeceased) {
             const safeName = safeDeceasedFullNameById.get(deceasedId);
@@ -453,14 +562,23 @@ export function buildLivingTextGuard(input: BuildLivingTextGuardInput): LivingTe
             const sortedNames = [...new Set(safeDeceasedNames)].toSorted(
               (a, b) => b.length - a.length || fastLocaleCompare(a, b)
             );
-            const maskRegex = new RegExp(
+            maskRegex = new RegExp(
               `(^|[^\\p{L}\\p{N}_])(?:${sortedNames.map((n) => escapeLivingNameRegExp(n)).join('|')})(?![\\p{L}\\p{N}_])`,
               'giu'
             );
-            candidateText = candidateText.replace(maskRegex, '$1 ');
+          } else {
+            maskRegex = null;
           }
+          maskRegexByTouchedSet.set(touchedDeceased, maskRegex);
         }
-        if (livingGivenNameRegex.test(candidateText)) {
+        if (maskRegex === null) {
+          return true;
+        }
+        const candidateText = folded.replace(maskRegex, '$1 ');
+        if (
+          mayMatchPattern(livingGivenNameRegex, candidateText) &&
+          livingGivenNameRegex.test(candidateText)
+        ) {
           return true;
         }
       }
@@ -978,7 +1096,7 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
   }
 
   // Privacy evaluation helper for any candidate item (used for both regular items and held batches)
-  const forbiddenSurfacePatterns = compileForbiddenSurfacePatterns(rawKinshipEdgeIds, rawMediaStorageKeys);
+  const forbiddenSurfaceMatcher = compileForbiddenSurfaceMatcher(rawKinshipEdgeIds, rawMediaStorageKeys);
   const evaluatePrivacyAndLinks = (
     item: CandidateDigestItem
   ):
@@ -1131,10 +1249,8 @@ export function compileWeeklyDigest(input: CompileWeeklyDigestInput): CompiledWe
         return { ok: false };
       }
       // Never leak raw kinship_edge IDs or R2 media storage keys in rendered text
-      for (const pattern of forbiddenSurfacePatterns) {
-        if (pattern.test(surface)) {
-          return { ok: false };
-        }
+      if (forbiddenSurfaceMatcher.matches(surface)) {
+        return { ok: false };
       }
     }
 

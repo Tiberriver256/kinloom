@@ -18,6 +18,7 @@ interface BoundaryState {
 export interface AppErrorBoundaryProps {
   siteTitle?: string;
   baseUrl?: string;
+  resetKey?: string;
   children: React.ReactNode;
 }
 
@@ -39,6 +40,12 @@ export class AppErrorBoundary extends React.Component<AppErrorBoundaryProps, Bou
       error,
       chunkStale: isChunkLoadError(error),
     };
+  }
+
+  public override componentDidUpdate(prevProps: AppErrorBoundaryProps): void {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null, chunkStale: false });
+    }
   }
 
   public override componentDidCatch(error: Error, info: React.ErrorInfo): void {

@@ -208,8 +208,16 @@ function detectAuditDuplicateMediaWarnings(params: {
     return [];
   }
 
+  const targetSizes = new Set<number>();
+  for (const item of existingItems) {
+    targetSizes.add(item.byteSize);
+  }
+
   const allMediaRecords = parseMatchingYamlBlocks(params.allMediaBlocks);
-  const byHash = new Map<string, Array<{ id: string; url: string; resolvedPath: string }>>();
+  const candidatesBySize = new Map<
+    number,
+    Array<{ id: string; url: string; resolvedPath: string; byteSize: number }>
+  >();
 
   for (const record of allMediaRecords) {
     const fileVal = asNonEmptyString(record['file']);
@@ -218,29 +226,44 @@ function detectAuditDuplicateMediaWarnings(params: {
     }
     const mediaId = asNonEmptyString(record['id']) || '(unknown)';
     const resolved = resolveSingleLocalMediaPath(params.repoDir, 'media', mediaId, fileVal);
-    if (!resolved.exists || resolved.resolvedPath === null) {
+    if (
+      !resolved.exists ||
+      resolved.resolvedPath === null ||
+      typeof resolved.byteSize !== 'number' ||
+      !targetSizes.has(resolved.byteSize)
+    ) {
       continue;
     }
-    const sha256 = hashFileSha256(resolved.resolvedPath, params.sha256Cache);
-    let list = byHash.get(sha256);
-    if (!list) {
-      list = [];
-      byHash.set(sha256, list);
+    let bucket = candidatesBySize.get(resolved.byteSize);
+    if (!bucket) {
+      bucket = [];
+      candidatesBySize.set(resolved.byteSize, bucket);
     }
-    list.push({ id: mediaId, url: resolved.url, resolvedPath: resolved.resolvedPath });
+    bucket.push({
+      id: mediaId,
+      url: resolved.url,
+      resolvedPath: resolved.resolvedPath,
+      byteSize: resolved.byteSize,
+    });
   }
 
   const warnings: ContextDuplicateMediaWarning[] = [];
   for (const item of existingItems) {
-    const sha256 = hashFileSha256(item.resolvedPath, params.sha256Cache);
-    const group = byHash.get(sha256);
-    if (!group) {
+    const sizeGroup = candidatesBySize.get(item.byteSize);
+    if (!sizeGroup || sizeGroup.length === 0) {
       continue;
     }
-    const matches = group.filter((entry) =>
+    const potentialMatches = sizeGroup.filter((entry) =>
       item.kind === 'portrait'
         ? entry.resolvedPath !== item.resolvedPath
         : entry.id !== item.id || entry.resolvedPath !== item.resolvedPath
+    );
+    if (potentialMatches.length === 0) {
+      continue;
+    }
+    const sha256 = hashFileSha256(item.resolvedPath, params.sha256Cache);
+    const matches = potentialMatches.filter(
+      (entry) => hashFileSha256(entry.resolvedPath, params.sha256Cache) === sha256
     );
     if (matches.length === 0) {
       continue;

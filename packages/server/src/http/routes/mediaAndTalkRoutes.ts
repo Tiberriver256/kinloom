@@ -198,7 +198,8 @@ export function createMediaAndTalkRouteHandler(deps: MediaAndTalkRouteHandlerDep
       const isDownload = prefix === 'media' && url.searchParams.get('download') === '1';
       const rangeHeader = isDownload ? null : request.headers.get('range');
       const ifNoneMatch = request.headers.get('if-none-match');
-      const cacheControl = 'private, max-age=31536000, immutable';
+      const cacheControl =
+        mode === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=31536000, immutable';
 
       if (method === 'HEAD') {
         const headResult = await mediaService.headMedia({

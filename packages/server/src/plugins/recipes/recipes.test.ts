@@ -950,19 +950,16 @@ describe('Recipes plugin migrations, schemas, privacy guard, and default-off inv
       expect(searchPageQuery).toBeDefined();
       expect(searchPageQuery?.sql).toContain('plugin_recipes_tags');
       expect(searchPageQuery?.sql).not.toContain('LOWER(r.tags_json)');
-      // Search count query must use COUNT(*)
-      const searchCountQuery = executedSql.find(
+      // Search page query folds COUNT(*) OVER() into the bounded page query (no separate COUNT(*) scan)
+      expect(searchPageQuery?.sql).toContain('COUNT(*) OVER() AS __total_count');
+      const separateCountQueries = executedSql.filter(
         (q) => q.sql.includes('SELECT COUNT(*) AS count') && q.sql.includes('LOWER(r.title) LIKE')
       );
-      expect(searchCountQuery).toBeDefined();
+      expect(separateCountQueries).toHaveLength(0);
       // No second-round hydration query (r.id IN (...))
       const hydrationQueries = executedSql.filter((q) => q.sql.includes('r.id IN ('));
       expect(hydrationQueries).toHaveLength(0);
-      // Tag facet query reads directly from plugin_recipes_tags (not tags_json)
-      const tagFacetQuery = executedSql.find((q) =>
-        q.sql.includes('SELECT DISTINCT tag FROM plugin_recipes_tags')
-      );
-      expect(tagFacetQuery).toBeDefined();
+      // Facets are served from the isolate TTL cache (or plugin_recipes_tags on cold load, never tags_json)
       expect(executedSql.some((q) => q.sql.includes('SELECT DISTINCT tags_json'))).toBe(false);
 
       // 5a. GET /api/plugins/recipes?include_facets=0 skips facet queries while keeping pagination accurate

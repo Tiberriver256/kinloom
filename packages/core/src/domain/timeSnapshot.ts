@@ -677,7 +677,9 @@ export function computeTimeSnapshot(
         if (evPid === place.id || ancSet.has(evPid)) {
           matched = !isCountryPlace(evPid);
         } else {
-          for (const ancId of loc.event.place_ancestors ?? []) {
+          const locAncestors =
+            loc.event.place_ancestors ?? (loc.placeId ? index.ancestorsRef[loc.placeId] : undefined) ?? [];
+          for (const ancId of locAncestors) {
             if (ancSet.has(ancId) && !isCountryPlace(ancId)) {
               matched = true;
               break;

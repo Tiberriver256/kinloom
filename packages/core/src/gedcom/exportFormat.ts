@@ -25,13 +25,23 @@ export function pushTag(lines: string[], level: number, tag: string, value?: str
     lines.push(`${level} ${tag}`);
     return;
   }
+  if (!value.includes('\n') && !value.includes('\r')) {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return;
+    }
+    const escaped = trimmed.charCodeAt(0) === 64 ? `@${trimmed}` : trimmed;
+    lines.push(`${level} ${tag} ${escaped}`);
+    return;
+  }
   const normalized = value.replaceAll(/\r\n?/g, '\n').trim();
   if (!normalized) {
     return;
   }
   const parts = normalized.split('\n');
-  for (const [idx, part] of parts.entries()) {
-    const escaped = part.startsWith('@') ? `@${part}` : part;
+  for (let idx = 0; idx < parts.length; idx += 1) {
+    const part = parts[idx] ?? '';
+    const escaped = part.charCodeAt(0) === 64 ? `@${part}` : part;
     if (idx === 0) {
       lines.push(`${level} ${tag} ${escaped}`);
     } else if (escaped === '') {
@@ -110,15 +120,10 @@ function trimEdgeChar(value: string, ch: string): string {
   return value.slice(start, end);
 }
 
-export function formatEdtfToGedcomDate(edtf?: string | number | null): string {
-  if (edtf === null || edtf === undefined || edtf === '') {
-    return '';
-  }
-  const raw = String(edtf).trim();
-  if (!raw) {
-    return '';
-  }
+const MAX_EDTF_GEDCOM_CACHE = 4096;
+const edtfToGedcomCache = new Map<string, string>();
 
+function computeEdtfToGedcomDate(raw: string): string {
   if (raw.includes('/')) {
     const idx = raw.indexOf('/');
     const left = trimTrailingChars(raw.slice(0, idx), '~?%').trim();
@@ -150,6 +155,26 @@ export function formatEdtfToGedcomDate(edtf?: string | number | null): string {
     return single;
   }
   return `${approx ? 'ABT ' : ''}${single}`;
+}
+
+export function formatEdtfToGedcomDate(edtf?: string | number | null): string {
+  if (edtf === null || edtf === undefined || edtf === '') {
+    return '';
+  }
+  const raw = typeof edtf === 'string' ? edtf.trim() : String(edtf).trim();
+  if (!raw) {
+    return '';
+  }
+  const cached = edtfToGedcomCache.get(raw);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const formatted = computeEdtfToGedcomDate(raw);
+  if (edtfToGedcomCache.size >= MAX_EDTF_GEDCOM_CACHE) {
+    edtfToGedcomCache.clear();
+  }
+  edtfToGedcomCache.set(raw, formatted);
+  return formatted;
 }
 
 export function formatGedcomName(person: Pick<Person, 'full_name' | 'given_name' | 'surname'>): string {

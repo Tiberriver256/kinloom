@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { access, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   ArchiveBundleSchema,
@@ -128,9 +130,124 @@ const MANAGED_PRERENDER_SUBDIRS = [
   'places',
   'time',
   'evidence',
-  'og',
-  'podcast',
 ] as const;
+
+interface OgRasterCacheEntry {
+  readonly svgHash: string;
+  readonly rasterizerKey: string;
+  readonly vignetteFallback: boolean;
+  readonly inputHash?: string | undefined;
+}
+
+const customRasterizerCacheKeys = new WeakMap<object, string>();
+let nextCustomRasterizerId = 1;
+
+function resolveRasterizerCacheKey(customRasterize: unknown): string {
+  if (typeof customRasterize !== 'function') {
+    return 'default-sharp';
+  }
+  const existing = customRasterizerCacheKeys.get(customRasterize);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const assigned = `custom-${nextCustomRasterizerId}`;
+  nextCustomRasterizerId += 1;
+  customRasterizerCacheKeys.set(customRasterize, assigned);
+  return assigned;
+}
+
+function resolveOgCachePath(distDir: string): string {
+  const hash = createHash('sha256').update(path.resolve(distDir)).digest('hex').slice(0, 24);
+  return path.join(os.tmpdir(), 'kinloom-og-cache', `${hash}.json`);
+}
+
+async function loadOgRasterCache(cachePath: string): Promise<Map<string, OgRasterCacheEntry>> {
+  const entries = new Map<string, OgRasterCacheEntry>();
+  try {
+    const raw = await readFile(cachePath, 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      (parsed as Record<string, unknown>)['version'] === 1 &&
+      typeof (parsed as Record<string, unknown>)['entries'] === 'object' &&
+      (parsed as Record<string, unknown>)['entries'] !== null
+    ) {
+      for (const [k, v] of Object.entries((parsed as { entries: Record<string, unknown> }).entries)) {
+        if (
+          typeof v === 'object' &&
+          v !== null &&
+          typeof (v as Record<string, unknown>)['svgHash'] === 'string' &&
+          typeof (v as Record<string, unknown>)['rasterizerKey'] === 'string' &&
+          typeof (v as Record<string, unknown>)['vignetteFallback'] === 'boolean'
+        ) {
+          const rawInputHash = (v as Record<string, unknown>)['inputHash'];
+          entries.set(k, {
+            svgHash: (v as { svgHash: string }).svgHash,
+            rasterizerKey: (v as { rasterizerKey: string }).rasterizerKey,
+            vignetteFallback: (v as { vignetteFallback: boolean }).vignetteFallback,
+            ...(typeof rawInputHash === 'string' ? { inputHash: rawInputHash } : {}),
+          });
+        }
+      }
+    }
+  } catch {
+    // Missing or malformed cache is safely ignored.
+  }
+  return entries;
+}
+
+async function saveOgRasterCache(
+  cachePath: string,
+  entries: ReadonlyMap<string, OgRasterCacheEntry>
+): Promise<void> {
+  try {
+    await mkdir(path.dirname(cachePath), { recursive: true });
+    const obj: Record<string, OgRasterCacheEntry> = {};
+    for (const [k, v] of entries) {
+      obj[k] = v;
+    }
+    await writeFile(cachePath, JSON.stringify({ version: 1, entries: obj }), 'utf8');
+  } catch {
+    // Best-effort cache write; never fail prerender on temp-dir write errors.
+  }
+}
+
+/**
+ * Fail-closed cleanup of `dist/og/`: removes any PNG or subdirectory not in `expectedPaths`
+ * so deleted, renamed, or newly living entities never leave stale OG cards behind.
+ */
+async function pruneStaleOgFiles(ogRootDir: string, expectedPaths: ReadonlySet<string>): Promise<void> {
+  const walk = async (dirPath: string): Promise<boolean> => {
+    let dirents: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+    try {
+      dirents = await readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    let keptAny = false;
+    for (const entry of dirents) {
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        const childHasFiles = await walk(fullPath);
+        if (childHasFiles) {
+          keptAny = true;
+        } else {
+          await rmdir(fullPath).catch(() => undefined);
+        }
+      } else {
+        const resolved = path.resolve(fullPath);
+        if (expectedPaths.has(resolved)) {
+          keptAny = true;
+        } else {
+          await rm(fullPath, { force: true }).catch(() => undefined);
+        }
+      }
+    }
+    return keptAny;
+  };
+  await walk(ogRootDir);
+}
 
 async function fileExists(filePath: string): Promise<boolean> {
   try {
@@ -587,6 +704,90 @@ async function loadFirstLocalVignetteDataUri(
     }
   }
   return null;
+}
+
+type VignetteStatCache = Map<string, Promise<string | null>>;
+
+function hashOgInput(parts: unknown): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function statFileFingerprint(candidate: string, statCache: VignetteStatCache): Promise<string | null> {
+  const existing = statCache.get(candidate);
+  if (existing) {
+    return existing;
+  }
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const info = await stat(candidate, { bigint: true });
+      if (!info.isFile()) {
+        return null;
+      }
+      return `${candidate}:${info.size}:${info.mtimeNs}:${info.ctimeNs}:${info.ino}`;
+    } catch {
+      return null;
+    }
+  })();
+  statCache.set(candidate, promise);
+  return promise;
+}
+
+async function fingerprintLocalVignetteCandidate(
+  mediaPath: string | null | undefined,
+  searchDirs: readonly DirContainment[],
+  statCache: VignetteStatCache,
+  validation?: { readonly maxBytes?: number; readonly allowedRasterOnly?: boolean }
+): Promise<string | null> {
+  const trimmed = mediaPath?.trim();
+  if (
+    !trimmed ||
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes(':') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    return null;
+  }
+  const normalizedRel = trimmed.replace(/^\/+/, '');
+  if (!normalizedRel || normalizedRel.includes('..') || normalizedRel.includes('\0')) {
+    return null;
+  }
+  const validationTag = `${validation?.maxBytes ?? ''}:${validation?.allowedRasterOnly ? '1' : '0'}`;
+  for (const dir of searchDirs) {
+    const candidate = resolveContainedRelativePath(dir, normalizedRel);
+    if (!candidate) {
+      continue;
+    }
+    const fp = await statFileFingerprint(candidate, statCache);
+    if (fp !== null) {
+      return `${fp}:${validationTag}`;
+    }
+  }
+  return null;
+}
+
+async function fingerprintFirstLocalVignette(
+  candidates: readonly (string | null | undefined)[],
+  searchDirs: readonly DirContainment[],
+  statCache: VignetteStatCache,
+  validation?: { readonly maxBytes?: number; readonly allowedRasterOnly?: boolean }
+): Promise<readonly string[]> {
+  const seen = new Set<string>();
+  const fingerprints: string[] = [];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    const fp = await fingerprintLocalVignetteCandidate(trimmed, searchDirs, statCache, validation);
+    if (fp !== null) {
+      fingerprints.push(fp);
+    }
+  }
+  return fingerprints;
 }
 
 async function resolveSiteConfig(
@@ -1150,6 +1351,7 @@ interface OgRenderJob {
   readonly outputPath: string;
   readonly dirPath: string;
   readonly renderSvg: () => Promise<{ svg: string; fallbackSvg: (() => string) | null }>;
+  readonly preHashKey?: (() => Promise<string>) | undefined;
 }
 
 /**
@@ -1261,6 +1463,11 @@ export async function runPrerenderStaticCommand(
       const safeSubdir = distContainment.joinWithin(subdir);
       return rm(safeSubdir, { recursive: true, force: true });
     }),
+    // Clean stale podcast HTML/chapters/transcripts while keeping `podcast/artwork.png` eligible for
+    // content-hash reuse; if no public podcast episodes exist, `dist/podcast/` is removed fail-closed below.
+    rm(distContainment.joinWithin('podcast', 'index.html'), { force: true }),
+    rm(distContainment.joinWithin('podcast', 'chapters'), { recursive: true, force: true }),
+    rm(distContainment.joinWithin('podcast', 'transcripts'), { recursive: true, force: true }),
     cleanSharedPrerenderHtmlDir(distContainment, 'books', false),
     cleanSharedPrerenderHtmlDir(distContainment, 'stories', true),
     cleanSharedPrerenderHtmlDir(distContainment, 'recipes', true),
@@ -1293,6 +1500,7 @@ export async function runPrerenderStaticCommand(
     };
 
     const vignetteCache: VignettePromiseCache = new Map();
+    const vignetteStatCache: VignetteStatCache = new Map();
     const htmlJobsByPath = new Map<string, HtmlWriteJob>();
     const enqueueRouteHtml = (
       targetPath: string,
@@ -1339,7 +1547,8 @@ export async function runPrerenderStaticCommand(
     const enqueueOgJob = (
       outputPath: string,
       renderSvg: () => Promise<{ svg: string; fallbackSvg: (() => string) | null }>,
-      precomputedDirPath?: string
+      precomputedDirPath?: string,
+      preHashKey?: () => Promise<string>
     ): void => {
       const safeOutputPath = ogContainment.assertWithin(outputPath);
       ogJobsByPath.set(safeOutputPath, {
@@ -1347,6 +1556,7 @@ export async function runPrerenderStaticCommand(
         outputPath: safeOutputPath,
         dirPath: precomputedDirPath ?? path.dirname(safeOutputPath),
         renderSvg,
+        ...(preHashKey ? { preHashKey } : {}),
       });
     };
 
@@ -1577,7 +1787,23 @@ export async function runPrerenderStaticCommand(
             fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseBookCardOptions) : null,
           };
         },
-        ogDir
+        ogDir,
+        async () =>
+          hashOgInput([
+            'books',
+            baseBookCardOptions,
+            safeCoverCandidate
+              ? await fingerprintLocalVignetteCandidate(
+                  safeCoverCandidate,
+                  mediaSearchDirs,
+                  vignetteStatCache,
+                  {
+                    maxBytes: MAX_STORY_VIGNETTE_BYTES,
+                    allowedRasterOnly: true,
+                  }
+                )
+              : null,
+          ])
       );
     }
 
@@ -1769,7 +1995,13 @@ export async function runPrerenderStaticCommand(
             fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
           };
         },
-        ogPersonDir
+        ogPersonDir,
+        async () =>
+          hashOgInput([
+            'person',
+            baseCardOptions,
+            await fingerprintFirstLocalVignette(portraitCandidates, mediaSearchDirs, vignetteStatCache),
+          ])
       );
     }
 
@@ -1838,7 +2070,13 @@ export async function runPrerenderStaticCommand(
             fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
           };
         },
-        ogPlaceDir
+        ogPlaceDir,
+        async () =>
+          hashOgInput([
+            'place',
+            baseCardOptions,
+            await fingerprintLocalVignetteCandidate(photoCandidate, mediaSearchDirs, vignetteStatCache),
+          ])
       );
     }
 
@@ -2033,7 +2271,23 @@ export async function runPrerenderStaticCommand(
             fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
           };
         },
-        ogStoryDir
+        ogStoryDir,
+        async () =>
+          hashOgInput([
+            'story',
+            spec.title,
+            safeTitle,
+            cardSubtitle,
+            spec.metadataLine,
+            spec.footerCredit,
+            spec.surface,
+            spec.accent,
+            await fingerprintFirstLocalVignette(beatMediaCandidates, mediaSearchDirs, vignetteStatCache, {
+              maxBytes: MAX_STORY_VIGNETTE_BYTES,
+              allowedRasterOnly: true,
+            }),
+            await fingerprintFirstLocalVignette(storyPortraitCandidates, mediaSearchDirs, vignetteStatCache),
+          ])
       );
     }
 
@@ -2208,7 +2462,13 @@ export async function runPrerenderStaticCommand(
               fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
             };
           },
-          ogRecipeDir
+          ogRecipeDir,
+          async () =>
+            hashOgInput([
+              'recipe',
+              baseCardOptions,
+              await fingerprintLocalVignetteCandidate(coverCandidate, mediaSearchDirs, vignetteStatCache),
+            ])
         );
       }
     }
@@ -2384,6 +2644,47 @@ export async function runPrerenderStaticCommand(
     // 5c. Public reading documents from data/readings.json (bounded: 1 canonical route + card per document)
     const publicReadingRoutes: string[] = [];
     if (readingsBundle) {
+      const livingLinkedSourceIds = new Set<string>();
+      for (const ev of events) {
+        if (!ev.participants.some((participant) => livingPersonIds.has(participant.person_id))) {
+          continue;
+        }
+        for (const citation of ev.sources) {
+          livingLinkedSourceIds.add(citation.source_id);
+        }
+        const mappedSources = readingsBundle.event_page_map[ev.id];
+        if (mappedSources) {
+          for (const sourceId of Object.keys(mappedSources)) {
+            livingLinkedSourceIds.add(sourceId);
+          }
+        }
+      }
+      for (const item of privacyMedia) {
+        if (!item.source_id) {
+          continue;
+        }
+        const hasLiving =
+          Boolean(item.person_id && livingPersonIds.has(item.person_id)) ||
+          (item.person_ids?.some((pid) => livingPersonIds.has(pid)) ?? false);
+        if (hasLiving) {
+          livingLinkedSourceIds.add(item.source_id);
+        }
+      }
+      for (const item of narratives) {
+        if (item.source_ids.length === 0) {
+          continue;
+        }
+        const hasLiving =
+          Boolean(item.subject_person_id && livingPersonIds.has(item.subject_person_id)) ||
+          isLivingOnlyNarrative(item, livingPersonIds) ||
+          item.person_ids.some((pid) => livingPersonIds.has(pid));
+        if (hasLiving) {
+          for (const sourceId of item.source_ids) {
+            livingLinkedSourceIds.add(sourceId);
+          }
+        }
+      }
+
       const readingDocs = Object.values(readingsBundle.documents).toSorted((a, b) =>
         a.source_id.localeCompare(b.source_id)
       );
@@ -2397,38 +2698,7 @@ export async function runPrerenderStaticCommand(
           continue;
         }
 
-        const mappedEventIds = new Set<string>();
-        for (const [eventId, sourcePages] of Object.entries(readingsBundle.event_page_map)) {
-          if (sourcePages && Object.hasOwn(sourcePages, doc.source_id)) {
-            mappedEventIds.add(eventId);
-          }
-        }
-
-        const linkedToLivingEvent = events.some((ev) => {
-          const citesSource =
-            mappedEventIds.has(ev.id) || ev.sources.some((citation) => citation.source_id === doc.source_id);
-          return (
-            citesSource && ev.participants.some((participant) => livingPersonIds.has(participant.person_id))
-          );
-        });
-        const linkedToLivingMedia = privacyMedia.some((item) => {
-          if (item.source_id !== doc.source_id) {
-            return false;
-          }
-          const linkedIds = [...(item.person_id ? [item.person_id] : []), ...(item.person_ids ?? [])];
-          return linkedIds.some((pid) => livingPersonIds.has(pid));
-        });
-        const linkedToLivingNarrative = narratives.some((item) => {
-          if (!item.source_ids.includes(doc.source_id)) {
-            return false;
-          }
-          return (
-            Boolean(item.subject_person_id && livingPersonIds.has(item.subject_person_id)) ||
-            isLivingOnlyNarrative(item, livingPersonIds) ||
-            item.person_ids.some((pid) => livingPersonIds.has(pid))
-          );
-        });
-        if (linkedToLivingEvent || linkedToLivingMedia || linkedToLivingNarrative) {
+        if (livingLinkedSourceIds.has(doc.source_id)) {
           continue;
         }
 
@@ -2576,7 +2846,23 @@ export async function runPrerenderStaticCommand(
               fallbackSvg: vignetteDataUri ? () => renderOgCardSvg(baseCardOptions) : null,
             };
           },
-          ogDir
+          ogDir,
+          async () =>
+            hashOgInput([
+              'reading',
+              baseCardOptions,
+              safeScanCandidate
+                ? await fingerprintLocalVignetteCandidate(
+                    safeScanCandidate,
+                    mediaSearchDirs,
+                    vignetteStatCache,
+                    {
+                      maxBytes: MAX_STORY_VIGNETTE_BYTES,
+                      allowedRasterOnly: true,
+                    }
+                  )
+                : null,
+            ])
         );
       }
     }
@@ -2585,9 +2871,17 @@ export async function runPrerenderStaticCommand(
     await wipePromise;
     wipeSettled = true;
 
-    // 6. Write all HTML shells and rasterize all 1200x630 OG PNG cards concurrently with bounded pools.
-    // Keeping HTML file I/O overlapping Sharp's native rasterization avoids idle main-thread stalls, while
-    // scoping sharp.concurrency(1) prevents multi-worker libvips thread oversubscription.
+    // Fail-closed cleanup of `dist/podcast/` when no public podcast episodes exist, or of
+    // `dist/podcast/artwork.png` when no canonical origin will emit the podcast feed.
+    if (podcastEpisodes.length === 0) {
+      await rm(distContainment.joinWithin('podcast'), { recursive: true, force: true });
+    } else if (!(canonicalOrigin && staticSiteOrigin)) {
+      await rm(distContainment.joinWithin('podcast', 'artwork.png'), { force: true });
+    }
+
+    // 6. Write all HTML shells and rasterize 1200x630 OG PNG cards concurrently with bounded pools.
+    // Unchanged OG PNGs matching the cached input or SVG content hash are reused across runs, while any
+    // deleted, renamed, or newly living entities' stale OG PNGs are pruned fail-closed.
     const htmlJobs = Array.from(htmlJobsByPath.values());
     const ogJobs = Array.from(ogJobsByPath.values());
     const ogConcurrency = normalizeConcurrency(options.concurrency);
@@ -2595,6 +2889,14 @@ export async function runPrerenderStaticCommand(
     const podcastFeedUrl = canonicalOrigin ? buildCanonicalUrl('podcast.xml') : null;
     const sharedAbort: SharedAbortState = { aborted: false, firstError: undefined };
     const useScopedSharp = options.rasterizeSvg === undefined && ogJobs.length > 1 && ogConcurrency > 1;
+    const ogCachePath = resolveOgCachePath(distDir);
+    const rasterizerKey = resolveRasterizerCacheKey(options.rasterizeSvg);
+    const expectedOgPaths = new Set(ogJobs.map((job) => path.resolve(job.outputPath)));
+    const [prevOgCache] = await Promise.all([
+      loadOgRasterCache(ogCachePath),
+      pruneStaleOgFiles(distContainment.joinWithin('og'), expectedOgPaths),
+    ]);
+    const nextOgCache = new Map<string, OgRasterCacheEntry>();
 
     await withSharpSingleThreadPerJob(useScopedSharp, async () => {
       await Promise.all([
@@ -2645,12 +2947,45 @@ export async function runPrerenderStaticCommand(
           ogJobs,
           ogConcurrency,
           async (job) => {
+            const relKey = path.relative(distDir, job.outputPath).replaceAll('\\', '/');
+            const cached = prevOgCache.get(relKey);
+            const inputHash = job.preHashKey ? await job.preHashKey() : undefined;
+            if (
+              cached &&
+              inputHash !== undefined &&
+              cached.inputHash === inputHash &&
+              cached.rasterizerKey === rasterizerKey &&
+              (await fileExists(job.outputPath))
+            ) {
+              if (cached.vignetteFallback) {
+                vignetteFallbacks += 1;
+              }
+              nextOgCache.set(relKey, cached);
+              return;
+            }
+            const { svg, fallbackSvg } = await job.renderSvg();
+            const svgHash = createHash('sha256')
+              .update(svg)
+              .update(fallbackSvg ? '\0f' : '\0n')
+              .digest('hex');
+            if (
+              cached &&
+              cached.svgHash === svgHash &&
+              cached.rasterizerKey === rasterizerKey &&
+              (await fileExists(job.outputPath))
+            ) {
+              if (cached.vignetteFallback) {
+                vignetteFallbacks += 1;
+              }
+              nextOgCache.set(relKey, inputHash !== undefined ? { ...cached, inputHash } : cached);
+              return;
+            }
             const dirPromise = ensureDir(job.dirPath);
             if (dirPromise) {
               await dirPromise;
             }
-            const { svg, fallbackSvg } = await job.renderSvg();
             let png = await rasterizeSvg(svg, KINLOOM_OG_DIMENSIONS.width, KINLOOM_OG_DIMENSIONS.height);
+            let usedFallback = false;
             if (png.byteLength > KINLOOM_OG_DIMENSIONS.recommendedMaxBytes && fallbackSvg) {
               png = await rasterizeSvg(
                 fallbackSvg(),
@@ -2658,8 +2993,15 @@ export async function runPrerenderStaticCommand(
                 KINLOOM_OG_DIMENSIONS.height
               );
               vignetteFallbacks += 1;
+              usedFallback = true;
             }
             await writeFile(job.outputPath, png);
+            nextOgCache.set(relKey, {
+              svgHash,
+              rasterizerKey,
+              vignetteFallback: usedFallback,
+              ...(inputHash !== undefined ? { inputHash } : {}),
+            });
           },
           sharedAbort
         ),
@@ -2773,10 +3115,35 @@ export async function runPrerenderStaticCommand(
               },
             });
 
+            const artworkPath = podcastDirContainment.joinWithin('artwork.png');
+            const artworkRelKey = path.relative(distDir, artworkPath).replaceAll('\\', '/');
+            const artworkSvgHash = createHash('sha256').update(artworkSvg).digest('hex');
+            const cachedArtwork = prevOgCache.get(artworkRelKey);
+            const writeArtworkTask = (async () => {
+              if (
+                cachedArtwork &&
+                cachedArtwork.svgHash === artworkSvgHash &&
+                cachedArtwork.rasterizerKey === rasterizerKey &&
+                (await fileExists(artworkPath))
+              ) {
+                nextOgCache.set(artworkRelKey, cachedArtwork);
+                return;
+              }
+              const artworkPng = await rasterizeSvg(
+                artworkSvg,
+                KINLOOM_PODCAST_ARTWORK_SIZE,
+                KINLOOM_PODCAST_ARTWORK_SIZE
+              );
+              await writeFile(artworkPath, artworkPng);
+              nextOgCache.set(artworkRelKey, {
+                svgHash: artworkSvgHash,
+                rasterizerKey,
+                vignetteFallback: false,
+              });
+            })();
+
             const podcastTasks: Promise<void>[] = [
-              rasterizeSvg(artworkSvg, KINLOOM_PODCAST_ARTWORK_SIZE, KINLOOM_PODCAST_ARTWORK_SIZE).then(
-                (artworkPng) => writeFile(podcastDirContainment.joinWithin('artwork.png'), artworkPng)
-              ),
+              writeArtworkTask,
               writeFile(distContainment.joinWithin('podcast.xml'), rssXml, 'utf8'),
             ];
 
@@ -2839,6 +3206,8 @@ export async function runPrerenderStaticCommand(
 
       await Promise.all(feedTasks);
     }
+
+    await saveOgRasterCache(ogCachePath, nextOgCache);
 
     return {
       distDir,

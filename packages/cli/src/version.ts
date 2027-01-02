@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { KINLOOM_CORE_VERSION } from '@kinloom/core';
 
 export const VERSION_FLAGS: ReadonlySet<string> = new Set(['--version', '-V', '-v']);
 
@@ -23,9 +22,9 @@ export function getCliPackageVersion(): string {
       return cachedCliPackageVersion;
     }
   } catch {
-    // Fall back to @kinloom/core version if package.json is unavailable.
+    // Fall back to static placeholder if package.json is unavailable.
   }
-  cachedCliPackageVersion = KINLOOM_CORE_VERSION;
+  cachedCliPackageVersion = '0.0.0';
   return cachedCliPackageVersion;
 }
 

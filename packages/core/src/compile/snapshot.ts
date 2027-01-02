@@ -293,7 +293,8 @@ export function cloneEvent(e: RawEvent): RawEvent {
 export function cloneArchiveEvent(e: ArchiveEvent): ArchiveEvent {
   const participants = cloneParticipantsFast(e.participants);
   const sources = cloneSourcesFast(e.sources);
-  const placeAncestors = clonePlaceAncestorsFast(e.place_ancestors);
+  const hasPlaceAncestors = e.place_ancestors !== undefined;
+  const placeAncestors = hasPlaceAncestors ? clonePlaceAncestorsFast(e.place_ancestors) : undefined;
   if (
     e.category !== undefined &&
     e.has_primary_source !== undefined &&
@@ -324,7 +325,7 @@ export function cloneArchiveEvent(e: ArchiveEvent): ArchiveEvent {
       time_max: e.time_max,
       display_date: e.display_date,
       year: e.year,
-      place_ancestors: placeAncestors,
+      ...(placeAncestors !== undefined ? { place_ancestors: placeAncestors } : {}),
     };
   }
   const out: ArchiveEvent = {
@@ -335,8 +336,12 @@ export function cloneArchiveEvent(e: ArchiveEvent): ArchiveEvent {
     time_max: e.time_max,
     display_date: e.display_date,
     year: e.year,
-    place_ancestors: placeAncestors,
   };
+  if (placeAncestors !== undefined) {
+    out.place_ancestors = placeAncestors;
+  } else if ('place_ancestors' in out) {
+    delete out.place_ancestors;
+  }
   if (e.alternate_dates !== undefined) {
     out.alternate_dates = e.alternate_dates.map((a) => ({ ...a }));
   }

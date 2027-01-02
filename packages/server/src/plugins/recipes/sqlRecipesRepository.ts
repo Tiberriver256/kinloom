@@ -116,6 +116,12 @@ const COMMENT_COLUMNS = `
   created_at, edited_at, deleted_at, deleted_by_role
 `.trim();
 
+const RECIPE_FACETS_CACHE_TTL_MS = 30_000;
+const recipeFacetsCache = new WeakMap<
+  PluginDatabasePort,
+  { readonly facets: RecipeListFacets; readonly expiresAtMs: number }
+>();
+
 /**
  * SQL-backed RecipesRepository operating exclusively through a scoped PluginDatabasePort
  * (`plugin_recipes_*` tables only). Works identically over Cloudflare D1 and any SQLite-compatible port.
@@ -210,6 +216,7 @@ export class SqlRecipesRepository implements RecipesRepository {
       })),
     ];
     await this.db.batch(statements);
+    recipeFacetsCache.delete(this.db);
     const created = await this.getRecipeById(input.id);
     if (!created) {
       throw new Error(`Failed to reload newly created recipe '${input.id}'.`);
@@ -245,6 +252,14 @@ export class SqlRecipesRepository implements RecipesRepository {
   }
 
   async getCatalogFacets(): Promise<RecipeListFacets> {
+    const nowMs = Date.now();
+    const cached = recipeFacetsCache.get(this.db);
+    if (cached && cached.expiresAtMs > nowMs) {
+      return {
+        courses: [...cached.facets.courses],
+        tags: [...cached.facets.tags],
+      };
+    }
     const [courseRows, tagRows] = await Promise.all([
       this.db.query(
         'SELECT DISTINCT course FROM plugin_recipes_items WHERE deleted_at IS NULL',
@@ -257,9 +272,14 @@ export class SqlRecipesRepository implements RecipesRepository {
         (raw) => TagFacetRowSchema.parse(raw).tag
       ),
     ]);
-    return {
+    const facets: RecipeListFacets = {
       courses: [...new Set<RecipeCourse>(courseRows)].sort((a, b) => a.localeCompare(b)),
       tags: [...new Set<string>(tagRows)].sort((a, b) => a.localeCompare(b)),
+    };
+    recipeFacetsCache.set(this.db, { facets, expiresAtMs: nowMs + RECIPE_FACETS_CACHE_TTL_MS });
+    return {
+      courses: [...facets.courses],
+      tags: [...facets.tags],
     };
   }
 
@@ -343,13 +363,13 @@ export class SqlRecipesRepository implements RecipesRepository {
 
     const pageSql =
       viewerActorKey !== undefined
-        ? `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred
+        ? `SELECT ${rColumns}, CASE WHEN vs.recipe_id IS NOT NULL THEN 1 ELSE 0 END AS viewer_has_starred, COUNT(*) OVER() AS __total_count
            FROM plugin_recipes_items r${joinSql}
            LEFT JOIN plugin_recipes_stars vs ON vs.recipe_id = r.id AND vs.actor_key = ?
            WHERE ${whereSql}
            ORDER BY ${orderBy}
            LIMIT ? OFFSET ?`
-        : `SELECT ${rColumns}, 0 AS viewer_has_starred
+        : `SELECT ${rColumns}, 0 AS viewer_has_starred, COUNT(*) OVER() AS __total_count
            FROM plugin_recipes_items r${joinSql}
            WHERE ${whereSql}
            ORDER BY ${orderBy}
@@ -357,16 +377,30 @@ export class SqlRecipesRepository implements RecipesRepository {
     const pageParams: PluginSqlValue[] =
       viewerActorKey !== undefined ? [viewerActorKey, ...params, limit, offset] : [...params, limit, offset];
 
-    const [facets, countRow, pageItems] = await Promise.all([
+    let windowedTotal: number | null = null;
+    const [facets, pageItems] = await Promise.all([
       facetsPromise,
-      this.db.first(
+      this.db.query(pageSql, pageParams, (raw) => {
+        if (windowedTotal === null && typeof raw['__total_count'] === 'number') {
+          windowedTotal = raw['__total_count'];
+        }
+        return parseRecipeListItemDbRow(raw);
+      }),
+    ]);
+
+    let total: number;
+    if (windowedTotal !== null) {
+      total = windowedTotal;
+    } else if (offset === 0) {
+      total = 0;
+    } else {
+      const countRow = await this.db.first(
         `SELECT COUNT(*) AS count FROM plugin_recipes_items r${joinSql} WHERE ${whereSql}`,
         params,
         (raw) => CountRowSchema.parse(raw)
-      ),
-      this.db.query(pageSql, pageParams, parseRecipeListItemDbRow),
-    ]);
-    const total = countRow?.count ?? 0;
+      );
+      total = countRow?.count ?? 0;
+    }
 
     const items: RecipeListItem[] = livingIds
       ? pageItems.map((item) => ({
@@ -476,6 +510,7 @@ export class SqlRecipesRepository implements RecipesRepository {
       },
     ];
     const batchResults = await this.db.batch(statements);
+    recipeFacetsCache.delete(this.db);
     const updateChanges = batchResults[batchResults.length - 1]?.changes ?? 0;
 
     const latest = await this.getRecipeById(input.id);
@@ -510,6 +545,7 @@ export class SqlRecipesRepository implements RecipesRepository {
         params: [id],
       },
     ]);
+    recipeFacetsCache.delete(this.db);
     return (results[0]?.changes ?? 0) > 0;
   }
 

@@ -52,6 +52,33 @@ import {
 } from '@kinloom/core';
 import { matchesIfNoneMatch } from '../crypto.js';
 import { KinloomHttpError } from '../errors.js';
+import { buildPrivacyCacheKey, resolveRepositoryCacheIdentity } from './feedHelpers.js';
+
+interface CachedPublicLivingPrivacyEntry {
+  readonly headRevisionId: RevisionId;
+  readonly referenceYear: number;
+  readonly context: LivingPrivacyContext;
+}
+
+const publicLivingPrivacyContextCaches = new WeakMap<object, Map<string, CachedPublicLivingPrivacyEntry>>();
+
+interface CachedExportYamlEntry {
+  readonly headRevisionId: number;
+  readonly referenceYear: number;
+  readonly etag: string;
+  readonly files: Readonly<Record<string, string>>;
+}
+
+interface CachedExportSnapshotEntry {
+  readonly headRevisionId: number;
+  readonly referenceYear: number;
+  readonly etag: string;
+  readonly entities: readonly StoredEntityRow[];
+  readonly kinship: readonly ArchiveRawSnapshot['kinship'][number][];
+}
+
+const exportYamlCaches = new WeakMap<object, Map<string, CachedExportYamlEntry>>();
+const exportSnapshotCaches = new WeakMap<object, Map<string, CachedExportSnapshotEntry>>();
 
 export interface BundleReadServiceDeps {
   repository: EntityReadStore & RevisionLogStore;
@@ -691,46 +718,98 @@ export class BundleReadService {
       return new PrivateLivingPrivacyContext(await this.repository.getLivingPersonIds());
     }
 
-    const [repoLivingIds, loaded] = await Promise.all([
-      this.repository.getLivingPersonIds(),
-      typeof this.repository.loadActiveEntitiesByTypes === 'function'
-        ? this.repository.loadActiveEntitiesByTypes(['person'])
-        : this.repository.loadActiveSnapshot(),
-    ]);
-
     const referenceYear = this.clock.currentYear();
-    const effectiveLivingPeople: PrivacyPersonSlice[] = [];
-    const effectiveDeceasedPeople: PrivacyPersonSlice[] = [];
-    let mergedLivingIds: Set<string> | null = null;
-
-    for (let i = 0; i < loaded.entities.length; i += 1) {
-      const row = loaded.entities[i];
-      if (row?.entity_type !== 'person') {
-        continue;
-      }
-      const person = extractPersonPrivacySlice(row.data);
-      if (!person) {
-        continue;
-      }
-      const isLiving = resolveEffectiveLiving(person, this.siteConfig.privacy, referenceYear);
-      if (isLiving) {
-        effectiveLivingPeople.push(person.is_living ? person : { ...person, is_living: true });
-        if (!repoLivingIds.has(person.id)) {
-          if (!mergedLivingIds) {
-            mergedLivingIds = new Set<string>(repoLivingIds);
-          }
-          mergedLivingIds.add(person.id);
-        }
-      } else {
-        effectiveDeceasedPeople.push(person);
+    const repoKey = resolveRepositoryCacheIdentity(this.repository);
+    const privacyKey = buildPrivacyCacheKey(this.siteConfig.privacy);
+    let bucket = publicLivingPrivacyContextCaches.get(repoKey);
+    const cached = bucket?.get(privacyKey);
+    if (cached && cached.referenceYear === referenceYear) {
+      const headRevisionId = await this.repository.getHeadRevisionId();
+      if (headRevisionId > 0 && headRevisionId === cached.headRevisionId) {
+        return cached.context;
       }
     }
 
-    return new LazyPublicLivingPrivacyContext(
-      mergedLivingIds ?? repoLivingIds,
+    // Execute cold loads independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+    const effectiveLivingPeople: PrivacyPersonSlice[] = [];
+    const effectiveDeceasedPeople: PrivacyPersonSlice[] = [];
+    let resolvedLivingIds: ReadonlySet<string>;
+    let headRevisionIdNum: RevisionId;
+
+    if (typeof this.repository.loadPersonPrivacySlices === 'function') {
+      const projected = await this.repository.loadPersonPrivacySlices();
+      headRevisionIdNum = projected.head_revision_id;
+      const livingSet = new Set<string>();
+      for (let i = 0; i < projected.people.length; i += 1) {
+        const person = projected.people[i];
+        if (!person) {
+          continue;
+        }
+        const isLiving = resolveEffectiveLiving(person, this.siteConfig.privacy, referenceYear);
+        if (isLiving) {
+          livingSet.add(person.id);
+          effectiveLivingPeople.push(person.is_living ? person : { ...person, is_living: true });
+        } else {
+          effectiveDeceasedPeople.push(person);
+        }
+      }
+      resolvedLivingIds = livingSet;
+    } else {
+      const [repoLivingIds, loaded] = await Promise.all([
+        this.repository.getLivingPersonIds(),
+        typeof this.repository.loadActiveEntitiesByTypes === 'function'
+          ? this.repository.loadActiveEntitiesByTypes(['person'])
+          : this.repository.loadActiveSnapshot(),
+      ]);
+      headRevisionIdNum = loaded.head_revision_id;
+      let mergedLivingIds: Set<string> | null = null;
+      for (let i = 0; i < loaded.entities.length; i += 1) {
+        const row = loaded.entities[i];
+        if (row?.entity_type !== 'person') {
+          continue;
+        }
+        const person = extractPersonPrivacySlice(row.data);
+        if (!person) {
+          continue;
+        }
+        const isLiving = resolveEffectiveLiving(person, this.siteConfig.privacy, referenceYear);
+        if (isLiving) {
+          effectiveLivingPeople.push(person.is_living ? person : { ...person, is_living: true });
+          if (!repoLivingIds.has(person.id)) {
+            if (!mergedLivingIds) {
+              mergedLivingIds = new Set<string>(repoLivingIds);
+            }
+            mergedLivingIds.add(person.id);
+          }
+        } else {
+          effectiveDeceasedPeople.push(person);
+        }
+      }
+      resolvedLivingIds = mergedLivingIds ?? repoLivingIds;
+    }
+
+    const context = new LazyPublicLivingPrivacyContext(
+      resolvedLivingIds,
       effectiveLivingPeople,
       effectiveDeceasedPeople
     );
+
+    if (Number.isFinite(headRevisionIdNum) && headRevisionIdNum > 0) {
+      if (!bucket) {
+        bucket = new Map();
+        publicLivingPrivacyContextCaches.set(repoKey, bucket);
+      }
+      const latest = bucket.get(privacyKey);
+      if (!latest || headRevisionIdNum >= latest.headRevisionId) {
+        bucket.set(privacyKey, {
+          headRevisionId: headRevisionIdNum,
+          referenceYear,
+          context,
+        });
+      }
+    }
+
+    return context;
   }
 
   private redactEventForReadInPlace(
@@ -1145,13 +1224,31 @@ export class BundleReadService {
     telemetry?: BundleReadTelemetry | undefined;
   }): Promise<ExportYamlResult> {
     const { telemetry } = params;
-    if (params.ifNoneMatch !== null) {
+    const referenceYear = this.clock.currentYear();
+    const repoKey = resolveRepositoryCacheIdentity(this.repository);
+    const privacyKey = buildPrivacyCacheKey(this.siteConfig.privacy);
+    let bucket = exportYamlCaches.get(repoKey);
+    const cached = bucket?.get(privacyKey);
+    const hasWarmCandidate = cached !== undefined && cached.referenceYear === referenceYear;
+
+    if (params.ifNoneMatch !== null || hasWarmCandidate) {
       const headRev = await timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId());
       const etag = `"r${headRev}"`;
-      if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
+      if (params.ifNoneMatch !== null && matchesIfNoneMatch(params.ifNoneMatch, etag)) {
         telemetry?.setCacheStatus('not_modified');
         telemetry?.setBundleRevision(headRev);
         return { status: 'not_modified', etag, head_revision_id: headRev };
+      }
+      if (hasWarmCandidate && headRev > 0 && headRev === cached.headRevisionId) {
+        telemetry?.setCacheStatus('hit');
+        telemetry?.setBundleRevision(headRev);
+        return {
+          status: 'ok',
+          etag: cached.etag,
+          head_revision_id: asRevisionId(cached.headRevisionId),
+          exported_at: this.clock.nowIso(),
+          files: { ...cached.files },
+        };
       }
     }
 
@@ -1179,12 +1276,27 @@ export class BundleReadService {
     };
 
     const actualEtag = `"r${snapshot.head_revision_id}"`;
+    if (Number.isFinite(snapshot.head_revision_id) && snapshot.head_revision_id > 0) {
+      if (!bucket) {
+        bucket = new Map();
+        exportYamlCaches.set(repoKey, bucket);
+      }
+      const latest = bucket.get(privacyKey);
+      if (!latest || snapshot.head_revision_id >= latest.headRevisionId) {
+        bucket.set(privacyKey, {
+          headRevisionId: snapshot.head_revision_id,
+          referenceYear,
+          etag: actualEtag,
+          files,
+        });
+      }
+    }
     return {
       status: 'ok',
       etag: actualEtag,
       head_revision_id: snapshot.head_revision_id,
       exported_at: this.clock.nowIso(),
-      files,
+      files: { ...files },
     };
   }
 
@@ -1193,13 +1305,35 @@ export class BundleReadService {
     telemetry?: BundleReadTelemetry | undefined;
   }): Promise<ExportSnapshotResult> {
     const { telemetry } = params;
-    if (params.ifNoneMatch !== null) {
+    const referenceYear = this.clock.currentYear();
+    const repoKey = resolveRepositoryCacheIdentity(this.repository);
+    const privacyKey = buildPrivacyCacheKey(this.siteConfig.privacy);
+    let bucket = exportSnapshotCaches.get(repoKey);
+    const cached = bucket?.get(privacyKey);
+    const hasWarmCandidate = cached !== undefined && cached.referenceYear === referenceYear;
+
+    if (params.ifNoneMatch !== null || hasWarmCandidate) {
       const headRev = await timeServiceSpan(telemetry, 'd1', () => this.repository.getHeadRevisionId());
       const etag = `"r${headRev}"`;
-      if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
+      if (params.ifNoneMatch !== null && matchesIfNoneMatch(params.ifNoneMatch, etag)) {
         telemetry?.setCacheStatus('not_modified');
         telemetry?.setBundleRevision(headRev);
         return { status: 'not_modified', etag, head_revision_id: headRev };
+      }
+      if (hasWarmCandidate && headRev > 0 && headRev === cached.headRevisionId) {
+        telemetry?.setCacheStatus('hit');
+        telemetry?.setBundleRevision(headRev);
+        return {
+          status: 'ok',
+          etag: cached.etag,
+          head_revision_id: asRevisionId(cached.headRevisionId),
+          exported_at: this.clock.nowIso(),
+          snapshot: {
+            head_revision_id: asRevisionId(cached.headRevisionId),
+            entities: cached.entities.slice(),
+            kinship: cached.kinship.slice(),
+          },
+        };
       }
     }
 
@@ -1208,7 +1342,6 @@ export class BundleReadService {
     telemetry?.setBundleRevision(snapshot.head_revision_id);
 
     // Pass 1: redact people to compute effective living IDs and person metadata map.
-    const referenceYear = this.clock.currentYear();
     const livingIds = new Set<string>();
     const peopleById = new Map<string, RawPerson>();
     for (const row of snapshot.entities) {
@@ -1345,6 +1478,22 @@ export class BundleReadService {
     }
 
     const actualEtag = `"r${snapshot.head_revision_id}"`;
+    if (Number.isFinite(snapshot.head_revision_id) && snapshot.head_revision_id > 0) {
+      if (!bucket) {
+        bucket = new Map();
+        exportSnapshotCaches.set(repoKey, bucket);
+      }
+      const latest = bucket.get(privacyKey);
+      if (!latest || snapshot.head_revision_id >= latest.headRevisionId) {
+        bucket.set(privacyKey, {
+          headRevisionId: snapshot.head_revision_id,
+          referenceYear,
+          etag: actualEtag,
+          entities: redactedEntities,
+          kinship: snapshot.kinship,
+        });
+      }
+    }
     return {
       status: 'ok',
       etag: actualEtag,
@@ -1352,8 +1501,8 @@ export class BundleReadService {
       exported_at: this.clock.nowIso(),
       snapshot: {
         head_revision_id: snapshot.head_revision_id,
-        entities: redactedEntities,
-        kinship: snapshot.kinship,
+        entities: redactedEntities.slice(),
+        kinship: snapshot.kinship.slice(),
       },
     };
   }

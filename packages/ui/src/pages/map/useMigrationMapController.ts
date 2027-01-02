@@ -2,8 +2,13 @@ import type { ArchiveBundle, KinloomSiteConfig, MapJourneyState, MigrationStop, 
 import { journeyNext, journeyPrev, journeyReset, journeyTick } from '@kinloom/core';
 import { filterByDate } from '@openhistoricalmap/maplibre-gl-dates';
 import type { FeatureCollection } from 'geojson';
-import type { ErrorEvent, MapSourceDataEvent, StyleSpecification } from 'maplibre-gl';
-import { AttributionControl, Map as MapLibreMap } from 'maplibre-gl';
+import type {
+  AttributionControl as AttributionControlType,
+  ErrorEvent,
+  Map as MapLibreMap,
+  MapSourceDataEvent,
+  StyleSpecification,
+} from 'maplibre-gl';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   activateOpenFreeMapVectorBackdrop,
@@ -12,6 +17,7 @@ import {
 } from '../../browser/archivalBasemapStyle.js';
 import { loadArchivalOhmStyle, OHM_STYLE_URL, OVERVIEW_REFERENCE_YEAR } from '../../browser/ohmStyle.js';
 import { readResolvedDarkMode, subscribeResolvedDarkMode } from '../../hooks/useThemePreference.js';
+import { getCachedMapLibre, loadMapLibre, type MapLibreModule } from './loadMapLibre.js';
 import {
   applyMapThemeToLayers,
   ensureMapLibreConfigured,
@@ -378,6 +384,11 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     };
   }, [loading, bundle, syncOverlayOffsets]);
 
+  const defaultBoundsRef = useRef(defaultBounds);
+  useLayoutEffect(() => {
+    defaultBoundsRef.current = defaultBounds;
+  });
+
   useEffect(() => {
     if (loading || !bundle) {
       return undefined;
@@ -387,7 +398,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       return undefined;
     }
 
-    ensureMapLibreConfigured();
     let cancelled = false;
     styleLoadedRef.current = false;
     usingOhmStyleRef.current = false;
@@ -395,19 +405,22 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     hasLoadedOpenFreeMapTileRef.current = false;
     openFreeMapBackdropActivatedRef.current = false;
     lastAppliedDateRef.current = null;
-    let activeAttribution: AttributionControl | null = null;
+    let activeAttribution: AttributionControlType | null = null;
+    let loadedMapLibre: MapLibreModule | null = null;
     let errorFallbackTimer: number | undefined;
     let pendingMoveTimer: number | undefined;
     let retryTimer: number | undefined;
     let loadGeneration = 0;
-    let rafId: number | null = null;
     let mountedMap: MapLibreMap | null = null;
     let detachMapListeners: (() => void) | null = null;
 
     const boundFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
-    const buildAttributionControl = (mode: MapBasemapStyle): AttributionControl =>
-      new AttributionControl({
+    const buildAttributionControl = (
+      maplibre: MapLibreModule,
+      mode: MapBasemapStyle
+    ): AttributionControlType =>
+      new maplibre.AttributionControl({
         compact: true,
         customAttribution:
           mode === 'historical'
@@ -419,10 +432,13 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       });
 
     const replaceAttribution = (map: MapLibreMap, mode: MapBasemapStyle): void => {
+      if (!loadedMapLibre) {
+        return;
+      }
       if (activeAttribution && typeof map.removeControl === 'function') {
         map.removeControl(activeAttribution);
       }
-      activeAttribution = buildAttributionControl(mode);
+      activeAttribution = buildAttributionControl(loadedMapLibre, mode);
       map.addControl(activeAttribution, 'bottom-left');
     };
 
@@ -575,18 +591,20 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
     };
     window.addEventListener('online', onOnline);
 
-    const mountMap = (): void => {
+    const mountMap = (maplibre: MapLibreModule, workerUrl: string): void => {
       if (cancelled) {
         return;
       }
+      loadedMapLibre = maplibre;
+      ensureMapLibreConfigured(maplibre, workerUrl);
 
       const initialStyle: StyleSpecification = buildFastArchivalStyle(initialIsDark);
       let mapInstance: MapLibreMap;
       try {
-        mapInstance = new MapLibreMap({
+        mapInstance = new maplibre.Map({
           container: host,
           style: initialStyle,
-          bounds: defaultBounds,
+          bounds: defaultBoundsRef.current,
           fitBoundsOptions: measureFitOptions(false),
           attributionControl: false,
           dragRotate: false,
@@ -731,13 +749,20 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       }
     };
 
-    if (typeof window.requestAnimationFrame === 'function') {
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        mountMap();
-      });
+    const cached = getCachedMapLibre();
+    if (cached) {
+      mountMap(cached.maplibre, cached.workerUrl);
     } else {
-      mountMap();
+      void loadMapLibre()
+        .then(({ maplibre, workerUrl }) => {
+          mountMap(maplibre, workerUrl);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            historicalFailedRef.current = true;
+            setHistoricalMap({ kind: 'failed' });
+          }
+        });
     }
 
     return (): void => {
@@ -745,9 +770,6 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       retryTriggerRef.current = null;
       switchBasemapTriggerRef.current = null;
       window.removeEventListener('online', onOnline);
-      if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
-        window.cancelAnimationFrame(rafId);
-      }
       unsubscribeTheme();
       window.clearTimeout(errorFallbackTimer);
       window.clearTimeout(pendingMoveTimer);
@@ -763,7 +785,7 @@ export function useMigrationMapController(params: UseMigrationMapControllerParam
       mountedMap?.remove();
       mapRef.current = null;
     };
-  }, [loading, bundle, defaultBounds, siteConfig.site.familyName, measureFitOptions]);
+  }, [loading, bundle, siteConfig.site.familyName, measureFitOptions]);
 
   useEffect(() => {
     const map = mapRef.current;

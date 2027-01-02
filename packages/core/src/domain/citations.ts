@@ -279,6 +279,121 @@ export interface SourceUsageEntry {
   primaryPersonName: string | null;
 }
 
+interface CachedSourceUsagesIndex {
+  readonly peopleRef: ArchiveBundle['people'];
+  readonly peopleLen: number;
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly eventsLen: number;
+  readonly mediaRef: ArchiveBundle['media'];
+  readonly mediaLen: number;
+  readonly usagesBySourceId: ReadonlyMap<string, readonly SourceUsageEntry[]>;
+  readonly mediaBySourceId: ReadonlyMap<string, readonly MediaItem[]>;
+}
+
+const sourceUsagesIndexCache = new WeakMap<ArchiveBundle, CachedSourceUsagesIndex>();
+
+function getOrBuildSourceUsagesIndex(bundle: ArchiveBundle): CachedSourceUsagesIndex {
+  const media = bundle.media;
+  const mediaLen = media ? media.length : 0;
+  const cached = sourceUsagesIndexCache.get(bundle);
+  if (
+    cached &&
+    cached.peopleRef === bundle.people &&
+    cached.peopleLen === bundle.people.length &&
+    cached.eventsRef === bundle.events &&
+    cached.eventsLen === bundle.events.length &&
+    cached.mediaRef === media &&
+    cached.mediaLen === mediaLen
+  ) {
+    return cached;
+  }
+
+  const peopleById = new Map<string, ArchiveBundle['people'][number]>();
+  for (let i = 0; i < bundle.people.length; i += 1) {
+    const p = bundle.people[i];
+    if (p) {
+      peopleById.set(p.id, p);
+    }
+  }
+
+  const usagesBySourceId = new Map<string, SourceUsageEntry[]>();
+  const events = bundle.events;
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev || ev.sources.length === 0) {
+      continue;
+    }
+    let primaryPersonSlug: string | null = null;
+    let primaryPersonName: string | null = null;
+    for (let j = 0; j < ev.participants.length; j += 1) {
+      const pt = ev.participants[j];
+      if (!pt) {
+        continue;
+      }
+      const p = peopleById.get(pt.person_id);
+      if (p && !p.is_living && p.full_name !== 'Living') {
+        primaryPersonSlug = p.slug || null;
+        primaryPersonName = p.full_name || null;
+        break;
+      }
+    }
+    const seenSources = ev.sources.length > 1 ? new Set<string>() : null;
+    for (let j = 0; j < ev.sources.length; j += 1) {
+      const sr = ev.sources[j];
+      if (!sr || !sr.source_id || (seenSources && seenSources.has(sr.source_id))) {
+        continue;
+      }
+      seenSources?.add(sr.source_id);
+      let bucket = usagesBySourceId.get(sr.source_id);
+      if (!bucket) {
+        bucket = [];
+        usagesBySourceId.set(sr.source_id, bucket);
+      }
+      bucket.push({
+        event: ev,
+        ref: sr,
+        primaryPersonSlug,
+        primaryPersonName,
+      });
+    }
+  }
+
+  for (const list of usagesBySourceId.values()) {
+    if (list.length > 1) {
+      list.sort((a, b) => (a.event.year ?? 9999) - (b.event.year ?? 9999));
+    }
+  }
+
+  const mediaBySourceId = new Map<string, MediaItem[]>();
+  if (media) {
+    for (let i = 0; i < media.length; i += 1) {
+      const m = media[i];
+      if (!m || !m.source_id) {
+        continue;
+      }
+      let bucket = mediaBySourceId.get(m.source_id);
+      if (!bucket) {
+        bucket = [];
+        mediaBySourceId.set(m.source_id, bucket);
+      }
+      bucket.push(m);
+    }
+  }
+
+  const next: CachedSourceUsagesIndex = {
+    peopleRef: bundle.people,
+    peopleLen: bundle.people.length,
+    eventsRef: bundle.events,
+    eventsLen: bundle.events.length,
+    mediaRef: media,
+    mediaLen,
+    usagesBySourceId,
+    mediaBySourceId,
+  };
+  sourceUsagesIndexCache.set(bundle, next);
+  return next;
+}
+
 export function findSourceUsages(
   sourceId: string,
   bundle: ArchiveBundle | null
@@ -286,25 +401,11 @@ export function findSourceUsages(
   if (!bundle || !sourceId) {
     return { usages: [], linkedMedia: [] };
   }
-  const peopleById = new Map(bundle.people.map((p) => [p.id, p]));
-  const usages: SourceUsageEntry[] = [];
-  for (const ev of bundle.events) {
-    const matchedRef = ev.sources.find((sr) => sr.source_id === sourceId);
-    if (!matchedRef) {
-      continue;
-    }
-    const primaryPerson = ev.participants
-      .map((pt) => peopleById.get(pt.person_id))
-      .find((p) => p && !p.is_living && p.full_name !== 'Living');
-    usages.push({
-      event: ev,
-      ref: matchedRef,
-      primaryPersonSlug: primaryPerson?.slug || null,
-      primaryPersonName: primaryPerson?.full_name || null,
-    });
-  }
-  usages.sort((a, b) => (a.event.year ?? 9999) - (b.event.year ?? 9999));
-
-  const linkedMedia = (bundle.media ?? []).filter((m) => m.source_id === sourceId);
-  return { usages, linkedMedia };
+  const index = getOrBuildSourceUsagesIndex(bundle);
+  const usages = index.usagesBySourceId.get(sourceId);
+  const linkedMedia = index.mediaBySourceId.get(sourceId);
+  return {
+    usages: usages ? usages.slice() : [],
+    linkedMedia: linkedMedia ? linkedMedia.slice() : [],
+  };
 }

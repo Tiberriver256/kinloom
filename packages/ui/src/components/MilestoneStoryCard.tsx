@@ -1,6 +1,6 @@
 import type { ArchiveEvent, CoPresenceItem, Place, SourceRecord } from '@kinloom/core';
 import type React from 'react';
-import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useOptionalArchiveData } from '../context/ArchiveDataContext.js';
 import { useArchiveUiActions } from '../context/ArchiveUiContext.js';
@@ -16,6 +16,64 @@ import milestoneStyles from './MilestoneStoryCard.module.css';
 
 const EMPTY_ALSO_HERE: readonly CoPresenceItem[] = [];
 const EMPTY_READABLE_IDS: ReadonlySet<string> = new Set();
+const ALSO_HERE_INITIAL_LIMIT = 20;
+const ALSO_HERE_BATCH_SIZE = 40;
+
+const MilestoneAlsoHereDetails: React.FC<{
+  readonly alsoHere: readonly CoPresenceItem[];
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly onPivotPerson: (item: CoPresenceItem) => void;
+}> = ({ alsoHere, open, onOpenChange, onPivotPerson }) => {
+  const [limit, setLimit] = useState(ALSO_HERE_INITIAL_LIMIT);
+  const visibleItems = open ? alsoHere.slice(0, limit) : EMPTY_ALSO_HERE;
+  const remaining = alsoHere.length - visibleItems.length;
+
+  return (
+    <details
+      className={cx(milestoneStyles, 'also-here')}
+      onToggle={(e) => {
+        onOpenChange(e.currentTarget.open);
+      }}
+    >
+      <summary>
+        <span className={cx(milestoneStyles, 'also-here-chevron')} aria-hidden="true">
+          ▸
+        </span>
+        <span>Also here</span>
+      </summary>
+      {open && (
+        <>
+          <ul>
+            {visibleItems.map((item) => (
+              <li key={item.person.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPivotPerson(item);
+                  }}
+                >
+                  {item.person.full_name}
+                  {item.kinshipLabel ? <span>{item.kinshipLabel}</span> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {remaining > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setLimit((n) => n + ALSO_HERE_BATCH_SIZE);
+              }}
+            >
+              Show {Math.min(ALSO_HERE_BATCH_SIZE, remaining)} more
+            </button>
+          )}
+        </>
+      )}
+    </details>
+  );
+};
 
 export const MilestoneStoryCard: React.FC<{
   event: ArchiveEvent;
@@ -29,6 +87,7 @@ export const MilestoneStoryCard: React.FC<{
 }> = memo(
   ({ event, place, isActive, sourcesById, onSelect, cardRef, alsoHere = EMPTY_ALSO_HERE, onPivotPerson }) => {
     const [marginaliaEnabled] = useMarginaliaPreference();
+    const [alsoHereOpen, setAlsoHereOpen] = useState(false);
     const articleRef = useRef<HTMLElement | null>(null);
     const setArticleRef = useCallback(
       (el: HTMLElement | null): void => {
@@ -46,8 +105,15 @@ export const MilestoneStoryCard: React.FC<{
         return undefined;
       }
       const onArticleClick = (e: MouseEvent): void => {
-        if (e.target instanceof Element && e.target.closest('a, button, summary, details, aside')) {
-          return;
+        if (e.target instanceof Element) {
+          const detailsEl = e.target.closest('summary')?.parentElement;
+          if (detailsEl && detailsEl.tagName === 'DETAILS' && 'open' in detailsEl) {
+            setAlsoHereOpen(!(detailsEl as HTMLDetailsElement).open);
+            return;
+          }
+          if (e.target.closest('a, button, summary, details, aside')) {
+            return;
+          }
         }
         handleSelectEvent();
       };
@@ -139,29 +205,12 @@ export const MilestoneStoryCard: React.FC<{
         </div>
 
         {alsoHere.length > 0 && onPivotPerson && (
-          <details className={cx(milestoneStyles, 'also-here')}>
-            <summary>
-              <span className={cx(milestoneStyles, 'also-here-chevron')} aria-hidden="true">
-                ▸
-              </span>
-              <span>Also here</span>
-            </summary>
-            <ul>
-              {alsoHere.map((item) => (
-                <li key={item.person.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onPivotPerson(item);
-                    }}
-                  >
-                    {item.person.full_name}
-                    {item.kinshipLabel ? <span>{item.kinshipLabel}</span> : null}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </details>
+          <MilestoneAlsoHereDetails
+            alsoHere={alsoHere}
+            open={alsoHereOpen}
+            onOpenChange={setAlsoHereOpen}
+            onPivotPerson={onPivotPerson}
+          />
         )}
       </>
     );

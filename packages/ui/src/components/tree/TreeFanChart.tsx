@@ -1,6 +1,6 @@
 import type { KinshipEdge, Person } from '@kinloom/core';
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from '../../lib/cx.js';
 import {
   buildFanChartModel,
@@ -79,7 +79,106 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
   const [localMaxGenerations, setLocalMaxGenerations] = useState<number>(() =>
     typeof window !== 'undefined' && window.innerWidth <= 767 ? 3 : FAN_DEFAULT_GENERATIONS
   );
-  const [hoveredPathIds, setHoveredPathIds] = useState<ReadonlySet<string> | null>(null);
+  const wedgesGroupRef = useRef<SVGGElement | null>(null);
+  const hoveredPathIdsRef = useRef<ReadonlySet<string> | null>(null);
+  const kinshipPathIdsRef = useRef<ReadonlySet<string> | null>(kinshipPathIds);
+  useEffect(() => {
+    kinshipPathIdsRef.current = kinshipPathIds;
+  }, [kinshipPathIds]);
+  const wedgeDomCacheRef = useRef<
+    Array<{
+      readonly el: SVGElement;
+      readonly personId: string | null;
+      readonly isLegendDimmed: boolean;
+      readonly pathEl: SVGPathElement | null;
+      readonly baseStroke: string;
+      lit: boolean;
+      dimmed: boolean;
+    }>
+  >([]);
+
+  const syncWedgeDomCache = useCallback((): void => {
+    const group = wedgesGroupRef.current;
+    if (!group) {
+      wedgeDomCacheRef.current = [];
+      return;
+    }
+    const children = group.children;
+    const entries: typeof wedgeDomCacheRef.current = [];
+    for (let i = 0; i < children.length; i += 1) {
+      const el = children[i] as SVGElement | undefined;
+      if (!el) {
+        continue;
+      }
+      const personId = el.getAttribute('data-person-id');
+      const isLegendDimmed = el.getAttribute('data-legend-dimmed') === 'true';
+      const pathEl = el.hasAttribute('data-color-key')
+        ? (el.querySelector('path[data-overlay-stroke]') as SVGPathElement | null)
+        : null;
+      const baseStroke = pathEl?.getAttribute('data-overlay-stroke') ?? '';
+      entries.push({
+        el,
+        personId,
+        isLegendDimmed,
+        pathEl,
+        baseStroke,
+        lit: el.classList.contains('is-path-lit'),
+        dimmed: el.classList.contains('is-dimmed'),
+      });
+    }
+    wedgeDomCacheRef.current = entries;
+  }, []);
+
+  const applyHoverHighlightToDom = useCallback(
+    (hoverIds: ReadonlySet<string> | null): void => {
+      const entries = wedgeDomCacheRef.current;
+      if (entries.length === 0) {
+        syncWedgeDomCache();
+      }
+      const activeEntries = wedgeDomCacheRef.current;
+      const activeIds = hoverIds ?? kinshipPathIdsRef.current;
+      for (let i = 0; i < activeEntries.length; i += 1) {
+        const entry = activeEntries[i];
+        if (!entry) {
+          continue;
+        }
+        const nextLit = Boolean(entry.personId && activeIds?.has(entry.personId));
+        const nextDimmed =
+          entry.isLegendDimmed || Boolean(activeIds && (!entry.personId || !activeIds.has(entry.personId)));
+        if (nextLit !== entry.lit) {
+          entry.lit = nextLit;
+          if (nextLit) {
+            entry.el.classList.add('is-path-lit');
+          } else {
+            entry.el.classList.remove('is-path-lit');
+          }
+          if (entry.pathEl) {
+            entry.pathEl.style.stroke = nextLit ? 'var(--accent-primary)' : entry.baseStroke;
+          }
+        }
+        if (nextDimmed !== entry.dimmed) {
+          entry.dimmed = nextDimmed;
+          if (nextDimmed) {
+            entry.el.classList.add('is-dimmed');
+          } else {
+            entry.el.classList.remove('is-dimmed');
+          }
+        }
+      }
+    },
+    [syncWedgeDomCache]
+  );
+
+  const handleHoverPathChange = useCallback(
+    (ids: ReadonlySet<string> | null): void => {
+      if (hoveredPathIdsRef.current === ids) {
+        return;
+      }
+      hoveredPathIdsRef.current = ids;
+      applyHoverHighlightToDom(ids);
+    },
+    [applyHoverHighlightToDom]
+  );
 
   const effectiveMaxGenerations = maxGenerationsProp ?? localMaxGenerations;
   const handleSelectDepth = (depth: number): void => {
@@ -103,6 +202,21 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
     [fanModelProp, people, kinship, focalPersonId, effectiveMaxGenerations, layoutModeProp]
   );
 
+  useEffect(() => {
+    syncWedgeDomCache();
+    if (hoveredPathIdsRef.current !== null) {
+      applyHoverHighlightToDom(hoveredPathIdsRef.current);
+    }
+  }, [
+    computedFanModel,
+    kinshipPathIds,
+    dimmedPersonIds,
+    colorByPersonId,
+    selectedPersonId,
+    syncWedgeDomCache,
+    applyHoverHighlightToDom,
+  ]);
+
   const focalPerson = computedFanModel.focalPerson;
   if (!focalPerson) {
     return null;
@@ -112,7 +226,6 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
   const depthChoices =
     computedFanModel.layoutMode === 'proportional' ? PROPORTIONAL_DEPTH_CHOICES : AHNENTAFEL_DEPTH_CHOICES;
   const isPanZoomMode = Boolean(viewportRef && stageRef);
-  const activePathIds = hoveredPathIds ?? kinshipPathIds;
   const subtitle = formatFanSubtitle(
     computedFanModel.documentedAncestorCount,
     computedFanModel.populatedDepth
@@ -127,18 +240,19 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
       role="group"
       aria-label={`Fan chart radiating from ${focalPerson.full_name}`}
     >
-      <g>
+      <g ref={wedgesGroupRef}>
         {computedFanModel.wedges.map((wedge) => {
           const person = wedge.person;
-          const isPathDimmed = Boolean(activePathIds && (!person || !activePathIds.has(person.id)));
+          const isPathDimmed = Boolean(kinshipPathIds && (!person || !kinshipPathIds.has(person.id)));
           const isLegendDimmed = Boolean(person && dimmedPersonIds?.has(person.id));
           return (
             <FanWedgeItem
               key={wedge.ahnentafel}
               wedge={wedge}
               isSelected={Boolean(person && selectedPersonId === person.id)}
-              isLit={Boolean(person && activePathIds?.has(person.id))}
+              isLit={Boolean(person && kinshipPathIds?.has(person.id))}
               isDimmed={isPathDimmed || isLegendDimmed}
+              isLegendDimmed={isLegendDimmed}
               showLabel={shouldRenderFanWedgeLabel(wedge, currentZoom)}
               showClueBadge={wedge.innerChordPx * currentZoom >= 12}
               colorOverlayItem={person ? (colorByPersonId?.get(person.id) ?? null) : null}
@@ -146,7 +260,7 @@ export const TreeFanChart: React.FC<TreeFanChartProps> = ({
               didDragMoveRef={didDragMoveRef}
               onSelectPerson={onSelectPerson}
               onChangeFocalPerson={onChangeFocalPerson}
-              onHoverPathChange={setHoveredPathIds}
+              onHoverPathChange={handleHoverPathChange}
             />
           );
         })}

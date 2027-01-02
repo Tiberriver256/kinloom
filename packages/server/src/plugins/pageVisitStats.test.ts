@@ -1407,8 +1407,12 @@ describe('Privacy-first Page Visit Stats plugin (Issue #39)', () => {
     expect(getLivingSpySinglePlace).not.toHaveBeenCalled();
     expect(singlePlacePayload).toEqual(routePlaceStats);
 
-    // 3c. Legacy snapshot fallback path (neither getEntitiesBySlugsBatch nor getEntityBySlug): calls loadActiveSnapshot
-    const { getEntityBySlug: _omitSingle, ...legacyRepo } = repoWithoutBatch;
+    // 3c. Legacy snapshot fallback path (neither getEntitiesBySlugsBatch, getEntityBySlug, nor loadActiveEntitiesByTypes): calls loadActiveSnapshot
+    const {
+      getEntityBySlug: _omitSingle,
+      loadActiveEntitiesByTypes: _omitByTypes,
+      ...legacyRepo
+    } = repoWithoutBatch;
     const loadSnapshotSpy = vi.fn(() => ports.repository.loadActiveSnapshot());
     const legacyPayload = await fetchAdminStats(
       {

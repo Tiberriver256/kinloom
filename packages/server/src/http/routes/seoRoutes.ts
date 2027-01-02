@@ -25,6 +25,7 @@ import {
   scrubLivingNames,
 } from '@kinloom/core';
 import { matchesIfNoneMatch, sha256Hex } from '../../crypto.js';
+import { resolveRepositoryCacheIdentity } from '../../services/feedHelpers.js';
 import type { KinloomServerPlugin, KinloomServerPorts } from '../pluginLifecycle.js';
 
 const SITEMAP_ENTITY_TYPES: readonly NonKinshipEntityType[] = ['person', 'place', 'event', 'narrative'];
@@ -55,6 +56,8 @@ export interface PublicSeoRouteHandlerDeps {
  * `scrubLivingNames`) before emitting public sitemap URLs. In `private` mode,
  * `/robots.txt` disallows all crawlers and `/sitemap.xml` returns 404.
  */
+const sharedSitemapCaches = new WeakMap<object, CachedSitemapEntry>();
+
 export function createPublicSeoRouteHandler(
   deps: PublicSeoRouteHandlerDeps
 ): (params: { request: Request; url: URL; pathname: string; method: string }) => Promise<Response | null> {
@@ -63,8 +66,7 @@ export function createPublicSeoRouteHandler(
   const sitemapIncludesBooks =
     enabledServerPluginIds.includes('kinloom-book-publishing') || Boolean(siteConfig.book);
   const sitemapPlugins = plugins.filter((plugin) => typeof plugin.listPublicSitemapRoutes === 'function');
-
-  let cachedSitemap: CachedSitemapEntry | null = null;
+  const repoCacheKey = resolveRepositoryCacheIdentity(ports.repository);
 
   async function loadStoriesManifestForSitemap(
     origin: string
@@ -431,9 +433,10 @@ export function createPublicSeoRouteHandler(
 
       let xml: string;
       let responseEtag = etag;
-      if (cachedSitemap && cachedSitemap.key === cacheKey) {
-        xml = cachedSitemap.xml;
-        responseEtag = cachedSitemap.etag;
+      const existingCachedSitemap = sharedSitemapCaches.get(repoCacheKey) ?? null;
+      if (existingCachedSitemap && existingCachedSitemap.key === cacheKey) {
+        xml = existingCachedSitemap.xml;
+        responseEtag = existingCachedSitemap.etag;
       } else {
         // Build independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
         const loaded =
@@ -492,8 +495,9 @@ export function createPublicSeoRouteHandler(
           xml: builtXml,
           etag: effectiveEtag,
         };
-        if (cachedSitemap === null || effectiveHeadRevisionId >= cachedSitemap.headRevisionId) {
-          cachedSitemap = entry;
+        const latestCached = sharedSitemapCaches.get(repoCacheKey) ?? null;
+        if (latestCached === null || effectiveHeadRevisionId >= latestCached.headRevisionId) {
+          sharedSitemapCaches.set(repoCacheKey, entry);
         }
         xml = entry.xml;
         responseEtag = entry.etag;

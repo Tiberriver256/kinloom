@@ -145,13 +145,14 @@ export function useMapJourneyState() {
       usePerPersonSegments ? buildPerPersonMigrationSegments(stops, 18) : buildMigrationSegments(stops, 18),
     [stops, usePerPersonSegments]
   );
-  const segments = useMemo(
-    () =>
-      usePerPersonSegments
-        ? buildPerPersonMigrationSegments(visibleStops, 18)
-        : buildMigrationSegments(visibleStops, 18),
-    [visibleStops, usePerPersonSegments]
-  );
+  const segments = useMemo(() => {
+    if (visibleStops === stops) {
+      return allSegments;
+    }
+    return usePerPersonSegments
+      ? buildPerPersonMigrationSegments(visibleStops, 18)
+      : buildMigrationSegments(visibleStops, 18);
+  }, [visibleStops, stops, allSegments, usePerPersonSegments]);
 
   const selectedStop = selectedStopId ? (stops.find((stop) => stop.id === selectedStopId) ?? null) : null;
   const stopIds = useMemo(() => stops.map((stop) => stop.id), [stops]);

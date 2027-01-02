@@ -284,6 +284,13 @@ export interface LoadedActiveFeedEntities {
 export interface FeedRevisionCacheConfig<TData, TContext = undefined, TExtra = undefined> {
   readonly repository: EntityReadStore;
   readonly entityTypes: readonly NonKinshipEntityType[];
+  /**
+   * Optional namespace enabling isolate-lifetime sharing across per-request repository wrappers
+   * via `repository.getCacheIdentity()`. Omit for strictly instance-local caching.
+   */
+  readonly cacheNamespace?: string | undefined;
+  /** Optional key derived from `context` (for example, request origin) to isolate cached entries. */
+  readonly getContextKey?: ((context: TContext) => string) | undefined;
   readonly loadExtra?: ((context: TContext) => Promise<TExtra>) | undefined;
   readonly buildData: (params: {
     readonly entities: readonly StoredEntityRow[];
@@ -300,6 +307,26 @@ export interface FeedRevisionCache<TData, TContext = undefined> {
   ): Promise<CachedFeedRevisionData<TData>>;
 }
 
+const MAX_SHARED_FEED_ENTRIES_PER_REPO = 16;
+
+const sharedFeedRevisionCaches = new WeakMap<object, Map<string, CachedFeedRevisionData<unknown>>>();
+
+export function resolveRepositoryCacheIdentity(
+  repository: Pick<EntityReadStore, 'getCacheIdentity'>
+): object {
+  if (typeof repository.getCacheIdentity === 'function') {
+    const identity = repository.getCacheIdentity();
+    if (identity !== null && typeof identity === 'object') {
+      return identity;
+    }
+  }
+  return repository;
+}
+
+export function buildPrivacyCacheKey(privacy: KinloomSiteConfig['privacy']): string {
+  return `${privacy.livingCutoffYears}:${privacy.stripLivingPortraits ? '1' : '0'}:${privacy.privateModeShowsBirthDate ? '1' : '0'}:${privacy.referenceYear ?? ''}`;
+}
+
 export function loadActiveFeedEntities(
   repository: EntityReadStore,
   entityTypes: readonly NonKinshipEntityType[]
@@ -312,7 +339,21 @@ export function loadActiveFeedEntities(
 export function createFeedRevisionCache<TData, TContext = undefined, TExtra = undefined>(
   config: FeedRevisionCacheConfig<TData, TContext, TExtra>
 ): FeedRevisionCache<TData, TContext> {
-  let cachedEntry: CachedFeedRevisionData<TData> | null = null;
+  let localCachedEntry: CachedFeedRevisionData<TData> | null = null;
+  const cacheNamespace = config.cacheNamespace;
+
+  function getSharedBucket(): Map<string, CachedFeedRevisionData<unknown>> | null {
+    if (!cacheNamespace) {
+      return null;
+    }
+    const repoKey = resolveRepositoryCacheIdentity(config.repository);
+    let bucket = sharedFeedRevisionCaches.get(repoKey);
+    if (!bucket) {
+      bucket = new Map();
+      sharedFeedRevisionCaches.set(repoKey, bucket);
+    }
+    return bucket;
+  }
 
   return {
     async load(
@@ -320,17 +361,24 @@ export function createFeedRevisionCache<TData, TContext = undefined, TExtra = un
       referenceYear: number,
       ...args: TContext extends undefined ? [] : [context: TContext]
     ): Promise<CachedFeedRevisionData<TData>> {
+      const context = args[0] as TContext;
+      const sharedBucket = getSharedBucket();
+      const contextKey = config.getContextKey ? config.getContextKey(context) : '';
+      const sharedKey = cacheNamespace ? `${cacheNamespace}\0${contextKey}` : '';
+      const currentEntry = sharedBucket
+        ? ((sharedBucket.get(sharedKey) as CachedFeedRevisionData<TData> | undefined) ?? null)
+        : localCachedEntry;
+
       const canUseCache = Number.isFinite(headRevisionId) && headRevisionId > 0;
       if (
         canUseCache &&
-        cachedEntry !== null &&
-        cachedEntry.headRevisionId === headRevisionId &&
-        cachedEntry.referenceYear === referenceYear
+        currentEntry !== null &&
+        currentEntry.headRevisionId === headRevisionId &&
+        currentEntry.referenceYear === referenceYear
       ) {
-        return cachedEntry;
+        return currentEntry;
       }
       // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
-      const context = args[0] as TContext;
       const entitiesPromise = loadActiveFeedEntities(config.repository, config.entityTypes);
       let loaded: LoadedActiveFeedEntities;
       let extra: TExtra;
@@ -352,12 +400,18 @@ export function createFeedRevisionCache<TData, TContext = undefined, TExtra = un
         referenceYear,
         data: await config.buildData({ entities: loaded.entities, referenceYear, extra }),
       };
-      if (
-        Number.isFinite(entry.headRevisionId) &&
-        entry.headRevisionId > 0 &&
-        (cachedEntry === null || entry.headRevisionId >= cachedEntry.headRevisionId)
-      ) {
-        cachedEntry = entry;
+      if (Number.isFinite(entry.headRevisionId) && entry.headRevisionId > 0) {
+        if (sharedBucket) {
+          const latest = sharedBucket.get(sharedKey) as CachedFeedRevisionData<TData> | undefined;
+          if (!latest || entry.headRevisionId >= latest.headRevisionId) {
+            if (!sharedBucket.has(sharedKey) && sharedBucket.size >= MAX_SHARED_FEED_ENTRIES_PER_REPO) {
+              sharedBucket.clear();
+            }
+            sharedBucket.set(sharedKey, entry);
+          }
+        } else if (localCachedEntry === null || entry.headRevisionId >= localCachedEntry.headRevisionId) {
+          localCachedEntry = entry;
+        }
       }
       return entry;
     },

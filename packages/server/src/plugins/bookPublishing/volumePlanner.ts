@@ -563,7 +563,9 @@ export function filterBundleForBookVolume(
     if (event.place_id) {
       referencedPlaceIds.add(event.place_id);
     }
-    for (const ancestorId of event.place_ancestors ?? []) {
+    const evAncestors =
+      event.place_ancestors ?? (event.place_id ? bundle.place_ancestors?.[event.place_id] : undefined) ?? [];
+    for (const ancestorId of evAncestors) {
       referencedPlaceIds.add(ancestorId);
     }
   }
@@ -654,7 +656,8 @@ function buildVolumeMetricsContext(
       if (event.place_id && validPlaceIds.has(event.place_id)) {
         const pPlc = ensureSet(placesByPerson, pid);
         pPlc.add(event.place_id);
-        for (const anc of event.place_ancestors ?? []) {
+        const evAncestors = event.place_ancestors ?? bundle.place_ancestors?.[event.place_id] ?? [];
+        for (const anc of evAncestors) {
           if (validPlaceIds.has(anc)) {
             pPlc.add(anc);
           }
@@ -927,12 +930,142 @@ function buildChronologicalVolumeSubtitle(
   return typographize(span || rangeLabel || 'Archival Edition');
 }
 
-function buildVolumeSegments(
-  people: readonly Person[],
-  kinship: readonly ArchiveBundle['kinship'][number][],
-  events: readonly ArchiveBundle['events'][number][]
+interface CachedVolumeMetricsEntry {
+  readonly peopleRef: unknown;
+  readonly peopleLen: number;
+  readonly eventsRef: unknown;
+  readonly eventsLen: number;
+  readonly placesRef: unknown;
+  readonly placesLen: number;
+  readonly sourcesRef: unknown;
+  readonly sourcesLen: number;
+  readonly mediaRef: unknown;
+  readonly mediaLen: number;
+  readonly narrativesRef: unknown;
+  readonly narrativesLen: number;
+  readonly mediaBytesRef: unknown;
+  readonly ctx: VolumeMetricsContext;
+}
+
+const volumeMetricsContextCache = new WeakMap<ArchiveBundle, CachedVolumeMetricsEntry>();
+
+function getOrBuildVolumeMetricsContext(
+  bundle: ArchiveBundle,
+  mediaBytesByFile?: Readonly<Record<string, number>>
+): VolumeMetricsContext {
+  const cached = volumeMetricsContextCache.get(bundle);
+  if (
+    cached &&
+    cached.peopleRef === bundle.people &&
+    cached.peopleLen === bundle.people.length &&
+    cached.eventsRef === bundle.events &&
+    cached.eventsLen === bundle.events.length &&
+    cached.placesRef === bundle.places &&
+    cached.placesLen === bundle.places.length &&
+    cached.sourcesRef === bundle.sources &&
+    cached.sourcesLen === bundle.sources.length &&
+    cached.mediaRef === bundle.media &&
+    cached.mediaLen === (bundle.media?.length ?? 0) &&
+    cached.narrativesRef === bundle.narratives &&
+    cached.narrativesLen === (bundle.narratives?.length ?? 0) &&
+    cached.mediaBytesRef === mediaBytesByFile
+  ) {
+    return cached.ctx;
+  }
+  const ctx = buildVolumeMetricsContext(bundle, mediaBytesByFile);
+  volumeMetricsContextCache.set(bundle, {
+    peopleRef: bundle.people,
+    peopleLen: bundle.people.length,
+    eventsRef: bundle.events,
+    eventsLen: bundle.events.length,
+    placesRef: bundle.places,
+    placesLen: bundle.places.length,
+    sourcesRef: bundle.sources,
+    sourcesLen: bundle.sources.length,
+    mediaRef: bundle.media,
+    mediaLen: bundle.media?.length ?? 0,
+    narrativesRef: bundle.narratives,
+    narrativesLen: bundle.narratives?.length ?? 0,
+    mediaBytesRef: mediaBytesByFile,
+    ctx,
+  });
+  return ctx;
+}
+
+function buildChronologicalChaptersFromOrdered(
+  sorted: readonly Person[],
+  sortYears: ReadonlyMap<string, number>
+): ChronologicalChapterSlice[] {
+  if (sorted.length === 0) {
+    return [];
+  }
+  const buckets: { century: number; people: Person[] }[] = [];
+  for (const person of sorted) {
+    const y = sortYears.get(person.id) ?? 9999;
+    const century = y < 9999 ? Math.floor(y / 100) * 100 : 9900;
+    const last = buckets[buckets.length - 1];
+    if (last && last.century === century) {
+      last.people.push(person);
+    } else {
+      buckets.push({ century, people: [person] });
+    }
+  }
+  if (buckets.length > 1 && (buckets[0]?.people.length ?? 0) < 3 && buckets[1]) {
+    buckets[1].people = [...(buckets[0]?.people ?? []), ...buckets[1].people];
+    buckets.shift();
+  }
+  if (
+    buckets.length > 1 &&
+    (buckets[buckets.length - 1]?.people.length ?? 0) < 3 &&
+    buckets[buckets.length - 2]
+  ) {
+    const tail = buckets.pop();
+    const prev = buckets[buckets.length - 1];
+    if (tail && prev) {
+      prev.people.push(...tail.people);
+    }
+  }
+  return buckets.map((bucket, idx) => {
+    const span = formatKnownYearSpan(bucket.people, sortYears);
+    const spanMatch = /^(\d{4})–(\d{4})$/.exec(span);
+    const spansMultipleCenturies = Boolean(
+      spanMatch?.[1] &&
+        spanMatch?.[2] &&
+        Math.floor(Number.parseInt(spanMatch[1], 10) / 100) !==
+          Math.floor(Number.parseInt(spanMatch[2], 10) / 100)
+    );
+    const first = cleanPersonDisplayName(bucket.people[0]?.full_name ?? '');
+    const last = cleanPersonDisplayName(bucket.people[bucket.people.length - 1]?.full_name ?? '');
+    const baseTitle =
+      buckets.length === 1 || spansMultipleCenturies
+        ? span
+          ? `Generations of ${span}`
+          : 'Documented Family Chronicle'
+        : bucket.century === 9900
+          ? 'Additional Documented Relatives'
+          : span
+            ? `${centuryOrdinalTitle(bucket.century)} (${span})`
+            : centuryOrdinalTitle(bucket.century);
+    const subtitle =
+      first && last && first !== last
+        ? `Chronological dossiers from ${first} to ${last}`
+        : 'Chronological biographical dossiers and archival records';
+
+    return {
+      id: `era-${bucket.century === 9900 ? 'undated' : bucket.century}-${idx + 1}`,
+      title: typographize(baseTitle),
+      subtitle: typographize(subtitle),
+      yearSpan: span,
+      people: bucket.people,
+    };
+  });
+}
+
+function buildVolumeSegmentsFromOrdered(
+  orderedPeople: readonly Person[],
+  sortYears: ReadonlyMap<string, number>
 ): BookVolumeSegmentSummary[] {
-  const chapters = buildChronologicalChapters(people, kinship, events);
+  const chapters = buildChronologicalChaptersFromOrdered(orderedPeople, sortYears);
   return chapters.map((ch) => ({
     chapterId: ch.id,
     chapterTitle: ch.title,
@@ -983,18 +1116,13 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     params.bundle.kinship,
     params.bundle.events
   );
-  const metricsCtx = buildVolumeMetricsContext(params.bundle, params.mediaBytesByFile);
-  const fullChapters = buildChronologicalChapters(orderedPeople, params.bundle.kinship, params.bundle.events);
-  const fullEstimate = estimateSlicePages(
-    orderedPeople,
-    Math.max(1, fullChapters.length),
-    metricsCtx,
-    density
-  );
+  const metricsCtx = getOrBuildVolumeMetricsContext(params.bundle, params.mediaBytesByFile);
+  const fullChapterCount = Math.max(1, countOrderedSliceChapters(orderedPeople, sortYears));
+  const fullEstimate = estimateSlicePages(orderedPeople, fullChapterCount, metricsCtx, density);
   const mediaOverflowActive = fullEstimate.estimatedMediaBytes > maxVolumeMediaBytes;
 
   if ((fullEstimate.estimatedPages <= maxVolumePages && !mediaOverflowActive) || orderedPeople.length <= 1) {
-    const segments = buildVolumeSegments(orderedPeople, params.bundle.kinship, params.bundle.events);
+    const segments = buildVolumeSegmentsFromOrdered(orderedPeople, sortYears);
     return {
       isMultiVolume: false,
       totalVolumes: 1,
@@ -1068,15 +1196,25 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
   });
   const totalWeight = weights.reduce((sum, w) => sum + w, 0);
 
+  const rangeEstimateCache = new Map<number, number>();
+  const rangeStride = orderedPeople.length + 1;
   const estimateOrderedRangePages = (startIdx: number, endIdx: number): number => {
+    const cacheKey = startIdx * rangeStride + endIdx;
+    const cached = rangeEstimateCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
     const slice = orderedPeople.slice(startIdx, endIdx);
     const chCount = countOrderedSliceChapters(slice, sortYears);
     const est = estimateSlicePages(slice, chCount, metricsCtx, density);
-    if (!mediaOverflowActive) {
-      return est.estimatedPages;
-    }
-    const mediaScaledPages = Math.round((est.estimatedMediaBytes / maxVolumeMediaBytes) * maxVolumePages);
-    return Math.max(est.estimatedPages, mediaScaledPages);
+    const pages = !mediaOverflowActive
+      ? est.estimatedPages
+      : Math.max(
+          est.estimatedPages,
+          Math.round((est.estimatedMediaBytes / maxVolumeMediaBytes) * maxVolumePages)
+        );
+    rangeEstimateCache.set(cacheKey, pages);
+    return pages;
   };
 
   const pageBasedVolumes = Math.ceil(
@@ -1194,17 +1332,14 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
 
     let hasSplittableOverflow = false;
     for (let i = 0; i < volumeCount; i++) {
-      const slice = orderedPeople.slice(cuts[i], cuts[i + 1]);
-      if (slice.length <= 1) {
+      const sliceStart = cuts[i] ?? 0;
+      const sliceEnd = cuts[i + 1] ?? orderedPeople.length;
+      if (sliceEnd - sliceStart <= 1) {
         continue;
       }
-      const segCount = Math.max(
-        1,
-        buildChronologicalChapters(slice, params.bundle.kinship, params.bundle.events).length
-      );
-      const est = estimateSlicePages(slice, segCount, metricsCtx, density);
-      if (est.estimatedPages > maxVolumePages || est.estimatedMediaBytes > maxVolumeMediaBytes) {
+      if (estimateOrderedRangePages(sliceStart, sliceEnd) > maxVolumePages) {
         hasSplittableOverflow = true;
+        break;
       }
     }
 
@@ -1223,7 +1358,7 @@ export function planArchivalBookVolumes(params: PlanArchivalBookVolumesParams): 
     const volumeNumber = idx + 1;
     const romanNumeral = toRomanUpper(volumeNumber);
     const slicePeople = orderedPeople.slice(finalCuts[idx], finalCuts[idx + 1]);
-    const segments = buildVolumeSegments(slicePeople, params.bundle.kinship, params.bundle.events);
+    const segments = buildVolumeSegmentsFromOrdered(slicePeople, sortYears);
     const est = estimateSlicePages(slicePeople, Math.max(1, segments.length), metricsCtx, density);
 
     volumes.push({

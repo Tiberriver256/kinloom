@@ -100,6 +100,7 @@ export const EvidencePage: React.FC = () => {
     readableSourceIds,
     featuredDocumentId,
     capabilities,
+    ensureReadings,
     loadMediaChecklist,
     loading,
     error,
@@ -112,6 +113,12 @@ export const EvidencePage: React.FC = () => {
   const isMobile = useIsMobileViewport();
   const legendCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const state = useEvidencePageState(bundle, loadMediaChecklist);
+
+  useEffect(() => {
+    if (capabilities.hasReadings !== false) {
+      ensureReadings?.();
+    }
+  }, [capabilities.hasReadings, ensureReadings]);
 
   const isMobileLegendSheetOpen = legendOpen && isMobile;
 
@@ -239,13 +246,17 @@ export const EvidencePage: React.FC = () => {
             <EvidenceNeedsCitationTab
               totalSourceCount={bundle.sources.length}
               unverifiedEvents={state.unverifiedEvents}
-              showAllUnverified={state.showAllUnverified}
+              unverifiedLimit={state.unverifiedLimit}
               uncitedQuery={state.uncitedQuery}
+              deferredUncitedQuery={state.deferredUncitedQuery}
               uncitedHeadingRef={state.uncitedHeadingRef}
               peopleById={peopleById}
               onUncitedQueryChange={state.handleUncitedQueryChange}
-              onToggleShowAllUnverified={() => {
-                state.setShowAllUnverified((v) => !v);
+              onLoadMoreUnverified={() => {
+                state.setUnverifiedLimit((n) => n + 50);
+              }}
+              onResetUnverifiedLimit={() => {
+                state.setUnverifiedLimit(25);
               }}
               onOpenSourceRegistry={state.handleOpenSourceRegistry}
             />

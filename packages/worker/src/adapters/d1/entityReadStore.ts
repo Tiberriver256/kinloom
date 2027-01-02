@@ -52,6 +52,7 @@ import {
 } from '@kinloom/server';
 import type { D1Database, D1PreparedStatement } from '../../types.js';
 import {
+  collectReferencedPersonIdsFromMediaRows,
   evaluateMediaUrlReferenceRows,
   evaluateMediaUrlReferenceRowsByUrl,
   MEDIA_URL_REFERENCES_BATCH_LOOKUP_SQL,
@@ -193,6 +194,15 @@ const LIVING_FULL_SQL = `SELECT entity_id,
         json_extract(data_json, '$.death_edtf') AS death_edtf
    FROM entities
    WHERE entity_type = 'person' AND deleted_at IS NULL`;
+const LIVING_BY_IDS_SQL = `SELECT e.entity_id,
+        json_extract(e.data_json, '$.is_living') AS is_living,
+        json_extract(e.data_json, '$.birth_edtf') AS birth_edtf,
+        json_extract(e.data_json, '$.death_edtf') AS death_edtf
+   FROM json_each(?) AS ids
+   JOIN entities AS e
+     ON e.entity_type = 'person'
+    AND e.entity_id = ids.value
+    AND e.deleted_at IS NULL`;
 
 const REVISION_BASE_SELECT = `SELECT revision_id, batch_id, entity_type, entity_id, parent_revision_id, action,
                 reverted_revision_id, author_id, author_name, author_type,
@@ -625,8 +635,9 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
 
   async prefetchWriteContext(
     keys: readonly EntityLookupKey[],
-    options?: { readonly checkBatchId?: BatchId }
+    options?: { readonly checkBatchId?: BatchId; readonly includeLivingIds?: boolean }
   ): Promise<PrefetchedWriteContext> {
+    const includeLivingIds = options?.includeLivingIds !== false;
     const referenceYear = this.clock.currentYear();
     const cached = livingPeopleCaches.get(this.db);
     const hasWarmLivingCache =
@@ -639,11 +650,14 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     const statements: D1PreparedStatement[] = [prepareD1Statement(this.db, HEAD_REV_SQL)];
     const statementKinds: Array<'kinship_edge' | 'entity'> = [];
 
-    if (hasWarmLivingCache) {
-      statements.push(prepareD1Statement(this.db, LIVING_DELTA_SQL).bind(cached.headRevisionId));
-    } else {
-      statements.push(prepareD1Statement(this.db, LIVING_FULL_SQL));
+    if (includeLivingIds) {
+      if (hasWarmLivingCache) {
+        statements.push(prepareD1Statement(this.db, LIVING_DELTA_SQL).bind(cached.headRevisionId));
+      } else {
+        statements.push(prepareD1Statement(this.db, LIVING_FULL_SQL));
+      }
     }
+    const entityResultsOffset = includeLivingIds ? 2 : 1;
 
     this.buildEntityLookupBatchStatements(keys, entities, statements, statementKinds);
 
@@ -682,7 +696,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
 
     for (let i = 0; i < statementKinds.length; i += 1) {
       const kind = statementKinds[i];
-      const rawRows = batchResults[i + 2]?.results ?? [];
+      const rawRows = batchResults[i + entityResultsOffset]?.results ?? [];
       if (kind === 'kinship_edge') {
         for (let j = 0; j < rawRows.length; j += 1) {
           const mapped = mapKinshipRow(parseDbKinshipRow(rawRows[j]));
@@ -697,7 +711,9 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
     }
 
     let livingPersonIds: ReadonlySet<string>;
-    if (hasWarmLivingCache && headRevNum >= cached.headRevisionId) {
+    if (!includeLivingIds) {
+      livingPersonIds = new Set<string>();
+    } else if (hasWarmLivingCache && headRevNum >= cached.headRevisionId) {
       const deltaRows = batchResults[1]?.results ?? [];
       if (deltaRows.length > 0) {
         this.applyLivingDeltaRows(cached, deltaRows, referenceYear);
@@ -725,6 +741,135 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       livingPersonIds,
       entities,
       ...(batchIdExists !== undefined ? { batchIdExists } : {}),
+    };
+  }
+
+  async loadPersonPrivacySlices(): Promise<{
+    readonly head_revision_id: RevisionId;
+    readonly people: ReadonlyArray<{
+      readonly id: string;
+      readonly is_living: boolean;
+      readonly birth_edtf: string;
+      readonly death_edtf: string;
+      readonly full_name: string;
+      readonly given_name: string;
+      readonly surname: string;
+      readonly alt_names: string[];
+    }>;
+  }> {
+    const referenceYear = this.clock.currentYear();
+    const [headRes, rowsRes] = await this.db.batch([
+      prepareD1Statement(this.db, HEAD_REV_SQL),
+      prepareD1Statement(
+        this.db,
+        `SELECT entity_id,
+                json_extract(data_json, '$.is_living') AS is_living,
+                json_extract(data_json, '$.birth_edtf') AS birth_edtf,
+                json_extract(data_json, '$.death_edtf') AS death_edtf,
+                json_extract(data_json, '$.full_name') AS full_name,
+                json_extract(data_json, '$.given_name') AS given_name,
+                json_extract(data_json, '$.surname') AS surname,
+                json_extract(data_json, '$.alt_names') AS alt_names
+           FROM entities
+          WHERE entity_type = 'person' AND deleted_at IS NULL`
+      ),
+    ]);
+    const headRaw = headRes?.results[0];
+    const headRevNum = headRaw !== undefined ? parseDbHeadRevisionRow(headRaw).head_revision_id : 0;
+    const headRevisionId = asRevisionId(headRevNum);
+    const rawRows = rowsRes?.results ?? [];
+    const people: Array<{
+      readonly id: string;
+      readonly is_living: boolean;
+      readonly birth_edtf: string;
+      readonly death_edtf: string;
+      readonly full_name: string;
+      readonly given_name: string;
+      readonly surname: string;
+      readonly alt_names: string[];
+    }> = [];
+    const living = new Set<string>();
+
+    for (let i = 0; i < rawRows.length; i += 1) {
+      const row = rawRows[i];
+      if (!row || typeof row !== 'object') {
+        continue;
+      }
+      const rec = row as Record<string, unknown>;
+      const id = typeof rec['entity_id'] === 'string' ? rec['entity_id'] : '';
+      if (!id) {
+        continue;
+      }
+      const isLivingVal = rec['is_living'];
+      const isLivingFlag = isLivingVal === true || isLivingVal === 1 || isLivingVal === 'true';
+      const birthEdtf =
+        typeof rec['birth_edtf'] === 'string'
+          ? rec['birth_edtf']
+          : typeof rec['birth_edtf'] === 'number'
+            ? String(rec['birth_edtf'])
+            : '';
+      const deathEdtf =
+        typeof rec['death_edtf'] === 'string'
+          ? rec['death_edtf']
+          : typeof rec['death_edtf'] === 'number'
+            ? String(rec['death_edtf'])
+            : '';
+      const fullName = typeof rec['full_name'] === 'string' ? rec['full_name'] : '';
+      const givenName = typeof rec['given_name'] === 'string' ? rec['given_name'] : '';
+      const surname = typeof rec['surname'] === 'string' ? rec['surname'] : '';
+      let altNames: string[] = [];
+      const rawAlt = rec['alt_names'];
+      if (typeof rawAlt === 'string' && rawAlt.startsWith('[')) {
+        try {
+          const parsed: unknown = JSON.parse(rawAlt);
+          if (Array.isArray(parsed)) {
+            altNames = parsed.filter((v): v is string => typeof v === 'string');
+          }
+        } catch {
+          altNames = [];
+        }
+      } else if (Array.isArray(rawAlt)) {
+        altNames = rawAlt.filter((v): v is string => typeof v === 'string');
+      }
+
+      if (
+        isProjectedPersonLiving(
+          {
+            is_living: isLivingFlag,
+            birth_edtf: birthEdtf,
+            death_edtf: deathEdtf,
+          },
+          this.privacyConfig,
+          referenceYear
+        )
+      ) {
+        living.add(id);
+      }
+
+      people.push({
+        id,
+        is_living: isLivingFlag,
+        birth_edtf: birthEdtf,
+        death_edtf: deathEdtf,
+        full_name: fullName,
+        given_name: givenName,
+        surname,
+        alt_names: altNames,
+      });
+    }
+
+    if (headRevNum > 0) {
+      livingPeopleCaches.set(this.db, {
+        headRevisionId: headRevNum,
+        referenceYear,
+        privacyKey: this.privacyKey,
+        livingIds: living,
+      });
+    }
+
+    return {
+      head_revision_id: headRevisionId,
+      people,
     };
   }
 
@@ -796,16 +941,82 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
       cached.referenceYear === referenceYear &&
       cached.privacyKey === this.privacyKey &&
       cached.headRevisionId > 0;
+    const checkMeta = mediaRefsCap !== true;
+
+    // Cold-isolate fast path: look up ONLY the indexed media_url_references rows for this URL
+    // before touching the `entities` table, preventing a 25x full-table LIVING_FULL_SQL thundering
+    // herd when a gallery/directory page loads portraits concurrently on a fresh isolate.
+    if (!hasWarmLivingCache) {
+      const coldStatements: D1PreparedStatement[] = [
+        prepareD1Statement(this.db, MEDIA_URL_REFERENCES_LOOKUP_SQL).bind(canonicalUrl),
+      ];
+      if (checkMeta) {
+        coldStatements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL));
+      }
+
+      let coldResults: Awaited<ReturnType<D1Database['batch']>>;
+      try {
+        coldResults = await this.db.batch(coldStatements);
+      } catch (error) {
+        if (isMissingMediaUrlReferencesSchemaError(error)) {
+          mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+          const livingPersonIds = await this.getLivingPersonIds();
+          if (livingPersonIds.size === 0) {
+            return false;
+          }
+          return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
+        }
+        throw error;
+      }
+
+      if (checkMeta) {
+        const meta = parseMediaUrlReferenceMetaRow(coldResults[1]?.results[0] ?? null);
+        if (meta?.backfillComplete) {
+          mediaRefsUnavailableUntilMs.delete(this.db);
+          setD1SchemaCapability(this.db, 'mediaUrlReferences', true);
+          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+        } else {
+          mediaRefsUnavailableUntilMs.set(this.db, Date.now() + MEDIA_REFS_NEGATIVE_RECHECK_MS);
+          setD1SchemaCapability(this.db, 'mediaUrlReferencesTable', true);
+          const livingPersonIds = await this.getLivingPersonIds();
+          if (livingPersonIds.size === 0) {
+            return false;
+          }
+          return this.isMediaUrlLinkedToLivingPersonLegacy(canonicalUrl, livingPersonIds);
+        }
+      }
+
+      const refRows = coldResults[0]?.results ?? [];
+      if (refRows.length === 0) {
+        return false;
+      }
+
+      const collected = collectReferencedPersonIdsFromMediaRows(refRows);
+      if (collected.hasMalformed) {
+        const livingPersonIds = await this.getLivingPersonIds();
+        return evaluateMediaUrlReferenceRows(refRows, livingPersonIds);
+      }
+      if (collected.personIds.length === 0) {
+        return false;
+      }
+
+      // Check only the referenced person IDs via primary key (typically 1-5 rows instead of the whole archive).
+      const peopleRes = await prepareD1Statement(this.db, LIVING_BY_IDS_SQL)
+        .bind(JSON.stringify(collected.personIds))
+        .all<unknown>();
+      const matchedLivingIds = this.collectLivingPersonIdsFromRows(peopleRes.results ?? [], referenceYear);
+      if (matchedLivingIds.size === 0) {
+        return false;
+      }
+      return evaluateMediaUrlReferenceRows(refRows, matchedLivingIds);
+    }
 
     const statements: D1PreparedStatement[] = [
       prepareD1Statement(this.db, HEAD_REV_SQL),
-      hasWarmLivingCache
-        ? prepareD1Statement(this.db, LIVING_DELTA_SQL).bind(cached.headRevisionId)
-        : prepareD1Statement(this.db, LIVING_FULL_SQL),
+      prepareD1Statement(this.db, LIVING_DELTA_SQL).bind(cached.headRevisionId),
       prepareD1Statement(this.db, MEDIA_URL_REFERENCES_LOOKUP_SQL).bind(canonicalUrl),
     ];
 
-    const checkMeta = mediaRefsCap !== true;
     if (checkMeta) {
       statements.push(prepareD1Statement(this.db, MEDIA_URL_REFERENCES_META_SQL));
     }
@@ -831,7 +1042,6 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
 
     let livingPersonIds: ReadonlySet<string>;
     if (
-      hasWarmLivingCache &&
       headRevNum >= cached.headRevisionId &&
       headRevNum - cached.headRevisionId <= MAX_INCREMENTAL_LIVING_REVISIONS
     ) {
@@ -840,18 +1050,7 @@ export class D1EntityReadStore implements EntityReadStore, RevisionLogStore {
         this.applyLivingDeltaRows(cached, deltaRows, referenceYear);
       }
       cached.headRevisionId = headRevNum;
-      livingPersonIds = new Set(cached.livingIds);
-    } else if (!hasWarmLivingCache) {
-      const living = this.collectLivingPersonIdsFromRows(batchResults[1]?.results ?? [], referenceYear);
-      if (headRevNum > 0) {
-        livingPeopleCaches.set(this.db, {
-          headRevisionId: headRevNum,
-          referenceYear,
-          privacyKey: this.privacyKey,
-          livingIds: new Set(living),
-        });
-      }
-      livingPersonIds = living;
+      livingPersonIds = cached.livingIds;
     } else {
       livingPeopleCaches.delete(this.db);
       livingPersonIds = await this.getLivingPersonIds();

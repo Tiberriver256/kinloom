@@ -138,7 +138,13 @@ function resolveEventAncestorSet(
   anc: readonly string[] | undefined,
   canonicalSet: ReadonlySet<string> | undefined
 ): { ancestorSet: ReadonlySet<string>; usesCanonicalPlaceAncestors: boolean } {
-  if (!anc || anc.length === 0) {
+  if (anc === undefined) {
+    return {
+      ancestorSet: canonicalSet ?? EMPTY_STRING_SET,
+      usesCanonicalPlaceAncestors: true,
+    };
+  }
+  if (anc.length === 0) {
     return {
       ancestorSet: EMPTY_STRING_SET,
       usesCanonicalPlaceAncestors: !canonicalSet || canonicalSet.size === 0,
@@ -374,7 +380,10 @@ function computeCoPresenceWithIndex(
   placesById: ReadonlyMap<string, Place>
 ): CoPresenceItem[] {
   const activePlace = activeEvent.place_id ? placesById.get(activeEvent.place_id) : undefined;
-  const activeAncestors = activeEvent.place_ancestors ?? [];
+  const activeAncestors =
+    activeEvent.place_ancestors ??
+    (activeEvent.place_id ? index.ancestorsRef?.[activeEvent.place_id] : undefined) ??
+    [];
   const bestByPerson = new Map<string, CoPresenceItem>();
 
   const registerCandidate = (
@@ -561,14 +570,77 @@ export function computeCoPresenceForEvent(
   );
 }
 
+interface CachedPersonEventsIndex {
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly eventsLen: number;
+  readonly byPersonId: ReadonlyMap<string, readonly ArchiveEvent[]>;
+}
+
+const personEventsIndexCache = new WeakMap<ArchiveBundle, CachedPersonEventsIndex>();
+
+function getOrBuildPersonEventsIndex(bundle: ArchiveBundle): ReadonlyMap<string, readonly ArchiveEvent[]> {
+  const cached = personEventsIndexCache.get(bundle);
+  if (cached && cached.eventsRef === bundle.events && cached.eventsLen === bundle.events.length) {
+    return cached.byPersonId;
+  }
+
+  const byPersonId = new Map<string, ArchiveEvent[]>();
+  const events = bundle.events;
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev) {
+      continue;
+    }
+    const participants = ev.participants;
+    if (participants.length === 1) {
+      const pid = participants[0]?.person_id;
+      if (pid) {
+        let bucket = byPersonId.get(pid);
+        if (!bucket) {
+          bucket = [];
+          byPersonId.set(pid, bucket);
+        }
+        bucket.push(ev);
+      }
+      continue;
+    }
+    const seen = participants.length > 1 ? new Set<string>() : null;
+    for (let j = 0; j < participants.length; j += 1) {
+      const pid = participants[j]?.person_id;
+      if (!pid || (seen && seen.has(pid))) {
+        continue;
+      }
+      seen?.add(pid);
+      let bucket = byPersonId.get(pid);
+      if (!bucket) {
+        bucket = [];
+        byPersonId.set(pid, bucket);
+      }
+      bucket.push(ev);
+    }
+  }
+
+  for (const list of byPersonId.values()) {
+    if (list.length > 1) {
+      list.sort((a, b) => {
+        const am = a.time_min ?? Number.MAX_SAFE_INTEGER;
+        const bm = b.time_min ?? Number.MAX_SAFE_INTEGER;
+        return am - bm;
+      });
+    }
+  }
+
+  personEventsIndexCache.set(bundle, {
+    eventsRef: bundle.events,
+    eventsLen: bundle.events.length,
+    byPersonId,
+  });
+  return byPersonId;
+}
+
 export function getEventsForPerson(bundle: ArchiveBundle, personId: string): ArchiveEvent[] {
-  return bundle.events
-    .filter((ev) => ev.participants.some((p) => p.person_id === personId))
-    .toSorted((a, b) => {
-      const am = a.time_min ?? Number.MAX_SAFE_INTEGER;
-      const bm = b.time_min ?? Number.MAX_SAFE_INTEGER;
-      return am - bm;
-    });
+  const list = getOrBuildPersonEventsIndex(bundle).get(personId);
+  return list ? list.slice() : [];
 }
 
 export function findNearestEventForPerson(
@@ -576,9 +648,9 @@ export function findNearestEventForPerson(
   personId: string,
   targetTimeMin: number | null
 ): ArchiveEvent | null {
-  const list = getEventsForPerson(bundle, personId);
-  const [first] = list;
-  if (!first) {
+  const list = getOrBuildPersonEventsIndex(bundle).get(personId);
+  const first = list?.[0];
+  if (!first || !list) {
     return null;
   }
   if (targetTimeMin === null) {
@@ -586,8 +658,9 @@ export function findNearestEventForPerson(
   }
   let best = first;
   let bestDiff = Math.abs((best.time_min ?? targetTimeMin) - targetTimeMin);
-  for (const ev of list) {
-    if (ev.time_min === null) {
+  for (let i = 0; i < list.length; i += 1) {
+    const ev = list[i];
+    if (!ev || ev.time_min === null) {
       continue;
     }
     const diff = Math.abs(ev.time_min - targetTimeMin);

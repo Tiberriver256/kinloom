@@ -7,19 +7,17 @@ import {
   parseKinloomConfig,
 } from '@kinloom/core';
 import {
-  createNarrativeAudioPlugin,
-  createStoriesUiPlugin,
-  type InitialAuthState,
-  installGlobalErrorHandlers,
-  KinloomApp,
-  type KinloomUiPlugin,
-} from '@kinloom/ui';
-import {
   createHttpWikiDataSource,
   parseOnboardingSessionResponse,
   parsePronunciationLexiconResponse,
   parseSessionResponse,
 } from '@kinloom/ui/adapters/httpWikiDataSource';
+import {
+  type InitialAuthState,
+  installGlobalErrorHandlers,
+  KinloomApp,
+  type KinloomUiPlugin,
+} from '@kinloom/ui/app';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 
@@ -114,19 +112,32 @@ function parseBootstrapPayload(raw: unknown): BootstrapEnvelope {
   };
 }
 
-export async function fetchRuntimeBootstrap(
-  fetchImpl: typeof fetch = (input, init) => globalThis.fetch(input, init)
-): Promise<BootstrapEnvelope> {
+function consumePreloadedBootstrapPromise(): Promise<Response> | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const win = window as Window & { __KINLOOM_BOOTSTRAP_PROMISE__?: Promise<Response> | undefined };
+  const pending = win.__KINLOOM_BOOTSTRAP_PROMISE__;
+  if (!pending) {
+    return null;
+  }
+  delete win.__KINLOOM_BOOTSTRAP_PROMISE__;
+  return pending;
+}
+
+export async function fetchRuntimeBootstrap(fetchImpl?: typeof fetch): Promise<BootstrapEnvelope> {
   const init: RequestInit = {
     credentials: 'same-origin',
     headers: {
       accept: 'application/json',
     },
   };
+  const resolvedFetch: typeof fetch = fetchImpl ?? ((input, reqInit) => globalThis.fetch(input, reqInit));
   try {
-    let res = await fetchImpl('/api/bootstrap', init);
+    const preloaded = fetchImpl === undefined ? consumePreloadedBootstrapPromise() : null;
+    let res = preloaded ? await preloaded : await resolvedFetch('/api/bootstrap', init);
     if (res.status === 404 || res.status >= 500) {
-      res = await fetchImpl('/api/site-config', init);
+      res = await resolvedFetch('/api/site-config', init);
     }
     if (!res.ok) {
       return buildFallbackEnvelope();
@@ -141,11 +152,13 @@ export async function fetchRuntimeBootstrap(
 async function loadUiPlugins(
   enabledServerPlugins: readonly string[] | null
 ): Promise<readonly KinloomUiPlugin[]> {
-  const plugins: KinloomUiPlugin[] = [createNarrativeAudioPlugin(), createStoriesUiPlugin()];
   const hasServerPlugin = (id: string): boolean =>
     enabledServerPlugins === null || enabledServerPlugins.includes(id);
 
-  const pendingLoads: Array<Promise<KinloomUiPlugin>> = [];
+  const pendingLoads: Array<Promise<KinloomUiPlugin>> = [
+    import('@kinloom/ui/plugins/narrativeAudioPlugin').then((mod) => mod.createNarrativeAudioPlugin()),
+    import('@kinloom/ui/plugins/storiesPlugin').then((mod) => mod.createStoriesUiPlugin()),
+  ];
   if (hasServerPlugin('kinloom-observability-stats') || hasServerPlugin('kinloom-page-visit-stats')) {
     pendingLoads.push(
       import('@kinloom/ui/plugins/observabilityStatsPlugin').then((mod) =>
@@ -172,10 +185,7 @@ async function loadUiPlugins(
     );
   }
 
-  if (pendingLoads.length > 0) {
-    plugins.push(...(await Promise.all(pendingLoads)));
-  }
-  return plugins;
+  return Promise.all(pendingLoads);
 }
 
 export const WorkerSpaRoot: React.FC<{
@@ -195,6 +205,23 @@ export const WorkerSpaRoot: React.FC<{
       document.title = envelope.siteConfig.site.title;
     }
   }, [envelope.siteConfig.site.title]);
+
+  useEffect(() => {
+    if (initialPlugins.length > 0) {
+      return undefined;
+    }
+    let cancelled = false;
+    void loadUiPlugins(envelope.enabledServerPlugins)
+      .then((loaded) => {
+        if (!cancelled) {
+          setUiPlugins(loaded);
+        }
+      })
+      .catch(() => undefined);
+    return (): void => {
+      cancelled = true;
+    };
+  }, [envelope.enabledServerPlugins, initialPlugins.length]);
 
   const dataSource = useMemo<ArchiveDataSource>(() => {
     const resolvedFetch: typeof fetch = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -244,13 +271,13 @@ async function bootstrap(): Promise<void> {
     throw new Error('Root element #root not found');
   }
   const initialEnvelope = await fetchRuntimeBootstrap();
-  const initialPlugins = await loadUiPlugins(initialEnvelope.enabledServerPlugins);
   if (initialEnvelope.siteConfig.site.title) {
     document.title = initialEnvelope.siteConfig.site.title;
   }
+  // Mount the application immediately without blocking first paint on optional plugin chunks.
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
-      <WorkerSpaRoot initialEnvelope={initialEnvelope} initialPlugins={initialPlugins} />
+      <WorkerSpaRoot initialEnvelope={initialEnvelope} initialPlugins={[]} />
     </React.StrictMode>
   );
 }

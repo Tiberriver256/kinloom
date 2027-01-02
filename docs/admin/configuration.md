@@ -198,6 +198,7 @@ Kinloom validates `kinloom.config.yaml` against `KinloomSiteConfigSchema` (`pack
 | `KINLOOM_BUILD_TIMESTAMP` | Var | Optional | ISO-8601 build timestamp surfaced in `/admin` System Diagnostics. |
 | `KINLOOM_COMPATIBILITY_DATE` | Var | Optional | Workers `compatibility_date` surfaced in `/admin` System Diagnostics. |
 | `KINLOOM_SITE_CONFIG_JSON` | Var | Optional | JSON runtime override for `siteConfig` in self-contained Worker update deployments. |
+| `KINLOOM_RUNTIME_CONFIG_CACHE_TTL_MS` | Var | Default `'30000'` (30 s; `'0'` disables TTL) | Isolate-local cache TTL in milliseconds for persisted runtime site configuration reads from D1. |
 | `KINLOOM_DEPLOY_HOOK_URL` | Secret or var | Optional | Webhook URL triggered by automatic updates when custom server plugins require a repository rebuild. |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret or var | Optional | Cloudflare account ID used by automated Worker self-updates. |
 | `CLOUDFLARE_WORKER_SCRIPT_NAME` | Secret or var | Optional | Cloudflare Worker script name targeted by automated self-updates. |

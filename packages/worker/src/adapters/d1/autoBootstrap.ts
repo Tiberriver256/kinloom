@@ -345,6 +345,9 @@ export const CORE_BOOTSTRAP_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_revisions_change_kind_recent
     ON revisions (change_kind, revision_id DESC)
     WHERE change_kind IS NOT NULL`,
+  // Index entity_id-only revision lookups (e.g. MCP list_revisions without entity_type)
+  `CREATE INDEX IF NOT EXISTS idx_revisions_entity_id
+    ON revisions (entity_id, revision_id DESC)`,
   // 0015_media_url_references.sql
   `CREATE TABLE IF NOT EXISTS media_url_references (
     media_url TEXT NOT NULL,
@@ -580,6 +583,7 @@ const BOOTSTRAP_PROBE_MASTER_SQL = `SELECT type, name, sql FROM sqlite_master
   ))
   OR (type = 'index' AND name IN (
     'idx_revisions_type_rev_entity',
+    'idx_revisions_entity_id',
     'idx_revisions_change_kind_recent',
     'idx_discussion_threads_entity',
     'idx_discussion_threads_research_queue',
@@ -587,20 +591,16 @@ const BOOTSTRAP_PROBE_MASTER_SQL = `SELECT type, name, sql FROM sqlite_master
     'idx_discussion_comments_author_created'
   ))`;
 
-function extractPragmaColumnNames(rows: readonly unknown[] | undefined): Set<string> {
-  const names = new Set<string>();
-  if (!Array.isArray(rows)) {
-    return names;
+function hasColumnInTableSql(tableSql: string | undefined, columnName: string): boolean {
+  if (!tableSql) {
+    return false;
   }
-  for (const row of rows) {
-    if (typeof row === 'object' && row !== null && 'name' in row) {
-      const colName = (row as { name?: unknown }).name;
-      if (typeof colName === 'string') {
-        names.add(colName);
-      }
-    }
+  const openParen = tableSql.indexOf('(');
+  if (openParen < 0) {
+    return false;
   }
-  return names;
+  const body = tableSql.slice(openParen + 1);
+  return new RegExp(`(?:^|[,\\s(\`"\\[])${columnName}(?:[\\s\`"\\],)]|$)`, 'i').test(body);
 }
 
 function isBootstrapWarmVerified(db: D1Database): boolean {
@@ -611,6 +611,7 @@ function isBootstrapWarmVerified(db: D1Database): boolean {
     verifiedUsersCalendarTokenNonceColumnDbs.has(db) &&
     verifiedUsersPodcastTokenNonceColumnDbs.has(db) &&
     verifiedRevisionsTypeRevEntityIndexDbs.has(db) &&
+    verifiedRevisionsEntityIdIndexDbs.has(db) &&
     verifiedRevisionsChangeKindIndexDbs.has(db) &&
     verifiedMediaUrlReferencesSchemaDbs.has(db) &&
     verifiedDiscussionsAndViewerRoleSchemaDbs.has(db) &&
@@ -644,6 +645,7 @@ async function runAllPostBootstrapEnsures(db: D1Database): Promise<void> {
       await ensureDiscussionsAndViewerRoleSchema(db);
     })(),
     ensureRevisionsTypeRevEntityIndex(db),
+    ensureRevisionsEntityIdIndex(db),
     ensureMediaUrlReferencesSchema(db),
     ensurePortraitMediaLinksSchema(db),
     ensureReadingSourceLinksSchema(db),
@@ -728,18 +730,11 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     }
   }
 
-  // Cold isolate single-roundtrip probe: inspect all tables, indexes, and additive columns together.
-  const probeResults = await db.batch([
-    db.prepare(BOOTSTRAP_PROBE_MASTER_SQL),
-    db.prepare('PRAGMA table_info(site_update_checkpoints)'),
-    db.prepare('PRAGMA table_info(revisions)'),
-    db.prepare('PRAGMA table_info(magic_links)'),
-    db.prepare('PRAGMA table_info(users)'),
-    db.prepare('PRAGMA table_info(media_url_references_meta)'),
-    db.prepare('PRAGMA table_info(portrait_media_links_meta)'),
-  ]);
+  // Cold isolate probe: inspect all tables, indexes, and column DDL in a single sqlite_master query
+  // (SQLite updates sqlite_master.sql on ALTER TABLE ADD COLUMN, eliminating 6 PRAGMA table_info queries).
+  const masterQueryRes = await db.prepare(BOOTSTRAP_PROBE_MASTER_SQL).all<unknown>();
 
-  const masterRows = Array.isArray(probeResults[0]?.results) ? probeResults[0].results : [];
+  const masterRows = Array.isArray(masterQueryRes?.results) ? masterQueryRes.results : [];
   const tableSqlByName = new Map<string, string>();
   const indexNames = new Set<string>();
   for (const row of masterRows) {
@@ -751,12 +746,12 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
     }
   }
 
-  const checkpointsCols = extractPragmaColumnNames(probeResults[1]?.results);
-  const revisionsCols = extractPragmaColumnNames(probeResults[2]?.results);
-  const magicLinksCols = extractPragmaColumnNames(probeResults[3]?.results);
-  const usersCols = extractPragmaColumnNames(probeResults[4]?.results);
-  const mediaMetaCols = extractPragmaColumnNames(probeResults[5]?.results);
-  const portraitMetaCols = extractPragmaColumnNames(probeResults[6]?.results);
+  const checkpointsSql = tableSqlByName.get('site_update_checkpoints');
+  const revisionsSql = tableSqlByName.get('revisions');
+  const magicLinksSql = tableSqlByName.get('magic_links');
+  const usersSql = tableSqlByName.get('users') ?? '';
+  const mediaMetaSql = tableSqlByName.get('media_url_references_meta');
+  const portraitMetaSql = tableSqlByName.get('portrait_media_links_meta');
 
   let coreTableCount = 0;
   for (const name of BOOTSTRAP_CORE_TABLES) {
@@ -768,13 +763,15 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   if (coreTableCount >= 4) {
     const tasks: Promise<unknown>[] = [];
 
-    if (checkpointsCols.has('worker_version_id')) {
+    if (hasColumnInTableSql(checkpointsSql, 'worker_version_id')) {
       markSiteUpdateCheckpointsWorkerVersionColumnVerified(db);
     } else {
       tasks.push(ensureSiteUpdateCheckpointsWorkerVersionColumn(db));
     }
 
-    const hasChangesetCols = revisionsCols.has('change_kind') && revisionsCols.has('include_in_digest');
+    const hasChangesetCols =
+      hasColumnInTableSql(revisionsSql, 'change_kind') &&
+      hasColumnInTableSql(revisionsSql, 'include_in_digest');
     const hasChangeKindIdx = indexNames.has('idx_revisions_change_kind_recent');
     if (hasChangesetCols) {
       verifiedRevisionsChangesetColumnsDbs.add(db);
@@ -793,19 +790,18 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       );
     }
 
-    if (magicLinksCols.has('next_path')) {
+    if (hasColumnInTableSql(magicLinksSql, 'next_path')) {
       verifiedMagicLinksNextPathColumnDbs.add(db);
       setD1SchemaCapability(db, 'magicLinksNextPath', true);
     } else {
       tasks.push(ensureMagicLinksNextPathColumn(db));
     }
 
-    const hasCalendarNonce = usersCols.has('calendar_token_nonce');
-    const hasPodcastNonce = usersCols.has('podcast_token_nonce');
-    const usersSql = tableSqlByName.get('users') ?? '';
+    const hasCalendarNonce = hasColumnInTableSql(usersSql, 'calendar_token_nonce');
+    const hasPodcastNonce = hasColumnInTableSql(usersSql, 'podcast_token_nonce');
     const discussionsReady =
       /'viewer'/i.test(usersSql) &&
-      usersCols.has('research_email_opt_out') &&
+      hasColumnInTableSql(usersSql, 'research_email_opt_out') &&
       tableSqlByName.has('discussion_threads') &&
       tableSqlByName.has('discussion_comments') &&
       BOOTSTRAP_DISCUSSION_INDEXES.every((idx) => indexNames.has(idx));
@@ -841,9 +837,15 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       tasks.push(ensureRevisionsTypeRevEntityIndex(db));
     }
 
-    // Batch meta watermark initialization + read for all already-present auxiliary link tables in 1 roundtrip.
-    const nowIso = new Date().toISOString();
-    const metaBatchStmts: ReturnType<D1Database['prepare']>[] = [];
+    if (indexNames.has('idx_revisions_entity_id')) {
+      verifiedRevisionsEntityIdIndexDbs.add(db);
+    } else {
+      tasks.push(ensureRevisionsEntityIdIndex(db));
+    }
+
+    // Batch read-only meta watermark SELECTs first (skipping 4 redundant INSERT OR IGNORE writes when
+    // meta rows already exist; seed only any missing meta rows on demand).
+    const metaSelectStmts: ReturnType<D1Database['prepare']>[] = [];
     const metaKinds: Array<{
       kind: 'media' | 'portrait' | 'reading' | 'personNarrative';
       selectIdx: number;
@@ -854,13 +856,12 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       tableSqlByName.has('revisions') &&
       tableSqlByName.has('media_url_references') &&
       tableSqlByName.has('media_url_references_meta') &&
-      mediaMetaCols.has('entity_cursor_type') &&
-      mediaMetaCols.has('entity_cursor_id');
+      hasColumnInTableSql(mediaMetaSql, 'entity_cursor_type') &&
+      hasColumnInTableSql(mediaMetaSql, 'entity_cursor_id');
     if (mediaRefsReady) {
       if (!verifiedMediaUrlReferencesSchemaDbs.has(db)) {
-        metaBatchStmts.push(db.prepare(MEDIA_URL_REFERENCES_INIT_META_SQL).bind(nowIso));
-        metaKinds.push({ kind: 'media', selectIdx: metaBatchStmts.length });
-        metaBatchStmts.push(db.prepare(MEDIA_URL_REFERENCES_META_SQL));
+        metaKinds.push({ kind: 'media', selectIdx: metaSelectStmts.length });
+        metaSelectStmts.push(db.prepare(MEDIA_URL_REFERENCES_META_SQL));
       }
     } else {
       tasks.push(ensureMediaUrlReferencesSchema(db));
@@ -870,12 +871,11 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       tableSqlByName.has('entities') &&
       tableSqlByName.has('portrait_media_links') &&
       tableSqlByName.has('portrait_media_links_meta') &&
-      portraitMetaCols.has('entity_cursor_id');
+      hasColumnInTableSql(portraitMetaSql, 'entity_cursor_id');
     if (portraitLinksReady) {
       if (!verifiedPortraitMediaLinksSchemaDbs.has(db)) {
-        metaBatchStmts.push(db.prepare(PORTRAIT_MEDIA_LINKS_INIT_META_SQL).bind(nowIso));
-        metaKinds.push({ kind: 'portrait', selectIdx: metaBatchStmts.length });
-        metaBatchStmts.push(db.prepare(PORTRAIT_MEDIA_LINKS_META_SQL));
+        metaKinds.push({ kind: 'portrait', selectIdx: metaSelectStmts.length });
+        metaSelectStmts.push(db.prepare(PORTRAIT_MEDIA_LINKS_META_SQL));
       }
     } else {
       tasks.push(ensurePortraitMediaLinksSchema(db));
@@ -887,9 +887,8 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       tableSqlByName.has('reading_source_links_meta');
     if (readingLinksReady) {
       if (!verifiedReadingSourceLinksSchemaDbs.has(db)) {
-        metaBatchStmts.push(db.prepare(READING_SOURCE_LINKS_INIT_META_SQL).bind(nowIso));
-        metaKinds.push({ kind: 'reading', selectIdx: metaBatchStmts.length });
-        metaBatchStmts.push(db.prepare(READING_SOURCE_LINKS_META_SQL));
+        metaKinds.push({ kind: 'reading', selectIdx: metaSelectStmts.length });
+        metaSelectStmts.push(db.prepare(READING_SOURCE_LINKS_META_SQL));
       }
     } else {
       tasks.push(ensureReadingSourceLinksSchema(db));
@@ -901,22 +900,58 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
       tableSqlByName.has('person_narrative_links_meta');
     if (personNarrativeLinksReady) {
       if (!verifiedPersonNarrativeLinksSchemaDbs.has(db)) {
-        metaBatchStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(nowIso));
-        metaKinds.push({ kind: 'personNarrative', selectIdx: metaBatchStmts.length });
-        metaBatchStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_META_SQL));
+        metaKinds.push({ kind: 'personNarrative', selectIdx: metaSelectStmts.length });
+        metaSelectStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_META_SQL));
       }
     } else {
       tasks.push(ensurePersonNarrativeLinksSchema(db));
     }
 
-    if (metaBatchStmts.length > 0) {
+    if (metaSelectStmts.length > 0) {
       tasks.push(
         (async () => {
           try {
-            const metaResults = await db.batch(metaBatchStmts);
+            const metaResults = await db.batch(metaSelectStmts);
+            const missingKinds: Array<'media' | 'portrait' | 'reading' | 'personNarrative'> = [];
             for (const entry of metaKinds) {
               const row = metaResults[entry.selectIdx]?.results?.[0] ?? null;
-              applyMetaCapabilitiesFromBatchRow(db, entry.kind, row);
+              if (row === null) {
+                missingKinds.push(entry.kind);
+              } else {
+                applyMetaCapabilitiesFromBatchRow(db, entry.kind, row);
+              }
+            }
+            if (missingKinds.length > 0) {
+              const nowIso = new Date().toISOString();
+              const seedStmts: ReturnType<D1Database['prepare']>[] = [];
+              const seedEntries: Array<{
+                kind: 'media' | 'portrait' | 'reading' | 'personNarrative';
+                selectIdx: number;
+              }> = [];
+              for (const kind of missingKinds) {
+                if (kind === 'media') {
+                  seedStmts.push(db.prepare(MEDIA_URL_REFERENCES_INIT_META_SQL).bind(nowIso));
+                  seedEntries.push({ kind, selectIdx: seedStmts.length });
+                  seedStmts.push(db.prepare(MEDIA_URL_REFERENCES_META_SQL));
+                } else if (kind === 'portrait') {
+                  seedStmts.push(db.prepare(PORTRAIT_MEDIA_LINKS_INIT_META_SQL).bind(nowIso));
+                  seedEntries.push({ kind, selectIdx: seedStmts.length });
+                  seedStmts.push(db.prepare(PORTRAIT_MEDIA_LINKS_META_SQL));
+                } else if (kind === 'reading') {
+                  seedStmts.push(db.prepare(READING_SOURCE_LINKS_INIT_META_SQL).bind(nowIso));
+                  seedEntries.push({ kind, selectIdx: seedStmts.length });
+                  seedStmts.push(db.prepare(READING_SOURCE_LINKS_META_SQL));
+                } else {
+                  seedStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_INIT_META_SQL).bind(nowIso));
+                  seedEntries.push({ kind, selectIdx: seedStmts.length });
+                  seedStmts.push(db.prepare(PERSON_NARRATIVE_LINKS_META_SQL));
+                }
+              }
+              const seedResults = await db.batch(seedStmts);
+              for (const entry of seedEntries) {
+                const row = seedResults[entry.selectIdx]?.results?.[0] ?? null;
+                applyMetaCapabilitiesFromBatchRow(db, entry.kind, row);
+              }
             }
           } catch {
             await Promise.all(
@@ -993,7 +1028,8 @@ export async function ensureD1SchemaBootstrapped(db: D1Database): Promise<AutoBo
   // creates idx_revisions_change_kind_recent, then batch core DDL and run parallel post-checks.
   if (
     tableSqlByName.has('revisions') &&
-    (!revisionsCols.has('change_kind') || !revisionsCols.has('include_in_digest'))
+    (!hasColumnInTableSql(revisionsSql, 'change_kind') ||
+      !hasColumnInTableSql(revisionsSql, 'include_in_digest'))
   ) {
     await ensureRevisionsChangesetColumns(db);
   }
@@ -1151,7 +1187,42 @@ export async function ensureMediaUrlReferencesSchema(db: D1Database): Promise<bo
 
 const verifiedUsersCalendarTokenNonceColumnDbs = new WeakSet<D1Database>();
 const verifiedRevisionsTypeRevEntityIndexDbs = new WeakSet<D1Database>();
+const verifiedRevisionsEntityIdIndexDbs = new WeakSet<D1Database>();
 const verifiedRevisionsChangeKindIndexDbs = new WeakSet<D1Database>();
+
+/**
+ * Idempotently ensures the `idx_revisions_entity_id` index exists on `revisions`
+ * so entity_id-only queries (without entity_type) use an index scan instead of scanning `revisions`.
+ */
+export async function ensureRevisionsEntityIdIndex(db: D1Database): Promise<boolean> {
+  if (verifiedRevisionsEntityIdIndexDbs.has(db)) {
+    return true;
+  }
+  try {
+    const info = await db
+      .prepare(
+        "SELECT type, name FROM sqlite_master WHERE (type = 'table' AND name = 'revisions') OR (type = 'index' AND name = 'idx_revisions_entity_id')"
+      )
+      .all<{ type?: unknown; name?: unknown }>();
+    const rows = Array.isArray(info.results) ? info.results : [];
+    const hasRevisionsTable = rows.some((row) => row.type === 'table' && row.name === 'revisions');
+    if (!hasRevisionsTable) {
+      return false;
+    }
+    const hasIndex = rows.some((row) => row.type === 'index' && row.name === 'idx_revisions_entity_id');
+    if (!hasIndex) {
+      await db
+        .prepare(
+          'CREATE INDEX IF NOT EXISTS idx_revisions_entity_id ON revisions (entity_id, revision_id DESC)'
+        )
+        .run();
+    }
+    verifiedRevisionsEntityIdIndexDbs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Idempotently ensures the covering `idx_revisions_type_rev_entity` index exists on `revisions`

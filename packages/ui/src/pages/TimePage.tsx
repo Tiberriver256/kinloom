@@ -1,4 +1,3 @@
-import type { ArchiveEvent } from '@kinloom/core';
 import {
   buildPersonThumbMap,
   computeTimeSnapshot,
@@ -9,7 +8,7 @@ import {
   TIME_MIN_YEAR,
 } from '@kinloom/core';
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import atomStyles from '../components/Atoms.module.css';
 import { EvidenceLegendPanel, EvidenceLegendTrigger } from '../components/EvidenceLegend.js';
@@ -243,7 +242,7 @@ function useTimePageQueryState(params: {
 }
 
 export const TimePage: React.FC = () => {
-  const { siteConfig, baseUrl, bundle, placesById, capabilities, loading, error, reloadArchive } =
+  const { siteConfig, baseUrl, bundle, placesById, eventsById, capabilities, loading, error, reloadArchive } =
     useArchiveData();
   const onboarding = useOptionalOnboarding();
 
@@ -268,6 +267,7 @@ export const TimePage: React.FC = () => {
       defaultYear,
       firstSuggestedYear: suggestedYears[0]?.year,
     });
+  const deferredYear = useDeferredValue(activeYear);
 
   useDocumentTitle(`${KINLOOM_VOCABULARY.time.heading} ${committedYear}`, {
     siteTitle: siteConfig.site.title,
@@ -297,13 +297,8 @@ export const TimePage: React.FC = () => {
   );
 
   const rawSnapshot = useMemo(
-    () => (bundle ? computeTimeSnapshot(bundle, activeYear, placesById) : null),
-    [bundle, activeYear, placesById]
-  );
-
-  const eventsById = useMemo(
-    () => (bundle ? new Map(bundle.events.map((ev) => [ev.id, ev])) : new Map<string, ArchiveEvent>()),
-    [bundle]
+    () => (bundle ? computeTimeSnapshot(bundle, deferredYear, placesById) : null),
+    [bundle, deferredYear, placesById]
   );
 
   const snapshot = useMemo(

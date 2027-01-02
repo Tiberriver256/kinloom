@@ -1,5 +1,6 @@
 import type { Person } from '@kinloom/core';
 import type React from 'react';
+import { memo } from 'react';
 import { buildAccessibleName } from '../../lib/accessibleName.js';
 import { cx } from '../../lib/cx.js';
 import type { FanWedge } from '../../lib/tree/fanChartLayout.js';
@@ -141,6 +142,7 @@ export interface FanWedgeItemProps {
   readonly isSelected: boolean;
   readonly isLit: boolean;
   readonly isDimmed: boolean;
+  readonly isLegendDimmed?: boolean | undefined;
   readonly showLabel: boolean;
   readonly showClueBadge: boolean;
   readonly colorOverlayItem: TreeColorLegendItem | null;
@@ -151,11 +153,12 @@ export interface FanWedgeItemProps {
   readonly onHoverPathChange: (ids: ReadonlySet<string> | null) => void;
 }
 
-export const FanWedgeItem: React.FC<FanWedgeItemProps> = ({
+export const FanWedgeItem: React.FC<FanWedgeItemProps> = memo(function FanWedgeItem({
   wedge,
   isSelected,
   isLit,
   isDimmed,
+  isLegendDimmed = false,
   showLabel,
   showClueBadge,
   colorOverlayItem,
@@ -164,7 +167,7 @@ export const FanWedgeItem: React.FC<FanWedgeItemProps> = ({
   onSelectPerson,
   onChangeFocalPerson,
   onHoverPathChange,
-}) => {
+}) {
   const person = wedge.person;
   const wedgeClass = buildWedgeClass({
     quadrant: wedge.quadrant,
@@ -183,6 +186,7 @@ export const FanWedgeItem: React.FC<FanWedgeItemProps> = ({
   }
 
   const lifespan = formatCardLifespan(person);
+  const baseOverlayStroke = colorOverlayItem && !isSelected ? colorOverlayItem.style.stroke : undefined;
   const pathStyle: React.CSSProperties | undefined =
     colorOverlayItem && !isSelected
       ? {
@@ -216,6 +220,7 @@ export const FanWedgeItem: React.FC<FanWedgeItemProps> = ({
       role="button"
       tabIndex={0}
       data-person-id={person.id}
+      data-legend-dimmed={isLegendDimmed ? 'true' : undefined}
       data-color-key={colorOverlayItem?.key}
       data-frontier-status={researchClueBadge?.status}
       aria-label={ariaLabel}
@@ -243,14 +248,19 @@ export const FanWedgeItem: React.FC<FanWedgeItemProps> = ({
       }}
     >
       <title>{titleText}</title>
-      <path d={wedge.pathD} className={cx(fanStyles, 'fan-wedge-path')} style={pathStyle} />
+      <path
+        d={wedge.pathD}
+        className={cx(fanStyles, 'fan-wedge-path')}
+        data-overlay-stroke={baseOverlayStroke}
+        style={pathStyle}
+      />
       {showLabel && <FanWedgeLabel wedge={wedge} />}
       {researchClueBadge && cluePt && (
         <FanClueBadgeGlyph badge={researchClueBadge} x={cluePt.x} y={cluePt.y} radius={7.5} fontSize={9} />
       )}
     </g>
   );
-};
+});
 
 export interface FanCenterHubProps {
   readonly focalPerson: Person;
@@ -261,14 +271,14 @@ export interface FanCenterHubProps {
   readonly onSelectPerson: (person: Person, fromKeyboard?: boolean) => void;
 }
 
-export const FanCenterHub: React.FC<FanCenterHubProps> = ({
+export const FanCenterHub: React.FC<FanCenterHubProps> = memo(function FanCenterHub({
   focalPerson,
   hubColorOverlay,
   hubClueBadge,
   hubDimmed,
   didDragMoveRef,
   onSelectPerson,
-}) => {
+}) {
   const [hubLine1, hubLine2] = splitHubNameLines(focalPerson.full_name);
   const hubDates = formatCardLifespan(focalPerson);
   const detailText = [
@@ -336,7 +346,7 @@ export const FanCenterHub: React.FC<FanCenterHubProps> = ({
       {hubClueBadge && <FanClueBadgeGlyph badge={hubClueBadge} x={0} y={50} radius={8.5} fontSize={9.5} />}
     </g>
   );
-};
+});
 
 export interface FanFamilyStripProps {
   readonly spouses: readonly Person[];
@@ -344,11 +354,11 @@ export interface FanFamilyStripProps {
   readonly onChangeFocalPerson: (person: Person) => void;
 }
 
-export const FanFamilyStrip: React.FC<FanFamilyStripProps> = ({
+export const FanFamilyStrip: React.FC<FanFamilyStripProps> = memo(function FanFamilyStrip({
   spouses,
   childrenList,
   onChangeFocalPerson,
-}) => {
+}) {
   if (spouses.length === 0 && childrenList.length === 0) {
     return null;
   }
@@ -400,4 +410,4 @@ export const FanFamilyStrip: React.FC<FanFamilyStripProps> = ({
       )}
     </div>
   );
-};
+});

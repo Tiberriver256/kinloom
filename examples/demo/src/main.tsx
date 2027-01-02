@@ -1,8 +1,8 @@
 // Side-effect CSS import for Kinloom archival styles and design tokens.
 import '@kinloom/ui/styles/archival.css';
-import type { KinloomUiPlugin } from '@kinloom/ui';
-import { createStaticArchiveDataSource, installGlobalErrorHandlers, KinloomApp } from '@kinloom/ui';
-import React from 'react';
+import type { KinloomAppProps, KinloomUiPlugin } from '@kinloom/ui/app';
+import { createStaticArchiveDataSource, installGlobalErrorHandlers, KinloomApp } from '@kinloom/ui/app';
+import React, { useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { demoSiteConfig } from './generated/siteConfig.js';
 
@@ -52,58 +52,96 @@ function isAllPluginsEnabled(): boolean {
   return meta?.content === 'true' || readEnvFlag('VITE_KINLOOM_ALL_PLUGINS') === 'true';
 }
 
-async function bootstrap(container: Element): Promise<void> {
-  const backendMode = resolveBackendMode();
+const EMPTY_PLUGINS: KinloomUiPlugin[] = [];
 
-  const [dataSource, narrativeAudioMod] = await Promise.all([
-    backendMode === 'http'
-      ? import('@kinloom/ui/adapters/httpWikiDataSource').then((mod) =>
-          mod.createHttpWikiDataSource({
-            apiBaseUrl: '',
-            assetBaseUrl: import.meta.env.BASE_URL,
-            fetchImpl: (input, init) => globalThis.fetch(input, init),
-          })
-        )
-      : Promise.resolve(
-          createStaticArchiveDataSource(import.meta.env.BASE_URL, (input, init) =>
-            globalThis.fetch(input, init)
-          )
-        ),
-    import('@kinloom/ui/plugins/narrativeAudioPlugin'),
-  ]);
-
+async function loadDemoPlugins(backendMode: BackendMode): Promise<KinloomUiPlugin[]> {
   const hasStaticBook = typeof __DEMO_HAS_STATIC_BOOK__ === 'boolean' && __DEMO_HAS_STATIC_BOOK__;
-  const plugins: KinloomUiPlugin[] = [narrativeAudioMod.createNarrativeAudioPlugin()];
+  const tasks: Array<Promise<KinloomUiPlugin | KinloomUiPlugin[]>> = [
+    import('@kinloom/ui/plugins/narrativeAudioPlugin').then((mod) => mod.createNarrativeAudioPlugin()),
+  ];
   if (backendMode === 'static' && !isAllPluginsEnabled() && hasStaticBook) {
-    const { createBookPublishingPlugin, createStaticBookPublishingClient } = await import(
-      '@kinloom/ui/plugins/bookPublishingPlugin'
-    );
-    plugins.push(
-      createBookPublishingPlugin({
-        client: createStaticBookPublishingClient({ baseUrl: import.meta.env.BASE_URL }),
-      })
+    tasks.push(
+      import('@kinloom/ui/plugins/bookPublishingPlugin').then(
+        ({ createBookPublishingPlugin, createStaticBookPublishingClient }) =>
+          createBookPublishingPlugin({
+            client: createStaticBookPublishingClient({ baseUrl: import.meta.env.BASE_URL }),
+          })
+      )
     );
   }
   if (isDemoPluginEnabled()) {
-    plugins.push((await import('./demoStoryPlugin.js')).demoStoryPlugin);
+    tasks.push(import('./demoStoryPlugin.js').then((mod) => mod.demoStoryPlugin));
   }
   if (isAllPluginsEnabled()) {
-    const { loadAllDemoPlugins } = await import('./loadAllPlugins.js');
-    plugins.push(...(await loadAllDemoPlugins()));
+    tasks.push(import('./loadAllPlugins.js').then(({ loadAllDemoPlugins }) => loadAllDemoPlugins()));
   } else if (isRecipesPluginEnabled()) {
-    plugins.push((await import('@kinloom/ui/plugins/recipesPlugin')).createRecipesUiPlugin());
+    tasks.push(import('@kinloom/ui/plugins/recipesPlugin').then((mod) => mod.createRecipesUiPlugin()));
   }
-
-  ReactDOM.createRoot(container).render(
-    <React.StrictMode>
-      <KinloomApp
-        siteConfig={demoSiteConfig}
-        dataSource={dataSource}
-        plugins={plugins}
-        baseUrl={import.meta.env.BASE_URL}
-      />
-    </React.StrictMode>
-  );
+  const loaded = await Promise.all(tasks);
+  return loaded.flat();
 }
 
-void bootstrap(rootElement);
+const DemoBootstrapApp: React.FC = () => {
+  const backendMode = useMemo(() => resolveBackendMode(), []);
+  const staticDataSource = useMemo<KinloomAppProps['dataSource'] | null>(
+    () =>
+      backendMode === 'static'
+        ? createStaticArchiveDataSource(import.meta.env.BASE_URL, (input, init) =>
+            globalThis.fetch(input, init)
+          )
+        : null,
+    [backendMode]
+  );
+  const [httpDataSource, setHttpDataSource] = useState<KinloomAppProps['dataSource'] | null>(null);
+  const [plugins, setPlugins] = useState<KinloomUiPlugin[]>(EMPTY_PLUGINS);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (backendMode === 'http') {
+      void import('@kinloom/ui/adapters/httpWikiDataSource')
+        .then((mod) => {
+          if (cancelled) {
+            return;
+          }
+          setHttpDataSource(
+            mod.createHttpWikiDataSource({
+              apiBaseUrl: '',
+              assetBaseUrl: import.meta.env.BASE_URL,
+              fetchImpl: (input, init) => globalThis.fetch(input, init),
+            })
+          );
+        })
+        .catch(() => {});
+    }
+    void loadDemoPlugins(backendMode)
+      .then((resolved) => {
+        if (!cancelled) {
+          setPlugins(resolved);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [backendMode]);
+
+  const dataSource = staticDataSource ?? httpDataSource;
+  if (!dataSource) {
+    return null;
+  }
+
+  return (
+    <KinloomApp
+      siteConfig={demoSiteConfig}
+      dataSource={dataSource}
+      plugins={plugins}
+      baseUrl={import.meta.env.BASE_URL}
+    />
+  );
+};
+
+ReactDOM.createRoot(rootElement).render(
+  <React.StrictMode>
+    <DemoBootstrapApp />
+  </React.StrictMode>
+);

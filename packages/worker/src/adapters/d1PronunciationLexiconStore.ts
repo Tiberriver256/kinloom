@@ -45,6 +45,12 @@ function rowToPronunciation(row: RawDbPronunciationLexiconRow): Pronunciation {
  * Cloudflare D1 implementation of PronunciationLexiconStore backed by the
  * `pronunciation_lexicon` table (migrations 0002_pronunciations.sql + 0003_pronunciation_provenance.sql).
  */
+const LEXICON_CACHE_TTL_MS = 30_000;
+const lexiconListCache = new WeakMap<
+  D1Database,
+  { readonly entries: Record<string, Pronunciation>; readonly expiresAtMs: number }
+>();
+
 export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
   readonly adapterKind = 'd1';
   private readonly db: D1Database;
@@ -54,6 +60,11 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
   }
 
   async list(): Promise<Record<string, Pronunciation>> {
+    const nowMs = Date.now();
+    const cached = lexiconListCache.get(this.db);
+    if (cached && cached.expiresAtMs > nowMs) {
+      return { ...cached.entries };
+    }
     try {
       const result = await withTransientD1Retry(() =>
         this.db
@@ -68,7 +79,8 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
         const row = parseDbPronunciationLexiconRow(rawRow);
         entries[row.term] = rowToPronunciation(row);
       }
-      return entries;
+      lexiconListCache.set(this.db, { entries, expiresAtMs: nowMs + LEXICON_CACHE_TTL_MS });
+      return { ...entries };
     } catch (error) {
       if (isMissingColumnError(error)) {
         const legacyResult = await withTransientD1Retry(() =>
@@ -83,7 +95,8 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
           const row = parseDbPronunciationLexiconRow(rawRow);
           entries[row.term] = rowToPronunciation(row);
         }
-        return entries;
+        lexiconListCache.set(this.db, { entries, expiresAtMs: nowMs + LEXICON_CACHE_TTL_MS });
+        return { ...entries };
       }
       if (isMissingTableError(error)) {
         return {};
@@ -148,6 +161,7 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
           )
           .run()
       );
+      lexiconListCache.delete(this.db);
       return normalized;
     } catch (error) {
       if (!isMissingColumnError(error)) {
@@ -179,6 +193,7 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
           )
           .run()
       );
+      lexiconListCache.delete(this.db);
       const legacyNormalized: Pronunciation = {};
       if (normalized.phonetic) legacyNormalized.phonetic = normalized.phonetic;
       if (normalized.ipa) legacyNormalized.ipa = normalized.ipa;
@@ -193,5 +208,6 @@ export class D1PronunciationLexiconStore implements PronunciationLexiconStore {
     await withTransientD1Retry(() =>
       this.db.prepare('DELETE FROM pronunciation_lexicon WHERE term = ?').bind(term).run()
     );
+    lexiconListCache.delete(this.db);
   }
 }

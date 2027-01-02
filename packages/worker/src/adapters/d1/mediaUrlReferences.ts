@@ -465,6 +465,70 @@ function isMediaUrlReferenceRowLivingLinked(
   return false;
 }
 
+export interface CollectedMediaReferencePersonIds {
+  readonly personIds: readonly string[];
+  readonly hasMalformed: boolean;
+}
+
+/**
+ * Extracts the exact set of person IDs referenced by `MEDIA_URL_REFERENCES_LOOKUP_SQL` rows
+ * so cold Worker isolates can verify living status via targeted primary-key lookups instead of
+ * scanning the entire `person` table.
+ */
+export function collectReferencedPersonIdsFromMediaRows(
+  rawRows: readonly unknown[]
+): CollectedMediaReferencePersonIds {
+  const personIds = new Set<string>();
+  let hasMalformed = false;
+
+  for (const rawRow of rawRows) {
+    const row = parseMediaUrlReferenceLookupRow(rawRow);
+    if (!row) {
+      continue;
+    }
+    if (
+      row.is_malformed === 1 ||
+      row.source_kind === 'media_malformed' ||
+      row.source_kind === 'event_malformed'
+    ) {
+      hasMalformed = true;
+      continue;
+    }
+    if (
+      (row.source_kind === 'person_portrait' ||
+        row.source_kind === 'media_person' ||
+        row.source_kind === 'event_person') &&
+      row.linked_person_id !== null
+    ) {
+      personIds.add(row.linked_person_id);
+      continue;
+    }
+    if (row.source_kind === 'media_event' && row.linked_event_id !== null && row.event_data_json !== null) {
+      try {
+        const parsedJson: unknown = JSON.parse(row.event_data_json);
+        if (typeof parsedJson !== 'object' || parsedJson === null) {
+          hasMalformed = true;
+          continue;
+        }
+        const parsedEv = safeParseEntityPayload('event', parsedJson);
+        if (!parsedEv.success) {
+          hasMalformed = true;
+          continue;
+        }
+        for (const pt of parsedEv.data.participants) {
+          if (pt.person_id) {
+            personIds.add(pt.person_id);
+          }
+        }
+      } catch {
+        hasMalformed = true;
+      }
+    }
+  }
+
+  return { personIds: [...personIds], hasMalformed };
+}
+
 /**
  * Evaluates rows returned by `MEDIA_URL_REFERENCES_LOOKUP_SQL` against the current set of
  * effective living person IDs using `validateMediaForPrivacy` for event-linked media and

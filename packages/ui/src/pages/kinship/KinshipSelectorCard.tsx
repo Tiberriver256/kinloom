@@ -196,62 +196,104 @@ function formatKinshipFilterStatus(filteredCount: number, trimmedFilter: string)
   return `${filteredCount} ${noun} matching “${trimmedFilter}”`;
 }
 
+const MAX_VISIBLE_KINSHIP_OPTIONS = 100;
+
+function limitKinshipOptions(
+  options: readonly Person[],
+  selectedId: string,
+  limit: number
+): readonly Person[] {
+  if (options.length <= limit) {
+    return options;
+  }
+  const sliced = options.slice(0, limit);
+  if (!selectedId || sliced.some((p) => p.id === selectedId)) {
+    return sliced;
+  }
+  const selected = options.find((p) => p.id === selectedId);
+  if (!selected) {
+    return sliced;
+  }
+  return [selected, ...options.slice(0, limit - 1)];
+}
+
 const KinshipSelectorGrid: React.FC<{
   readonly effectiveFromId: string;
   readonly effectiveToId: string;
   readonly fromOptions: readonly Person[];
   readonly toOptions: readonly Person[];
   readonly onSyncPair: (nextFromId: string, nextToId: string) => void;
-}> = ({ effectiveFromId, effectiveToId, fromOptions, toOptions, onSyncPair }) => (
-  <div className={cx(kinshipStyles, 'kinship-selector-grid')}>
-    <label className={cx(kinshipStyles, 'kinship-field kinship-field-a')}>
-      <span>Person A</span>
-      <Select
-        variant="compact"
-        value={effectiveFromId}
-        onChange={(e) => {
-          onSyncPair(e.target.value, effectiveToId);
-        }}
-      >
-        {fromOptions.map((p) => (
-          <option key={p.id} value={p.id}>
-            {formatKinshipPersonOption(p)}
-          </option>
-        ))}
-      </Select>
-    </label>
+}> = ({ effectiveFromId, effectiveToId, fromOptions, toOptions, onSyncPair }) => {
+  const visibleFromOptions = limitKinshipOptions(fromOptions, effectiveFromId, MAX_VISIBLE_KINSHIP_OPTIONS);
+  const visibleToOptions = limitKinshipOptions(toOptions, effectiveToId, MAX_VISIBLE_KINSHIP_OPTIONS);
+  const totalCount = Math.max(fromOptions.length, toOptions.length);
+  const isTruncated = totalCount > MAX_VISIBLE_KINSHIP_OPTIONS;
 
-    <button
-      type="button"
-      className={joinClasses(cx(controlStyles, 'cta-btn-secondary'), cx(kinshipStyles, 'kinship-swap-btn'))}
-      onClick={() => {
-        onSyncPair(effectiveToId, effectiveFromId);
-      }}
-      aria-label="Swap relatives"
-      title="Swap Person A and Person B"
-    >
-      <span aria-hidden="true">⇄</span>
-      <span className={cx(kinshipStyles, 'kinship-swap-text')}> Swap</span>
-    </button>
+  return (
+    <>
+      <div className={cx(kinshipStyles, 'kinship-selector-grid')}>
+        <label className={cx(kinshipStyles, 'kinship-field kinship-field-a')}>
+          <span>Person A</span>
+          <Select
+            variant="compact"
+            value={effectiveFromId}
+            onChange={(e) => {
+              onSyncPair(e.target.value, effectiveToId);
+            }}
+          >
+            {visibleFromOptions.map((p) => (
+              <option key={p.id} value={p.id}>
+                {formatKinshipPersonOption(p)}
+              </option>
+            ))}
+          </Select>
+        </label>
 
-    <label className={cx(kinshipStyles, 'kinship-field kinship-field-b')}>
-      <span>Person B</span>
-      <Select
-        variant="compact"
-        value={effectiveToId}
-        onChange={(e) => {
-          onSyncPair(effectiveFromId, e.target.value);
-        }}
-      >
-        {toOptions.map((p) => (
-          <option key={p.id} value={p.id}>
-            {formatKinshipPersonOption(p)}
-          </option>
-        ))}
-      </Select>
-    </label>
-  </div>
-);
+        <button
+          type="button"
+          className={joinClasses(
+            cx(controlStyles, 'cta-btn-secondary'),
+            cx(kinshipStyles, 'kinship-swap-btn')
+          )}
+          onClick={() => {
+            onSyncPair(effectiveToId, effectiveFromId);
+          }}
+          aria-label="Swap relatives"
+          title="Swap Person A and Person B"
+        >
+          <span aria-hidden="true">⇄</span>
+          <span className={cx(kinshipStyles, 'kinship-swap-text')}> Swap</span>
+        </button>
+
+        <label className={cx(kinshipStyles, 'kinship-field kinship-field-b')}>
+          <span>Person B</span>
+          <Select
+            variant="compact"
+            value={effectiveToId}
+            onChange={(e) => {
+              onSyncPair(effectiveFromId, e.target.value);
+            }}
+          >
+            {visibleToOptions.map((p) => (
+              <option key={p.id} value={p.id}>
+                {formatKinshipPersonOption(p)}
+              </option>
+            ))}
+          </Select>
+        </label>
+      </div>
+      {isTruncated && (
+        <p
+          className={cx(controlStyles, 'empty-ring-note')}
+          style={{ margin: '6px 0 0', fontSize: 'var(--text-xs)' }}
+        >
+          Showing first {MAX_VISIBLE_KINSHIP_OPTIONS} of {totalCount} relatives — filter by name or year to
+          narrow.
+        </p>
+      )}
+    </>
+  );
+};
 
 export const KinshipSelectorCard: React.FC<KinshipSelectorCardProps> = ({
   selectableCount,

@@ -102,6 +102,9 @@ export const TreeMinimap = memo(function TreeMinimap({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const viewportRectRef = useRef<SVGRectElement | null>(null);
   const draggingPointerIdRef = useRef<number | null>(null);
+  const dragRectRef = useRef<DOMRect | null>(null);
+  const pendingDragPointRef = useRef<{ readonly clientX: number; readonly clientY: number } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   const panelId = useId();
 
   const { bounds } = layout;
@@ -112,12 +115,12 @@ export const TreeMinimap = memo(function TreeMinimap({
   useMinimapViewportSync(viewportRectRef, bounds, expanded, getViewportSnapshot, subscribeTransform);
 
   const navigateFromClientPoint = useCallback(
-    (clientX: number, clientY: number): void => {
+    (clientX: number, clientY: number, cachedRect?: DOMRect | null): void => {
       const svg = svgRef.current;
       if (!svg) {
         return;
       }
-      const rect = svg.getBoundingClientRect();
+      const rect = cachedRect ?? svg.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) {
         return;
       }
@@ -127,6 +130,42 @@ export const TreeMinimap = memo(function TreeMinimap({
     },
     [bounds.minX, bounds.minY, graphH, graphW, onNavigateToPoint]
   );
+
+  const cancelScheduledDrag = useCallback((): void => {
+    if (dragRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    pendingDragPointRef.current = null;
+  }, []);
+
+  const scheduleDragNavigate = useCallback(
+    (clientX: number, clientY: number): void => {
+      pendingDragPointRef.current = { clientX, clientY };
+      if (dragRafRef.current !== null) {
+        return;
+      }
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+        const pt = pendingDragPointRef.current;
+        pendingDragPointRef.current = null;
+        if (pt) {
+          navigateFromClientPoint(pt.clientX, pt.clientY, dragRectRef.current);
+        }
+        return;
+      }
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        const pt = pendingDragPointRef.current;
+        pendingDragPointRef.current = null;
+        if (pt) {
+          navigateFromClientPoint(pt.clientX, pt.clientY, dragRectRef.current);
+        }
+      });
+    },
+    [navigateFromClientPoint]
+  );
+
+  useEffect(() => cancelScheduledDrag, [cancelScheduledDrag]);
 
   const staticSvgLayer = useMemo(() => {
     if (!expanded) {
@@ -240,6 +279,7 @@ export const TreeMinimap = memo(function TreeMinimap({
           onPointerDown={(e) => {
             e.stopPropagation();
             draggingPointerIdRef.current = e.pointerId;
+            dragRectRef.current = svgRef.current?.getBoundingClientRect() ?? null;
             if (typeof e.currentTarget.setPointerCapture === 'function') {
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -247,24 +287,32 @@ export const TreeMinimap = memo(function TreeMinimap({
                 // Ignore synthetic events without an active pointer capture target.
               }
             }
-            navigateFromClientPoint(e.clientX, e.clientY);
+            navigateFromClientPoint(e.clientX, e.clientY, dragRectRef.current);
           }}
           onPointerMove={(e) => {
             if (draggingPointerIdRef.current !== e.pointerId) {
               return;
             }
             e.stopPropagation();
-            navigateFromClientPoint(e.clientX, e.clientY);
+            scheduleDragNavigate(e.clientX, e.clientY);
           }}
           onPointerUp={(e) => {
             if (draggingPointerIdRef.current === e.pointerId) {
               e.stopPropagation();
+              const pending = pendingDragPointRef.current;
+              cancelScheduledDrag();
+              if (pending) {
+                navigateFromClientPoint(pending.clientX, pending.clientY, dragRectRef.current);
+              }
               draggingPointerIdRef.current = null;
+              dragRectRef.current = null;
             }
           }}
           onPointerCancel={(e) => {
             if (draggingPointerIdRef.current === e.pointerId) {
+              cancelScheduledDrag();
               draggingPointerIdRef.current = null;
+              dragRectRef.current = null;
             }
           }}
           onClick={(e) => {

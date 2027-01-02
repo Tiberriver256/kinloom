@@ -14,7 +14,14 @@ export function slugify(value: string): string {
   return slug || 'unknown';
 }
 
-export function makeUniqueSlug(name: string, birthYear: number | null, used: Set<string>): string {
+const slugNextIndexByUsedSet = new WeakMap<Set<string>, Map<string, number>>();
+
+export function makeUniqueSlug(
+  name: string,
+  birthYear: number | null,
+  used: Set<string>,
+  nextIndexByBase?: Map<string, number>
+): string {
   const base = slugify(name);
   if (!used.has(base)) {
     used.add(base);
@@ -27,12 +34,18 @@ export function makeUniqueSlug(name: string, birthYear: number | null, used: Set
       return withYear;
     }
   }
-  let idx = 2;
+  let indexMap = nextIndexByBase ?? slugNextIndexByUsedSet.get(used);
+  if (!indexMap) {
+    indexMap = new Map<string, number>();
+    slugNextIndexByUsedSet.set(used, indexMap);
+  }
+  let idx = indexMap.get(base) ?? 2;
   while (used.has(`${base}-${idx}`)) {
     idx += 1;
   }
   const cand = `${base}-${idx}`;
   used.add(cand);
+  indexMap.set(base, idx + 1);
   return cand;
 }
 

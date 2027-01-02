@@ -62,6 +62,70 @@ export function indexDirectorySha256(dirPath: string, cache?: Map<string, string
   return byHash;
 }
 
+export interface DirectorySizeDedupIndex {
+  findMatchBySizeAndSha256(byteLength: number, sha256: string): string | undefined;
+}
+
+/**
+ * Indexes a directory by file byte size (using `stat` only, zero file reads) and
+ * computes SHA-256 digests lazily only for buckets whose size matches a queried file.
+ */
+export function createDirectorySizeDedupIndex(dirPath: string): DirectorySizeDedupIndex {
+  const resolvedRoot = path.resolve(dirPath);
+  const pathsBySize = new Map<number, string[]>();
+  const hashedBySize = new Map<number, Map<string, string>>();
+
+  const walk = (currentDir: string): void => {
+    const entries = fs
+      .readdirSync(currentDir, { withFileTypes: true })
+      .toSorted((a, b) => fastLocaleCompare(a.name, b.name));
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
+        if (!stat?.isFile()) {
+          continue;
+        }
+        let bucket = pathsBySize.get(stat.size);
+        if (!bucket) {
+          bucket = [];
+          pathsBySize.set(stat.size, bucket);
+        }
+        bucket.push(fullPath);
+      }
+    }
+  };
+
+  walk(resolvedRoot);
+
+  return {
+    findMatchBySizeAndSha256(byteLength: number, sha256: string): string | undefined {
+      const bucket = pathsBySize.get(byteLength);
+      if (!bucket || bucket.length === 0) {
+        return undefined;
+      }
+      let bySha = hashedBySize.get(byteLength);
+      if (!bySha) {
+        bySha = new Map<string, string>();
+        for (let i = 0; i < bucket.length; i += 1) {
+          const candidatePath = bucket[i];
+          if (!candidatePath) {
+            continue;
+          }
+          const digest = hashFileSha256(candidatePath);
+          if (!bySha.has(digest)) {
+            bySha.set(digest, candidatePath);
+          }
+        }
+        hashedBySize.set(byteLength, bySha);
+      }
+      return bySha.get(sha256);
+    },
+  };
+}
+
 export interface LiveMediaFileCollision {
   file: string;
   live_media_id: string;

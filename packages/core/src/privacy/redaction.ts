@@ -88,6 +88,49 @@ function scrubEventSourcesLivingNames(sources: RawEvent['sources'], livingPatter
   }
 }
 
+function cloneEventFast<T extends RawEvent | ArchiveEvent>(ev: T): T {
+  const pts = ev.participants;
+  const participants = new Array(pts.length);
+  for (let i = 0; i < pts.length; i += 1) {
+    const pt = pts[i];
+    if (pt) {
+      participants[i] = { ...pt };
+    }
+  }
+  const srcs = ev.sources;
+  const sources = new Array(srcs.length);
+  for (let i = 0; i < srcs.length; i += 1) {
+    const sr = srcs[i];
+    if (sr) {
+      sources[i] = { ...sr };
+    }
+  }
+  const copy = {
+    ...ev,
+    participants,
+    sources,
+  } as T;
+  if ('place_ancestors' in ev && Array.isArray(ev.place_ancestors)) {
+    (copy as ArchiveEvent).place_ancestors = ev.place_ancestors.slice();
+  }
+  if (ev.alternate_dates !== undefined) {
+    copy.alternate_dates = ev.alternate_dates.map((a) => ({ ...a }));
+  }
+  if (ev.alternate_places !== undefined) {
+    copy.alternate_places = ev.alternate_places.map((a) => ({ ...a }));
+  }
+  if (ev.fact_conflicts !== undefined) {
+    copy.fact_conflicts = ev.fact_conflicts.map((a) => ({ ...a }));
+  }
+  if (ev.weather_metrics !== undefined) {
+    copy.weather_metrics = { ...ev.weather_metrics };
+  }
+  if (ev.extensions !== undefined) {
+    copy.extensions = structuredClone(ev.extensions);
+  }
+  return copy;
+}
+
 /**
  * Redacts a single compiled event for living-person privacy in `'public'` or `'private'` mode.
  *
@@ -130,7 +173,7 @@ export function redactSingleEvent(
   }
 
   if (!hasLivingParticipant) {
-    const copy = options?.clone === false ? event : structuredClone(event);
+    const copy = options?.clone === false ? event : cloneEventFast(event);
     if (mode === 'public') {
       if (livingPattern) {
         if (copy.title) {
@@ -145,7 +188,7 @@ export function redactSingleEvent(
     return copy;
   }
 
-  const copy = options?.clone === false ? event : structuredClone(event);
+  const copy = options?.clone === false ? event : cloneEventFast(event);
 
   if (mode === 'public') {
     if (copy.title) {
@@ -220,21 +263,26 @@ function collectReviewFlagsForField(
   fieldLabel: 'event title' | 'summary prose',
   pattern: RegExp,
   reviewFlags: string[]
-): void {
+): boolean {
   if (!fieldText || !mayMatchPattern(pattern, fieldText)) {
-    return;
+    return false;
   }
+  let matched = false;
   const seen = new Set<string>();
   const hasLeadingBoundaryGroup = pattern.source.startsWith(UNICODE_LIVING_BOUNDARY_PREFIX);
   pattern.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(fieldText)) !== null) {
     const lname = hasLeadingBoundaryGroup ? match[2] : match[0];
-    if (lname && !seen.has(lname)) {
-      seen.add(lname);
-      reviewFlags.push(`[${eventId}] '${title}' mentions living person '${lname}' in ${fieldLabel}.`);
+    if (lname) {
+      matched = true;
+      if (!seen.has(lname)) {
+        seen.add(lname);
+        reviewFlags.push(`[${eventId}] '${title}' mentions living person '${lname}' in ${fieldLabel}.`);
+      }
     }
   }
+  return matched;
 }
 
 function applyPrivacyFilterCore<TPerson extends RawPerson>(
@@ -320,7 +368,7 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
     }
 
     if (!hasLivingParticipant) {
-      const copy = cloneInputs ? structuredClone(ev) : ev;
+      const copy = cloneInputs ? cloneEventFast(ev) : ev;
       if (mode === 'public') {
         scrubEventSourcesLivingNames(copy.sources, sourceLivingPattern);
         if (reviewPattern || unlinkedEventTextPattern) {
@@ -328,9 +376,18 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
           const summary = copy.summary || '';
           const combinedText = title && summary ? `${title}\n${summary}` : title || summary;
           if (combinedText && (!livingPattern || mayMatchPattern(livingPattern, combinedText))) {
+            let titleMatchedReview = true;
+            let summaryMatchedReview = true;
             if (reviewPattern) {
-              collectReviewFlagsForField(copy.id, title, title, 'event title', reviewPattern, reviewFlags);
-              collectReviewFlagsForField(
+              titleMatchedReview = collectReviewFlagsForField(
+                copy.id,
+                title,
+                title,
+                'event title',
+                reviewPattern,
+                reviewFlags
+              );
+              summaryMatchedReview = collectReviewFlagsForField(
                 copy.id,
                 title,
                 summary,
@@ -340,10 +397,11 @@ function applyPrivacyFilterCore<TPerson extends RawPerson>(
               );
             }
             if (unlinkedEventTextPattern) {
-              if (title) {
+              const samePattern = reviewPattern === unlinkedEventTextPattern;
+              if (title && (!samePattern || titleMatchedReview)) {
                 copy.title = scrubLivingNames(title, unlinkedEventTextPattern);
               }
-              if (summary) {
+              if (summary && (!samePattern || summaryMatchedReview)) {
                 copy.summary = scrubLivingNames(summary, unlinkedEventTextPattern);
               }
             }

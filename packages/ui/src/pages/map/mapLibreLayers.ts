@@ -1,7 +1,5 @@
 import type { FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, Source } from 'maplibre-gl';
-import { setMaxParallelImageRequests, setWorkerCount, setWorkerUrl } from 'maplibre-gl';
-import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import {
   ARCHIVAL_BASEMAP_FONTS,
   applyArchivalBasemapTheme,
@@ -12,6 +10,7 @@ import {
 import { PAPER_LAND_LAYER_ID } from '../../browser/ohmStyle.js';
 import { getOfflineBasemapPalette, OFFLINE_BASEMAP_LAYER_IDS } from '../../lib/mapOfflineBasemap.js';
 import { getResolvedThemeColorTokens } from '../../lib/tokens.js';
+import type { MapLibreModule } from './loadMapLibre.js';
 import { SOURCE_ID, STOP_LAYER_ID } from './mapOverlayData.js';
 
 let maplibreConfigured = false;
@@ -20,19 +19,24 @@ const pointerBound = new WeakSet<MapLibreMap>();
 
 ensureOpenFreeMapPreconnect();
 
-export function ensureMapLibreConfigured(): void {
+export function ensureMapLibreConfigured(
+  maplibre: Pick<MapLibreModule, 'setMaxParallelImageRequests' | 'setWorkerCount' | 'setWorkerUrl'>,
+  workerUrl?: string
+): void {
   ensureOpenFreeMapPreconnect();
   if (maplibreConfigured || typeof window === 'undefined') {
     return;
   }
   maplibreConfigured = true;
-  setWorkerUrl(maplibreWorkerUrl);
+  if (workerUrl) {
+    maplibre.setWorkerUrl(workerUrl);
+  }
   const workerCount = Math.min(
     2,
     typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2
   );
-  setWorkerCount(workerCount);
-  setMaxParallelImageRequests(16);
+  maplibre.setWorkerCount(workerCount);
+  maplibre.setMaxParallelImageRequests(16);
 }
 
 export function setPeriodBasemap(map: MapLibreMap, isDark = false): void {

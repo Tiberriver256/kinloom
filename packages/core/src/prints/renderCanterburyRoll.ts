@@ -1,3 +1,4 @@
+import { fastLocaleCompare } from '../fastCompare.js';
 import { buildThemeBranchMap, getArchivalWallPrintPaletteTheme, type PrintPaletteTheme } from './palettes.js';
 import {
   esc,
@@ -76,7 +77,7 @@ function compareByBranchBirthName(
   if (ba !== bb) {
     return ba - bb;
   }
-  return (a.birthYear ?? 9999) - (b.birthYear ?? 9999) || a.fullName.localeCompare(b.fullName);
+  return (a.birthYear ?? 9999) - (b.birthYear ?? 9999) || fastLocaleCompare(a.fullName, b.fullName);
 }
 
 /**
@@ -142,7 +143,7 @@ function buildSpouseClusters(
     (a, b) =>
       a.primaryBranchOrder - b.primaryBranchOrder ||
       a.earliestBirth - b.earliestBirth ||
-      (a.members[0] as PrintPerson).fullName.localeCompare((b.members[0] as PrintPerson).fullName)
+      fastLocaleCompare((a.members[0] as PrintPerson).fullName, (b.members[0] as PrintPerson).fullName)
   );
   return clusters;
 }
@@ -948,13 +949,29 @@ export function renderCanterburyRollSvg(
     const opacity = child.isDirectLine ? 0.94 : multiTierArchive ? 0.62 : 0.72;
     const beadR = child.isDirectLine ? 3.2 : 2.3;
 
-    ribbonSvg.push(`
-      <path d="${dPath}" fill="none" stroke="${activeTheme.halo}" stroke-width="${(outerW + 2.8).toFixed(1)}" stroke-linecap="round" opacity="0.78" />
-      <path d="${dPath}" fill="none" stroke="${palette.main}" stroke-width="${outerW}" stroke-linecap="round" opacity="${opacity}" />
-      <path d="${dPath}" fill="none" stroke="${activeTheme.vellumStops[0]}" stroke-width="${innerW}" stroke-linecap="round" opacity="${child.isDirectLine ? 0.92 : 0.78}" />
-      ${isSingleParent ? `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.5" fill="${activeTheme.cardBg}" stroke="${palette.main}" stroke-width="1.2" opacity="${opacity}" />` : ''}
-      <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="${beadR}" fill="${activeTheme.cardBg}" stroke="${palette.main}" stroke-width="1.3" opacity="${opacity}" />
-    `);
+    const denseRoll = archive.people.length > 400;
+    const txFixed = tx.toFixed(1);
+    const tyFixed = ty.toFixed(1);
+    if (denseRoll) {
+      ribbonSvg.push(
+        `<path class="cr-rb" d="${dPath}" stroke="${palette.main}" stroke-width="${outerW}" opacity="${opacity}"/>` +
+          (isSingleParent
+            ? `<circle class="cr-bd" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.5" stroke="${palette.main}" stroke-width="1.2" opacity="${opacity}"/>`
+            : '') +
+          `<circle class="cr-bd" cx="${txFixed}" cy="${tyFixed}" r="${beadR}" stroke="${palette.main}" opacity="${opacity}"/>`
+      );
+    } else {
+      const rId = `cr_r${ribbonSvg.length}`;
+      ribbonSvg.push(
+        `<path id="${rId}" class="cr-rb" d="${dPath}" stroke="${activeTheme.halo}" stroke-width="${(outerW + 2.8).toFixed(1)}" opacity="0.78"/>` +
+          `<use href="#${rId}" class="cr-rb" stroke="${palette.main}" stroke-width="${outerW}" opacity="${opacity}"/>` +
+          `<use href="#${rId}" class="cr-rb" stroke="${activeTheme.vellumStops[0]}" stroke-width="${innerW}" opacity="${child.isDirectLine ? 0.92 : 0.78}"/>` +
+          (isSingleParent
+            ? `<circle class="cr-bd" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.5" stroke="${palette.main}" stroke-width="1.2" opacity="${opacity}"/>`
+            : '') +
+          `<circle class="cr-bd" cx="${txFixed}" cy="${tyFixed}" r="${beadR}" stroke="${palette.main}" opacity="${opacity}"/>`
+      );
+    }
   }
 
   const nodesSvg: string[] = [];
@@ -969,37 +986,37 @@ export function renderCanterburyRollSvg(
     const rFillet = Math.max(6, pt.r - (pt.isFocal ? 4.4 : 3.6));
     const rInner = Math.max(5, pt.r - (pt.isFocal ? 6.2 : 5.4));
     const monoSize = pt.isFocal ? (rOuter >= 44 ? 20 : 17) : rOuter >= 34 ? 15.5 : 13.5;
+    const xStr = pt.x.toFixed(1);
+    const yStr = pt.y.toFixed(1);
 
     const interior = p.portraitHref
-      ? `
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rInner.toFixed(1)}" fill="${activeTheme.panelBg}" />
-        <image href="${esc(p.portraitHref)}" x="${(pt.x - rInner).toFixed(1)}" y="${(pt.y - rInner).toFixed(1)}" width="${(rInner * 2).toFixed(1)}" height="${(rInner * 2).toFixed(1)}" preserveAspectRatio="xMidYMin slice" clip-path="url(#p1_clip_${esc(p.id)})" filter="url(#sepiaCameo)" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rInner.toFixed(1)}" fill="none" stroke="${activeTheme.ink}" stroke-width="1.2" opacity="0.22" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rFillet.toFixed(1)}" fill="none" stroke="${pt.isFocal ? activeTheme.goldBright : activeTheme.ruleMuted}" stroke-width="0.95" opacity="0.92" />
-      `
-      : `
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rFillet.toFixed(1)}" fill="${activeTheme.panelBg}" stroke="${pt.isFocal ? activeTheme.goldBright : palette.soft}" stroke-width="0.95" opacity="0.96" />
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${Math.max(4, rFillet - 3.6).toFixed(1)}" fill="none" stroke="${pt.isFocal ? activeTheme.gold : palette.soft}" stroke-width="0.55" stroke-dasharray="2,2" opacity="0.58" />
-        <text x="${pt.x.toFixed(1)}" dx="0.3" y="${(pt.y + monoSize * 0.34).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${monoSize}" font-weight="600" fill="${pt.isFocal ? activeTheme.accent : palette.main}" letter-spacing="0.6">${esc(initials(p.fullName))}</text>
-      `;
+      ? `<circle cx="${xStr}" cy="${yStr}" r="${rInner.toFixed(1)}" fill="${activeTheme.panelBg}"/>` +
+        `<image href="${esc(p.portraitHref)}" x="${(pt.x - rInner).toFixed(1)}" y="${(pt.y - rInner).toFixed(1)}" width="${(rInner * 2).toFixed(1)}" height="${(rInner * 2).toFixed(1)}" preserveAspectRatio="xMidYMin slice" clip-path="url(#p1_clip_${esc(p.id)})" filter="url(#sepiaCameo)"/>` +
+        `<circle cx="${xStr}" cy="${yStr}" r="${rInner.toFixed(1)}" fill="none" stroke="${activeTheme.ink}" stroke-width="1.2" opacity="0.22"/>` +
+        `<circle cx="${xStr}" cy="${yStr}" r="${rFillet.toFixed(1)}" fill="none" stroke="${pt.isFocal ? activeTheme.goldBright : activeTheme.ruleMuted}" stroke-width="0.95" opacity="0.92"/>`
+      : `<circle cx="${xStr}" cy="${yStr}" r="${rFillet.toFixed(1)}" fill="${activeTheme.panelBg}" stroke="${pt.isFocal ? activeTheme.goldBright : palette.soft}" stroke-width="0.95" opacity="0.96"/>` +
+        `<circle cx="${xStr}" cy="${yStr}" r="${Math.max(4, rFillet - 3.6).toFixed(1)}" fill="none" stroke="${pt.isFocal ? activeTheme.gold : palette.soft}" stroke-width="0.55" stroke-dasharray="2,2" opacity="0.58"/>` +
+        `<text class="cr-in" x="${xStr}" dx="0.3" y="${(pt.y + monoSize * 0.34).toFixed(1)}" font-size="${monoSize}" fill="${pt.isFocal ? activeTheme.accent : palette.main}">${esc(initials(p.fullName))}</text>`;
 
+    const nameClass = pt.isFocal || p.isDirectLine ? 'cr-nm cr-b' : 'cr-nm cr-m';
+    const nameFs = meta.fontSize.toFixed(1);
     const nameSvg = meta.nameLines
       .map(
         (ln, i) =>
-          `<text x="${pt.x.toFixed(1)}" y="${(meta.firstLabelY + i * meta.lineStep).toFixed(1)}" text-anchor="middle" font-family="${PRINT_SERIF_FONT}" font-size="${meta.fontSize.toFixed(1)}" font-weight="${pt.isFocal || p.isDirectLine ? 600 : 500}" fill="${activeTheme.ink}" paint-order="stroke fill" stroke="${activeTheme.pillBg}" stroke-width="2.4" stroke-linejoin="round">${esc(ln)}</text>`
+          `<text class="${nameClass}" x="${xStr}" y="${(meta.firstLabelY + i * meta.lineStep).toFixed(1)}" font-size="${nameFs}">${esc(ln)}</text>`
       )
       .join('');
 
-    nodesSvg.push(`
-      <g class="person-node" data-id="${esc(p.id)}">
-        ${pt.isFocal ? renderFocalFoliateHalo(pt.x, pt.y, rOuter, activeTheme) : ''}
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rOuter.toFixed(1)}" fill="${activeTheme.cardBg}" stroke="${ringColor}" stroke-width="${pt.isFocal ? 3.4 : 2.3}" />
-        ${interior}
-        <rect x="${(pt.x - meta.pillW / 2).toFixed(1)}" y="${meta.pillTop.toFixed(1)}" width="${meta.pillW.toFixed(1)}" height="${meta.pillH.toFixed(1)}" rx="5" fill="${activeTheme.pillBg}" fill-opacity="0.97" stroke="${activeTheme.pillStroke}" stroke-width="0.7" />
-        ${nameSvg}
-        <text x="${pt.x.toFixed(1)}" y="${meta.datesY.toFixed(1)}" text-anchor="middle" font-family="${PRINT_MONO_FONT}" font-size="${meta.dateFontSize.toFixed(1)}" font-weight="400" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${esc(p.lifespanLabel)}</text>
-      </g>
-    `);
+    nodesSvg.push(
+      `<g class="person-node" data-id="${esc(p.id)}">` +
+        (pt.isFocal ? renderFocalFoliateHalo(pt.x, pt.y, rOuter, activeTheme) : '') +
+        `<circle cx="${xStr}" cy="${yStr}" r="${rOuter.toFixed(1)}" fill="${activeTheme.cardBg}" stroke="${ringColor}" stroke-width="${pt.isFocal ? 3.4 : 2.3}"/>` +
+        interior +
+        `<rect class="cr-pl" x="${(pt.x - meta.pillW / 2).toFixed(1)}" y="${meta.pillTop.toFixed(1)}" width="${meta.pillW.toFixed(1)}" height="${meta.pillH.toFixed(1)}" rx="5"/>` +
+        nameSvg +
+        `<text class="cr-dt" x="${xStr}" y="${meta.datesY.toFixed(1)}" font-size="${meta.dateFontSize.toFixed(1)}">${esc(p.lifespanLabel)}</text>` +
+        `</g>`
+    );
   }
 
   let sparseScrollFinials = '';
@@ -1114,6 +1131,16 @@ export function renderCanterburyRollSvg(
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
     <defs>
+      <style><![CDATA[
+        .cr-nm{font-family:${PRINT_SERIF_FONT};text-anchor:middle;fill:${activeTheme.ink};paint-order:stroke fill;stroke:${activeTheme.pillBg};stroke-width:2.4;stroke-linejoin:round}
+        .cr-b{font-weight:600}
+        .cr-m{font-weight:500}
+        .cr-dt{font-family:${PRINT_MONO_FONT};text-anchor:middle;font-weight:400;fill:${activeTheme.inkMuted};font-variant-numeric:tabular-nums}
+        .cr-in{font-family:${PRINT_SERIF_FONT};text-anchor:middle;font-weight:600;letter-spacing:.6px}
+        .cr-pl{fill:${activeTheme.pillBg};fill-opacity:.97;stroke:${activeTheme.pillStroke};stroke-width:.7}
+        .cr-rb{fill:none;stroke-linecap:round}
+        .cr-bd{fill:${activeTheme.cardBg};stroke-width:1.3}
+      ]]></style>
       <radialGradient id="vellumBg" cx="50%" cy="46%" r="68%">
         <stop offset="0%" stop-color="${activeTheme.vellumStops[0]}" />
         <stop offset="72%" stop-color="${activeTheme.vellumStops[1]}" />
@@ -1161,7 +1188,7 @@ export function renderCanterburyRollSvg(
     <g id="marginalia-right">${rightNotes.join('\n')}</g>
     <g id="ribbons">${ribbonSvg.join('\n')}</g>
     <g id="spouses">${spouseSvg.join('\n')}</g>
-    <g id="nodes">${nodesSvg.join('\n')}</g>
+    <g id="nodes" paint-order="stroke fill">${nodesSvg.join('\n')}</g>
 
     <g id="colophon">
       <line x1="96" y1="3360" x2="2304" y2="3360" stroke="${activeTheme.ruleStrong}" stroke-width="1.4" />

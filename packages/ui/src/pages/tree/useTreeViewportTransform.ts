@@ -186,6 +186,11 @@ export function useTreeViewportTransform(params: {
   }));
   const windowSizeRef = useRef<{ readonly width: number; readonly height: number }>(initialWindowSize);
   const pendingInitialViewportRef = useRef<InitialViewportRequest | null>(null);
+  const safeInsetsCacheRef = useRef<{
+    readonly insets: SafeViewportInsets;
+    readonly includeDrawer: boolean;
+    readonly ts: number;
+  } | null>(null);
   const containerRectRef = useRef<ContainerOffsetRect>({
     left: 0,
     top: 0,
@@ -199,6 +204,7 @@ export function useTreeViewportTransform(params: {
       return undefined;
     }
     const onResize = (): void => {
+      safeInsetsCacheRef.current = null;
       if (window.innerWidth > 0 && window.innerHeight > 0) {
         windowSizeRef.current = { width: window.innerWidth, height: window.innerHeight };
       }
@@ -406,18 +412,33 @@ export function useTreeViewportTransform(params: {
   );
 
   const measureSafeInsets = useCallback(
-    (options?: { readonly includeDrawer?: boolean }): SafeViewportInsets => {
+    (options?: { readonly includeDrawer?: boolean; readonly useCached?: boolean }): SafeViewportInsets => {
+      const includeDrawer = options?.includeDrawer ?? false;
       const container = containerRef.current;
       const { width: vw, height: vh } = getViewportSize();
-      return measureSafeViewportInsets({
+      const now = performance.now();
+      const cached = safeInsetsCacheRef.current;
+      if (
+        options?.useCached &&
+        cached !== null &&
+        cached.includeDrawer === includeDrawer &&
+        cached.insets.viewportWidth === vw &&
+        cached.insets.viewportHeight === vh &&
+        now - cached.ts < 250
+      ) {
+        return cached.insets;
+      }
+      const insets = measureSafeViewportInsets({
         container,
         viewportWidth: vw,
         viewportHeight: vh,
         toolbarEl: toolbarRef?.current ?? null,
         controlsEl: controlsRef?.current ?? null,
         minimapEl: minimapRef?.current ?? null,
-        includeDrawer: options?.includeDrawer ?? false,
+        includeDrawer,
       });
+      safeInsetsCacheRef.current = { insets, includeDrawer, ts: now };
+      return insets;
     },
     [containerRef, controlsRef, getViewportSize, minimapRef, toolbarRef]
   );
@@ -787,7 +808,7 @@ export function useTreeViewportTransform(params: {
 
   const centerDiagramOnPoint = useCallback(
     (graphX: number, graphY: number, animate = false): void => {
-      const insets = measureSafeInsets();
+      const insets = measureSafeInsets({ useCached: !animate });
       const safeW = Math.max(120, insets.viewportWidth - insets.left - insets.right);
       const safeH = Math.max(120, insets.viewportHeight - insets.top - insets.bottom);
       const currentZoom = transformRef.current.zoom;

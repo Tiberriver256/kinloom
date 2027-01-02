@@ -1,3 +1,4 @@
+import { fastLocaleCompare } from '../fastCompare.js';
 import { buildThemeBranchMap, getArchivalWallPrintPaletteTheme, type PrintPaletteTheme } from './palettes.js';
 import {
   computeCenturySpans,
@@ -31,13 +32,7 @@ interface EraBand {
   readonly isPeak: boolean;
 }
 
-const MARRIAGE_CELL_Y = 64;
-const MARRIAGE_INV_CELL_Y = 1 / MARRIAGE_CELL_Y;
 const MARRIAGE_GRID_ROWS = 36;
-
-function clampGridRow(raw: number): number {
-  return Math.max(0, Math.min(MARRIAGE_GRID_ROWS - 1, raw));
-}
 
 class MinTrackTree {
   private cap = 8;
@@ -271,7 +266,7 @@ export function renderPriestleyChartSvg(
       p.birthYear ??
       (p.deathYear !== null ? Math.max(yearMin, p.deathYear - 35) : yearMin + Math.floor(yearSpanNum * 0.25));
     const members = (membersByBranch.get(branch.key) ?? []).sort(
-      (a, b) => estBirth(a) - estBirth(b) || a.fullName.localeCompare(b.fullName)
+      (a, b) => estBirth(a) - estBirth(b) || fastLocaleCompare(a.fullName, b.fullName)
     );
 
     const trackTree = new MinTrackTree();
@@ -567,12 +562,21 @@ export function renderPriestleyChartSvg(
     readonly nodes: PositionedNode[];
     readonly maxRight: Float64Array;
   }
+  const marriageGridRows = Math.min(256, Math.max(MARRIAGE_GRID_ROWS, Math.ceil(archive.people.length / 12)));
+  const marriageInvCellY = marriageGridRows / H;
+  const clampRow = (raw: number): number =>
+    raw < 0 ? 0 : raw >= marriageGridRows ? marriageGridRows - 1 : raw;
+
   const marriageRows: (MarriageRowIndex | undefined)[] =
-    archive.spousePairs.length > 0 ? new Array<MarriageRowIndex | undefined>(MARRIAGE_GRID_ROWS) : [];
+    archive.spousePairs.length > 0 ? new Array<MarriageRowIndex | undefined>(marriageGridRows) : [];
+  const childSetByPersonId = new Map<string, ReadonlySet<string>>();
   if (archive.spousePairs.length > 0) {
-    const rawRows = new Array<PositionedNode[] | undefined>(MARRIAGE_GRID_ROWS);
+    const rawRows = new Array<PositionedNode[] | undefined>(marriageGridRows);
     for (const node of pos.values()) {
-      const cy = clampGridRow(Math.floor(node.y * MARRIAGE_INV_CELL_Y));
+      if (node.person.children.length > 0) {
+        childSetByPersonId.set(node.person.id, new Set(node.person.children));
+      }
+      const cy = clampRow(Math.floor(node.y * marriageInvCellY));
       const row = rawRows[cy];
       if (row === undefined) {
         rawRows[cy] = [node];
@@ -580,7 +584,7 @@ export function renderPriestleyChartSvg(
         row.push(node);
       }
     }
-    for (let cy = 0; cy < MARRIAGE_GRID_ROWS; cy += 1) {
+    for (let cy = 0; cy < marriageGridRows; cy += 1) {
       const row = rawRows[cy];
       if (row === undefined) continue;
       row.sort((a, b) => a.spanLeft - b.spanLeft);
@@ -605,11 +609,19 @@ export function renderPriestleyChartSvg(
     const bBirth = b.person.birthYear ?? yearMin;
     const overlapEnd = Math.min(a.person.deathYear ?? yearMax, b.person.deathYear ?? yearMax);
 
-    const sharedChildBirths = a.person.children
-      .filter((cid) => b.person.children.includes(cid))
-      .map((cid) => archive.byId.get(cid)?.birthYear ?? null)
-      .filter((cy): cy is number => cy !== null);
-    const earliestChildBirth = sharedChildBirths.length > 0 ? Math.min(...sharedChildBirths) : null;
+    let earliestChildBirth: number | null = null;
+    const bChildren = childSetByPersonId.get(bId);
+    if (bChildren) {
+      for (let ci = 0; ci < a.person.children.length; ci += 1) {
+        const cid = a.person.children[ci];
+        if (cid && bChildren.has(cid)) {
+          const cy = archive.byId.get(cid)?.birthYear ?? null;
+          if (cy !== null && (earliestChildBirth === null || cy < earliestChildBirth)) {
+            earliestChildBirth = cy;
+          }
+        }
+      }
+    }
     const minUnionYear = Math.max(aBirth, bBirth) + 17;
 
     const yr =
@@ -625,18 +637,19 @@ export function renderPriestleyChartSvg(
     const yEnd = botNode.y - botNode.barH / 2 - 1;
     const spanDy = yEnd - yStart;
     const dR = Math.max(4.2, 5.5 * denseScale);
+    const xStr = x.toFixed(1);
 
     if (spanDy > 175) {
       const rSmall = Math.max(3.6, dR * 0.82);
       const topDy = yStart + rSmall + 2.5;
       const botDy = yEnd - rSmall - 2.5;
-      marriageSvg.push(`
-        <line x1="${x.toFixed(1)}" y1="${yStart.toFixed(1)}" x2="${x.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="${activeTheme.gold}" stroke-width="0.95" stroke-dasharray="2,3.5" opacity="0.34" />
-        <polygon points="${x.toFixed(1)},${(topDy - rSmall).toFixed(1)} ${(x + rSmall).toFixed(1)},${topDy.toFixed(1)} ${x.toFixed(1)},${(topDy + rSmall).toFixed(1)} ${(x - rSmall).toFixed(1)},${topDy.toFixed(1)}" fill="${activeTheme.plotBg}" stroke="${activeTheme.gold}" stroke-width="1.2" />
-        <circle cx="${x.toFixed(1)}" cy="${topDy.toFixed(1)}" r="1.2" fill="${activeTheme.gold}" />
-        <polygon points="${x.toFixed(1)},${(botDy - rSmall).toFixed(1)} ${(x + rSmall).toFixed(1)},${botDy.toFixed(1)} ${x.toFixed(1)},${(botDy + rSmall).toFixed(1)} ${(x - rSmall).toFixed(1)},${botDy.toFixed(1)}" fill="${activeTheme.plotBg}" stroke="${activeTheme.gold}" stroke-width="1.2" />
-        <circle cx="${x.toFixed(1)}" cy="${botDy.toFixed(1)}" r="1.2" fill="${activeTheme.gold}" />
-      `);
+      marriageSvg.push(
+        `<line class="pc-ml pc-ml-l" x1="${xStr}" y1="${yStart.toFixed(1)}" x2="${xStr}" y2="${yEnd.toFixed(1)}"/>` +
+          `<polygon class="pc-md" points="${xStr},${(topDy - rSmall).toFixed(1)} ${(x + rSmall).toFixed(1)},${topDy.toFixed(1)} ${xStr},${(topDy + rSmall).toFixed(1)} ${(x - rSmall).toFixed(1)},${topDy.toFixed(1)}" stroke-width="1.2"/>` +
+          `<circle class="pc-mc" cx="${xStr}" cy="${topDy.toFixed(1)}" r="1.2"/>` +
+          `<polygon class="pc-md" points="${xStr},${(botDy - rSmall).toFixed(1)} ${(x + rSmall).toFixed(1)},${botDy.toFixed(1)} ${xStr},${(botDy + rSmall).toFixed(1)} ${(x - rSmall).toFixed(1)},${botDy.toFixed(1)}" stroke-width="1.2"/>` +
+          `<circle class="pc-mc" cx="${xStr}" cy="${botDy.toFixed(1)}" r="1.2"/>`
+      );
     } else {
       const midY = (yStart + yEnd) / 2;
       const lo = Math.min(midY, yStart + 7);
@@ -645,8 +658,8 @@ export function renderPriestleyChartSvg(
       const nearbyVerticals: Array<readonly [number, number]> = [];
       const minY = yStart - 30;
       const maxY = yEnd + 30;
-      const minCy = clampGridRow(Math.floor(minY * MARRIAGE_INV_CELL_Y));
-      const maxCy = clampGridRow(Math.floor(maxY * MARRIAGE_INV_CELL_Y));
+      const minCy = clampRow(Math.floor(minY * marriageInvCellY));
+      const maxCy = clampRow(Math.floor(maxY * marriageInvCellY));
       for (let cy = minCy; cy <= maxCy; cy += 1) {
         const rowIndex = marriageRows[cy];
         if (rowIndex === undefined) continue;
@@ -691,16 +704,21 @@ export function renderPriestleyChartSvg(
         }
       }
 
-      marriageSvg.push(`
-        <line x1="${x.toFixed(1)}" y1="${yStart.toFixed(1)}" x2="${x.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="${activeTheme.gold}" stroke-width="1.0" stroke-dasharray="2,2.5" opacity="0.52" />
-        <polygon points="${x.toFixed(1)},${(my - dR).toFixed(1)} ${(x + dR).toFixed(1)},${my.toFixed(1)} ${x.toFixed(1)},${(my + dR).toFixed(1)} ${(x - dR).toFixed(1)},${my.toFixed(1)}" fill="${activeTheme.plotBg}" stroke="${activeTheme.gold}" stroke-width="1.3" />
-        <circle cx="${x.toFixed(1)}" cy="${my.toFixed(1)}" r="1.4" fill="${activeTheme.gold}" />
-      `);
+      const myStr = my.toFixed(1);
+      marriageSvg.push(
+        `<line class="pc-ml pc-ml-s" x1="${xStr}" y1="${yStart.toFixed(1)}" x2="${xStr}" y2="${yEnd.toFixed(1)}"/>` +
+          `<polygon class="pc-md" points="${xStr},${(my - dR).toFixed(1)} ${(x + dR).toFixed(1)},${myStr} ${xStr},${(my + dR).toFixed(1)} ${(x - dR).toFixed(1)},${myStr}" stroke-width="1.3"/>` +
+          `<circle class="pc-mc" cx="${xStr}" cy="${myStr}" r="1.4"/>`
+      );
     }
   }
 
   const clipDefs: string[] = [];
   const barsSvg: string[] = [];
+  const capExt = Math.min(4.0, 3.8 * denseScale);
+  const capSwStr = Math.max(1.4, 2.0 * denseScale).toFixed(1);
+  const dateSizeStr = Math.max(8.8, 12.4 * denseScale).toFixed(1);
+  const labelGap = Math.max(3.6, 9.2 * denseScale);
   for (const p of archive.people) {
     const item = pos.get(p.id) as NonNullable<ReturnType<typeof pos.get>>;
     const { x1, x2, y, barH, innerStep, color, dispName, labelX, cameoRadius } = item;
@@ -708,8 +726,6 @@ export function renderPriestleyChartSvg(
     const barW = Math.max(12, x2 - x1);
     const barColor = isFocal ? activeTheme.gold : color;
     const capColor = isFocal ? (activeTheme.dark ? activeTheme.goldBright : '#6E420D') : color;
-    const capExt = Math.min(4.0, 3.8 * denseScale);
-    const capSw = Math.max(1.4, 2.0 * denseScale);
 
     let portraitSvg = '';
     if (p.portraitHref && cameoRadius > 0) {
@@ -717,47 +733,48 @@ export function renderPriestleyChartSvg(
       const cameoCx = Math.max(plotLeft + pr + 4, x1 - pr - 6.5);
       const pcy = y;
       const innerR = Math.max(4, pr - 1.9);
+      const cxStr = cameoCx.toFixed(1);
+      const cyStr = pcy.toFixed(1);
       clipDefs.push(
-        `<clipPath id="p2_clip_${esc(p.id)}"><circle cx="${cameoCx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${innerR.toFixed(1)}" /></clipPath>`
+        `<clipPath id="p2_clip_${esc(p.id)}"><circle cx="${cxStr}" cy="${cyStr}" r="${innerR.toFixed(1)}"/></clipPath>`
       );
-      portraitSvg = `
-        <circle cx="${cameoCx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${(pr + 1.3).toFixed(1)}" fill="${activeTheme.plotBg}" />
-        <circle cx="${cameoCx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${pr.toFixed(1)}" fill="${activeTheme.sheetAltBg}" stroke="${activeTheme.gold}" stroke-width="${isFocal ? 2.0 : 1.4}" />
-        <image href="${esc(p.portraitHref)}" x="${(cameoCx - innerR).toFixed(1)}" y="${(pcy - innerR).toFixed(1)}" width="${(innerR * 2).toFixed(1)}" height="${(innerR * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p2_clip_${esc(p.id)})" filter="url(#sepiaCameo2)" />
-        <circle cx="${cameoCx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${innerR.toFixed(1)}" fill="none" stroke="${capColor}" stroke-width="0.55" opacity="0.55" />
-      `;
+      portraitSvg =
+        `<circle cx="${cxStr}" cy="${cyStr}" r="${(pr + 1.3).toFixed(1)}" fill="${activeTheme.plotBg}"/>` +
+        `<circle cx="${cxStr}" cy="${cyStr}" r="${pr.toFixed(1)}" fill="${activeTheme.sheetAltBg}" stroke="${activeTheme.gold}" stroke-width="${isFocal ? 2.0 : 1.4}"/>` +
+        `<image href="${esc(p.portraitHref)}" x="${(cameoCx - innerR).toFixed(1)}" y="${(pcy - innerR).toFixed(1)}" width="${(innerR * 2).toFixed(1)}" height="${(innerR * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#p2_clip_${esc(p.id)})" filter="url(#sepiaCameo2)"/>` +
+        `<circle cx="${cxStr}" cy="${cyStr}" r="${innerR.toFixed(1)}" fill="none" stroke="${capColor}" stroke-width="0.55" opacity="0.55"/>`;
     }
 
+    const x1Str = x1.toFixed(1);
+    const x2Str = x2.toFixed(1);
+    const yStr = y.toFixed(1);
+    const capY1Str = (y - barH / 2 - capExt).toFixed(1);
+    const capY2Str = (y + barH / 2 + capExt).toFixed(1);
     const approxLeftX2 = Math.max(plotLeft + 4, x1 - 14.4 * denseScale);
     const approxRightX2 = Math.min(plotRight - 4, x2 + 14.4 * denseScale);
     const leftEnd = p.birthApprox
-      ? `<line x1="${(x1 - 2.2).toFixed(1)}" y1="${y.toFixed(1)}" x2="${approxLeftX2.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${capColor}" stroke-width="${capSw.toFixed(1)}" stroke-dasharray="2.2,2.2" />
-         <circle cx="${Math.max(plotLeft + 2.5, approxLeftX2 - 3.2).toFixed(1)}" cy="${y.toFixed(1)}" r="1.0" fill="${capColor}" opacity="0.78" />`
-      : `<line x1="${x1.toFixed(1)}" y1="${(y - barH / 2 - capExt).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${(y + barH / 2 + capExt).toFixed(1)}" stroke="${capColor}" stroke-width="${capSw.toFixed(1)}" />`;
+      ? `<line x1="${(x1 - 2.2).toFixed(1)}" y1="${yStr}" x2="${approxLeftX2.toFixed(1)}" y2="${yStr}" stroke="${capColor}" stroke-width="${capSwStr}" stroke-dasharray="2.2,2.2"/><circle cx="${Math.max(plotLeft + 2.5, approxLeftX2 - 3.2).toFixed(1)}" cy="${yStr}" r="1.0" fill="${capColor}" opacity="0.78"/>`
+      : `<line x1="${x1Str}" y1="${capY1Str}" x2="${x1Str}" y2="${capY2Str}" stroke="${capColor}" stroke-width="${capSwStr}"/>`;
     const rightEnd = p.deathApprox
-      ? `<line x1="${(x2 + 2.2).toFixed(1)}" y1="${y.toFixed(1)}" x2="${approxRightX2.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${capColor}" stroke-width="${capSw.toFixed(1)}" stroke-dasharray="2.2,2.2" />
-         <circle cx="${Math.min(plotRight - 2.5, approxRightX2 + 3.2).toFixed(1)}" cy="${y.toFixed(1)}" r="1.0" fill="${capColor}" opacity="0.78" />`
-      : `<line x1="${x2.toFixed(1)}" y1="${(y - barH / 2 - capExt).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${(y + barH / 2 + capExt).toFixed(1)}" stroke="${capColor}" stroke-width="${capSw.toFixed(1)}" />`;
+      ? `<line x1="${(x2 + 2.2).toFixed(1)}" y1="${yStr}" x2="${approxRightX2.toFixed(1)}" y2="${yStr}" stroke="${capColor}" stroke-width="${capSwStr}" stroke-dasharray="2.2,2.2"/><circle cx="${Math.min(plotRight - 2.5, approxRightX2 + 3.2).toFixed(1)}" cy="${yStr}" r="1.0" fill="${capColor}" opacity="0.78"/>`
+      : `<line x1="${x2Str}" y1="${capY1Str}" x2="${x2Str}" y2="${capY2Str}" stroke="${capColor}" stroke-width="${capSwStr}"/>`;
 
     const nameSize = Math.max(9.8, (isFocal ? 16.8 : p.isDirectLine ? 15.6 : 14.8) * denseScale);
-    const dateSize = Math.max(8.8, 12.4 * denseScale);
-    const labelGap = Math.max(3.6, 9.2 * denseScale);
     const labelY = y - barH / 2 - labelGap;
+    const nameClass = isFocal || p.isDirectLine ? 'pc-nm pc-b' : 'pc-nm pc-m';
 
-    barsSvg.push(`
-      <g class="lifespan-bar" data-id="${esc(p.id)}">
-        ${portraitSvg}
-        <rect x="${x1.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" fill="${barColor}" rx="1.2" ${isFocal ? `stroke="${capColor}" stroke-width="0.85"` : ''} />
-        ${
-          isFocal
-            ? `<rect x="${(x1 + 1.5).toFixed(1)}" y="${(y - barH * 0.14).toFixed(1)}" width="${Math.max(4, barW - 3).toFixed(1)}" height="${(barH * 0.28).toFixed(1)}" fill="${activeTheme.plotBg}" opacity="0.88" />`
-            : `<line x1="${(x1 + 1).toFixed(1)}" y1="${(y - barH / 2 + 1.0).toFixed(1)}" x2="${(x1 + barW - 1).toFixed(1)}" y2="${(y - barH / 2 + 1.0).toFixed(1)}" stroke="#FFFFFF" stroke-width="0.9" opacity="0.26" />`
-        }
-        ${leftEnd}
-        ${rightEnd}
-        <text x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" font-family="${PRINT_SERIF_FONT}" font-size="${nameSize.toFixed(1)}" font-weight="${isFocal || p.isDirectLine ? 600 : 500}" fill="${activeTheme.ink}" paint-order="stroke fill" stroke="${activeTheme.plotHalo}" stroke-width="4.2" stroke-linejoin="round">${esc(dispName)} <tspan dx="3.2" font-family="${PRINT_MONO_FONT}" font-size="${dateSize.toFixed(1)}" font-weight="400" fill="${activeTheme.inkMuted}" ${TNUM_ATTR}>${esc(p.lifespanLabel)}</tspan></text>
-      </g>
-    `);
+    barsSvg.push(
+      `<g class="lifespan-bar" data-id="${esc(p.id)}">` +
+        portraitSvg +
+        `<rect x="${x1Str}" y="${(y - barH / 2).toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" fill="${barColor}" rx="1.2"${isFocal ? ` stroke="${capColor}" stroke-width="0.85"` : ''}/>` +
+        (isFocal
+          ? `<rect x="${(x1 + 1.5).toFixed(1)}" y="${(y - barH * 0.14).toFixed(1)}" width="${Math.max(4, barW - 3).toFixed(1)}" height="${(barH * 0.28).toFixed(1)}" fill="${activeTheme.plotBg}" opacity="0.88"/>`
+          : `<line class="pc-hl" x1="${(x1 + 1).toFixed(1)}" y1="${(y - barH / 2 + 1.0).toFixed(1)}" x2="${(x1 + barW - 1).toFixed(1)}" y2="${(y - barH / 2 + 1.0).toFixed(1)}"/>`) +
+        leftEnd +
+        rightEnd +
+        `<text class="${nameClass}" x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" font-size="${nameSize.toFixed(1)}">${esc(dispName)} <tspan class="pc-dt" dx="3.2" font-size="${dateSizeStr}">${esc(p.lifespanLabel)}</tspan></text>` +
+        `</g>`
+    );
   }
 
   const yearSpan = formatYearSpan(archive.minBirth, archive.maxDeath);
@@ -767,6 +784,18 @@ export function renderPriestleyChartSvg(
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
     <defs>
+      <style><![CDATA[
+        .pc-nm{font-family:${PRINT_SERIF_FONT};fill:${activeTheme.ink};paint-order:stroke fill;stroke:${activeTheme.plotHalo};stroke-width:4.2;stroke-linejoin:round}
+        .pc-b{font-weight:600}
+        .pc-m{font-weight:500}
+        .pc-dt{font-family:${PRINT_MONO_FONT};font-weight:400;fill:${activeTheme.inkMuted};font-variant-numeric:tabular-nums}
+        .pc-hl{stroke:#FFFFFF;stroke-width:.9;opacity:.26}
+        .pc-ml{stroke:${activeTheme.gold}}
+        .pc-ml-l{stroke-width:.95;stroke-dasharray:2,3.5;opacity:.34}
+        .pc-ml-s{stroke-width:1;stroke-dasharray:2,2.5;opacity:.52}
+        .pc-md{fill:${activeTheme.plotBg};stroke:${activeTheme.gold}}
+        .pc-mc{fill:${activeTheme.gold}}
+      ]]></style>
       <filter id="paperGrain2" x="0%" y="0%" width="100%" height="100%">
         <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="3" stitchTiles="stitch" result="noise" />
         <feColorMatrix type="matrix" values="${activeTheme.grainMatrix}" in="noise" result="coloredNoise" />
@@ -813,7 +842,7 @@ export function renderPriestleyChartSvg(
     <rect x="${plotLeft}" y="${plotTop}" width="${plotWidth}" height="${plotBottom - plotTop}" fill="none" stroke="${activeTheme.ruleStrong}" stroke-width="1.5" />
     <g id="droplines">${dropLinesSvg.join('\n')}</g>
     <g id="marriages">${marriageSvg.join('\n')}</g>
-    <g id="bars">${barsSvg.join('\n')}</g>
+    <g id="bars" paint-order="stroke fill">${barsSvg.join('\n')}</g>
 
     <g id="colophon">
       <line x1="72" y1="2236" x2="3528" y2="2236" stroke="${activeTheme.ruleStrong}" stroke-width="1.3" />

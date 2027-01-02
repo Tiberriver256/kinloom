@@ -611,8 +611,22 @@ export function compileHtmlHeadOgRewriter(html: string): CompiledHtmlHeadRewrite
   return (headTagsBlock: string): string => `${prefix}${headTagsBlock}${suffix}`;
 }
 
+const MAX_COMPILED_HEAD_REWRITERS = 4;
+const compiledHtmlHeadRewriterCache = new Map<string, CompiledHtmlHeadRewriter>();
+
 export function rewriteHtmlHeadWithOgTags(html: string, headTagsBlock: string): string {
-  return compileHtmlHeadOgRewriter(html)(headTagsBlock);
+  let rewriter = compiledHtmlHeadRewriterCache.get(html);
+  if (!rewriter) {
+    rewriter = compileHtmlHeadOgRewriter(html);
+    if (compiledHtmlHeadRewriterCache.size >= MAX_COMPILED_HEAD_REWRITERS) {
+      const oldestKey = compiledHtmlHeadRewriterCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        compiledHtmlHeadRewriterCache.delete(oldestKey);
+      }
+    }
+    compiledHtmlHeadRewriterCache.set(html, rewriter);
+  }
+  return rewriter(headTagsBlock);
 }
 
 export function toAbsoluteOriginUrl(origin: string, pathOrUrl: string): string {

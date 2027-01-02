@@ -1,5 +1,3 @@
-// Side-effect CSS import: the standard Vite pattern for loading library styles.
-import 'maplibre-gl/dist/maplibre-gl.css';
 import type { LineageRouteMode, Person } from '@kinloom/core';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';

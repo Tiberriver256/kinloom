@@ -120,7 +120,7 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
       continue;
     }
     if (edge.relation === 'spouse') {
-      const pairKey = [edge.from, edge.to].toSorted().join('|');
+      const pairKey = edge.from < edge.to ? `${edge.from}|${edge.to}` : `${edge.to}|${edge.from}`;
       spousePairs.add(pairKey);
     } else if (edge.relation === 'parent') {
       const set = parentsOfChild.get(edge.to) ?? new Set<string>();
@@ -135,7 +135,14 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
 
   let famCounter = 0;
   const ensureFam = (spouseIds: string[]): FamGroup => {
-    const key = [...spouseIds].toSorted().join('|');
+    const key =
+      spouseIds.length === 2
+        ? (spouseIds[0] ?? '') < (spouseIds[1] ?? '')
+          ? `${spouseIds[0]}|${spouseIds[1]}`
+          : `${spouseIds[1]}|${spouseIds[0]}`
+        : spouseIds.length === 1
+          ? (spouseIds[0] ?? '')
+          : [...spouseIds].toSorted().join('|');
     const existing = famByKey.get(key);
     if (existing) {
       return existing;
@@ -163,7 +170,7 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
     if (!parentSet || parentSet.size === 0) {
       continue;
     }
-    const parentIds = [...parentSet].toSorted();
+    const parentIds = parentSet.size === 1 ? [...parentSet] : [...parentSet].toSorted();
     const fam = ensureFam(parentIds.slice(0, 2));
     if (!fam.children.includes(child.id)) {
       fam.children.push(child.id);
@@ -178,10 +185,21 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
     if (!tLow.includes('marriage') && !tLow.includes('married') && !tLow.includes('divorce')) {
       continue;
     }
-    const pIds = ev.participants.map((pt) => pt.person_id).filter((id) => seenIds.has(id));
-    const [p0, p1] = pIds;
+    let p0: string | undefined;
+    let p1: string | undefined;
+    for (const pt of ev.participants) {
+      if (!seenIds.has(pt.person_id)) {
+        continue;
+      }
+      if (!p0) {
+        p0 = pt.person_id;
+      } else {
+        p1 = pt.person_id;
+        break;
+      }
+    }
     if (p0 && p1) {
-      const key = [p0, p1].toSorted().join('|');
+      const key = p0 < p1 ? `${p0}|${p1}` : `${p1}|${p0}`;
       const fam = famByKey.get(key) ?? ensureFam([p0, p1]);
       fam.events.push(ev);
     }
@@ -215,9 +233,13 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
       if (!seenIds.has(pt.person_id)) {
         continue;
       }
-      const list = eventsByPerson.get(pt.person_id) ?? [];
-      list.push(ev);
-      eventsByPerson.set(pt.person_id, list);
+      let list = eventsByPerson.get(pt.person_id);
+      if (!list) {
+        list = [ev];
+        eventsByPerson.set(pt.person_id, list);
+      } else {
+        list.push(ev);
+      }
     }
   }
 
@@ -269,16 +291,19 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
       lines.push('1 RESN CONFIDENTIAL');
     }
     pushTag(lines, 1, 'NAME', formatGedcomName(p));
-    if (p.given_name.trim()) {
-      pushTag(lines, 2, 'GIVN', p.given_name.trim());
+    const trimmedGiven = p.given_name.trim();
+    if (trimmedGiven) {
+      pushTag(lines, 2, 'GIVN', trimmedGiven);
     }
-    if (p.surname.trim()) {
-      pushTag(lines, 2, 'SURN', p.surname.trim());
+    const trimmedSurname = p.surname.trim();
+    if (trimmedSurname) {
+      pushTag(lines, 2, 'SURN', trimmedSurname);
     }
 
     for (const alt of p.alt_names) {
-      if (alt.trim()) {
-        pushTag(lines, 1, 'NAME', alt.trim());
+      const trimmedAlt = alt.trim();
+      if (trimmedAlt) {
+        pushTag(lines, 1, 'NAME', trimmedAlt);
       }
     }
 
@@ -287,9 +312,23 @@ export function buildFilteredGedcom7(options: GedcomExportOptions): string {
       lines.push(`1 SEX ${sex}`);
     }
 
-    const pEvents = [...(eventsByPerson.get(p.id) ?? [])].toSorted(
-      (a, b) => (a.time_min ?? 99_999_999) - (b.time_min ?? 99_999_999)
-    );
+    const rawPEvents = eventsByPerson.get(p.id);
+    let pEvents: readonly ArchiveEvent[] = rawPEvents ?? [];
+    if (rawPEvents && rawPEvents.length > 1) {
+      let sorted = true;
+      let prevTime = rawPEvents[0]?.time_min ?? 99_999_999;
+      for (let i = 1; i < rawPEvents.length; i += 1) {
+        const curTime = rawPEvents[i]?.time_min ?? 99_999_999;
+        if (curTime < prevTime) {
+          sorted = false;
+          break;
+        }
+        prevTime = curTime;
+      }
+      if (!sorted) {
+        pEvents = rawPEvents.toSorted((a, b) => (a.time_min ?? 99_999_999) - (b.time_min ?? 99_999_999));
+      }
+    }
 
     let hasBirt = false;
     let hasDeat = false;

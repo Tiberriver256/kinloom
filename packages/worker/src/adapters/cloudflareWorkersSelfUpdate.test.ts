@@ -3076,6 +3076,8 @@ describe('CloudflareWorkersSelfUpdateAdapter & scheduled() auto-updates', () => 
         bindings: {
           SESSION_SECRET: 'bundled-worker-miniflare-session-secret-32chars',
           ARCHIVE_MODE: 'public',
+          // Disable isolate config cache TTL so out-of-band D1 mutation below is observed immediately via updated_at watermark
+          KINLOOM_RUNTIME_CONFIG_CACHE_TTL_MS: '0',
         },
       });
       const bundledDb = (await bundledMf.getD1Database('DB')) as unknown as D1Database;

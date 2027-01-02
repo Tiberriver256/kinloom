@@ -470,6 +470,108 @@ function buildMcpPrivacyCacheKey(
   ].join(':');
 }
 
+function isWrappableCowTarget(value: unknown): value is Record<PropertyKey, unknown> | unknown[] {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return true;
+  }
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Wraps a pre-redacted JSON-like bundle object in a lazy copy-on-write Proxy so
+ * read-only MCP sibling tools pay zero `structuredClone` overhead while any
+ * property mutation, deletion, or array splice stays isolated from the shared template.
+ */
+function createCopyOnWriteProxy<T extends object>(source: T): T {
+  let draft: T | null = null;
+  let nestedProxies: Map<PropertyKey, unknown> | null = null;
+  let ownedKeys: Set<PropertyKey> | null = null;
+
+  const ensureDraft = (): T => {
+    if (draft === null) {
+      draft = (Array.isArray(source) ? source.slice() : { ...source }) as T;
+    }
+    return draft;
+  };
+
+  return new Proxy(source, {
+    get(_target, prop, receiver): unknown {
+      const active = draft ?? source;
+      if (ownedKeys?.has(prop)) {
+        return Reflect.get(active, prop, active);
+      }
+      if (nestedProxies?.has(prop)) {
+        return nestedProxies.get(prop);
+      }
+      const value = Reflect.get(active, prop, active);
+      if (typeof value === 'function') {
+        // Bind Array/Object methods to the proxy receiver so mutating methods
+        // (push, splice, sort, etc.) route through the Proxy `set`/`deleteProperty` traps.
+        return value;
+      }
+      if (isWrappableCowTarget(value)) {
+        const wrapped = createCopyOnWriteProxy(value);
+        if (nestedProxies === null) {
+          nestedProxies = new Map();
+        }
+        nestedProxies.set(prop, wrapped);
+        return wrapped;
+      }
+      void receiver;
+      return value;
+    },
+    set(_target, prop, value): boolean {
+      const active = ensureDraft();
+      const ok = Reflect.set(active, prop, value, active);
+      if (ok) {
+        nestedProxies?.delete(prop);
+        if (ownedKeys === null) {
+          ownedKeys = new Set();
+        }
+        ownedKeys.add(prop);
+      }
+      return ok;
+    },
+    deleteProperty(_target, prop): boolean {
+      const active = ensureDraft();
+      const ok = Reflect.deleteProperty(active, prop);
+      if (ok) {
+        nestedProxies?.delete(prop);
+        ownedKeys?.delete(prop);
+      }
+      return ok;
+    },
+    defineProperty(_target, prop, descriptor): boolean {
+      const active = ensureDraft();
+      const ok = Reflect.defineProperty(active, prop, descriptor);
+      if (ok) {
+        nestedProxies?.delete(prop);
+        if (ownedKeys === null) {
+          ownedKeys = new Set();
+        }
+        ownedKeys.add(prop);
+      }
+      return ok;
+    },
+    has(_target, prop): boolean {
+      return Reflect.has(draft ?? source, prop);
+    },
+    ownKeys(): ArrayLike<string | symbol> {
+      return Reflect.ownKeys(draft ?? source);
+    },
+    getOwnPropertyDescriptor(_target, prop): PropertyDescriptor | undefined {
+      return Reflect.getOwnPropertyDescriptor(draft ?? source, prop);
+    },
+    getPrototypeOf(): object | null {
+      return Reflect.getPrototypeOf(draft ?? source);
+    },
+  });
+}
+
 function createMcpBundlePrivacyMemo(
   bundle: ArchiveBundle,
   siteConfig: KinloomSiteConfig,
@@ -700,7 +802,7 @@ function createMcpBundlePrivacyMemo(
         getVisiblePlaceIds,
       });
     }
-    return structuredClone(redactedSiblingBundleTemplate);
+    return createCopyOnWriteProxy(redactedSiblingBundleTemplate);
   };
 
   return {

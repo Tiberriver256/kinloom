@@ -25,7 +25,12 @@ import { compilePluginDocumentContributions } from './documentContributions.js';
 import type { HttpRequestContext, HttpRouteHandler } from './httpPrimitives.js';
 import { resolveInvitePreviewDestination } from './invitePreviewDestination.js';
 import type { PublicPodcastSeoEpisodeCacheStore } from './ogHeadRewrite.js';
-import { type KinloomServerPorts, type ServerRequestTelemetryTracker, timeSpan } from './pluginLifecycle.js';
+import {
+  type KinloomServerPlugin,
+  type KinloomServerPorts,
+  type ServerRequestTelemetryTracker,
+  timeSpan,
+} from './pluginLifecycle.js';
 import {
   type CompiledPluginRoute,
   createMcpCapabilityResolver,
@@ -95,6 +100,11 @@ export interface KinloomServer {
 const DEFAULT_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 const DEFAULT_OAUTH_COOKIE_TTL_SECONDS = 10 * 60;
 
+const compiledPluginDocumentContributionsCache = new WeakMap<
+  readonly KinloomServerPlugin[],
+  ReturnType<typeof compilePluginDocumentContributions>
+>();
+
 /**
  * Portable Web-Standard Fetch server implementing all Kinloom HTTP API endpoints,
  * session/CSRF/RBAC middleware, plugin routes, and optional static SPA asset fallback.
@@ -109,7 +119,11 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
   const oauthCookieTtlSeconds = config.oauthCookieTtlSeconds ?? DEFAULT_OAUTH_COOKIE_TTL_SECONDS;
   const plugins = config.ports.plugins ?? [];
   const pluginRoutes = config.compiledPluginRoutes ?? validateAndCompilePluginRoutes(plugins);
-  const documentContributions = compilePluginDocumentContributions(plugins);
+  let documentContributions = compiledPluginDocumentContributionsCache.get(plugins);
+  if (documentContributions === undefined) {
+    documentContributions = compilePluginDocumentContributions(plugins);
+    compiledPluginDocumentContributionsCache.set(plugins, documentContributions);
+  }
   const enabledServerPluginIds = plugins.map((plugin) => plugin.id);
 
   const authService = new AuthService({
@@ -427,16 +441,35 @@ export function createKinloomServer(config: KinloomServerConfig): KinloomServer 
       return publicPwaResponse;
     }
 
+    if (
+      config.ports.assetHandler &&
+      (method === 'GET' || method === 'HEAD') &&
+      (pathname.startsWith('/assets/') ||
+        pathname === '/favicon.ico' ||
+        pathname === '/favicon.svg' ||
+        pathname === '/apple-touch-icon.png')
+    ) {
+      return config.ports.assetHandler.fetch(request);
+    }
+
     const segments = pathname.split('/').filter(Boolean);
 
-    const auth = await resolveCallerPrincipal({
-      request,
-      url,
-      sessionSecret: config.sessionSecret,
-      repository: config.ports.repository,
-      clock: config.ports.clock,
-      telemetry,
-    });
+    const skipAuthLookup =
+      mode === 'public' &&
+      (method === 'GET' || method === 'HEAD') &&
+      segments.length >= 2 &&
+      (segments[0] === 'media' || segments[0] === 'sources');
+
+    const auth = skipAuthLookup
+      ? { principal: { kind: 'anonymous' as const }, authMethod: 'none' as const, inviteToken: null }
+      : await resolveCallerPrincipal({
+          request,
+          url,
+          sessionSecret: config.sessionSecret,
+          repository: config.ports.repository,
+          clock: config.ports.clock,
+          telemetry,
+        });
     onPrincipalResolved?.(auth.principal);
 
     const ctx: HttpRequestContext = {

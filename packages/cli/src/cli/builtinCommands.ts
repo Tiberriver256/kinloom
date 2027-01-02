@@ -1,4 +1,4 @@
-import { buildRecordsCatalogJson, formatRecordsDiscoveryHelp } from '../commands/records/dispatch.js';
+import { buildRecordsCatalogJson, formatRecordsDiscoveryHelp } from '../commands/records/catalogHelp.js';
 import { type CliExitCode, CliValidationError, EXIT_OK } from '../errors.js';
 import {
   BUILTIN_CLI_COMMAND_SPECS,
@@ -6,7 +6,6 @@ import {
   type BuiltInCliCommandName,
   type BuiltInExecutableCommandName,
 } from './builtinCatalog.js';
-import { runGuideCommand } from './guideCommand.js';
 import { type CliDispatchContext, normalizeExitCode } from './types.js';
 
 export type BuiltInCommandHandler = (
@@ -80,7 +79,7 @@ const BUILTIN_COMMAND_HANDLERS: Readonly<Record<BuiltInExecutableCommandName, Bu
   'design-audit': async (rest, ctx) => (await import('./designAuditCommand.js')).runDesignAudit(rest, ctx),
   stories: async (rest, ctx) => (await import('../commands/stories.js')).runStoriesCommand(rest, ctx),
   records: (rest, ctx) => runRecordsCliCommand(rest, ctx),
-  guide: (rest, ctx) => runGuideCommand(rest, ctx),
+  guide: async (rest, ctx) => (await import('./guideCommand.js')).runGuideCommand(rest, ctx),
 };
 
 function attachBuiltInHandler(spec: (typeof BUILTIN_CLI_COMMAND_SPECS)[number]): BuiltInCliCommandDescriptor {

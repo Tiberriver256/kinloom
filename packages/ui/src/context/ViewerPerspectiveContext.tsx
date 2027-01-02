@@ -91,16 +91,30 @@ export const ViewerPerspectiveProvider: React.FC<ViewerPerspectiveProviderProps>
     return readStoredViewerPersonId();
   });
 
-  const selectablePeople = useMemo<readonly Person[]>(() => {
-    if (!bundle) {
-      return [];
-    }
-    const buildMode = bundle.meta.build_mode;
-    return bundle.people
-      .filter((person) => isEligibleViewerPerspectivePerson(person, buildMode))
-      .toSorted(
+  const getSelectablePeople = useMemo<() => readonly Person[]>(() => {
+    let cached: readonly Person[] | null = null;
+    return () => {
+      if (cached !== null) {
+        return cached;
+      }
+      if (!bundle) {
+        cached = [];
+        return cached;
+      }
+      const buildMode = bundle.meta.build_mode;
+      const eligible: Person[] = [];
+      for (let i = 0; i < bundle.people.length; i += 1) {
+        const person = bundle.people[i];
+        if (person && isEligibleViewerPerspectivePerson(person, buildMode)) {
+          eligible.push(person);
+        }
+      }
+      eligible.sort(
         (a, b) => a.full_name.localeCompare(b.full_name) || (a.birth_year ?? 9999) - (b.birth_year ?? 9999)
       );
+      cached = eligible;
+      return cached;
+    };
   }, [bundle]);
 
   const viewerPerson = useMemo<Person | null>(() => {
@@ -124,16 +138,18 @@ export const ViewerPerspectiveProvider: React.FC<ViewerPerspectiveProviderProps>
     setViewerPersonId(null);
   }, [setViewerPersonId]);
 
-  const value = useMemo<ViewerPerspectiveContextValue>(
-    () => ({
+  const value = useMemo<ViewerPerspectiveContextValue>(() => {
+    const ctx = {
       viewerPersonId: viewerPerson ? viewerPerson.id : null,
       viewerPerson,
-      selectablePeople,
+      get selectablePeople(): readonly Person[] {
+        return getSelectablePeople();
+      },
       setViewerPersonId,
       clearViewerPerson,
-    }),
-    [viewerPerson, selectablePeople, setViewerPersonId, clearViewerPerson]
-  );
+    };
+    return ctx;
+  }, [viewerPerson, getSelectablePeople, setViewerPersonId, clearViewerPerson]);
 
   return <ViewerPerspectiveContext.Provider value={value}>{children}</ViewerPerspectiveContext.Provider>;
 };

@@ -1019,8 +1019,10 @@ describe('useMigrationMapController branch coverage', () => {
         override={{ bundle: { ...RICH_BUNDLE } }}
       />
     );
-    await flushUi();
-    expect(mapState.instances).toHaveLength(1);
+    await vi.waitFor(async () => {
+      await flushUi();
+      expect(mapState.instances).toHaveLength(1);
+    });
     expect(ctrlHolder.current?.basemapStyle).toBe('modern');
     expect(ctrlHolder.current?.historicalMap.kind).toBe('modern');
     expect(setSelectedStopId).toHaveBeenCalledWith('stop-1');
@@ -3633,11 +3635,12 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
         <EvidenceNeedsCitationTab
           totalSourceCount={0}
           unverifiedEvents={[]}
-          showAllUnverified={false}
+          unverifiedLimit={25}
           uncitedQuery=""
           peopleById={peopleById}
           onUncitedQueryChange={onUncitedQuery}
-          onToggleShowAllUnverified={onToggle}
+          onLoadMoreUnverified={onToggle}
+          onResetUnverifiedLimit={onToggle}
         />
       </MemoryRouter>
     );
@@ -3650,11 +3653,12 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
         <EvidenceNeedsCitationTab
           totalSourceCount={2}
           unverifiedEvents={[]}
-          showAllUnverified={false}
+          unverifiedLimit={25}
           uncitedQuery=""
           peopleById={peopleById}
           onUncitedQueryChange={onUncitedQuery}
-          onToggleShowAllUnverified={onToggle}
+          onLoadMoreUnverified={onToggle}
+          onResetUnverifiedLimit={onToggle}
           onOpenSourceRegistry={onOpenRegistry}
         />
       </MemoryRouter>
@@ -3694,22 +3698,23 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
         <EvidenceNeedsCitationTab
           totalSourceCount={2}
           unverifiedEvents={manyUnverified}
-          showAllUnverified={false}
+          unverifiedLimit={25}
           uncitedQuery=""
           peopleById={peopleById}
           onUncitedQueryChange={onUncitedQuery}
-          onToggleShowAllUnverified={onToggle}
+          onLoadMoreUnverified={onToggle}
+          onResetUnverifiedLimit={onToggle}
           onOpenSourceRegistry={onOpenRegistry}
         />
       </MemoryRouter>
     );
     expect(populatedMount.container.textContent).toContain('Date unrecorded');
-    expect(populatedMount.container.textContent).toContain('Show All 26 Entries Needing Citation');
+    expect(populatedMount.container.textContent).toContain('Show 1 more (1 remaining)');
     const clearBtn = [...populatedMount.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.includes('Clear filter')
     );
     const showAllBtn = [...populatedMount.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Show All 26')
+      b.textContent?.includes('Show 1 more')
     );
     act(() => {
       clearBtn?.click();
@@ -3742,11 +3747,12 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
         <EvidenceNeedsCitationTab
           totalSourceCount={2}
           unverifiedEvents={manyUnverified}
-          showAllUnverified={true}
+          unverifiedLimit={75}
           uncitedQuery=""
           peopleById={peopleById}
           onUncitedQueryChange={onUncitedQuery}
-          onToggleShowAllUnverified={onToggle}
+          onLoadMoreUnverified={onToggle}
+          onResetUnverifiedLimit={onToggle}
         />
       </MemoryRouter>
     );
@@ -4031,6 +4037,10 @@ describe('Wave 2 branch coverage: telemetry, evidence, audio plugin, popovers, m
       prose?.click();
     });
     expect(onSelectCard).toHaveBeenCalledTimes(2);
+    const summary = cardMount.container.querySelector<HTMLElement>('details > summary');
+    act(() => {
+      summary?.click();
+    });
     const pivotBtn = cardMount.container.querySelector<HTMLButtonElement>('details button');
     act(() => {
       pivotBtn?.click();

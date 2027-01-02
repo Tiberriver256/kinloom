@@ -1811,6 +1811,10 @@ export function renderSpacetimeTapestrySvg(
   const overflowState = new Float64Array(3);
   const rowKillRightPos = new Float64Array(33);
   const rowKillLeftNeg = new Float64Array(33);
+  const bandOverflowMisses = new Map<string, number>();
+  let placedCollateralLabels = 0;
+  const MAX_COLLATERAL_LABELS = 240;
+  const MAX_BAND_OVERFLOW_MISSES = 6;
   const rectFillTail = `" rx="2.5" fill="${activeTheme.plotBg}" fill-opacity="0.93" />`;
   const textFontAttr = `" font-family="${PRINT_SERIF_FONT}" font-size="`;
   const textStrokeTail = `" paint-order="stroke fill" stroke="${activeTheme.plotHalo}" stroke-width="3.2" stroke-linejoin="round">`;
@@ -1819,6 +1823,7 @@ export function renderSpacetimeTapestrySvg(
 
   for (let pIdx = 0; pIdx < labelOrder.length; pIdx += 1) {
     const p = labelOrder[pIdx] as PrintPerson;
+    const isHero = p.isFocal || p.isFocalSpouse;
     const bc = themedBranchByKey.get(p.branchKey) as NonNullable<ReturnType<typeof themedBranchByKey.get>>;
     const sig = sigSegByPerson.get(p.id) as BandSegmentItem;
     const sigBandFrame =
@@ -1844,7 +1849,19 @@ export function renderSpacetimeTapestrySvg(
       `;
     }
 
-    const isHero = p.isFocal || p.isFocalSpouse;
+    // Once the fixed canvas band saturates for lower-priority collateral relatives,
+    // skip O(N^2) overflow scanning and omit illegible stacked pills (preserving portraits).
+    if (
+      !isHero &&
+      !p.isDirectLine &&
+      (placedCollateralLabels >= MAX_COLLATERAL_LABELS ||
+        (bandOverflowMisses.get(sigBandFrame.id) ?? 0) >= MAX_BAND_OVERFLOW_MISSES)
+    ) {
+      personLabelsSvg[personIdxById.get(p.id) as number] = portraitSvg
+        ? `<g data-id="${esc(p.id)}">${portraitSvg}</g>`
+        : '';
+      continue;
+    }
     const textScale = isHero
       ? Math.max(0.88, denseScale)
       : p.isDirectLine
@@ -2283,6 +2300,13 @@ export function renderSpacetimeTapestrySvg(
         textX = overflowState[1] as number;
         textY = overflowState[2] as number;
       }
+      if (!placedClean && !isHero && !p.isDirectLine) {
+        bandOverflowMisses.set(sigBandFrame.id, (bandOverflowMisses.get(sigBandFrame.id) ?? 0) + 1);
+      }
+    }
+
+    if (!isHero && !p.isDirectLine) {
+      placedCollateralLabels += 1;
     }
 
     occupiedLabelGrid.insertCoords(textX - 4, textX + pillW + 4, textY - nameSize, textY + 4.5);

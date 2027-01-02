@@ -1,20 +1,15 @@
-import { renderRecordCommandHelp } from '../commands/records/help.js';
 import { resolveRecordCommand } from '../commands/records/registry.js';
 import { type CliExitCode, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from '../errors.js';
-import { renderEmbeddedGuide, resolveEmbeddedGuide } from '../guides/index.js';
 import type { CliIo } from '../io.js';
-import { BOOK_PUBLISH_HELP } from '../plugins/bookPublishingPublish.js';
-import {
-  type DiscoverSiteCliPluginsResult,
-  discoverSiteCliPlugins,
-  formatPluginCommandsHelp,
-  type KinloomCliPlugin,
-  type KinloomCliPluginContext,
-  type ResolvedPluginCommands,
-  resolvePluginCommands,
-} from '../plugins.js';
+import type {
+  DiscoverSiteCliPluginsResult,
+  KinloomCliPlugin,
+  KinloomCliPluginContext,
+  ResolvedPluginCommands,
+} from '../pluginTypes.js';
 import { getCliPackageVersion, parseVersionInvocation } from '../version.js';
 import { COMMAND_HELP, ROOT_HELP } from './builtinCatalog.js';
+import { BOOK_PUBLISH_HELP } from './helpConstants.js';
 import { type CliDispatchContext, normalizeExitCode } from './types.js';
 
 export { COMMAND_HELP, getCliPackageVersion, ROOT_HELP };
@@ -50,6 +45,7 @@ export async function loadSitePlugins(
   io: CliIo,
   explicitPlugins?: readonly KinloomCliPlugin[]
 ): Promise<LoadedSitePlugins> {
+  const { discoverSiteCliPlugins, resolvePluginCommands } = await import('../plugins.js');
   const discovered = await discoverSiteCliPlugins(cwd);
   const merged = resolvePluginCommands([...discovered.plugins, ...(explicitPlugins ?? [])]);
   for (const warning of discovered.warnings) {
@@ -58,17 +54,18 @@ export async function loadSitePlugins(
   return { discovered, merged };
 }
 
-export function tryHandleHelpInvocation(
+export async function tryHandleHelpInvocation(
   argv: readonly string[],
   io: CliIo,
   mergedPlugins: ResolvedPluginCommands
-): CliExitCode | undefined {
+): Promise<CliExitCode | undefined> {
   if (argv.length > 0 && argv[0] !== '-h' && argv[0] !== '--help' && argv[0] !== 'help') {
     return undefined;
   }
 
   const sub = argv[0] === 'help' ? argv[1] : undefined;
   if (!sub) {
+    const { formatPluginCommandsHelp } = await import('../plugins.js');
     const pluginHelp = formatPluginCommandsHelp(mergedPlugins.plugins);
     io.stdout(pluginHelp ? `${ROOT_HELP}\n\n${pluginHelp}` : ROOT_HELP);
     return EXIT_OK;
@@ -79,6 +76,7 @@ export function tryHandleHelpInvocation(
   }
   const recordSpec = resolveRecordCommand(sub);
   if (recordSpec) {
+    const { renderRecordCommandHelp } = await import('../commands/records/help.js');
     io.stdout(renderRecordCommandHelp(recordSpec));
     return EXIT_OK;
   }
@@ -131,13 +129,14 @@ export async function tryDispatchRecordCommand(
   }
 }
 
-export function tryHandleCommandHelpOrGuideFlag(
+export async function tryHandleCommandHelpOrGuideFlag(
   command: string,
   rest: readonly string[],
   io: CliIo,
   mergedPlugins: ResolvedPluginCommands
-): CliExitCode | undefined {
+): Promise<CliExitCode | undefined> {
   if (rest.includes('--guide')) {
+    const { renderEmbeddedGuide, resolveEmbeddedGuide } = await import('../guides/index.js');
     const resolvedGuide = resolveEmbeddedGuide(command);
     if (resolvedGuide) {
       io.stdout(renderEmbeddedGuide(command));

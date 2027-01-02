@@ -38,6 +38,15 @@ export class CliValidationError extends Error {
   }
 }
 
+export class CliPluginValidationError extends RangeError {
+  readonly exitCode = EXIT_USAGE;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'CliPluginValidationError';
+  }
+}
+
 export interface KinloomApiErrorOptions {
   status: number;
   code: string;

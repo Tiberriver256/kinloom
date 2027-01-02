@@ -681,6 +681,8 @@ export {
   type PageVisitIncrementInput,
   type PageVisitStatsPluginOptions,
   type PageVisitStatsStore,
+  type PageVisitStatsSummary,
+  type PageVisitStatsSummaryRequest,
   type PageVisitTopRow,
   type ParsedVisitCandidate,
   type PublicObservabilityConfigResponse,

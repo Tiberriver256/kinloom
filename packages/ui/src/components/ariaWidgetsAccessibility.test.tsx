@@ -640,10 +640,13 @@ describe('ArchivalPrimitives and ARIA widget accessibility fixes', () => {
       // Clicking nested Link, summary, or co-presence button does not fire onSelect
       const placeLink = article?.querySelector<HTMLAnchorElement>('a[href="/place/river-bend"]');
       const summary = article?.querySelector<HTMLElement>('details > summary');
-      const pivotBtn = article?.querySelector<HTMLButtonElement>('details ul button');
       act(() => {
         placeLink?.click();
         summary?.click();
+      });
+      const pivotBtn = article?.querySelector<HTMLButtonElement>('details ul button');
+      expect(pivotBtn).not.toBeNull();
+      act(() => {
         pivotBtn?.click();
       });
       expect(onSelect).toHaveBeenCalledTimes(1);

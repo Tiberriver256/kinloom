@@ -841,13 +841,13 @@ describe('compile/enrichment and compile/mediaAndStats branch coverage', () => {
 
     const timedUndated = buildTimedEvent(makeRawEvent({ id: 'ev_u', title: 'Undated' }), {});
     expect(timedUndated.time_min).toBeNull();
-    expect(timedUndated.place_ancestors).toEqual([]);
+    expect(timedUndated.place_ancestors).toBeUndefined();
     const timedDated = buildTimedEvent(
       makeRawEvent({ id: 'ev_d', title: 'Dated', edtf_date: '1880', place_id: 'plc_harbor' }),
       { plc_harbor: ['plc_ohio'] }
     );
     expect(timedDated.year).toBe(1880);
-    expect(timedDated.place_ancestors).toEqual(['plc_ohio']);
+    expect(timedDated.place_ancestors).toBeUndefined();
 
     expect(
       collectUncitedEntityKeys({

@@ -1,12 +1,12 @@
 import {
   type CliExitCode,
+  CliPluginValidationError,
   CliValidationError,
   EXIT_ERROR,
   formatConflictDetails,
   KinloomApiError,
 } from '../errors.js';
 import { type CliIo, DEFAULT_IO } from '../io.js';
-import { CliPluginValidationError } from '../plugins.js';
 import { dispatchBuiltInCliCommand, ROOT_HELP, resolveBuiltInCliCommand } from './builtinCommands.js';
 import {
   dispatchPluginOrUnknownCommand,
@@ -42,7 +42,7 @@ export async function runCli(argv: readonly string[], options?: RunCliOptions): 
 
     const loadedPlugins = await loadSitePlugins(ctx.cwd, io, options?.plugins);
 
-    const rootHelpExit = tryHandleHelpInvocation(argv, io, loadedPlugins.merged);
+    const rootHelpExit = await tryHandleHelpInvocation(argv, io, loadedPlugins.merged);
     if (rootHelpExit !== undefined) {
       return rootHelpExit;
     }
@@ -60,7 +60,12 @@ export async function runCli(argv: readonly string[], options?: RunCliOptions): 
       return recordExit;
     }
 
-    const commandHelpOrGuideExit = tryHandleCommandHelpOrGuideFlag(command, rest, io, loadedPlugins.merged);
+    const commandHelpOrGuideExit = await tryHandleCommandHelpOrGuideFlag(
+      command,
+      rest,
+      io,
+      loadedPlugins.merged
+    );
     if (commandHelpOrGuideExit !== undefined) {
       return commandHelpOrGuideExit;
     }

@@ -276,7 +276,12 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     const afterCompactionHit = await verifyCompactedCold.getCached(null);
     expect(afterCompactionHit.status).toBe('hit');
     if (afterCompactionHit.status === 'hit') {
-      expect(afterCompactionHit.object.parsedBundle?.people).toHaveLength(1 + extraPeopleMutations.length);
+      const payload =
+        afterCompactionHit.object.parsedBundle ??
+        (JSON.parse(await new Response(afterCompactionHit.object.body).text()) as {
+          people: unknown[];
+        });
+      expect(payload.people).toHaveLength(1 + extraPeopleMutations.length);
     }
 
     // 4. Corrupted delta JSON or missing `.base` returns `{ status: 'miss' }` so read service self-heals
@@ -393,17 +398,13 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     const compactedByBytes = await crossingCache.tryApplyMutationsFromMemo([rev3]);
     expect(compactedByBytes?.revision_id).toBe(asRevisionId(3));
 
-    // Concurrent ETag conflict during delta write returns null cleanly and evicts stale memo
+    // Cold-isolate delta append (Win #5) succeeds cleanly when R2 ETag matches, warming the delta memo at rev 4
     const conflictDeltaCache = new R2IncrementalPatchBundleCache({
       bucket: mem2.cloneColdView(),
       siteConfig,
       clock,
       deltaThresholdBytes: 128,
     });
-    await conflictDeltaCache.getCached(null); // warm delta memo at rev 3
-    // Mutate underlying R2 etag behind conflictDeltaCache's back
-    const headEntry = mem2.entries.get('compiled/archive.json')!;
-    mem2.entries.set('compiled/archive.json', { ...headEntry, etag: 'concurrent-writer-etag' });
     const rev4: RevisionRecord = {
       ...rev3,
       revision_id: asRevisionId(4),
@@ -411,7 +412,39 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
       before_json: toEntityPayload(p2b),
       after_json: toEntityPayload({ ...p2b, full_name: 'Clara Mercer IV' }),
     };
-    expect(await conflictDeltaCache.tryApplyMutationsFromMemo([rev4])).toBeNull();
+    const appendedCold = await conflictDeltaCache.tryApplyMutationsFromMemo([rev4]);
+    expect(appendedCold?.revision_id).toBe(asRevisionId(4));
+    await conflictDeltaCache.getCached(null); // warm delta memo at rev 4 (1 mutation)
+
+    // Concurrent ETag conflict during warm delta memo write returns null cleanly and evicts stale memo
+    const headEntry = mem2.entries.get('compiled/archive.json')!;
+    mem2.entries.set('compiled/archive.json', { ...headEntry, etag: 'concurrent-writer-etag' });
+    const rev5: RevisionRecord = {
+      ...rev4,
+      revision_id: asRevisionId(5),
+      parent_revision_id: 4,
+      before_json: toEntityPayload({ ...p2b, full_name: 'Clara Mercer IV' }),
+      after_json: toEntityPayload({ ...p2b, full_name: 'Clara Mercer V' }),
+    };
+    expect(await conflictDeltaCache.tryApplyMutationsFromMemo([rev5])).toBeNull();
+
+    // Concurrent ETag conflict during cold-isolate delta append returns null cleanly
+    const coldBucket = mem2.cloneColdView();
+    const originalPut = coldBucket.put.bind(coldBucket);
+    coldBucket.put = async (key, value, options) => {
+      if (key === 'compiled/archive.json') {
+        const cur = mem2.entries.get(key)!;
+        mem2.entries.set(key, { ...cur, etag: 'raced-between-get-and-put' });
+      }
+      return originalPut(key, value, options);
+    };
+    const coldConflictCache = new R2IncrementalPatchBundleCache({
+      bucket: coldBucket,
+      siteConfig,
+      clock,
+      deltaThresholdBytes: 128,
+    });
+    expect(await coldConflictCache.tryApplyMutationsFromMemo([rev5])).toBeNull();
 
     // Concurrent ETag conflict during inline write returns null cleanly
     const memInline = createMemoryR2Bucket();
@@ -934,10 +967,14 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     const coldPublicHit = await coldPublicDelta.getCached(null);
     expect(coldPublicHit.status).toBe('hit');
     if (coldPublicHit.status === 'hit') {
-      expect(coldPublicHit.object.parsedBundle?.meta.build_mode).toBe('public');
-      expect(
-        coldPublicHit.object.parsedBundle?.people.find((p) => p.id === livingPerson.id)?.full_name
-      ).not.toBe('Sidney Jones');
+      const payload =
+        coldPublicHit.object.parsedBundle ??
+        (JSON.parse(await new Response(coldPublicHit.object.body).text()) as {
+          meta: { build_mode: string };
+          people: Array<{ id: string; full_name: string }>;
+        });
+      expect(payload.meta.build_mode).toBe('public');
+      expect(payload.people.find((p) => p.id === livingPerson.id)?.full_name).not.toBe('Sidney Jones');
     }
 
     // Mismatched .base metadata (private .base under public head) must return miss
@@ -1185,10 +1222,7 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     const rev1Bundle = await assertWarmCacheParity();
     expect(rev1Bundle.people.find((p) => p.id === pArthur.id)?.event_count).toBe(1);
     expect(rev1Bundle.people.find((p) => p.id === pArthur.id)?.media_count).toBe(0);
-    expect(rev1Bundle.events.find((e) => e.id === evtInitial.id)?.place_ancestors).toEqual([
-      plcTown.id,
-      plcRoot.id,
-    ]);
+    expect(rev1Bundle.place_ancestors[plcTown.id]).toEqual([plcTown.id, plcRoot.id]);
 
     const baseRev = {
       batch_id: null,
@@ -1254,7 +1288,7 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
     expect(rev3Bundle.people.find((p) => p.id === pArthur.id)?.media_count).toBe(1);
     expect(rev3Bundle.people.find((p) => p.id === pArthur.id)?.portrait_url).toBe('/media/arthur-stale.jpg');
 
-    // Rev 4: Reparent plcTown under plcAlt -> updates cached events' place_ancestors
+    // Rev 4: Reparent plcTown under plcAlt -> updates bundle.place_ancestors
     await cache.tryApplyMutationsFromMemo([
       {
         ...baseRev,
@@ -1269,11 +1303,7 @@ describe('R2IncrementalPatchBundleCache delta journal & coalescing behavioral su
       },
     ]);
     const rev4Bundle = await assertWarmCacheParity();
-    expect(rev4Bundle.events.find((e) => e.id === evtInitial.id)?.place_ancestors).toEqual([
-      plcTown.id,
-      plcAlt.id,
-      plcRoot.id,
-    ]);
+    expect(rev4Bundle.place_ancestors[plcTown.id]).toEqual([plcTown.id, plcAlt.id, plcRoot.id]);
 
     // Rev 5: Transition Henry Alder to living in public mode -> redacts cached event, narrative, and source
     await cache.tryApplyMutationsFromMemo([

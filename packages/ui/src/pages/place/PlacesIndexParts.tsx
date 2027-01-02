@@ -244,63 +244,90 @@ export const PlacesIndexToolbar: React.FC<{
   );
 };
 
+const PLACES_PAGINATION_MIN_PLACES = 60;
+const PLACES_SECTION_BATCH_SIZE = 12;
+
 export const PlacesIndexSectionList: React.FC<{
   readonly styles: Readonly<Record<string, string>>;
   readonly sections: readonly PlacesDirectorySection[];
   readonly expandedSections: ReadonlySet<string>;
   readonly onExpandSection: (sectionId: string) => void;
-}> = ({ styles, sections, expandedSections, onExpandSection }) => (
-  <div className={cx(styles, 'places-directory-shell')}>
-    {sections.map((section, sectionIndex) => {
-      const isExpanded = expandedSections.has(section.id);
-      const slice = slicePlacesSection(section.entries, isExpanded);
-      return (
-        <section
-          key={section.id}
-          id={section.id}
-          className={cx(styles, 'places-directory-section')}
-          aria-labelledby={`${section.id}-heading`}
-        >
-          <header
-            className={cx(
-              styles,
-              sectionIndex === 0 ? 'places-section-header is-first' : 'places-section-header'
-            )}
+}> = ({ styles, sections, expandedSections, onExpandSection }) => {
+  const [sectionLimit, setSectionLimit] = useState(PLACES_SECTION_BATCH_SIZE);
+  const totalPlaces = sections.reduce((sum, s) => sum + s.entries.length, 0);
+  const visibleSections =
+    totalPlaces > PLACES_PAGINATION_MIN_PLACES && sections.length > sectionLimit
+      ? sections.slice(0, sectionLimit)
+      : sections;
+  const remainingSections = sections.length - visibleSections.length;
+
+  return (
+    <div className={cx(styles, 'places-directory-shell')}>
+      {visibleSections.map((section, sectionIndex) => {
+        const isExpanded = expandedSections.has(section.id);
+        const slice = slicePlacesSection(section.entries, isExpanded);
+        return (
+          <section
+            key={section.id}
+            id={section.id}
+            className={cx(styles, 'places-directory-section')}
+            aria-labelledby={`${section.id}-heading`}
           >
-            <div className={cx(styles, 'places-section-heading-row')}>
-              <h2 id={`${section.id}-heading`} className={cx(styles, 'places-section-heading')}>
-                {section.heading}
-              </h2>
-              <span className={cx(styles, 'places-section-count')}>({section.entries.length})</span>
+            <header
+              className={cx(
+                styles,
+                sectionIndex === 0 ? 'places-section-header is-first' : 'places-section-header'
+              )}
+            >
+              <div className={cx(styles, 'places-section-heading-row')}>
+                <h2 id={`${section.id}-heading`} className={cx(styles, 'places-section-heading')}>
+                  {section.heading}
+                </h2>
+                <span className={cx(styles, 'places-section-count')}>({section.entries.length})</span>
+              </div>
+              {section.scentLink && (
+                <Link to={section.scentLink.to} className={cx(styles, 'places-section-scent')}>
+                  {section.scentLink.label}
+                </Link>
+              )}
+            </header>
+
+            <div className={cx(styles, 'places-ledger')}>
+              {slice.visible.map((entry) => (
+                <PlaceLedgerEntry key={entry.place.id} entry={entry} styles={styles} />
+              ))}
             </div>
-            {section.scentLink && (
-              <Link to={section.scentLink.to} className={cx(styles, 'places-section-scent')}>
-                {section.scentLink.label}
-              </Link>
+
+            {slice.isCapped && (
+              <div className={cx(styles, 'places-section-expand-row')}>
+                <button
+                  type="button"
+                  className={cx(controlStyles, 'pill-btn')}
+                  onClick={() => {
+                    onExpandSection(section.id);
+                  }}
+                >
+                  Show all {section.entries.length}
+                </button>
+              </div>
             )}
-          </header>
-
-          <div className={cx(styles, 'places-ledger')}>
-            {slice.visible.map((entry) => (
-              <PlaceLedgerEntry key={entry.place.id} entry={entry} styles={styles} />
-            ))}
-          </div>
-
-          {slice.isCapped && (
-            <div className={cx(styles, 'places-section-expand-row')}>
-              <button
-                type="button"
-                className={cx(controlStyles, 'pill-btn')}
-                onClick={() => {
-                  onExpandSection(section.id);
-                }}
-              >
-                Show all {section.entries.length}
-              </button>
-            </div>
-          )}
-        </section>
-      );
-    })}
-  </div>
-);
+          </section>
+        );
+      })}
+      {remainingSections > 0 && (
+        <div className={cx(styles, 'places-section-expand-row')}>
+          <button
+            type="button"
+            className={cx(controlStyles, 'pill-btn')}
+            onClick={() => {
+              setSectionLimit((n) => n + PLACES_SECTION_BATCH_SIZE);
+            }}
+          >
+            Show {Math.min(PLACES_SECTION_BATCH_SIZE, remainingSections)} more sections ({remainingSections}{' '}
+            remaining)
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

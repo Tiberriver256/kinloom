@@ -190,6 +190,11 @@ const TimeSnapshotEmptyState: React.FC<TimeSnapshotEmptyStateProps> = ({
   );
 };
 
+const INITIAL_LANE_PEOPLE_LIMIT = 24;
+const LANE_PEOPLE_STEP = 48;
+const INITIAL_UNLOCATED_LIMIT = 30;
+const UNLOCATED_STEP = 60;
+
 interface TimeUnlocatedSectionProps {
   readonly activeYear: number;
   readonly unlocatedPeople: TimeSnapshot['unlocatedPeople'];
@@ -201,9 +206,13 @@ const TimeUnlocatedSection: React.FC<TimeUnlocatedSectionProps> = ({
   unlocatedPeople,
   eventsById,
 }) => {
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_UNLOCATED_LIMIT);
   if (unlocatedPeople.length === 0) {
     return null;
   }
+  const visiblePeople =
+    unlocatedPeople.length > visibleLimit ? unlocatedPeople.slice(0, visibleLimit) : unlocatedPeople;
+  const remaining = unlocatedPeople.length - visiblePeople.length;
 
   return (
     <section
@@ -215,7 +224,7 @@ const TimeUnlocatedSection: React.FC<TimeUnlocatedSectionProps> = ({
         {KINLOOM_VOCABULARY.time.unlocatedHeadingSuffix} ({unlocatedPeople.length})
       </h2>
       <div className={cx(timeStyles, 'time-unlocated-list')}>
-        {unlocatedPeople.map((entry) => {
+        {visiblePeople.map((entry) => {
           const sourceEvent = entry.nearestEventId ? eventsById.get(entry.nearestEventId) : null;
           return (
             <Link
@@ -239,7 +248,96 @@ const TimeUnlocatedSection: React.FC<TimeUnlocatedSectionProps> = ({
           );
         })}
       </div>
+      {remaining > 0 && (
+        <div style={{ marginTop: '0.75rem' }}>
+          <button
+            type="button"
+            className={cx(controlStyles, 'pill-btn')}
+            onClick={() => {
+              setVisibleLimit((prev) => prev + UNLOCATED_STEP);
+            }}
+          >
+            Show {Math.min(UNLOCATED_STEP, remaining)} more ({remaining} remaining)
+          </button>
+        </div>
+      )}
     </section>
+  );
+};
+
+interface TimeLaneArticleProps {
+  readonly lane: TimeSnapshot['lanes'][number];
+  readonly activeYear: number;
+  readonly personThumbMap: Map<string, string>;
+  readonly eventsById: ReadonlyMap<string, ArchiveEvent>;
+  readonly baseUrl: string;
+}
+
+const TimeLaneArticle: React.FC<TimeLaneArticleProps> = ({
+  lane,
+  activeYear,
+  personThumbMap,
+  eventsById,
+  baseUrl,
+}) => {
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_LANE_PEOPLE_LIMIT);
+  const visiblePeople = lane.people.length > visibleLimit ? lane.people.slice(0, visibleLimit) : lane.people;
+  const remaining = lane.people.length - visiblePeople.length;
+
+  return (
+    <article className={cx(timeStyles, 'time-lane')}>
+      <div className={cx(timeStyles, 'time-lane-header')}>
+        <div className={cx(timeStyles, 'time-lane-title-row')}>
+          <h2 className={cx(timeStyles, 'time-lane-place')}>
+            <Link to={`/place/${lane.place.slug}`}>{lane.place.name}</Link>
+          </h2>
+          <div className={cx(timeStyles, 'time-lane-meta')}>
+            <span>{formatCountWithUnit(lane.people.length, 'relative')}</span>
+          </div>
+        </div>
+        <div className={cx(timeStyles, 'time-lane-sub')}>{lane.place.full_name}</div>
+      </div>
+
+      <div className={cx(timeStyles, 'time-lane-body')}>
+        <div className={cx(timeStyles, 'time-people-row')}>
+          {visiblePeople.map((entry) => (
+            <TimePersonCard
+              key={entry.person.id}
+              entry={entry}
+              activeYear={activeYear}
+              personThumbMap={personThumbMap}
+              baseUrl={baseUrl}
+              sourceEvent={(entry.nearestEventId ? eventsById.get(entry.nearestEventId) : null) ?? null}
+            />
+          ))}
+        </div>
+        {remaining > 0 && (
+          <div style={{ marginTop: '0.625rem' }}>
+            <button
+              type="button"
+              className={cx(controlStyles, 'pill-btn')}
+              onClick={() => {
+                setVisibleLimit((prev) => prev + LANE_PEOPLE_STEP);
+              }}
+            >
+              Show {Math.min(LANE_PEOPLE_STEP, remaining)} more in {lane.place.name} ({remaining} remaining)
+            </button>
+          </div>
+        )}
+
+        {lane.localEvents.length > 0 && (
+          <aside
+            className={cx(timeStyles, 'time-lane-local')}
+            aria-label={`Local dispatches near ${lane.place.name}`}
+          >
+            <div className={cx(timeStyles, 'time-local-heading')}>Local weather and news</div>
+            {lane.localEvents.map((ev) => (
+              <TimeLocalNote key={ev.id} ev={ev} />
+            ))}
+          </aside>
+        )}
+      </div>
+    </article>
   );
 };
 
@@ -298,46 +396,14 @@ export const TimeSnapshotBody: React.FC<TimeSnapshotBodyProps> = ({
         aria-label={`Town and homestead lanes in ${activeYear}`}
       >
         {snapshot.lanes.map((lane) => (
-          <article key={lane.place.id} className={cx(timeStyles, 'time-lane')}>
-            <div className={cx(timeStyles, 'time-lane-header')}>
-              <div className={cx(timeStyles, 'time-lane-title-row')}>
-                <h2 className={cx(timeStyles, 'time-lane-place')}>
-                  <Link to={`/place/${lane.place.slug}`}>{lane.place.name}</Link>
-                </h2>
-                <div className={cx(timeStyles, 'time-lane-meta')}>
-                  <span>{formatCountWithUnit(lane.people.length, 'relative')}</span>
-                </div>
-              </div>
-              <div className={cx(timeStyles, 'time-lane-sub')}>{lane.place.full_name}</div>
-            </div>
-
-            <div className={cx(timeStyles, 'time-lane-body')}>
-              <div className={cx(timeStyles, 'time-people-row')}>
-                {lane.people.map((entry) => (
-                  <TimePersonCard
-                    key={entry.person.id}
-                    entry={entry}
-                    activeYear={activeYear}
-                    personThumbMap={personThumbMap}
-                    baseUrl={baseUrl}
-                    sourceEvent={(entry.nearestEventId ? eventsById.get(entry.nearestEventId) : null) ?? null}
-                  />
-                ))}
-              </div>
-
-              {lane.localEvents.length > 0 && (
-                <aside
-                  className={cx(timeStyles, 'time-lane-local')}
-                  aria-label={`Local dispatches near ${lane.place.name}`}
-                >
-                  <div className={cx(timeStyles, 'time-local-heading')}>Local weather and news</div>
-                  {lane.localEvents.map((ev) => (
-                    <TimeLocalNote key={ev.id} ev={ev} />
-                  ))}
-                </aside>
-              )}
-            </div>
-          </article>
+          <TimeLaneArticle
+            key={lane.place.id}
+            lane={lane}
+            activeYear={activeYear}
+            personThumbMap={personThumbMap}
+            eventsById={eventsById}
+            baseUrl={baseUrl}
+          />
         ))}
       </section>
     )}

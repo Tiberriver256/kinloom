@@ -58,6 +58,7 @@ import { KinloomHttpError } from '../errors.js';
 import type { OgImageCache, OgImageRasterizer } from '../http/pluginLifecycle.js';
 import {
   assertFeedReadAccess,
+  buildPrivacyCacheKey,
   type ConditionalFeedResult,
   checkFeedNotModified,
   createFeedRevisionCache,
@@ -68,11 +69,15 @@ import {
   type FeedTokenLifecycle,
   parseCommaSeparatedEnumFilter,
   resolveFeedReferenceYear,
+  resolveRepositoryCacheIdentity,
   stripTrailingSlashes,
 } from './feedHelpers.js';
 import { findMediaBlobsLinkedToLiving, type MediaService } from './mediaService.js';
 import { computeOgBrandConfigHash, DEFAULT_OG_RASTERIZE_TIMEOUT_MS } from './ogImageHelpers.js';
 import { signPodcastToken, verifyPodcastToken } from './podcastToken.js';
+
+const sharedContentAddressedAudioSizeCaches = new WeakMap<object, Map<string, number>>();
+const sharedPodcastArtworkPngCaches = new WeakMap<object, Map<string, Uint8Array>>();
 
 export interface PodcastServiceDeps {
   readonly repository: EntityReadStore & RevisionLogStore & AccessControlStore;
@@ -256,8 +261,9 @@ export class PodcastService {
   private readonly ogImageCache: OgImageCache | undefined;
   private readonly tokenLifecycle: FeedTokenLifecycle;
   private readonly episodeCache: FeedRevisionCache<CachedPodcastArchiveData, string>;
-  private readonly contentAddressedAudioSizeCache = new Map<string, number>();
-  private artworkPngCache: Uint8Array | null = null;
+  private readonly contentAddressedAudioSizeCache: Map<string, number>;
+  private readonly artworkCacheKey: string;
+  private readonly repoCacheIdentity: object;
 
   constructor(deps: PodcastServiceDeps) {
     this.repository = deps.repository;
@@ -268,6 +274,14 @@ export class PodcastService {
     this.assetHandler = deps.assetHandler;
     this.ogImageRasterizer = deps.ogImageRasterizer;
     this.ogImageCache = deps.ogImageCache;
+    this.repoCacheIdentity = resolveRepositoryCacheIdentity(deps.repository);
+    let sharedAudioSizes = sharedContentAddressedAudioSizeCaches.get(this.repoCacheIdentity);
+    if (!sharedAudioSizes) {
+      sharedAudioSizes = new Map<string, number>();
+      sharedContentAddressedAudioSizeCaches.set(this.repoCacheIdentity, sharedAudioSizes);
+    }
+    this.contentAddressedAudioSizeCache = sharedAudioSizes;
+    this.artworkCacheKey = `${deps.siteConfig.site.title}\0${deps.siteConfig.site.familyName}\0${deps.siteConfig.brand?.surface ?? ''}\0${deps.siteConfig.brand?.siteName ?? ''}`;
     this.tokenLifecycle = createFeedTokenLifecycle({
       repository: deps.repository,
       clock: deps.clock,
@@ -289,6 +303,8 @@ export class PodcastService {
     this.episodeCache = createFeedRevisionCache({
       repository: deps.repository,
       entityTypes: PODCAST_ENTITY_TYPES,
+      cacheNamespace: `podcast:${this.mode}:${buildPrivacyCacheKey(this.siteConfig.privacy)}:${this.assetHandler ? '1' : '0'}`,
+      getContextKey: (origin: string) => origin,
       loadExtra: (origin: string) => this.loadDocumentaryStories(origin),
       buildData: async ({ entities, referenceYear, extra: stories }) => {
         const collections = extractCollectionsFromEntityRows(entities, PODCAST_ENTITY_TYPES);
@@ -784,10 +800,12 @@ export class PodcastService {
     });
 
     if (this.ogImageRasterizer) {
-      if (this.artworkPngCache) {
+      let artworkMap = sharedPodcastArtworkPngCaches.get(this.repoCacheIdentity);
+      const cachedArtwork = artworkMap?.get(this.artworkCacheKey);
+      if (cachedArtwork) {
         return {
           status: 'png',
-          bytes: this.artworkPngCache,
+          bytes: cachedArtwork,
           isPrivateCache,
         };
       }
@@ -796,7 +814,11 @@ export class PodcastService {
         try {
           const cached = await this.ogImageCache.get(cacheKey);
           if (cached && isValidPngBytes(cached)) {
-            this.artworkPngCache = cached;
+            if (!artworkMap) {
+              artworkMap = new Map();
+              sharedPodcastArtworkPngCaches.set(this.repoCacheIdentity, artworkMap);
+            }
+            artworkMap.set(this.artworkCacheKey, cached);
             return {
               status: 'png',
               bytes: cached,
@@ -821,7 +843,11 @@ export class PodcastService {
           DEFAULT_OG_RASTERIZE_TIMEOUT_MS
         );
         if (isValidPngBytes(bytes)) {
-          this.artworkPngCache = bytes;
+          if (!artworkMap) {
+            artworkMap = new Map();
+            sharedPodcastArtworkPngCaches.set(this.repoCacheIdentity, artworkMap);
+          }
+          artworkMap.set(this.artworkCacheKey, bytes);
           if (this.ogImageCache) {
             void this.ogImageCache.put(cacheKey, bytes).catch(() => undefined);
           }

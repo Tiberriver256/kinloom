@@ -386,6 +386,10 @@ describe('ExplorerTopBar, MediaUploaderModal, MilestoneStoryCard, TreePage canva
       article?.click();
     });
     expect(selected).toBe(true);
+    const summary = card.querySelector<HTMLElement>('details > summary');
+    act(() => {
+      summary?.click();
+    });
     const pivotBtn = Array.from(card.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Clara Alder')
     );

@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { CliValidationError } from '../../errors.js';
 import { runWithConcurrency } from '../records/runtime/primitives.js';
 import { inspectImageBuffer } from './shared/imageHeader.js';
-import { indexDirectorySha256 } from './shared/mediaFiles.js';
+import { createDirectorySizeDedupIndex, type DirectorySizeDedupIndex } from './shared/mediaFiles.js';
 
 export const DEFAULT_MEDIA_OPTIMIZE_MAX_DIM = 2000;
 export const DEFAULT_MEDIA_OPTIMIZE_QUALITY = 88;
@@ -136,7 +136,7 @@ export async function runMediaOptimizeCommand(
   }
 
   let dedupDir: string | null = null;
-  let dedupByHash: Map<string, string[]> | null = null;
+  let dedupIndex: DirectorySizeDedupIndex | null = null;
   const trimmedDedupDir = options.dedupDir?.trim() ?? '';
   if (trimmedDedupDir) {
     dedupDir = path.resolve(trimmedDedupDir);
@@ -144,7 +144,7 @@ export async function runMediaOptimizeCommand(
     if (!dedupStat?.isDirectory()) {
       throw new CliValidationError(`Dedup directory does not exist: ${dedupDir}`);
     }
-    dedupByHash = indexDirectorySha256(dedupDir);
+    dedupIndex = createDirectorySizeDedupIndex(dedupDir);
   }
 
   const resolvedInputs: Array<{ inputPath: string; outPath: string }> = [];
@@ -180,7 +180,7 @@ export async function runMediaOptimizeCommand(
       const headerWidth = header.valid && header.width !== null && header.width > 0 ? header.width : null;
       const headerHeight = header.valid && header.height !== null && header.height > 0 ? header.height : null;
 
-      const inputMatch = dedupByHash?.get(sha256Before)?.[0];
+      const inputMatch = dedupIndex?.findMatchBySizeAndSha256(inputBuf.byteLength, sha256Before);
       if (inputMatch !== undefined && headerWidth !== null && headerHeight !== null) {
         return {
           inputPath,
@@ -217,7 +217,7 @@ export async function runMediaOptimizeCommand(
         .toBuffer({ resolveWithObject: true });
 
       const sha256After = createHash('sha256').update(outputBuf).digest('hex');
-      const outputMatch = dedupByHash?.get(sha256After)?.[0];
+      const outputMatch = dedupIndex?.findMatchBySizeAndSha256(outputBuf.byteLength, sha256After);
       const duplicateOf = inputMatch ?? outputMatch;
 
       if (duplicateOf !== undefined) {

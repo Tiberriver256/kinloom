@@ -24,6 +24,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./app": {
+      "types": "./dist/app.d.ts",
+      "import": "./dist/app.js"
+    },
     "./adapters/httpWikiDataSource": {
       "types": "./dist/adapters/httpWikiDataSource.d.ts",
       "import": "./dist/adapters/httpWikiDataSource.js"

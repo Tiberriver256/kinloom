@@ -1,5 +1,6 @@
 import type { MediaChecklistItem, MediaItem } from '@kinloom/core';
 import type React from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArchivalImage, EmptyStateNotice, resolveAssetUrl } from '../../components/Atoms.js';
 import mediaGalleryStyles from '../../components/MediaGallery.module.css';
@@ -244,13 +245,22 @@ export interface EvidenceMediaChecklistProps {
   readonly missingChecklistItems: readonly MediaChecklistItem[];
 }
 
+const CHECKLIST_BATCH_SIZE = 25;
+
 export const EvidenceMediaChecklist: React.FC<EvidenceMediaChecklistProps> = ({
   mediaChecklist,
   missingChecklistItems,
 }) => {
+  const [checklistLimit, setChecklistLimit] = useState(CHECKLIST_BATCH_SIZE);
   if (mediaChecklist.length === 0) {
     return null;
   }
+
+  const visibleChecklist =
+    missingChecklistItems.length > checklistLimit
+      ? missingChecklistItems.slice(0, checklistLimit)
+      : missingChecklistItems;
+  const remainingChecklist = missingChecklistItems.length - visibleChecklist.length;
 
   return (
     <section
@@ -268,30 +278,49 @@ export const EvidenceMediaChecklist: React.FC<EvidenceMediaChecklistProps> = ({
           All cataloged deceased-ancestor photos and documents have been digitized.
         </p>
       ) : (
-        <div className={cx(evidenceStyles, 'evidence-checklist-list')}>
-          {missingChecklistItems.map((item) => (
-            <div
-              key={`${item.person_id}-${item.obje_xref}`}
-              className={cx(evidenceStyles, 'evidence-source-row')}
-            >
-              <div>
-                <strong className={cx(evidenceStyles, 'evidence-checklist-title')}>{item.title}</strong>
-                <div className={cx(evidenceStyles, 'evidence-checklist-meta')}>
-                  {item.person_name} ({item.lifespan}) · {item.media_type} · {item.form.toUpperCase()}
-                </div>
-              </div>
-              <Link
-                to={`/person/${item.person_slug}`}
-                className={joinClasses(
-                  cx(controlStyles, 'pill-btn'),
-                  cx(evidenceStyles, 'evidence-checklist-link')
-                )}
+        <>
+          <div className={cx(evidenceStyles, 'evidence-checklist-list')}>
+            {visibleChecklist.map((item) => (
+              <div
+                key={`${item.person_id}-${item.obje_xref}`}
+                className={cx(evidenceStyles, 'evidence-source-row')}
               >
-                {KINLOOM_VOCABULARY.evidence.openProfileCta}
-              </Link>
+                <div>
+                  <strong className={cx(evidenceStyles, 'evidence-checklist-title')}>{item.title}</strong>
+                  <div className={cx(evidenceStyles, 'evidence-checklist-meta')}>
+                    {item.person_name} ({item.lifespan}) · {item.media_type} · {item.form.toUpperCase()}
+                  </div>
+                </div>
+                <Link
+                  to={`/person/${item.person_slug}`}
+                  className={joinClasses(
+                    cx(controlStyles, 'pill-btn'),
+                    cx(evidenceStyles, 'evidence-checklist-link')
+                  )}
+                >
+                  {KINLOOM_VOCABULARY.evidence.openProfileCta}
+                </Link>
+              </div>
+            ))}
+          </div>
+          {remainingChecklist > 0 && (
+            <div className={cx(evidenceStyles, 'evidence-pagination-bar')}>
+              <span className={cx(evidenceStyles, 'evidence-pagination-count')}>
+                Showing {visibleChecklist.length} of {missingChecklistItems.length}
+              </span>
+              <button
+                type="button"
+                className={cx(controlStyles, 'pill-btn')}
+                onClick={() => {
+                  setChecklistLimit((n) => n + CHECKLIST_BATCH_SIZE);
+                }}
+              >
+                Show {Math.min(CHECKLIST_BATCH_SIZE, remainingChecklist)} more ({remainingChecklist}{' '}
+                remaining)
+              </button>
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
     </section>
   );

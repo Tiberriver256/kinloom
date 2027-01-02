@@ -106,16 +106,83 @@ export function classifyMigrationStage(
   return 'other';
 }
 
+interface CachedGeoEventsIndex {
+  readonly eventsRef: ArchiveBundle['events'];
+  readonly eventsLen: number;
+  readonly sortedGeoEvents: readonly ArchiveEvent[];
+  readonly byPersonId: ReadonlyMap<string, readonly ArchiveEvent[]>;
+}
+
+const geoEventsIndexCache = new WeakMap<ArchiveBundle, CachedGeoEventsIndex>();
+
+function getOrBuildGeoEventsIndex(bundle: ArchiveBundle): CachedGeoEventsIndex {
+  const cached = geoEventsIndexCache.get(bundle);
+  if (cached && cached.eventsRef === bundle.events && cached.eventsLen === bundle.events.length) {
+    return cached;
+  }
+
+  const geoEvents: ArchiveEvent[] = [];
+  for (let i = 0; i < bundle.events.length; i += 1) {
+    const ev = bundle.events[i];
+    if (!ev) {
+      continue;
+    }
+    if ((ev.scope !== 'personal' && ev.scope !== 'family') || !ev.place_id || ev.year === null) {
+      continue;
+    }
+    geoEvents.push(ev);
+  }
+  geoEvents.sort((a, b) => (a.time_min ?? (a.year ?? 0) * 10_000) - (b.time_min ?? (b.year ?? 0) * 10_000));
+
+  const byPersonId = new Map<string, ArchiveEvent[]>();
+  for (let i = 0; i < geoEvents.length; i += 1) {
+    const ev = geoEvents[i];
+    if (!ev) {
+      continue;
+    }
+    const participants = ev.participants;
+    const seen = participants.length > 1 ? new Set<string>() : null;
+    for (let j = 0; j < participants.length; j += 1) {
+      const pid = participants[j]?.person_id;
+      if (!pid || (seen && seen.has(pid))) {
+        continue;
+      }
+      seen?.add(pid);
+      let bucket = byPersonId.get(pid);
+      if (!bucket) {
+        bucket = [];
+        byPersonId.set(pid, bucket);
+      }
+      bucket.push(ev);
+    }
+  }
+
+  const next: CachedGeoEventsIndex = {
+    eventsRef: bundle.events,
+    eventsLen: bundle.events.length,
+    sortedGeoEvents: geoEvents,
+    byPersonId,
+  };
+  geoEventsIndexCache.set(bundle, next);
+  return next;
+}
+
 function mergeStopParticipants(
   last: MigrationStop,
+  lastSlugSet: Set<string>,
   ev: ArchiveEvent,
   peopleById: ReadonlyMap<string, Person>
 ): void {
-  for (const pt of ev.participants) {
-    const p = peopleById.get(pt.person_id);
-    if (!p || p.full_name === 'Living' || last.personSlugs.includes(p.slug)) {
+  for (let i = 0; i < ev.participants.length; i += 1) {
+    const pt = ev.participants[i];
+    if (!pt) {
       continue;
     }
+    const p = peopleById.get(pt.person_id);
+    if (!p || p.full_name === 'Living' || lastSlugSet.has(p.slug)) {
+      continue;
+    }
+    lastSlugSet.add(p.slug);
     last.personNames.push(p.full_name);
     last.personSlugs.push(p.slug);
   }
@@ -135,50 +202,67 @@ export function buildMigrationStops(
   const personIdFilter = typeof options === 'string' || options === null ? options : options?.personIdFilter;
   const migrationEras = typeof options === 'object' && options !== null ? options.migrationEras : undefined;
 
-  const relevantEvents: ArchiveEvent[] = bundle.events
-    .filter((ev) => {
-      if (ev.scope !== 'personal' && ev.scope !== 'family') {
-        return false;
-      }
-      if (!ev.place_id || ev.year === null) {
-        return false;
-      }
-      const place = placesById.get(ev.place_id);
-      if (!place || place.place_type === 'country') {
-        return false;
-      }
-      if (personIdFilter) {
-        return ev.participants.some((pt) => pt.person_id === personIdFilter);
-      }
-      return ev.participants.some((pt) => {
-        const p = peopleById.get(pt.person_id);
-        return p !== undefined && p.full_name !== 'Living';
-      });
-    })
-    .toSorted((a, b) => (a.time_min ?? (a.year ?? 0) * 10_000) - (b.time_min ?? (b.year ?? 0) * 10_000));
+  const geoIndex = getOrBuildGeoEventsIndex(bundle);
+  const candidateEvents = personIdFilter
+    ? (geoIndex.byPersonId.get(personIdFilter) ?? [])
+    : geoIndex.sortedGeoEvents;
 
   const stops: MigrationStop[] = [];
-  for (const ev of relevantEvents) {
-    const placeId = ev.place_id;
-    if (!placeId) {
+  let lastSlugSet: Set<string> | null = null;
+
+  for (let i = 0; i < candidateEvents.length; i += 1) {
+    const ev = candidateEvents[i];
+    if (!ev || !ev.place_id) {
       continue;
     }
-    const place = placesById.get(placeId);
-    if (!place) {
+    const place = placesById.get(ev.place_id);
+    if (!place || place.place_type === 'country') {
       continue;
     }
-    const last = stops.at(-1);
-    if (last) {
-      const dist = haversineMiles(last.place.lat, last.place.lng, place.lat, place.lng);
-      if (dist < 12 && (!personIdFilter || Math.abs((ev.year ?? 0) - last.year) <= 5)) {
-        mergeStopParticipants(last, ev, peopleById);
+    if (!personIdFilter) {
+      let hasNonLiving = false;
+      for (let j = 0; j < ev.participants.length; j += 1) {
+        const pt = ev.participants[j];
+        if (!pt) {
+          continue;
+        }
+        const p = peopleById.get(pt.person_id);
+        if (p !== undefined && p.full_name !== 'Living') {
+          hasNonLiving = true;
+          break;
+        }
+      }
+      if (!hasNonLiving) {
         continue;
       }
     }
 
-    const participants = ev.participants
-      .map((pt) => peopleById.get(pt.person_id))
-      .filter((p): p is Person => p !== undefined && p.full_name !== 'Living');
+    const last = stops.length > 0 ? stops[stops.length - 1] : undefined;
+    if (last && lastSlugSet) {
+      const samePlace = last.place.id === place.id;
+      const withinDist =
+        samePlace || haversineMiles(last.place.lat, last.place.lng, place.lat, place.lng) < 12;
+      if (withinDist && (!personIdFilter || Math.abs((ev.year ?? 0) - last.year) <= 5)) {
+        mergeStopParticipants(last, lastSlugSet, ev, peopleById);
+        continue;
+      }
+    }
+
+    const personNames: string[] = [];
+    const personSlugs: string[] = [];
+    const slugSet = new Set<string>();
+    for (let j = 0; j < ev.participants.length; j += 1) {
+      const pt = ev.participants[j];
+      if (!pt) {
+        continue;
+      }
+      const p = peopleById.get(pt.person_id);
+      if (p !== undefined && p.full_name !== 'Living') {
+        personNames.push(p.full_name);
+        personSlugs.push(p.slug);
+        slugSet.add(p.slug);
+      }
+    }
 
     stops.push({
       id: `${ev.id}-${place.id}`,
@@ -186,11 +270,12 @@ export function buildMigrationStops(
       displayDate: ev.display_date,
       title: ev.title,
       place,
-      personNames: participants.map((p) => p.full_name),
-      personSlugs: participants.map((p) => p.slug),
+      personNames,
+      personSlugs,
       eventId: ev.id,
       lineageStage: classifyMigrationStage(place, migrationEras, ev.year),
     });
+    lastSlugSet = slugSet;
   }
 
   return stops;

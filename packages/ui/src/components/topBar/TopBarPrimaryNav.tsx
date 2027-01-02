@@ -1,5 +1,6 @@
 import type React from 'react';
 import { Link } from 'react-router-dom';
+import { preloadRouteChunk } from '../../browser/routePreload.js';
 import { cx, joinClasses } from '../../lib/cx.js';
 import { isPluginNavRouteActive } from '../../lib/pluginNav.js';
 import { KINLOOM_VOCABULARY } from '../../lib/vocabulary.js';
@@ -15,19 +16,27 @@ const NavPillLink: React.FC<{
   readonly label: string;
   readonly active: boolean;
   readonly desktopOnly?: boolean;
-}> = ({ to, label, active, desktopOnly = false }) => (
-  <Link
-    to={to}
-    data-label={label}
-    className={cx(
-      topBarStyles,
-      `nav-pill${desktopOnly ? ' nav-pill-desktop-only' : ''} ${active ? 'active' : ''}`
-    )}
-    aria-current={active ? 'page' : undefined}
-  >
-    {label}
-  </Link>
-);
+}> = ({ to, label, active, desktopOnly = false }) => {
+  const handleIntent = (): void => {
+    preloadRouteChunk(to);
+  };
+  return (
+    <Link
+      to={to}
+      data-label={label}
+      className={cx(
+        topBarStyles,
+        `nav-pill${desktopOnly ? ' nav-pill-desktop-only' : ''} ${active ? 'active' : ''}`
+      )}
+      aria-current={active ? 'page' : undefined}
+      onPointerDown={handleIntent}
+      onMouseEnter={handleIntent}
+      onFocus={handleIntent}
+    >
+      {label}
+    </Link>
+  );
+};
 
 interface MoreMenuEntry {
   readonly key: string;
@@ -84,26 +93,34 @@ function buildMoreMenuEntries(
 const MoreMenuLink: React.FC<{
   readonly entry: MoreMenuEntry;
   readonly onCloseMore: () => void;
-}> = ({ entry, onCloseMore }) => (
-  <li>
-    <Link
-      to={entry.to}
-      className={joinClasses(cx(wikiChromeStyles, 'topbar-account-item'), entry.active ? 'active' : '')}
-      aria-current={entry.active ? 'page' : undefined}
-      onClick={onCloseMore}
-    >
-      {entry.icon && (
-        <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
-          {entry.icon}
-        </span>
-      )}
-      <span>{entry.label}</span>
-      {entry.badgeCount !== undefined && entry.badgeCount > 0 && (
-        <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>{entry.badgeCount}</span>
-      )}
-    </Link>
-  </li>
-);
+}> = ({ entry, onCloseMore }) => {
+  const handleIntent = (): void => {
+    preloadRouteChunk(entry.to);
+  };
+  return (
+    <li>
+      <Link
+        to={entry.to}
+        className={joinClasses(cx(wikiChromeStyles, 'topbar-account-item'), entry.active ? 'active' : '')}
+        aria-current={entry.active ? 'page' : undefined}
+        onPointerDown={handleIntent}
+        onMouseEnter={handleIntent}
+        onFocus={handleIntent}
+        onClick={onCloseMore}
+      >
+        {entry.icon && (
+          <span className={cx(topBarStyles, 'nav-pill-icon')} aria-hidden="true">
+            {entry.icon}
+          </span>
+        )}
+        <span>{entry.label}</span>
+        {entry.badgeCount !== undefined && entry.badgeCount > 0 && (
+          <span className={cx(wikiChromeStyles, 'wiki-role-chip')}>{entry.badgeCount}</span>
+        )}
+      </Link>
+    </li>
+  );
+};
 
 const TopBarMoreMenu: React.FC<{
   readonly pathname: string;

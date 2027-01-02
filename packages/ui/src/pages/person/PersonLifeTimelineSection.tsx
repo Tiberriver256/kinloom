@@ -360,6 +360,16 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
   onPivotPerson,
   onOpenEdit,
 }) => {
+  const TIMELINE_INITIAL_LIMIT = 50;
+  const TIMELINE_BATCH_SIZE = 50;
+  const [timelineLimit, setTimelineLimit] = useState(TIMELINE_INITIAL_LIMIT);
+  const activeEventIndex = activeEvent ? personEvents.findIndex((ev) => ev.id === activeEvent.id) : -1;
+  const effectiveLimit =
+    activeEventIndex >= timelineLimit ? Math.min(personEvents.length, activeEventIndex + 10) : timelineLimit;
+  const visibleEvents =
+    personEvents.length > effectiveLimit ? personEvents.slice(0, effectiveLimit) : personEvents;
+  const remainingEvents = personEvents.length - visibleEvents.length;
+
   const hasSpine = personEvents.length > 25 && scrubberItems.length > 1;
   const spineSentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -430,7 +440,7 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
         )}
 
         <div className={cx(personStyles, 'story-stream')}>
-          {personEvents.map((ev) => (
+          {visibleEvents.map((ev) => (
             <TimelineMilestoneCardSlot
               key={ev.id}
               event={ev}
@@ -447,6 +457,20 @@ export const PersonLifeTimelineSection: React.FC<PersonLifeTimelineSectionProps>
               onPivotPerson={onPivotPerson}
             />
           ))}
+          {remainingEvents > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 12 }}>
+              <button
+                type="button"
+                className={cx(controlStyles, 'pill-btn')}
+                onClick={() => {
+                  setTimelineLimit((n) => n + TIMELINE_BATCH_SIZE);
+                }}
+              >
+                Show {Math.min(TIMELINE_BATCH_SIZE, remainingEvents)} more milestones ({remainingEvents}{' '}
+                remaining)
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </section>

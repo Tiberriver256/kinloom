@@ -30,6 +30,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary.js';
 installBrowserCompat();
 ensurePwaInstallCapture();
 
+import { registerRoutePreloaders, schedulePrimaryRoutePrefetch } from './browser/routePreload.js';
 import statusShellStyles from './components/ArchiveStatusShell.module.css';
 import { ExplorerTopBar, ShellSkipLinkContext, SkipToContentLink } from './components/ExplorerTopBar.js';
 import { lazyImport } from './components/lazyImport.js';
@@ -57,10 +58,28 @@ import {
 } from './lib/sourceReaderUrl.js';
 import { readTutorialQueryParam, stripTutorialQueryParam } from './lib/tutorialModel.js';
 import { KINLOOM_VOCABULARY } from './lib/vocabulary.js';
-import { IndexPage } from './pages/IndexPage.js';
 import { PluginSlot, useKinloomPlugins } from './plugins/PluginContext.js';
 import type { KinloomUiPlugin, KinloomUiPluginRoute } from './plugins/types.js';
 import layoutStyles from './styles/Layout.module.css';
+
+registerRoutePreloaders({
+  '/': () => import('./pages/IndexPage.js'),
+  '/places': () => import('./pages/PlacesIndexPage.js'),
+  '/place/': () => import('./pages/PlacePage.js'),
+  '/person/': () => import('./pages/PersonPage.js'),
+  '/time': () => import('./pages/TimePage.js'),
+  '/tree': () => import('./pages/TreePage.js'),
+  '/map': () =>
+    Promise.all([
+      import('./pages/MapPage.js'),
+      import('./pages/map/loadMapLibre.js').then((m) => m.loadMapLibre()),
+    ]),
+  '/evidence': () => import('./pages/EvidencePage.js'),
+  '/kinship': () => import('./pages/KinshipPage.js'),
+  '/changes': () => import('./pages/RecentChangesPage.js'),
+  '/research': () => import('./pages/research/ResearchQueuePage.js'),
+  '/admin': () => import('./pages/AdminPage.js'),
+});
 
 const AdminPage = lazyImport(async () => {
   const module = await import('./pages/AdminPage.js');
@@ -73,6 +92,10 @@ const AiAssistantsPage = lazyImport(async () => {
 const EvidencePage = lazyImport(async () => {
   const module = await import('./pages/EvidencePage.js');
   return { default: module.EvidencePage };
+});
+const IndexPage = lazyImport(async () => {
+  const module = await import('./pages/IndexPage.js');
+  return { default: module.IndexPage };
 });
 const KinshipPage = lazyImport(async () => {
   const module = await import('./pages/KinshipPage.js');
@@ -565,6 +588,12 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!isGated) {
+      schedulePrimaryRoutePrefetch();
+    }
+  }, [isGated]);
+
   useRouteOnboardingSignals(location.pathname);
   useTutorialAutoOpen(sessionKey, searchOpen || isGated);
   useTutorialQueryParamSync();
@@ -609,7 +638,7 @@ const RoutedAppShell: React.FC<{ siteTitle: string; baseUrl: string }> = ({ site
             <LazyAuthStatusBanner />
           </Suspense>
         )}
-        <AppErrorBoundary key={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
+        <AppErrorBoundary resetKey={location.pathname} siteTitle={siteTitle} baseUrl={baseUrl}>
           <RouteDocumentTitle pathname={location.pathname} search={location.search} siteTitle={siteTitle} />
           <ScrollMemory />
           <Suspense fallback={<RouteLoading />}>

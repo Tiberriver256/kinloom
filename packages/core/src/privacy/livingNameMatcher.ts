@@ -1,7 +1,8 @@
 import { edtfYearBounds } from '../edtf.js';
-import { escapeLivingNameRegExp, UNICODE_LIVING_BOUNDARY_PREFIX } from './policy.js';
+import { UNICODE_LIVING_BOUNDARY_PREFIX } from './policy.js';
 import {
   buildPatternPrefilter,
+  buildPrefixTrieRegexBody,
   mayMatchPattern,
   mayMatchPrefilter,
   registerPatternPrefilter,
@@ -378,6 +379,8 @@ function containsWordBoundedSubstring(haystackLower: string, needleLower: string
   return false;
 }
 
+const UNICODE_WORD_SPAN_RE = /[\p{L}\p{N}_]+/gu;
+
 function collectDeceasedSupersetNames(
   livingLabels: readonly string[],
   deceasedPeople: readonly LivingNamePerson[],
@@ -411,15 +414,116 @@ function collectDeceasedSupersetNames(
   if (candidateDeceased.size === 0) {
     return [];
   }
-  const livingLowers = [...new Set(livingLabels.map((label) => label.toLowerCase()))];
+
+  // Index unique living labels in O(L) by exact single word or consecutive 2-word bigram so
+  // each deceased name only tests living labels sharing an exact consecutive word pair.
+  const seenLiving = new Set<string>();
+  const singleWordLiving = new Set<string>();
+  const livingByBigram = new Map<string, string[]>();
+  const fallbackLivingLowers: string[] = [];
+
+  for (let i = 0; i < livingLabels.length; i += 1) {
+    const raw = livingLabels[i];
+    if (!raw) {
+      continue;
+    }
+    const lower = raw.toLowerCase();
+    if (seenLiving.has(lower)) {
+      continue;
+    }
+    seenLiving.add(lower);
+
+    const spans = lower.match(UNICODE_WORD_SPAN_RE);
+    if (!spans || spans.length === 0) {
+      fallbackLivingLowers.push(lower);
+      continue;
+    }
+    const first = spans[0];
+    if (!first) {
+      fallbackLivingLowers.push(lower);
+      continue;
+    }
+    if (spans.length === 1) {
+      if (first.length === lower.length) {
+        singleWordLiving.add(first);
+      } else {
+        fallbackLivingLowers.push(lower);
+      }
+      continue;
+    }
+    const second = spans[1];
+    if (!second) {
+      fallbackLivingLowers.push(lower);
+      continue;
+    }
+    const startsWithFirst = lower.startsWith(first);
+    const secondBoundedOnRight = spans.length > 2 || lower.endsWith(second);
+    if (startsWithFirst && secondBoundedOnRight) {
+      const bigramKey = `${first}\0${second}`;
+      const bucket = livingByBigram.get(bigramKey);
+      if (bucket) {
+        bucket.push(lower);
+      } else {
+        livingByBigram.set(bigramKey, [lower]);
+      }
+    } else {
+      fallbackLivingLowers.push(lower);
+    }
+  }
+
   const supersets: string[] = [];
   for (const deceasedName of candidateDeceased) {
     const deceasedLower = deceasedName.toLowerCase();
-    for (const livingLower of livingLowers) {
-      if (containsWordBoundedSubstring(deceasedLower, livingLower)) {
-        supersets.push(deceasedName);
-        break;
+    let matched = false;
+
+    const spans = deceasedLower.match(UNICODE_WORD_SPAN_RE);
+    if (spans && spans.length > 0) {
+      if (singleWordLiving.size > 0) {
+        for (let i = 0; i < spans.length; i += 1) {
+          const tok = spans[i];
+          if (tok && deceasedLower.length > tok.length && singleWordLiving.has(tok)) {
+            matched = true;
+            break;
+          }
+        }
       }
+      if (!matched && livingByBigram.size > 0) {
+        for (let i = 0; i + 1 < spans.length; i += 1) {
+          const left = spans[i];
+          const right = spans[i + 1];
+          if (!left || !right) {
+            continue;
+          }
+          const bucket = livingByBigram.get(`${left}\0${right}`);
+          if (!bucket) {
+            continue;
+          }
+          for (let j = 0; j < bucket.length; j += 1) {
+            const candidate = bucket[j];
+            if (candidate && containsWordBoundedSubstring(deceasedLower, candidate)) {
+              matched = true;
+              break;
+            }
+          }
+          if (matched) {
+            break;
+          }
+        }
+      }
+    }
+
+    if (!matched && fallbackLivingLowers.length > 0) {
+      for (let i = 0; i < fallbackLivingLowers.length; i += 1) {
+        const candidate = fallbackLivingLowers[i];
+        if (candidate && containsWordBoundedSubstring(deceasedLower, candidate)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+
+    if (matched) {
+      supersets.push(deceasedName);
     }
   }
   return supersets;
@@ -464,11 +568,8 @@ function buildUnicodeAlternationRegex(names: readonly string[]): RegExp | null {
     return null;
   }
   const uniqueNames = [...new Set(names)].toSorted((a, b) => b.length - a.length);
-  const escaped = uniqueNames.map((name) => escapeLivingNameRegExp(name));
-  const pattern = new RegExp(
-    `${UNICODE_LIVING_BOUNDARY_PREFIX}${escaped.join('|')})(?![\\p{L}\\p{N}_])`,
-    'giu'
-  );
+  const body = buildPrefixTrieRegexBody(uniqueNames, true);
+  const pattern = new RegExp(`${UNICODE_LIVING_BOUNDARY_PREFIX}${body})(?![\\p{L}\\p{N}_])`, 'giu');
   registerPatternPrefilter(pattern, uniqueNames, true);
   return pattern;
 }

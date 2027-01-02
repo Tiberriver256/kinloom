@@ -7,6 +7,11 @@ import {
 } from '@kinloom/core';
 import type { OgImageRasterizer } from '@kinloom/server';
 import {
+  getRuntimeConfigWriteVersion,
+  loadSiteRuntimeConfigUpdatedAt,
+  type PersistedSiteRuntimeRecord,
+} from './adapters/d1/runtimeConfigStore.js';
+import {
   BOOK_PUBLISHING_PLUGIN_ID,
   BUILTIN_SERVER_PLUGIN_IDS,
   createBookPublishingServerPlugin,
@@ -32,6 +37,7 @@ import {
   WEEKLY_DIGEST_PLUGIN_ID,
   WORKERS_OBSERVABILITY_PLUGIN_ID,
 } from './index.js';
+import type { D1Database } from './types.js';
 
 export interface SelfHostedBookBackendGitHubConfig {
   readonly owner: string;
@@ -60,6 +66,8 @@ export interface SelfHostedWorkerOverrides {
   readonly autoBootstrapD1?: boolean;
   readonly ogImageRasterizer?: OgImageRasterizer;
   readonly bookBackendFactory?: SelfHostedBookBackendFactory;
+  /** Isolate-level TTL (ms) for caching D1 `site_runtime_config` reads (default: 30,000 ms). */
+  readonly runtimeConfigCacheTtlMs?: number;
 }
 
 /**
@@ -320,34 +328,107 @@ function instantiateBuiltinServerPlugins(
   return plugins;
 }
 
-async function resolveRuntimeConfiguration(env: KinloomWorkerEnv): Promise<{
+interface CachedPersistedConfigEntry {
+  readonly db: D1Database;
+  readonly writeVersion: number;
+  readonly loadedAtMs: number;
+  readonly record: PersistedSiteRuntimeRecord | null;
+}
+
+interface EnvConfigSnapshot {
+  readonly db: D1Database;
+  readonly persisted: PersistedSiteRuntimeRecord | null;
+  readonly envConfigRaw: string;
+  readonly archiveMode: string | undefined;
+  readonly compatibilityDate: string | undefined;
+  readonly siteOrigin: string | undefined;
+  readonly scriptName: string | undefined;
+  readonly webAnalytics: string | null;
+  readonly resendApiKey: string | null;
+  readonly emailFrom: string | null;
+  readonly hasSendEmailBinding: boolean;
+  readonly hasResendWebhookSecret: boolean;
+  readonly hasBookCiPublishToken: boolean;
+  readonly hasBookGithubToken: boolean;
+  readonly bookGithubOwner: string | null;
+  readonly bookGithubRepo: string | null;
+  readonly bookGithubBranch: string | null;
+  readonly bookGithubWorkflowFile: string | null;
+}
+
+function captureEnvConfigSnapshot(
+  env: KinloomWorkerEnv,
+  persisted: PersistedSiteRuntimeRecord | null
+): EnvConfigSnapshot {
+  return {
+    db: env.DB,
+    persisted,
+    envConfigRaw: env.KINLOOM_SITE_CONFIG_JSON?.trim() ?? '',
+    archiveMode: env.ARCHIVE_MODE,
+    compatibilityDate: env.KINLOOM_COMPATIBILITY_DATE,
+    siteOrigin: env.SITE_ORIGIN,
+    scriptName: env.CLOUDFLARE_WORKER_SCRIPT_NAME,
+    webAnalytics: env.CF_WEB_ANALYTICS_TOKEN ?? null,
+    resendApiKey: env.RESEND_API_KEY?.trim() || null,
+    emailFrom: env.EMAIL_FROM?.trim() || null,
+    hasSendEmailBinding: Boolean(env.SEND_EMAIL),
+    hasResendWebhookSecret: Boolean(env.RESEND_WEBHOOK_SECRET?.trim()),
+    hasBookCiPublishToken: Boolean(env.BOOK_CI_PUBLISH_TOKEN?.trim()),
+    hasBookGithubToken: Boolean(env.BOOK_GITHUB_TOKEN?.trim()),
+    bookGithubOwner: env.BOOK_GITHUB_OWNER?.trim() || null,
+    bookGithubRepo: env.BOOK_GITHUB_REPO?.trim() || null,
+    bookGithubBranch: env.BOOK_GITHUB_BRANCH?.trim() || null,
+    bookGithubWorkflowFile: env.BOOK_GITHUB_WORKFLOW_FILE?.trim() || null,
+  };
+}
+
+function envConfigSnapshotsEqual(a: EnvConfigSnapshot, b: EnvConfigSnapshot): boolean {
+  return (
+    a.db === b.db &&
+    a.persisted === b.persisted &&
+    a.envConfigRaw === b.envConfigRaw &&
+    a.archiveMode === b.archiveMode &&
+    a.compatibilityDate === b.compatibilityDate &&
+    a.siteOrigin === b.siteOrigin &&
+    a.scriptName === b.scriptName &&
+    a.webAnalytics === b.webAnalytics &&
+    a.resendApiKey === b.resendApiKey &&
+    a.emailFrom === b.emailFrom &&
+    a.hasSendEmailBinding === b.hasSendEmailBinding &&
+    a.hasResendWebhookSecret === b.hasResendWebhookSecret &&
+    a.hasBookCiPublishToken === b.hasBookCiPublishToken &&
+    a.hasBookGithubToken === b.hasBookGithubToken &&
+    a.bookGithubOwner === b.bookGithubOwner &&
+    a.bookGithubRepo === b.bookGithubRepo &&
+    a.bookGithubBranch === b.bookGithubBranch &&
+    a.bookGithubWorkflowFile === b.bookGithubWorkflowFile
+  );
+}
+
+function resolveRuntimeConfigurationFromPersisted(
+  env: KinloomWorkerEnv,
+  persisted: PersistedSiteRuntimeRecord | null,
+  parsedEnvConfig: KinloomSiteConfig | null
+): {
   readonly siteConfig: KinloomSiteConfig;
   readonly effectiveEnv: KinloomWorkerEnv;
   readonly enabledPluginIds: readonly string[];
   readonly skipPersistence: boolean;
-}> {
-  const persisted = await loadSiteRuntimeConfig(env.DB);
-
-  const envConfigRaw = env.KINLOOM_SITE_CONFIG_JSON?.trim();
-  if (envConfigRaw) {
-    try {
-      const parsed = parseKinloomConfig(JSON.parse(envConfigRaw));
-      const enabledPluginIds = resolveEnabledBuiltinPluginIds({
-        siteConfig: parsed,
-        preferSiteConfigPlugins: true,
-        ...(persisted?.workerOptions.enabledBuiltinPluginIds !== undefined
-          ? { persistedPluginIds: persisted.workerOptions.enabledBuiltinPluginIds }
-          : {}),
-      });
-      return {
-        siteConfig: parsed,
-        effectiveEnv: env,
-        enabledPluginIds,
-        skipPersistence: false,
-      };
-    } catch {
-      // Fall through to D1 site_runtime_config or safe env fallback if malformed
-    }
+} {
+  if (parsedEnvConfig) {
+    const enabledPluginIds = resolveEnabledBuiltinPluginIds({
+      siteConfig: parsedEnvConfig,
+      preferSiteConfigPlugins: true,
+      ...(persisted?.workerOptions.enabledBuiltinPluginIds !== undefined
+        ? { persistedPluginIds: persisted.workerOptions.enabledBuiltinPluginIds }
+        : {}),
+    });
+    return {
+      siteConfig: parsedEnvConfig,
+      effectiveEnv: env,
+      enabledPluginIds,
+      skipPersistence: false,
+    };
   }
 
   if (persisted) {
@@ -384,13 +465,21 @@ async function resolveRuntimeConfiguration(env: KinloomWorkerEnv): Promise<{
   };
 }
 
-async function hashSecretForFingerprint(value: string | undefined): Promise<string | null> {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return null;
+const DEFAULT_RUNTIME_CONFIG_CACHE_TTL_MS = 30_000;
+
+function parseEnvCacheTtlMs(raw: string | undefined): number | undefined {
+  if (!raw) {
+    return undefined;
   }
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return undefined;
+  }
+  return Math.max(0, parsed);
 }
 
 /**
@@ -401,50 +490,159 @@ async function hashSecretForFingerprint(value: string | undefined): Promise<stri
 export function createSelfHostedCloudflareWorker(
   overrides?: SelfHostedWorkerOverrides
 ): ExportedHandler<KinloomWorkerEnv> {
-  let cachedFingerprint: string | null = null;
-  let cachedWorker: ExportedHandler<KinloomWorkerEnv> | null = null;
+  const overrideCacheTtlMs =
+    typeof overrides?.runtimeConfigCacheTtlMs === 'number' &&
+    Number.isFinite(overrides.runtimeConfigCacheTtlMs)
+      ? Math.max(0, overrides.runtimeConfigCacheTtlMs)
+      : undefined;
 
-  async function resolveWorkerInstance(env: KinloomWorkerEnv): Promise<{
+  let cachedPersisted: CachedPersistedConfigEntry | null = null;
+  let cachedEnvJsonRaw: string | null = null;
+  let cachedParsedEnvConfig: KinloomSiteConfig | null = null;
+  let cachedSnapshot: EnvConfigSnapshot | null = null;
+  let cachedWorker: ExportedHandler<KinloomWorkerEnv> | null = null;
+  let cachedPersistedOverrides: {
+    readonly archiveMode: KinloomWorkerEnv['ARCHIVE_MODE'];
+    readonly compatibilityDate: string | undefined;
+    readonly siteOrigin: string | undefined;
+    readonly applyPersistedEnv: boolean;
+  } | null = null;
+
+  function resolveEffectiveEnvFast(env: KinloomWorkerEnv): KinloomWorkerEnv {
+    if (!cachedPersistedOverrides?.applyPersistedEnv) {
+      return env;
+    }
+    return {
+      ...env,
+      ...(cachedPersistedOverrides.archiveMode !== undefined
+        ? { ARCHIVE_MODE: cachedPersistedOverrides.archiveMode }
+        : {}),
+      ...(cachedPersistedOverrides.compatibilityDate !== undefined
+        ? { KINLOOM_COMPATIBILITY_DATE: cachedPersistedOverrides.compatibilityDate }
+        : {}),
+      ...(cachedPersistedOverrides.siteOrigin !== undefined
+        ? { SITE_ORIGIN: cachedPersistedOverrides.siteOrigin }
+        : {}),
+    };
+  }
+
+  async function loadPersistedConfigCached(
+    db: D1Database,
+    effectiveCacheTtlMs: number
+  ): Promise<PersistedSiteRuntimeRecord | null> {
+    const writeVersion = getRuntimeConfigWriteVersion(db);
+    const nowMs = Date.now();
+    if (
+      cachedPersisted !== null &&
+      cachedPersisted.db === db &&
+      cachedPersisted.writeVersion === writeVersion
+    ) {
+      if (effectiveCacheTtlMs > 0 && nowMs - cachedPersisted.loadedAtMs < effectiveCacheTtlMs) {
+        return cachedPersisted.record;
+      }
+      // After TTL expiry (or when TTL is 0), probe only the 24-byte `updated_at` scalar instead of
+      // transferring, JSON.parsing, and Zod-validating `site_config_json` if unchanged.
+      if (cachedPersisted.record !== null && cachedPersisted.record.updatedAt.length > 0) {
+        const remoteUpdatedAt = await loadSiteRuntimeConfigUpdatedAt(db);
+        if (remoteUpdatedAt !== null && remoteUpdatedAt === cachedPersisted.record.updatedAt) {
+          cachedPersisted = {
+            ...cachedPersisted,
+            loadedAtMs: nowMs,
+          };
+          return cachedPersisted.record;
+        }
+      }
+    }
+    // Execute independently per request; never share I/O Promises across requests (Cloudflare Error 1101).
+    const record = await loadSiteRuntimeConfig(db);
+    cachedPersisted = {
+      db,
+      writeVersion: getRuntimeConfigWriteVersion(db),
+      loadedAtMs: nowMs,
+      record,
+    };
+    return record;
+  }
+
+  function parseEnvConfigCached(envConfigRaw: string): KinloomSiteConfig | null {
+    if (!envConfigRaw) {
+      return null;
+    }
+    if (cachedEnvJsonRaw === envConfigRaw) {
+      return cachedParsedEnvConfig;
+    }
+    let parsed: KinloomSiteConfig | null = null;
+    try {
+      parsed = parseKinloomConfig(JSON.parse(envConfigRaw));
+    } catch {
+      parsed = null;
+    }
+    cachedEnvJsonRaw = envConfigRaw;
+    cachedParsedEnvConfig = parsed;
+    return parsed;
+  }
+
+  async function resolveWorkerInstance(
+    env: KinloomWorkerEnv,
+    options?: { readonly bypassTtl?: boolean }
+  ): Promise<{
     readonly worker: ExportedHandler<KinloomWorkerEnv>;
     readonly effectiveEnv: KinloomWorkerEnv;
   }> {
-    const resolved = await resolveRuntimeConfiguration(env);
-    const resendApiKeyHash = await hashSecretForFingerprint(env.RESEND_API_KEY);
-    const fingerprint = JSON.stringify({
-      siteConfig: resolved.siteConfig,
-      plugins: resolved.enabledPluginIds,
-      webAnalytics: env.CF_WEB_ANALYTICS_TOKEN ?? null,
-      resendApiKeyHash,
-      emailFrom: env.EMAIL_FROM?.trim() || null,
-      hasSendEmailBinding: Boolean(env.SEND_EMAIL),
-      hasResendWebhookSecret: Boolean(env.RESEND_WEBHOOK_SECRET?.trim()),
-      hasBookCiPublishToken: Boolean(env.BOOK_CI_PUBLISH_TOKEN?.trim()),
-      hasBookGithubToken: Boolean(env.BOOK_GITHUB_TOKEN?.trim()),
-      bookGithubOwner: env.BOOK_GITHUB_OWNER?.trim() || null,
-      bookGithubRepo: env.BOOK_GITHUB_REPO?.trim() || null,
-      bookGithubBranch: env.BOOK_GITHUB_BRANCH?.trim() || null,
-      bookGithubWorkflowFile: env.BOOK_GITHUB_WORKFLOW_FILE?.trim() || null,
-      skipPersistence: resolved.skipPersistence,
-    });
+    const envConfigRaw = env.KINLOOM_SITE_CONFIG_JSON?.trim() ?? '';
+    const parsedEnvConfig = parseEnvConfigCached(envConfigRaw);
+    // When KINLOOM_SITE_CONFIG_JSON explicitly configures plugins, D1 site_runtime_config cannot
+    // override siteConfig or plugins, so avoid querying D1 completely.
+    const canSkipPersistedQuery = Boolean(parsedEnvConfig && parsedEnvConfig.plugins !== undefined);
+    const effectiveCacheTtlMs = options?.bypassTtl
+      ? 0
+      : (overrideCacheTtlMs ??
+        parseEnvCacheTtlMs(env.KINLOOM_RUNTIME_CONFIG_CACHE_TTL_MS) ??
+        DEFAULT_RUNTIME_CONFIG_CACHE_TTL_MS);
+    const persisted = canSkipPersistedQuery
+      ? null
+      : await loadPersistedConfigCached(env.DB, effectiveCacheTtlMs);
+    const snapshot = captureEnvConfigSnapshot(env, persisted);
 
-    if (!cachedWorker || cachedFingerprint !== fingerprint) {
-      cachedWorker = createCloudflareWorker({
-        siteConfig: resolved.siteConfig,
-        plugins: instantiateBuiltinServerPlugins(
-          resolved.enabledPluginIds,
-          resolved.effectiveEnv,
-          overrides?.bookBackendFactory
-        ),
-        autoBootstrapD1: overrides?.autoBootstrapD1 ?? true,
-        skipRuntimeConfigPersistence: resolved.skipPersistence,
-        ...(resolved.siteConfig.brand?.dynamicOg && overrides?.ogImageRasterizer !== undefined
-          ? { ogImageRasterizer: overrides.ogImageRasterizer }
-          : {}),
-        ...(overrides?.clock !== undefined ? { clock: overrides.clock } : {}),
-        ...(overrides?.siteUpdateFetch !== undefined ? { siteUpdateFetch: overrides.siteUpdateFetch } : {}),
-      });
-      cachedFingerprint = fingerprint;
+    if (cachedWorker && cachedSnapshot && envConfigSnapshotsEqual(cachedSnapshot, snapshot)) {
+      return {
+        worker: cachedWorker,
+        effectiveEnv: resolveEffectiveEnvFast(env),
+      };
     }
+
+    const resolved = resolveRuntimeConfigurationFromPersisted(env, persisted, parsedEnvConfig);
+
+    cachedWorker = createCloudflareWorker({
+      siteConfig: resolved.siteConfig,
+      plugins: instantiateBuiltinServerPlugins(
+        resolved.enabledPluginIds,
+        resolved.effectiveEnv,
+        overrides?.bookBackendFactory
+      ),
+      autoBootstrapD1: overrides?.autoBootstrapD1 ?? true,
+      skipRuntimeConfigPersistence: resolved.skipPersistence,
+      ...(resolved.siteConfig.brand?.dynamicOg && overrides?.ogImageRasterizer !== undefined
+        ? { ogImageRasterizer: overrides.ogImageRasterizer }
+        : {}),
+      ...(overrides?.clock !== undefined ? { clock: overrides.clock } : {}),
+      ...(overrides?.siteUpdateFetch !== undefined ? { siteUpdateFetch: overrides.siteUpdateFetch } : {}),
+    });
+    cachedSnapshot = snapshot;
+    cachedPersistedOverrides =
+      !parsedEnvConfig && persisted
+        ? {
+            applyPersistedEnv: true,
+            archiveMode: resolved.effectiveEnv.ARCHIVE_MODE,
+            compatibilityDate: resolved.effectiveEnv.KINLOOM_COMPATIBILITY_DATE,
+            siteOrigin: resolved.effectiveEnv.SITE_ORIGIN,
+          }
+        : {
+            applyPersistedEnv: false,
+            archiveMode: undefined,
+            compatibilityDate: undefined,
+            siteOrigin: undefined,
+          };
 
     return {
       worker: cachedWorker,
@@ -462,7 +660,7 @@ export function createSelfHostedCloudflareWorker(
       env: KinloomWorkerEnv,
       ctx?: ExecutionContext
     ): Promise<void> {
-      const { worker, effectiveEnv } = await resolveWorkerInstance(env);
+      const { worker, effectiveEnv } = await resolveWorkerInstance(env, { bypassTtl: true });
       if (worker.scheduled) {
         await worker.scheduled(controller, effectiveEnv, ctx);
       }

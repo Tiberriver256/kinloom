@@ -1,5 +1,4 @@
 import { getCurrentReferenceYear, parseIsoReferenceYear } from '../clock.js';
-import { partitionPersonNarratives } from '../domain/narratives.js';
 import { compileLivingNameRegex } from '../privacy/livingNameMatcher.js';
 import {
   collectLivingNames,
@@ -217,20 +216,93 @@ export function selectGedcomExportNarratives(
     return xref;
   };
 
+  // Index eligible narratives by person in O(N * avgLinks) rather than rescanning all narratives
+  // per person in O(P * N), matching partitionPersonNarratives ordering (biographies before stories).
+  const biographiesByPersonId = new Map<string, Narrative[]>();
+  const familyStoriesByPersonId = new Map<string, Narrative[]>();
+
+  const appendNarrative = (index: Map<string, Narrative[]>, personId: string, narrative: Narrative): void => {
+    const bucket = index.get(personId);
+    if (bucket) {
+      bucket.push(narrative);
+    } else {
+      index.set(personId, [narrative]);
+    }
+  };
+
+  for (let i = 0; i < eligibleNarratives.length; i += 1) {
+    const narrative = eligibleNarratives[i];
+    if (!narrative) {
+      continue;
+    }
+    if (narrative.subject_person_id) {
+      appendNarrative(biographiesByPersonId, narrative.subject_person_id, narrative);
+      continue;
+    }
+    if (
+      narrative.subject_person_id === undefined &&
+      narrative.kind === undefined &&
+      narrative.person_ids.length === 1
+    ) {
+      const onlyPersonId = narrative.person_ids[0];
+      if (onlyPersonId !== undefined) {
+        appendNarrative(biographiesByPersonId, onlyPersonId, narrative);
+      }
+      continue;
+    }
+    if (narrative.kind !== 'biography' && !narrative.subject_person_id) {
+      const seenPersonIds = narrative.person_ids.length > 1 ? new Set<string>() : null;
+      for (let j = 0; j < narrative.person_ids.length; j += 1) {
+        const pid = narrative.person_ids[j];
+        if (!pid) {
+          continue;
+        }
+        if (seenPersonIds) {
+          if (seenPersonIds.has(pid)) {
+            continue;
+          }
+          seenPersonIds.add(pid);
+        }
+        appendNarrative(familyStoriesByPersonId, pid, narrative);
+      }
+    }
+  }
+
   for (const p of orderedPeople) {
     if (protectLivingNarratives && livingIds.has(p.id)) {
       continue;
     }
-    const { biographies, familyStories } = partitionPersonNarratives(eligibleNarratives, p.id);
-    const personNarratives = [...biographies, ...familyStories];
-    if (personNarratives.length === 0) {
+    const biographies = biographiesByPersonId.get(p.id);
+    const familyStories = familyStoriesByPersonId.get(p.id);
+    if (!biographies && !familyStories) {
       continue;
     }
     const xrefs: string[] = [];
-    for (const narrative of personNarratives) {
-      const xref = registerNarrative(narrative);
-      if (!xrefs.includes(xref)) {
-        xrefs.push(xref);
+    const seenXrefs = new Set<string>();
+    if (biographies) {
+      for (let i = 0; i < biographies.length; i += 1) {
+        const narrative = biographies[i];
+        if (!narrative) {
+          continue;
+        }
+        const xref = registerNarrative(narrative);
+        if (!seenXrefs.has(xref)) {
+          seenXrefs.add(xref);
+          xrefs.push(xref);
+        }
+      }
+    }
+    if (familyStories) {
+      for (let i = 0; i < familyStories.length; i += 1) {
+        const narrative = familyStories[i];
+        if (!narrative) {
+          continue;
+        }
+        const xref = registerNarrative(narrative);
+        if (!seenXrefs.has(xref)) {
+          seenXrefs.add(xref);
+          xrefs.push(xref);
+        }
       }
     }
     if (xrefs.length > 0) {

@@ -172,9 +172,29 @@ export interface EntityReadStore {
   getEntitiesBatch?(keys: readonly EntityLookupKey[]): Promise<Map<string, StoredEntityRecord | null>>;
   prefetchWriteContext?(
     keys: readonly EntityLookupKey[],
-    options?: { readonly checkBatchId?: BatchId }
+    options?: { readonly checkBatchId?: BatchId; readonly includeLivingIds?: boolean }
   ): Promise<PrefetchedWriteContext>;
   getLivingPersonIds(): Promise<ReadonlySet<string>>;
+  /**
+   * Loads minimal projected privacy fields for all active (non-deleted) `person` entities alongside
+   * the current head revision ID in a single storage read, avoiding full `data_json` row transfers.
+   *
+   * Living-person privacy-filter state: returns raw unredacted person privacy slices; callers MUST
+   * enforce fail-closed living-person redaction before exposing any derived output.
+   */
+  loadPersonPrivacySlices?(): Promise<{
+    readonly head_revision_id: RevisionId;
+    readonly people: ReadonlyArray<{
+      readonly id: string;
+      readonly is_living: boolean;
+      readonly birth_edtf: string;
+      readonly death_edtf: string;
+      readonly full_name: string;
+      readonly given_name: string;
+      readonly surname: string;
+      readonly alt_names: string[];
+    }>;
+  }>;
   /**
    * Returns `true` when `mediaUrl` (normalized across `/media/<key>`, `media/<key>`, bare `<key>`,
    * and `/sources/<key>` / `sources/<key>`) is referenced by any active or soft-deleted `media`

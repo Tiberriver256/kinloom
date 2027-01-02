@@ -9,6 +9,7 @@ const DEMO_HAS_STATIC_BOOK = fs.existsSync(
 );
 
 const ROUTE_CHUNK_PATTERNS: ReadonlyArray<readonly [string, string]> = [
+  ['/', 'IndexPage'],
   ['/person/', 'PersonPage'],
   ['/places', 'PlacesIndexPage'],
   ['/place/', 'PlacePage'],
@@ -70,19 +71,16 @@ function kinloomOgMetaPlugin(): Plugin {
 }
 
 /**
- * 1. Inlines entry-chunk CSS stylesheets into dist/index.html so first paint has zero
- *    render-blocking stylesheet round trips (while lazy route CSS remains code-split).
- *    Keep the emitted CSS asset in the bundle so Vite __vitePreload arrays in lazy chunks
- *    never 404 and trigger clientTelemetry chunk-reload loops.
- * 2. Injects a tiny synchronous route preloader BEFORE the entry module script so direct
- *    navigations to lazy routes fetch their chunk in parallel with index.js and archive.json.
+ * Injects a tiny synchronous route preloader BEFORE the entry module script so direct
+ * navigations to lazy routes fetch their chunk in parallel with index.js and archive.json,
+ * while keeping hashed stylesheets external and immutably cacheable across navigations.
  */
 function kinloomPerfPlugin(): Plugin {
   const base = process.env.VITE_BASE_PATH || '/';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
 
   return {
-    name: 'kinloom-perf-inline-css-and-route-preload',
+    name: 'kinloom-perf-route-preload',
     apply: 'build',
     enforce: 'post',
     transformIndexHtml(html, ctx) {
@@ -91,22 +89,9 @@ function kinloomPerfPlugin(): Plugin {
         return html;
       }
 
-      // 1. Inline entry CSS links emitted into index.html (keep emitted CSS files so __vitePreload never 404s)
-      let out = html.replace(
-        /<link\s+rel="stylesheet"[^>]*href="([^"]+\.css)"[^>]*>/g,
-        (tag, href: string) => {
-          const clean = href.startsWith(normalizedBase)
-            ? href.slice(normalizedBase.length)
-            : href.replace(/^\/+/, '');
-          const asset = bundle[clean];
-          if (asset && asset.type === 'asset' && typeof asset.source === 'string') {
-            return `<style>${asset.source}</style>`;
-          }
-          return tag;
-        }
-      );
+      let out = html;
 
-      // 2. Build compact route -> { j: JS chunks, c: CSS files } non-blocking preload map
+      // Build compact route -> { j: JS chunks, c: CSS files } non-blocking preload map
       const routeMap: Record<string, { j: string[]; c: string[] }> = {};
       for (const [prefix, chunkName] of ROUTE_CHUNK_PATTERNS) {
         const entry = Object.values(bundle).find(
@@ -158,7 +143,7 @@ function kinloomPerfPlugin(): Plugin {
         const preloadScript =
           `${archivePreloadScript}\n` +
           `    <meta name="kinloom-route-preload" content="${encodedRouteMap}">\n` +
-          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,b=${escapeJsonForScript(basePrefix)};if(b&&p.indexOf(b)===0)p=p.slice(b.length)||'/';var m=JSON.parse(atob(el.content));for(var k in m){if(p===k||p.indexOf(k)===0){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`;
+          `    <script>(function(){var el=document.querySelector('meta[name="kinloom-route-preload"]');if(!el)return;var p=location.pathname,b=${escapeJsonForScript(basePrefix)};if(b&&p.indexOf(b)===0)p=p.slice(b.length)||'/';var m=JSON.parse(atob(el.content));for(var k in m){if(k==='/'?(p==='/'||p==='/people'):(p===k||p.indexOf(k)===0)){var d=document,h=d.head,e=m[k];e.j.forEach(function(u){var l=d.createElement('link');l.rel='modulepreload';l.href=u;h.appendChild(l);});e.c.forEach(function(u){var l=d.createElement('link');l.rel='preload';l.as='style';l.crossOrigin='';l.href=u;h.appendChild(l);});break;}}})();</script>`;
         out = out.replace('<script type="module"', `${preloadScript}\n    <script type="module"`);
       } else {
         out = out.replace('<script type="module"', `${archivePreloadScript}\n    <script type="module"`);

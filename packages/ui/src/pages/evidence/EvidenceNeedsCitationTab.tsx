@@ -12,31 +12,39 @@ import { filterUnverifiedEvents } from './evidenceViewModel.js';
 export interface EvidenceNeedsCitationTabProps {
   readonly totalSourceCount: number;
   readonly unverifiedEvents: readonly ArchiveEvent[];
-  readonly showAllUnverified: boolean;
+  readonly unverifiedLimit: number;
   readonly uncitedQuery: string;
+  readonly deferredUncitedQuery?: string;
   readonly uncitedHeadingRef?: React.RefObject<HTMLHeadingElement | null>;
   readonly peopleById: ReadonlyMap<string, Person>;
   readonly onUncitedQueryChange: (value: string) => void;
-  readonly onToggleShowAllUnverified: () => void;
+  readonly onLoadMoreUnverified: () => void;
+  readonly onResetUnverifiedLimit: () => void;
   readonly onOpenSourceRegistry?: () => void;
 }
 
 export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> = ({
   totalSourceCount,
   unverifiedEvents,
-  showAllUnverified,
+  unverifiedLimit,
   uncitedQuery,
+  deferredUncitedQuery,
   uncitedHeadingRef,
   peopleById,
   onUncitedQueryChange,
-  onToggleShowAllUnverified,
+  onLoadMoreUnverified,
+  onResetUnverifiedLimit,
   onOpenSourceRegistry,
 }) => {
+  const effectiveQuery = deferredUncitedQuery ?? uncitedQuery;
   const matchedUnverified = useMemo(
-    () => filterUnverifiedEvents(unverifiedEvents, uncitedQuery, peopleById),
-    [unverifiedEvents, uncitedQuery, peopleById]
+    () => filterUnverifiedEvents(unverifiedEvents, effectiveQuery, peopleById),
+    [unverifiedEvents, effectiveQuery, peopleById]
   );
-  const visibleUnverified = showAllUnverified ? matchedUnverified : matchedUnverified.slice(0, 25);
+  const visibleUnverified =
+    matchedUnverified.length > unverifiedLimit
+      ? matchedUnverified.slice(0, unverifiedLimit)
+      : matchedUnverified;
   const unverifiedHeading = KINLOOM_VOCABULARY.evidence.unverifiedHeading.replace(
     /\bPrimary\b/i,
     'Original Source'
@@ -93,11 +101,11 @@ export const EvidenceNeedsCitationTab: React.FC<EvidenceNeedsCitationTabProps> =
           <EvidenceNeedsCitationList
             matchedUnverified={matchedUnverified}
             visibleUnverified={visibleUnverified}
-            showAllUnverified={showAllUnverified}
             uncitedQuery={uncitedQuery}
             peopleById={peopleById}
             onUncitedQueryChange={onUncitedQueryChange}
-            onToggleShowAllUnverified={onToggleShowAllUnverified}
+            onLoadMoreUnverified={onLoadMoreUnverified}
+            onResetUnverifiedLimit={onResetUnverifiedLimit}
           />
         </>
       )}

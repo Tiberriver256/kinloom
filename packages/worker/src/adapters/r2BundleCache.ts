@@ -29,6 +29,41 @@ const MAX_R2_STORE_ATTEMPTS = 5;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder();
 
+interface BundleEdgeCacheLike {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+}
+
+function resolveBundleEdgeCache(): BundleEdgeCacheLike | null {
+  const cachesObj: unknown = Reflect.get(globalThis, 'caches');
+  if (typeof cachesObj !== 'object' || cachesObj === null) {
+    return null;
+  }
+  const defaultCache: unknown = Reflect.get(cachesObj, 'default');
+  if (typeof defaultCache !== 'object' || defaultCache === null) {
+    return null;
+  }
+  if (
+    typeof Reflect.get(defaultCache, 'match') === 'function' &&
+    typeof Reflect.get(defaultCache, 'put') === 'function'
+  ) {
+    return defaultCache as BundleEdgeCacheLike;
+  }
+  return null;
+}
+
+function buildBundleEdgeCacheRequest(
+  mode: BuildMode,
+  configHash: string,
+  revId: RevisionId,
+  generatedAt: string
+): Request {
+  return new Request(
+    `https://bundle-cache.kinloom.internal/${mode}/${encodeURIComponent(configHash)}/r${revId}/${encodeURIComponent(generatedAt)}`,
+    { method: 'GET' }
+  );
+}
+
 export interface R2IncrementalPatchBundleCacheOptions {
   bucket: R2Bucket;
   siteConfig: KinloomSiteConfig;
@@ -567,6 +602,146 @@ function parseArchiveBundleText(rawText: string): ArchiveBundle | null {
   }
 }
 
+const MAX_META_PREFIX_BYTES = 8_192;
+
+function extractMetaBuildModeFromPrefix(prefix: string): string | null | 'incomplete' {
+  const metaKeyIdx = prefix.indexOf('"meta"');
+  if (metaKeyIdx === -1) {
+    return 'incomplete';
+  }
+  const openBrace = prefix.indexOf('{', metaKeyIdx + 6);
+  if (openBrace === -1) {
+    return 'incomplete';
+  }
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let closeBrace = -1;
+  for (let i = openBrace; i < prefix.length; i += 1) {
+    const ch = prefix.charCodeAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === 92) {
+        escaped = true;
+      } else if (ch === 34) {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === 34) {
+      inString = true;
+    } else if (ch === 123) {
+      depth += 1;
+    } else if (ch === 125) {
+      depth -= 1;
+      if (depth === 0) {
+        closeBrace = i;
+        break;
+      }
+    }
+  }
+  if (closeBrace === -1) {
+    return 'incomplete';
+  }
+  try {
+    const parsed: unknown = JSON.parse(prefix.slice(openBrace, closeBrace + 1));
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      typeof (parsed as { build_mode?: unknown }).build_mode === 'string'
+    ) {
+      return (parsed as { build_mode: string }).build_mode;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyStreamedBaseBuildMode(
+  body: ReadableStream<Uint8Array>,
+  expectedMode: 'private' | 'public'
+): Promise<ReadableStream<Uint8Array> | null> {
+  const reader = body.getReader();
+  const buffered: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let prefix = '';
+  let totalRead = 0;
+  let verifiedMode: string | null = null;
+  let streamEnded = false;
+
+  try {
+    while (totalRead < MAX_META_PREFIX_BYTES) {
+      const { value, done } = await reader.read();
+      if (done) {
+        streamEnded = true;
+        break;
+      }
+      if (!value || value.byteLength === 0) {
+        continue;
+      }
+      buffered.push(value);
+      const remaining = MAX_META_PREFIX_BYTES - totalRead;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      prefix += decoder.decode(slice, { stream: true });
+      totalRead += slice.byteLength;
+
+      const status = extractMetaBuildModeFromPrefix(prefix);
+      if (status !== 'incomplete') {
+        verifiedMode = status;
+        break;
+      }
+    }
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return null;
+  }
+
+  if (verifiedMode !== expectedMode) {
+    if (!streamEnded) {
+      await reader.cancel().catch(() => undefined);
+    }
+    return null;
+  }
+
+  let bufferedIdx = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (bufferedIdx < buffered.length) {
+        const chunk = buffered[bufferedIdx];
+        bufferedIdx += 1;
+        if (chunk) {
+          controller.enqueue(chunk);
+        }
+        if (bufferedIdx === buffered.length && streamEnded) {
+          controller.close();
+        }
+        return;
+      }
+      if (streamEnded) {
+        controller.close();
+        return;
+      }
+      const { value, done } = await reader.read();
+      if (done) {
+        streamEnded = true;
+        controller.close();
+        return;
+      }
+      if (value) {
+        controller.enqueue(value);
+      }
+    },
+    async cancel(reason) {
+      if (!streamEnded) {
+        streamEnded = true;
+        await reader.cancel(reason).catch(() => undefined);
+      }
+    },
+  });
+}
+
 function parseRevisionMetadata(raw: string | undefined): RevisionId | null {
   if (!raw || !/^\d+$/.test(raw)) {
     return null;
@@ -779,6 +954,26 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     const generatedAt = obj.customMetadata?.['generated_at'] ?? obj.uploaded.toISOString();
 
     if (obj.customMetadata?.['format'] === DELTA_FORMAT_V1) {
+      const edgeCache = resolveBundleEdgeCache();
+      if (edgeCache) {
+        const edgeReq = buildBundleEdgeCacheRequest(this.mode, this.configHash, revId, generatedAt);
+        const edgeHit = await edgeCache.match(edgeReq).catch(() => undefined);
+        if (edgeHit?.body) {
+          await obj.body.cancel().catch(() => undefined);
+          const contentLen = Number(edgeHit.headers.get('content-length') ?? '0');
+          return {
+            status: 'hit',
+            object: {
+              etag,
+              revision_id: revId,
+              body: edgeHit.body,
+              byteLength: Number.isFinite(contentLen) && contentLen > 0 ? contentLen : 0,
+              generated_at: generatedAt,
+            },
+          };
+        }
+      }
+
       const [deltaText, baseObj] = await Promise.all([obj.text(), this.bucket.get(this.baseKey)]);
       if (!baseObj || !this.matchesCacheMetadata(baseObj.customMetadata)) {
         if (baseObj) {
@@ -791,18 +986,31 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
         await baseObj.body.cancel().catch(() => undefined);
         return { status: 'miss' };
       }
+      if (delta.mutations.length === 0) {
+        const verifiedBody = await verifyStreamedBaseBuildMode(baseObj.body, this.mode);
+        if (!verifiedBody) {
+          return { status: 'miss' };
+        }
+        return {
+          status: 'hit',
+          object: {
+            etag,
+            revision_id: revId,
+            body: verifiedBody,
+            byteLength: baseObj.size,
+            generated_at: generatedAt,
+          },
+        };
+      }
       const baseText = await baseObj.text();
       const baseBundle = parseArchiveBundleText(baseText);
       if (!baseBundle || baseBundle.meta.build_mode !== this.mode) {
         return { status: 'miss' };
       }
 
-      const replayed =
-        delta.mutations.length > 0
-          ? patchCompiledBundle(baseBundle, delta.mutations, this.siteConfig, this.mode, {
-              generatedAt,
-            })
-          : baseBundle;
+      const replayed = patchCompiledBundle(baseBundle, delta.mutations, this.siteConfig, this.mode, {
+        generatedAt,
+      });
 
       const coldMemo: StoredBundleMemo = {
         revision: revId,
@@ -820,6 +1028,25 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
       };
       this.saveMemo(coldMemo);
       const encoded = ensureMemoEncoded(coldMemo);
+
+      if (edgeCache) {
+        const edgeReq = buildBundleEdgeCacheRequest(this.mode, this.configHash, revId, generatedAt);
+        const flat = concatEncodedChunks(encoded);
+        const edgeBytes = new Uint8Array(flat).buffer;
+        void edgeCache
+          .put(
+            edgeReq,
+            new Response(edgeBytes, {
+              status: 200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'content-length': String(encoded.byteLength),
+                'cache-control': 'public, max-age=31536000, immutable',
+              },
+            })
+          )
+          .catch(() => undefined);
+      }
 
       return {
         status: 'hit',
@@ -846,13 +1073,98 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
     };
   }
 
+  private async tryAppendColdDeltaJournal(
+    mutations: readonly RevisionRecord[],
+    firstMutation: RevisionRecord
+  ): Promise<CachedBundleObject | null> {
+    const obj = await this.bucket.get(this.key);
+    if (!obj) {
+      return null;
+    }
+    const revId = parseRevisionMetadata(obj.customMetadata?.['revision']);
+    if (
+      revId === null ||
+      revId !== firstMutation.revision_id - 1 ||
+      !this.matchesCacheMetadata(obj.customMetadata) ||
+      obj.customMetadata?.['format'] !== DELTA_FORMAT_V1
+    ) {
+      await obj.body.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const delta = parseDeltaJournal(await obj.text());
+    if (!delta) {
+      return null;
+    }
+
+    const nextMutations = coalesceDeltaMutations(delta.mutations, mutations);
+    if (nextMutations.length > this.maxDeltaMutations) {
+      return null;
+    }
+
+    const deltaPayload: DeltaJournalEnvelope = {
+      format: DELTA_FORMAT_V1,
+      base_revision: delta.base_revision,
+      base_etag: delta.base_etag,
+      mutations: nextMutations,
+    };
+    const deltaBytes = UTF8_ENCODER.encode(JSON.stringify(deltaPayload));
+    if (deltaBytes.byteLength > this.maxDeltaBytes) {
+      return null;
+    }
+
+    let maxRev = revId as number;
+    for (const mut of mutations) {
+      if (mut.revision_id > maxRev) {
+        maxRev = mut.revision_id;
+      }
+    }
+    const headRevisionId = asRevisionId(maxRev);
+    const etag = `"r${headRevisionId}-${this.configHash}"`;
+    const generatedAt = this.clock.nowIso();
+
+    const putResult = await this.bucket.put(this.key, deltaBytes, {
+      onlyIf: { etagMatches: obj.etag },
+      httpMetadata: {
+        contentType: 'application/json; charset=utf-8',
+      },
+      customMetadata: {
+        revision: String(headRevisionId),
+        config_hash: this.configHash,
+        build_mode: this.mode,
+        etag,
+        generated_at: generatedAt,
+        format: DELTA_FORMAT_V1,
+        base_revision: String(delta.base_revision),
+        base_etag: delta.base_etag,
+        delta_count: String(nextMutations.length),
+      },
+    });
+
+    if (putResult === null) {
+      return null;
+    }
+
+    this.incrementalPatchCount += 1;
+    return {
+      etag,
+      revision_id: headRevisionId,
+      body: '',
+      byteLength: 0,
+      generated_at: generatedAt,
+    };
+  }
+
   async tryApplyMutationsFromMemo(mutations: readonly RevisionRecord[]): Promise<CachedBundleObject | null> {
     const [firstMutation] = mutations;
     if (!firstMutation) {
       return null;
     }
     const priorMemo = storedBundleMemos.get(this.bucket)?.get(this.memoKey);
-    if (!priorMemo?.r2Etag || priorMemo.revision !== firstMutation.revision_id - 1) {
+    if (!priorMemo) {
+      return this.tryAppendColdDeltaJournal(mutations, firstMutation);
+    }
+    if (!priorMemo.r2Etag || priorMemo.revision !== firstMutation.revision_id - 1) {
       return null;
     }
 
@@ -893,6 +1205,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
               generated_at: generatedAt,
               format: DELTA_FORMAT_V1,
               base_revision: String(priorMemo.deltaState.baseRevision),
+              base_etag: priorMemo.deltaState.baseR2Etag,
+              delta_count: String(nextMutations.length),
             },
           });
 
@@ -1107,6 +1421,8 @@ export class R2IncrementalPatchBundleCache implements BundleCache {
           ...customMetadata,
           format: DELTA_FORMAT_V1,
           base_revision: String(headRevisionId),
+          base_etag: basePut.etag,
+          delta_count: '0',
         };
       } else {
         const fresher = await this.getCached(null);

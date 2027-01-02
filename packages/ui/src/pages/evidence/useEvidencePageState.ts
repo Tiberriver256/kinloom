@@ -4,7 +4,7 @@ import {
   LIGHTBOX_ITEM_QUERY_PARAM,
   sanitizeLightboxQueryParam,
 } from '@kinloom/core';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { LightboxInitialCallout } from '../../components/ArchivalLightbox.js';
 import { scrollBehaviorForMotion } from '../../hooks/keyboardNav.js';
@@ -378,11 +378,17 @@ export function useEvidencePageState(
   const [discrepancyLimit, setDiscrepancyLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [sourceLimit, setSourceLimit] = useState(EVIDENCE_BATCH_SIZE);
   const [ledgerLimit, setLedgerLimit] = useState(EVIDENCE_BATCH_SIZE);
-  const [showAllUnverified, setShowAllUnverified] = useState(false);
+  const [unverifiedLimit, setUnverifiedLimit] = useState(25);
   const [mediaLimit, setMediaLimit] = useState(36);
   const [mediaChecklist, setMediaChecklist] = useState<MediaChecklistItem[]>([]);
+  const mediaChecklistLoadedRef = useRef(false);
   const uncitedHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const evidenceTabsRef = useRef<HTMLDivElement | null>(null);
+
+  const deferredSourceQuery = useDeferredValue(sourceQuery);
+  const deferredUncitedQuery = useDeferredValue(uncitedQuery);
+  const deferredMediaQuery = useDeferredValue(mediaQuery);
+  const deferredLedgerQuery = useDeferredValue(ledgerQuery);
 
   const selectTab = useCallback(
     (nextTab: EvidenceTab): void => {
@@ -401,6 +407,7 @@ export function useEvidencePageState(
 
   const handleUncitedQueryChange = useCallback(
     (value: string): void => {
+      setUnverifiedLimit(25);
       scheduleQueryDraftChange('uncited', value);
     },
     [scheduleQueryDraftChange]
@@ -455,7 +462,15 @@ export function useEvidencePageState(
   useEvidenceTabAutoScroll(evidenceTabsRef, tab);
 
   useEffect(() => {
+    mediaChecklistLoadedRef.current = false;
+  }, [loadMediaChecklist]);
+
+  useEffect(() => {
+    if (tab !== 'media' || mediaChecklistLoadedRef.current) {
+      return undefined;
+    }
     let cancelled = false;
+    mediaChecklistLoadedRef.current = true;
     void loadMediaChecklist()
       .then((items) => {
         if (!cancelled) {
@@ -464,13 +479,14 @@ export function useEvidencePageState(
       })
       .catch(() => {
         if (!cancelled) {
+          mediaChecklistLoadedRef.current = false;
           setMediaChecklist([]);
         }
       });
     return (): void => {
       cancelled = true;
     };
-  }, [loadMediaChecklist]);
+  }, [loadMediaChecklist, tab]);
 
   const conflictEvents = useMemo(() => collectConflictEvents(bundle), [bundle]);
   const unverifiedEvents = useMemo(() => collectUnverifiedEvents(bundle), [bundle]);
@@ -480,30 +496,40 @@ export function useEvidencePageState(
   );
 
   const filteredSources = useMemo(
-    () => filterAndSortSources(bundle, sourceQuery, sourceUsageCounts),
-    [bundle, sourceQuery, sourceUsageCounts]
+    () => (tab === 'citations' ? filterAndSortSources(bundle, deferredSourceQuery, sourceUsageCounts) : []),
+    [bundle, deferredSourceQuery, sourceUsageCounts, tab]
   );
 
   const allMedia = useMemo(() => bundle?.media || [], [bundle]);
-  const mediaCountsByKind = useMemo(() => countMediaByKind(allMedia), [allMedia]);
+  const mediaCountsByKind = useMemo(
+    () => (tab === 'media' ? countMediaByKind(allMedia) : countMediaByKind([])),
+    [allMedia, tab]
+  );
   const filteredMedia = useMemo(
-    () => filterMediaItems(allMedia, mediaKindFilter, mediaQuery),
-    [allMedia, mediaKindFilter, mediaQuery]
+    () => (tab === 'media' ? filterMediaItems(allMedia, mediaKindFilter, deferredMediaQuery) : []),
+    [allMedia, mediaKindFilter, deferredMediaQuery, tab]
   );
   const missingChecklistItems = useMemo(
     () => mediaChecklist.filter((i) => i.status !== 'digitized'),
     [mediaChecklist]
   );
-  const navMedia = useMemo(() => filteredMedia.filter((m) => m.kind !== 'document_scan'), [filteredMedia]);
+  const navMedia = useMemo(
+    () => (tab === 'media' ? filteredMedia.filter((m) => m.kind !== 'document_scan') : []),
+    [filteredMedia, tab]
+  );
 
   const researchLedgerEntries = useMemo(() => collectResearchLedgerEntries(bundle), [bundle]);
   const researchLedgerCounts = useMemo(
-    () => countResearchLedgerByStatus(researchLedgerEntries),
-    [researchLedgerEntries]
+    () =>
+      tab === 'ledger' ? countResearchLedgerByStatus(researchLedgerEntries) : countResearchLedgerByStatus([]),
+    [researchLedgerEntries, tab]
   );
   const filteredResearchLedgerEntries = useMemo(
-    () => filterResearchLedgerEntries(researchLedgerEntries, ledgerStatusFilter, ledgerQuery),
-    [researchLedgerEntries, ledgerStatusFilter, ledgerQuery]
+    () =>
+      tab === 'ledger'
+        ? filterResearchLedgerEntries(researchLedgerEntries, ledgerStatusFilter, deferredLedgerQuery)
+        : [],
+    [researchLedgerEntries, ledgerStatusFilter, deferredLedgerQuery, tab]
   );
 
   const { lightboxItem, lightboxInitialCallout, setLightboxItem, handleChangeLightboxCallout } =
@@ -513,6 +539,7 @@ export function useEvidencePageState(
     tab,
     selectTab,
     uncitedQuery,
+    deferredUncitedQuery,
     handleUncitedQueryChange,
     sourceQuery,
     handleSourceQueryChange,
@@ -522,8 +549,8 @@ export function useEvidencePageState(
     setSourceLimit,
     ledgerLimit,
     setLedgerLimit,
-    showAllUnverified,
-    setShowAllUnverified,
+    unverifiedLimit,
+    setUnverifiedLimit,
     mediaKindFilter,
     handleMediaKindFilterChange,
     mediaQuery,

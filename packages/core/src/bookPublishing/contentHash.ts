@@ -2,7 +2,7 @@ import type { ArchiveBundle, KinloomSiteConfig } from '../schemas/index.js';
 import { BOOK_IR_SCHEMA_VERSION, BOOK_TYPST_ENGINE_VERSION } from './contracts.js';
 
 const INITIAL_BUFFER_BYTES = 65_536;
-const MAX_INITIAL_BUFFER_BYTES = 4 * 1024 * 1024;
+const MAX_INITIAL_BUFFER_BYTES = 16 * 1024 * 1024;
 const MAX_SHAPE_CACHE_ENTRIES = 512;
 const MAX_KEY_CACHE_ENTRIES = 1024;
 
@@ -483,6 +483,30 @@ export interface ComputeBookContentHashOptions {
   readonly dedication?: string | undefined;
 }
 
+interface BookHashCacheEntry {
+  readonly people: unknown;
+  readonly peopleLen: number;
+  readonly events: unknown;
+  readonly eventsLen: number;
+  readonly places: unknown;
+  readonly placesLen: number;
+  readonly sources: unknown;
+  readonly sourcesLen: number;
+  readonly media: unknown;
+  readonly mediaLen: number;
+  readonly narratives: unknown;
+  readonly narrativesLen: number;
+  readonly kinship: unknown;
+  readonly kinshipLen: number;
+  readonly hashesByKey: Map<string, string>;
+}
+
+const bookContentHashCache = new WeakMap<ArchiveBundle, BookHashCacheEntry>();
+
+function arrayLen(v: unknown): number {
+  return Array.isArray(v) ? v.length : -1;
+}
+
 /**
  * Computes a deterministic SHA-256 content hash over all book-relevant archive
  * content (people, events, places, sources, media, narratives, kinship, and
@@ -494,19 +518,79 @@ export async function computeBookContentHash(
   bundle: ArchiveBundle,
   options: ComputeBookContentHashOptions = {}
 ): Promise<string> {
-  const peopleCount = Array.isArray(bundle.people) ? bundle.people.length : 0;
+  const irSchemaVersion = options.irSchemaVersion ?? BOOK_IR_SCHEMA_VERSION;
+  const engineVersion = options.engineVersion ?? BOOK_TYPST_ENGINE_VERSION;
+  const edition = options.edition ?? 'public';
+  const title = options.title ?? null;
+  const subtitle = options.subtitle ?? null;
+  const dedication = options.dedication ?? null;
+  const optKey = `${irSchemaVersion}\0${engineVersion}\0${edition}\0${title ?? ''}\0${subtitle ?? ''}\0${dedication ?? ''}`;
+
+  const peopleLen = arrayLen(bundle.people);
+  const eventsLen = arrayLen(bundle.events);
+  const placesLen = arrayLen(bundle.places);
+  const sourcesLen = arrayLen(bundle.sources);
+  const mediaLen = arrayLen(bundle.media);
+  const narrativesLen = arrayLen(bundle.narratives);
+  const kinshipLen = arrayLen(bundle.kinship);
+
+  let entry = bookContentHashCache.get(bundle);
+  if (
+    entry &&
+    entry.people === bundle.people &&
+    entry.peopleLen === peopleLen &&
+    entry.events === bundle.events &&
+    entry.eventsLen === eventsLen &&
+    entry.places === bundle.places &&
+    entry.placesLen === placesLen &&
+    entry.sources === bundle.sources &&
+    entry.sourcesLen === sourcesLen &&
+    entry.media === bundle.media &&
+    entry.mediaLen === mediaLen &&
+    entry.narratives === bundle.narratives &&
+    entry.narrativesLen === narrativesLen &&
+    entry.kinship === bundle.kinship &&
+    entry.kinshipLen === kinshipLen
+  ) {
+    const cachedHash = entry.hashesByKey.get(optKey);
+    if (cachedHash !== undefined) {
+      return cachedHash;
+    }
+  } else {
+    entry = {
+      people: bundle.people,
+      peopleLen,
+      events: bundle.events,
+      eventsLen,
+      places: bundle.places,
+      placesLen,
+      sources: bundle.sources,
+      sourcesLen,
+      media: bundle.media,
+      mediaLen,
+      narratives: bundle.narratives,
+      narrativesLen,
+      kinship: bundle.kinship,
+      kinshipLen,
+      hashesByKey: new Map(),
+    };
+    bookContentHashCache.set(bundle, entry);
+  }
+
+  const estimatedBytes =
+    Math.max(0, peopleLen) * 512 + Math.max(0, eventsLen) * 512 + Math.max(0, narrativesLen) * 1024;
   const initialSize =
-    peopleCount > 0
-      ? Math.min(MAX_INITIAL_BUFFER_BYTES, Math.max(INITIAL_BUFFER_BYTES, peopleCount * 2048))
+    estimatedBytes > 0
+      ? Math.min(MAX_INITIAL_BUFFER_BYTES, Math.max(INITIAL_BUFFER_BYTES, estimatedBytes))
       : INITIAL_BUFFER_BYTES;
   const encoded = serializeCanonicalUtf8(
     {
-      irSchemaVersion: options.irSchemaVersion ?? BOOK_IR_SCHEMA_VERSION,
-      engineVersion: options.engineVersion ?? BOOK_TYPST_ENGINE_VERSION,
-      edition: options.edition ?? 'public',
-      title: options.title ?? null,
-      subtitle: options.subtitle ?? null,
-      dedication: options.dedication ?? null,
+      irSchemaVersion,
+      engineVersion,
+      edition,
+      title,
+      subtitle,
+      dedication,
       people: bundle.people,
       events: bundle.events,
       places: bundle.places,
@@ -518,7 +602,11 @@ export async function computeBookContentHash(
     initialSize
   );
   const digest = await crypto.subtle.digest('SHA-256', encoded);
-  return `sha256:${bytesToHex(new Uint8Array(digest))}`;
+  const hash = `sha256:${bytesToHex(new Uint8Array(digest))}`;
+  if (entry.hashesByKey.size < 16) {
+    entry.hashesByKey.set(optKey, hash);
+  }
+  return hash;
 }
 
 const CRC32_SLICING_TABLES: Int32Array = (() => {

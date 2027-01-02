@@ -98,11 +98,17 @@ function allScalarValuesValid(record: Readonly<Record<string, unknown>>): boolea
   return true;
 }
 
+const compiledConfigurablePluginCache = new WeakMap<KinloomServerPlugin, CompiledConfigurablePlugin>();
+const sharedPluginSettingsReadCaches = new WeakMap<
+  PluginSettingsStore,
+  Map<string, CachedPluginEntryState>
+>();
+
 export class PluginSettingsService {
   private readonly configurablePlugins: readonly CompiledConfigurablePlugin[];
   private readonly configurableById: ReadonlyMap<string, CompiledConfigurablePlugin>;
   private readonly settingsCacheTtlMs: number;
-  private readonly readCache = new Map<string, CachedPluginEntryState>();
+  private readonly readCache: Map<string, CachedPluginEntryState>;
 
   constructor(private readonly deps: PluginSettingsServiceDeps) {
     const rawTtl = deps.settingsCacheTtlMs;
@@ -110,11 +116,27 @@ export class PluginSettingsService {
       typeof rawTtl === 'number' && Number.isFinite(rawTtl)
         ? Math.max(0, rawTtl)
         : DEFAULT_PLUGIN_SETTINGS_READ_CACHE_TTL_MS;
+    if (deps.store) {
+      let shared = sharedPluginSettingsReadCaches.get(deps.store);
+      if (!shared) {
+        shared = new Map<string, CachedPluginEntryState>();
+        sharedPluginSettingsReadCaches.set(deps.store, shared);
+      }
+      this.readCache = shared;
+    } else {
+      this.readCache = new Map<string, CachedPluginEntryState>();
+    }
     const compiled: CompiledConfigurablePlugin[] = [];
     const byId = new Map<string, CompiledConfigurablePlugin>();
 
     for (const plugin of deps.plugins) {
       if (!plugin.settingsSchema) {
+        continue;
+      }
+      const cachedCompiled = compiledConfigurablePluginCache.get(plugin);
+      if (cachedCompiled && cachedCompiled.schema === plugin.settingsSchema) {
+        compiled.push(cachedCompiled);
+        byId.set(plugin.id, cachedCompiled);
         continue;
       }
       const serializedSchema = validatePluginSettingsSchemaDefinition(plugin.settingsSchema, plugin.id);
@@ -157,6 +179,7 @@ export class PluginSettingsService {
         defaultStatus: parsedDefaultStatus.success ? parsedDefaultStatus.data : null,
         staticFieldsValid,
       };
+      compiledConfigurablePluginCache.set(plugin, entry);
       compiled.push(entry);
       byId.set(plugin.id, entry);
     }

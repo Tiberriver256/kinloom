@@ -1896,7 +1896,8 @@ describe('D1EntityReadStore batched living-media checks and independent cold loa
         '/media/coal-living.jpg',
       ];
       const checks = await Promise.all(urls.map((u) => coldRepo2.isMediaUrlLinkedToLiving!(u)));
-      expect(tracker2.getLivingFullExecutions()).toBe(8);
+      // Cold indexed lookup queries only media_url_references + targeted person IDs (zero full-table LIVING_FULL_SQL scans).
+      expect(tracker2.getLivingFullExecutions()).toBe(0);
       expect(checks).toEqual([true, false, false, false, false, false, false, true]);
     } finally {
       await mf.dispose();

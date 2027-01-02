@@ -125,6 +125,12 @@ export async function ensureSiteUpdateCheckpointsWorkerVersionColumn(db: D1Datab
   ]);
 }
 
+const runtimeConfigWriteVersionByDb = new WeakMap<D1Database, number>();
+
+export function getRuntimeConfigWriteVersion(db: D1Database): number {
+  return runtimeConfigWriteVersionByDb.get(db) ?? 0;
+}
+
 /**
  * Persists `siteConfig` and serializable Worker runtime options into D1 `site_runtime_config`
  * so self-contained pre-built Worker bundles retain exact site identity and enabled built-in plugins.
@@ -157,9 +163,28 @@ export async function persistSiteRuntimeConfig(
         .bind(siteConfigJson, workerOptionsJson, params.updatedAt)
         .run()
     );
+    runtimeConfigWriteVersionByDb.set(db, (runtimeConfigWriteVersionByDb.get(db) ?? 0) + 1);
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Lightweight multi-isolate watermark probe returning only `updated_at` from `site_runtime_config`
+ * (avoiding transfer, JSON.parse, and Zod validation of the full `site_config_json` blob on warm requests).
+ */
+export async function loadSiteRuntimeConfigUpdatedAt(db: D1Database): Promise<string | null> {
+  try {
+    const row = await withTransientD1Retry(() =>
+      db.prepare('SELECT updated_at FROM site_runtime_config WHERE id = 1').first<{ updated_at?: unknown }>()
+    );
+    if (!row || typeof row.updated_at !== 'string') {
+      return null;
+    }
+    return row.updated_at;
+  } catch {
+    return null;
   }
 }
 

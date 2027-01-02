@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { type KinloomSiteConfig, parseKinloomConfigYaml } from '@kinloom/core';
 import { CORE_CLI_COMMANDS } from './cli/builtinCatalog.js';
 import { isRecordCommand } from './commands/records/registry.js';
-import { EXIT_USAGE } from './errors.js';
+import { CliPluginValidationError } from './errors.js';
 import type {
   DiscoverSiteCliPluginsResult,
   ExecutedPluginCheckResult,
@@ -35,7 +35,7 @@ export type {
   RegisteredVerifyCheck,
   ResolvedPluginCommands,
 } from './pluginTypes.js';
-export { CORE_CLI_COMMANDS };
+export { CliPluginValidationError, CORE_CLI_COMMANDS };
 
 export const RESERVED_AUDIT_CHECK_IDS: ReadonlySet<string> = new Set([
   'chronology',
@@ -58,15 +58,6 @@ export const RESERVED_VERIFY_CHECK_IDS: ReadonlySet<string> = new Set([
   'hygiene',
   'pronunciation',
 ]);
-
-export class CliPluginValidationError extends RangeError {
-  readonly exitCode = EXIT_USAGE;
-
-  constructor(message: string) {
-    super(message);
-    this.name = 'CliPluginValidationError';
-  }
-}
 
 export function isBuiltInCliCommand(name: string): boolean {
   const normalized = name.trim();

@@ -30,6 +30,7 @@ import { extractCalendarMilestonesFast, serializeMilestonesToIcsFast } from './c
 import { signCalendarToken, verifyCalendarToken } from './calendarToken.js';
 import {
   assertFeedReadAccess,
+  buildPrivacyCacheKey,
   type ConditionalFeedResult,
   checkFeedNotModified,
   createFeedRevisionCache,
@@ -101,6 +102,7 @@ export class CalendarService {
     this.milestoneCache = createFeedRevisionCache({
       repository: deps.repository,
       entityTypes: CALENDAR_ENTITY_TYPES,
+      cacheNamespace: `calendar:${buildPrivacyCacheKey(this.siteConfig.privacy)}`,
       buildData: ({ entities, referenceYear }) => {
         const collections = extractCollectionsFromEntityRows(entities, CALENDAR_ENTITY_TYPES);
         // Strictly deceased/historical milestones only (zero living people or living-named events).

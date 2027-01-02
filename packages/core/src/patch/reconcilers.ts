@@ -17,7 +17,7 @@ import {
 } from '../residenceSpans.js';
 import type { ArchiveEvent, Place, ResidenceSpan } from '../schemas/entities.js';
 import { getMediaPersonIds } from '../schemas/pureHelpers.js';
-import { arraysEqualStrings, type PatchWorkingState, setTombstone, updateUncitedKey } from './patchState.js';
+import { type PatchWorkingState, setTombstone, updateUncitedKey } from './patchState.js';
 
 export function reconcileNewlyLivingEntities(state: PatchWorkingState): void {
   if (state.newlyLivingPersonIds.size === 0) {
@@ -209,20 +209,7 @@ export function reconcilePlaceAncestorsAndSpans(state: PatchWorkingState): void 
     return;
   }
   const pMap = state.ensurePlacesById();
-  const prevAncestors = state.previousBundle.place_ancestors;
   state.placeAncestors = buildPlaceAncestors(pMap);
-
-  const changedAncestorPlaceIds = new Set<string>();
-  for (const pid of Object.keys(state.placeAncestors)) {
-    if (!arraysEqualStrings(prevAncestors[pid], state.placeAncestors[pid])) {
-      changedAncestorPlaceIds.add(pid);
-    }
-  }
-  for (const pid of Object.keys(prevAncestors)) {
-    if (!(pid in state.placeAncestors)) {
-      changedAncestorPlaceIds.add(pid);
-    }
-  }
 
   const oldPlacesById = new Map<string, Place>(pMap);
   for (const [pid, oldPlace] of state.placesBeforeMutation.entries()) {
@@ -230,15 +217,7 @@ export function reconcilePlaceAncestorsAndSpans(state: PatchWorkingState): void 
   }
 
   const proximityAffectedByPlaceId = new Map<string, boolean>();
-  state.events.forEach((ev, i) => {
-    if (ev.place_id && changedAncestorPlaceIds.has(ev.place_id)) {
-      const updated: ArchiveEvent = {
-        ...ev,
-        place_ancestors: [...(state.placeAncestors[ev.place_id] ?? [])],
-      };
-      state.ensureMutableEvents()[i] = updated;
-      state.syncEventInPersonIndex(ev, updated, false);
-    }
+  state.events.forEach((ev) => {
     if (ev.event_kind === 'residence_anchor' && ev.place_id) {
       let placeProximityAffected = proximityAffectedByPlaceId.get(ev.place_id);
       if (placeProximityAffected === undefined) {

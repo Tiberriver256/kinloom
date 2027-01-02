@@ -156,6 +156,7 @@ export function createWikiRouteHandler(deps: WikiRouteHandlerDeps): HttpRouteHan
         status: 200,
         headers: {
           'content-type': 'application/json; charset=utf-8',
+          ...(result.object.byteLength > 0 ? { 'content-length': String(result.object.byteLength) } : {}),
           etag: result.object.etag,
           'cache-control': bundleCacheControl,
           vary: 'Cookie, Authorization',

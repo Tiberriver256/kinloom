@@ -1,5 +1,5 @@
 import '@kinloom/ui/styles/archival.css';
-import { createHttpWikiDataSource, KinloomApp } from '@kinloom/ui';
+import { createHttpWikiDataSource, KinloomApp } from '@kinloom/ui/app';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { siteConfig } from './siteConfig.js';

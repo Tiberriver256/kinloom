@@ -1147,7 +1147,7 @@ describe('patchCompiledBundle differential equivalence', () => {
     expect(nextClara.portrait_url).toBe('/media/clara-1899.jpg');
     expect(afterMedia.people.find((p) => p.id === 'per_arthur')).toBe(nextArthur1);
 
-    // 3. Reparent plc_riverdale -> updates event.place_ancestors on existing events without mutating frozen Event objects
+    // 3. Reparent plc_riverdale -> updates canonical bundle.place_ancestors without mutating frozen Event objects
     const prevRiverdaleEvent = afterMedia.events.find((e) => e.id === 'evt_arthur_1880')!;
     const prevOaktonEvent = afterMedia.events.find((e) => e.id === 'evt_arthur_1890')!;
     const afterPlace = deepFreeze(
@@ -1172,8 +1172,8 @@ describe('patchCompiledBundle differential equivalence', () => {
       )
     );
     const nextRiverdaleEvent = afterPlace.events.find((e) => e.id === 'evt_arthur_1880')!;
-    expect(nextRiverdaleEvent).not.toBe(prevRiverdaleEvent);
-    expect(nextRiverdaleEvent.place_ancestors).toContain('plc_westport');
+    expect(nextRiverdaleEvent).toBe(prevRiverdaleEvent);
+    expect(afterPlace.place_ancestors['plc_riverdale']).toContain('plc_westport');
     expect(afterPlace.events.find((e) => e.id === 'evt_arthur_1890')).toBe(prevOaktonEvent);
 
     // 4. Transition Henry Alder to living in public mode -> redacts event, linked & unlinked narratives, and sources without mutating frozen objects

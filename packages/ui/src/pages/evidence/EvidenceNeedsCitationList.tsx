@@ -53,21 +53,21 @@ export const EvidenceUncitedAllClear: React.FC<EvidenceUncitedAllClearProps> = (
 export interface EvidenceNeedsCitationListProps {
   readonly matchedUnverified: readonly ArchiveEvent[];
   readonly visibleUnverified: readonly ArchiveEvent[];
-  readonly showAllUnverified: boolean;
   readonly uncitedQuery: string;
   readonly peopleById: ReadonlyMap<string, Person>;
   readonly onUncitedQueryChange: (value: string) => void;
-  readonly onToggleShowAllUnverified: () => void;
+  readonly onLoadMoreUnverified: () => void;
+  readonly onResetUnverifiedLimit: () => void;
 }
 
 export const EvidenceNeedsCitationList: React.FC<EvidenceNeedsCitationListProps> = ({
   matchedUnverified,
   visibleUnverified,
-  showAllUnverified,
   uncitedQuery,
   peopleById,
   onUncitedQueryChange,
-  onToggleShowAllUnverified,
+  onLoadMoreUnverified,
+  onResetUnverifiedLimit,
 }) => {
   if (matchedUnverified.length === 0) {
     return (
@@ -89,6 +89,8 @@ export const EvidenceNeedsCitationList: React.FC<EvidenceNeedsCitationListProps>
       />
     );
   }
+
+  const remaining = matchedUnverified.length - visibleUnverified.length;
 
   return (
     <>
@@ -120,11 +122,15 @@ export const EvidenceNeedsCitationList: React.FC<EvidenceNeedsCitationListProps>
           <span className={cx(evidenceStyles, 'evidence-pagination-count')}>
             Showing {visibleUnverified.length} of {matchedUnverified.length}
           </span>
-          <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onToggleShowAllUnverified}>
-            {showAllUnverified
-              ? 'Show Fewer Entries Needing Citation'
-              : `Show All ${matchedUnverified.length} Entries Needing Citation`}
-          </button>
+          {remaining > 0 ? (
+            <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onLoadMoreUnverified}>
+              Show {Math.min(50, remaining)} more ({remaining} remaining)
+            </button>
+          ) : (
+            <button type="button" className={cx(controlStyles, 'pill-btn')} onClick={onResetUnverifiedLimit}>
+              Show Fewer Entries Needing Citation
+            </button>
+          )}
         </div>
       )}
     </>

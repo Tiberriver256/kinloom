@@ -1,6 +1,6 @@
 import type { ArchiveBundle, KinloomSiteConfig, Person, Place } from '@kinloom/core';
 import { buildPlacesDirectory, DEFAULT_MIGRATION_ERAS } from '@kinloom/core';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DIRECTORY_JUMP_STRIP_THRESHOLD } from '../../lib/peopleDirectoryModel.js';
 import {
@@ -160,12 +160,13 @@ export function usePlacesDirectoryState(options: {
   }, []);
 
   const effectiveRegion = view === 'region' ? region : 'all';
+  const deferredQuery = useDeferredValue(query);
   const activeStageLabel =
     stage !== 'all' ? (stageFilters.find((f) => f.id === stage)?.label ?? stage) : null;
 
   const filtered = useMemo(
-    () => filterPlacesDirectory({ directory, stage, region: effectiveRegion, query }),
-    [directory, stage, effectiveRegion, query]
+    () => filterPlacesDirectory({ directory, stage, region: effectiveRegion, query: deferredQuery }),
+    [directory, stage, effectiveRegion, deferredQuery]
   );
 
   const sections = useMemo(() => buildPlacesDirectorySections({ entries: filtered, view }), [filtered, view]);
